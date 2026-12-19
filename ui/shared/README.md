@@ -419,3 +419,20 @@ phone-width gate measures the real thing in each product.
 The package pins its own toolchain in `package.json`; read the file for the
 current versions. It is a lockfile install with `min-release-age=7`, so Renovate
 can see and bump every pin.
+
+## Shell hooks and helpers (roots-ui-sweep, F-63)
+
+Mechanism lives here; the product supplies its storage key, logger, fetch
+wrapper and translations.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `accessibleName` | `accessibleNameIncluding(description, visible)` for WCAG 2.5.3 label-in-name. | Nothing: delete `lib/accessibleName.ts`. |
+| `storage` | `createSafeStorage(onRefused)` returns `{ getItem, setItem }` that never throw. | A two-line `utils/storage.ts` that wires its logger. |
+| `themeStore` | `createThemeStore({ storageKey, onStorageRefused })` and `useTheme(store)`. Defaults to `system`, follows other tabs, and keeps the choice for the page when storage refuses. `store.applyStoredTheme()` runs before `createRoot`. | `export const useTheme = () => useSharedTheme(store)`. |
+| `useBuildVersion` | `useBuildVersion(request?)` asks `/__version` once. It starts at `dev`, and a refusal or no answer reads `unknown`. | An optional module-level `request` for its fetch wrapper. |
+| `useConnectionStatus` | `useConnectionStatus(probe?)` returns `{ status, error, recheck }`. A healthy daemon is checked every 15 s and a failing one every 5 s; a check over 5 s fails with a `TimeoutError` DOMException. | An optional module-level `probe`. Maps `error` to its own error UI. |
+| `useLocale` | `useLocale()` and `localeFor(language)` give the BCP-47 tag for `Intl.*`. | Nothing. |
+| `useTableLabels` | `useTableLabels({ loading?, selectRow? })` returns the DataTable's fixed strings from `common:table.*`, with `pageStatus` taking `{{page}}`, `{{pageCount}}` and `{{total}}`. | The `common:table.*` keys. |
+
+`useLocale` and `useTableLabels` need `react-i18next` (an optional peer, major 18).
