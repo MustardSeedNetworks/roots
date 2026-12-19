@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.61.1](https://github.com/MustardSeedNetworks/roots/compare/v0.61.0...v0.61.1) (2026-12-19)
+
+
+### Continuous Integration
+
+* adopt shared setup composites and repo-check tools ([#507](https://github.com/MustardSeedNetworks/roots/issues/507)) ([9321b73](https://github.com/MustardSeedNetworks/roots/commit/9321b73407a84872fd5c6330c6f6f60eba2a85ff))
+
 ## [0.61.0](https://github.com/MustardSeedNetworks/roots/compare/v0.60.0...v0.61.0) (2026-12-19)
 
 
