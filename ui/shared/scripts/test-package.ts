@@ -16,6 +16,8 @@ const NAME = '@mustardseednetworks/ui-shared';
 // The React Compiler skips these, in the package as in a product compiling
 // them in-tree, because each reads a ref during render.
 const COMPILER_BAILOUTS = ['DataTable.js', 'Modal.js', 'RightDrawer.js', 'Tooltip.js'];
+// Error boundaries must be classes, which the compiler leaves alone by design.
+const CLASS_COMPONENTS = ['ErrorBoundary.js'];
 const consumer = mkdtempSync(join(tmpdir(), 'roots-ui-shared-consumer-'));
 const npmCli = process.env.npm_execpath;
 assert(npmCli, 'Run this check with npm run test:package');
@@ -48,6 +50,7 @@ try {
     'CategoryChip',
     'Checkbox',
     'CollapsibleSection',
+    'CommandPalette',
     'ConfirmDialog',
     'DataTable',
     'DataTableHead',
@@ -58,13 +61,16 @@ try {
     'DataTableStyles',
     'DataTableTypes',
     'EmptyState',
+    'ErrorBoundary',
     'FormField',
     'FormSection',
     'HelpIcon',
     'Input',
     'InputModal',
     'Modal',
+    'NotFound',
     'PageHeader',
+    'PageLoader',
     'RadioGroup',
     'RailFooter',
     'RailProductSlot',
@@ -75,7 +81,9 @@ try {
     'SettingsTabs',
     'Skeleton',
     'StatusPill',
+    'StatusRollup',
     'Textarea',
+    'Toast',
     'Toggle',
     'Tooltip',
     'accessibleName',
@@ -84,6 +92,7 @@ try {
     'railVersion',
     'storage',
     'themeStore',
+    'toastContext',
     'useActionError',
     'useBuildVersion',
     'useConnectionStatus',
@@ -93,6 +102,7 @@ try {
     'useTableLabels',
     'useVirtualWindow',
     'test/DataTableTestUtils',
+    'test/renderWithToasts',
     'test/tooltipTestUtils',
   ];
   assert.deepEqual(
@@ -169,7 +179,10 @@ if (!theme.includes('--color-surface-base')) throw new Error('Invalid theme expo
     const code = readFileSync(join(installed, file), 'utf8');
     return /from "react(?:\/jsx-runtime)?"/.test(code) && !code.includes('react/compiler-runtime');
   });
-  assert.deepEqual(uncompiled.sort(), COMPILER_BAILOUTS);
+  assert.deepEqual(
+    uncompiled.sort((a: string, b: string) => a.localeCompare(b)),
+    [...COMPILER_BAILOUTS, ...CLASS_COMPONENTS].sort((a, b) => a.localeCompare(b)),
+  );
   execFileSync(
     process.execPath,
     [
