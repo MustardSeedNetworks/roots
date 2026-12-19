@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.61.0](https://github.com/MustardSeedNetworks/roots/compare/v0.60.0...v0.61.0) (2026-12-19)
+
+
+### Features
+
+* add the shared APIs the products still hand-roll ([#504](https://github.com/MustardSeedNetworks/roots/issues/504)) ([7fc8f1b](https://github.com/MustardSeedNetworks/roots/commit/7fc8f1b436ca717f8cfb53cff53298b24fa0e07e))
+
 ## [0.60.0](https://github.com/MustardSeedNetworks/roots/compare/v0.59.1...v0.60.0) (2026-12-19)
 
 
