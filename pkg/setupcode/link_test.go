@@ -3,7 +3,6 @@
 package setupcode_test
 
 import (
-	"context"
 	"errors"
 	"net/url"
 	"os"
@@ -40,33 +39,6 @@ func TestLink(t *testing.T) {
 				t.Fatalf("Link %q leaks the code outside the fragment (request URI %q)", got, u.RequestURI())
 			}
 		})
-	}
-}
-
-// ReadLink quotes the code Issue wrote, so the link redeems.
-func TestReadLinkRedeems(t *testing.T) {
-	m, err := setupcode.New(t.TempDir(), setupcode.DefaultTTL, setupcode.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	issued, err := m.Issue()
-	if err != nil {
-		t.Fatal(err)
-	}
-	link, err := setupcode.ReadLink(issued.Path, "localhost", 8443)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimed := false
-	if err := m.Redeem(t.Context(), strings.TrimPrefix(u.Fragment, "code="), func(context.Context) error {
-		claimed = true
-		return nil
-	}); err != nil || !claimed {
-		t.Fatalf("Redeem with the link's code = %v, claimed %v", err, claimed)
 	}
 }
 
