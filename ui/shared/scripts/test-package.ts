@@ -102,6 +102,10 @@ try {
     'useTableLabels',
     'useVirtualWindow',
     'test/DataTableTestUtils',
+    'test/a11y',
+    'test/browserStubs',
+    'test/i18nMissingKeyGate',
+    'test/palette',
     'test/renderWithToasts',
     'test/tooltipTestUtils',
   ];

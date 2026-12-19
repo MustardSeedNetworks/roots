@@ -448,3 +448,14 @@ wrapper and translations.
 | `PageLoader` | `PageLoader({ label })`, which is `role="status"` with a motion-safe spinner. | The translated label. |
 | `StatusRollup` | `state` is ok, warn, crit, unknown or idle. Also takes `stateLabels`, `headline`, `body`, up to four `figures` (shown as dashes while the state is unknown) and `actions`. The testid is `status-rollup`. | `stateLabels` from `common:rollup.*`. |
 | `NotFound` | `NotFound({ title, hint, action, header? })` renders a region with testid `not-found`. | The header and the home `ButtonLink`. |
+
+## Vitest test kit (roots-ui-sweep, F-69)
+
+For a product's Vitest setup and theme tests. `axe-core` is an optional peer, needed only for `test/a11y`.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `test/browserStubs` | `installBrowserStubs()` puts in matchMedia, ResizeObserver, IntersectionObserver, EventSource and `scrollIntoView`, and makes canvas `getContext` return null. They are plain classes, so `vi.restoreAllMocks()` and `vi.unstubAllGlobals()` leave them alone. `setSystemColorScheme(scheme)` and `setMediaMatches(query, matches)` change an answer and notify its listeners. `installMemoryStorage()` swaps in a fresh `MemoryStorage`. | Its fetch and WebSocket mocks. |
+| `test/a11y` | `expectNoAxeViolations(el, { disabledRules?, allowedIncomplete? })` fails on a violation and on any rule axe could not decide. region, color-contrast and label-content-name-mismatch are always off, because jsdom cannot evaluate them. `runAxe` returns the raw results. | A reason beside every extra disabled or allowed rule. |
+| `test/palette` | `loadPalette(mode, productCssPaths)` returns the `--color-*` hex tokens after the shared theme, then the product sheets, `:root` before `.dark`. Also exports `SURFACES`, `rgb`, `linear` and `contrast`. | The paths of its own stylesheets. |
+| `test/i18nMissingKeyGate` | `installMissingKeyGate(i18next, { ignore? })` fails the test that renders a key which does not resolve. A lookup with a `defaultValue` is treated as optional. `createMissingKeyGate` is the same without the hooks. | `ignore` entries, as `namespace:key`, each with a reason. |
