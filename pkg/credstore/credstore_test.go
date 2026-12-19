@@ -5,6 +5,7 @@ package credstore
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -641,5 +642,22 @@ func TestClaimed(t *testing.T) {
 	}
 	if claimed, err := s.Claimed(); !claimed || err != nil {
 		t.Fatalf("Claimed after Claim = %v, %v; want true, nil", claimed, err)
+	}
+}
+
+func TestClaimedAt(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "store")
+	if claimed, err := ClaimedAt(missing, Options{Trust: trust(t)}); claimed || err != nil {
+		t.Fatalf("ClaimedAt(missing) = %v, %v; want false, nil", claimed, err)
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ClaimedAt created the missing directory: %v", err)
+	}
+	dir := newDir(t)
+	if err := openAt(t, dir).Claim("admin", testHash); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if claimed, err := ClaimedAt(dir, Options{Trust: trust(t)}); !claimed || err != nil {
+		t.Fatalf("ClaimedAt(claimed) = %v, %v; want true, nil", claimed, err)
 	}
 }

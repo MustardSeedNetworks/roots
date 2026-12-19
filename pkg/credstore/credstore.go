@@ -123,6 +123,20 @@ func (s *Store) Claimed() (bool, error) {
 	return false, err
 }
 
+// ClaimedAt is Claimed for a process that only asks, such as a root update
+// verb beside the daemon that owns dir: a missing directory is unclaimed and
+// is not created, so the asker never leaves a directory the owner cannot use.
+func ClaimedAt(dir string, opts Options) (bool, error) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	s, err := Open(dir, opts)
+	if err != nil {
+		return false, err
+	}
+	return s.Claimed()
+}
+
 // Update is the one way to change the account. fn receives a copy, the zero
 // Account while unclaimed, and returns the error that aborts the update. The
 // result is validated and written before it replaces the stored account, so a
