@@ -108,6 +108,21 @@ func (s *Store) Account() (Account, error) {
 	return s.acct.clone()
 }
 
+// Claimed reports whether the store holds an account: the "first-run setup is
+// complete" predicate that roots' callout gate, update.NewChecker, update.Due
+// and passwordpolicy.NewHIBP take. A store it cannot read is an error, which
+// those callers treat as not complete.
+func (s *Store) Claimed() (bool, error) {
+	_, err := s.Account()
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ErrUnclaimed):
+		return false, nil
+	}
+	return false, err
+}
+
 // Update is the one way to change the account. fn receives a copy, the zero
 // Account while unclaimed, and returns the error that aborts the update. The
 // result is validated and written before it replaces the stored account, so a

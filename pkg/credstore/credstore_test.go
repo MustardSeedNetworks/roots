@@ -630,3 +630,16 @@ func TestResetPasswordUnclaimed(t *testing.T) {
 		t.Fatalf("ResetPassword on an empty store = %v; want ErrUnclaimed", err)
 	}
 }
+
+func TestClaimed(t *testing.T) {
+	s := openAt(t, newDir(t))
+	if claimed, err := s.Claimed(); claimed || err != nil {
+		t.Fatalf("Claimed on an empty store = %v, %v; want false, nil", claimed, err)
+	}
+	if err := s.Claim("admin", testHash); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if claimed, err := s.Claimed(); !claimed || err != nil {
+		t.Fatalf("Claimed after Claim = %v, %v; want true, nil", claimed, err)
+	}
+}
