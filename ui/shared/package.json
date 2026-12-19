@@ -40,14 +40,30 @@
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
   "peerDependencies": {
+    "@playwright/test": "^1.65.2",
     "@testing-library/react": "^16.3.3",
+    "axe-core": "^4.14.1",
+    "cmdk": "^1.1.1",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.3",
     "vitest": "^5.1.2"
   },
   "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    },
     "@testing-library/react": {
+      "optional": true
+    },
+    "axe-core": {
+      "optional": true
+    },
+    "cmdk": {
+      "optional": true
+    },
+    "react-i18next": {
       "optional": true
     },
     "vitest": {
@@ -58,6 +74,7 @@
     "@babel/core": "7.29.17",
     "@babel/plugin-transform-react-jsx": "7.29.17",
     "@biomejs/biome": "2.6.10",
+    "@playwright/test": "1.65.2",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/babel__core": "7.20.5",
@@ -65,11 +82,15 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "4.14.1",
     "babel-plugin-react-compiler": "1.0.0",
+    "cmdk": "1.1.1",
+    "i18next": "27.2.11",
     "jsdom": "31.0.1",
     "lucide-react": "1.89.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-i18next": "18.0.3",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

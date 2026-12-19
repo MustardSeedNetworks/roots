@@ -16,6 +16,8 @@ const NAME = '@mustardseednetworks/ui-shared';
 // The React Compiler skips these, in the package as in a product compiling
 // them in-tree, because each reads a ref during render.
 const COMPILER_BAILOUTS = ['DataTable.js', 'Modal.js', 'RightDrawer.js', 'Tooltip.js'];
+// Error boundaries must be classes, which the compiler leaves alone by design.
+const CLASS_COMPONENTS = ['ErrorBoundary.js'];
 const consumer = mkdtempSync(join(tmpdir(), 'roots-ui-shared-consumer-'));
 const npmCli = process.env.npm_execpath;
 assert(npmCli, 'Run this check with npm run test:package');
@@ -48,6 +50,7 @@ try {
     'CategoryChip',
     'Checkbox',
     'CollapsibleSection',
+    'CommandPalette',
     'ConfirmDialog',
     'DataTable',
     'DataTableHead',
@@ -58,13 +61,16 @@ try {
     'DataTableStyles',
     'DataTableTypes',
     'EmptyState',
+    'ErrorBoundary',
     'FormField',
     'FormSection',
     'HelpIcon',
     'Input',
     'InputModal',
     'Modal',
+    'NotFound',
     'PageHeader',
+    'PageLoader',
     'RadioGroup',
     'RailFooter',
     'RailProductSlot',
@@ -75,17 +81,36 @@ try {
     'SettingsTabs',
     'Skeleton',
     'StatusPill',
+    'StatusRollup',
     'Textarea',
+    'Toast',
     'Toggle',
     'Tooltip',
+    'accessibleName',
     'cx',
     'documentTitle',
     'railVersion',
+    'storage',
+    'themeStore',
+    'toastContext',
     'useActionError',
+    'useBuildVersion',
+    'useConnectionStatus',
     'useDialog',
+    'useLocale',
     'useScrollable',
+    'useTableLabels',
     'useVirtualWindow',
+    'e2e/auth',
+    'e2e/density',
+    'e2e/languageLayout',
+    'e2e/phoneWidth',
     'test/DataTableTestUtils',
+    'test/a11y',
+    'test/browserStubs',
+    'test/i18nMissingKeyGate',
+    'test/palette',
+    'test/renderWithToasts',
     'test/tooltipTestUtils',
   ];
   assert.deepEqual(
@@ -133,6 +158,9 @@ import { DataTable } from '@mustardseednetworks/ui-shared/DataTable';
 import type { DataTableColumn } from '@mustardseednetworks/ui-shared/DataTableTypes';
 import { PageHeader } from '@mustardseednetworks/ui-shared/PageHeader';
 import { cx } from '@mustardseednetworks/ui-shared/cx';
+import { AUTH_STORAGE_STATE } from '@mustardseednetworks/ui-shared/e2e/auth';
+import { findHorizontalOverflow } from '@mustardseednetworks/ui-shared/e2e/density';
+import { runPhoneWidthSetup } from '@mustardseednetworks/ui-shared/e2e/phoneWidth';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 type Row = { id: string };
@@ -141,6 +169,10 @@ if (typeof Button !== 'function' || typeof DataTable !== 'function' || typeof Pa
   throw new Error('Invalid component export');
 }
 if (cx('a', false, 'b') !== 'a b' || columns.length !== 0) throw new Error('Invalid cx export');
+// The e2e helpers import Playwright for types only, so they load without it.
+if (typeof findHorizontalOverflow !== 'function' || typeof runPhoneWidthSetup !== 'function' || !AUTH_STORAGE_STATE) {
+  throw new Error('Invalid e2e export');
+}
 const theme = readFileSync(createRequire(import.meta.url).resolve('@mustardseednetworks/ui-shared/theme.css'), 'utf8');
 if (!theme.includes('--color-surface-base')) throw new Error('Invalid theme export');
 `,
@@ -162,7 +194,10 @@ if (!theme.includes('--color-surface-base')) throw new Error('Invalid theme expo
     const code = readFileSync(join(installed, file), 'utf8');
     return /from "react(?:\/jsx-runtime)?"/.test(code) && !code.includes('react/compiler-runtime');
   });
-  assert.deepEqual(uncompiled.sort(), COMPILER_BAILOUTS);
+  assert.deepEqual(
+    uncompiled.sort((a: string, b: string) => a.localeCompare(b)),
+    [...COMPILER_BAILOUTS, ...CLASS_COMPONENTS].sort((a, b) => a.localeCompare(b)),
+  );
   execFileSync(
     process.execPath,
     [

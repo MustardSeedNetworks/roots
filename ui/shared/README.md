@@ -419,3 +419,54 @@ phone-width gate measures the real thing in each product.
 The package pins its own toolchain in `package.json`; read the file for the
 current versions. It is a lockfile install with `min-release-age=7`, so Renovate
 can see and bump every pin.
+
+## Shell hooks and helpers (roots-ui-sweep, F-63)
+
+Mechanism lives here; the product supplies its storage key, logger, fetch
+wrapper and translations.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `accessibleName` | `accessibleNameIncluding(description, visible)` for WCAG 2.5.3 label-in-name. | Nothing: delete `lib/accessibleName.ts`. |
+| `storage` | `createSafeStorage(onRefused)` returns `{ getItem, setItem }` that never throw. | A two-line `utils/storage.ts` that wires its logger. |
+| `themeStore` | `createThemeStore({ storageKey, onStorageRefused })` and `useTheme(store)`. Defaults to `system`, follows other tabs, and keeps the choice for the page when storage refuses. `store.applyStoredTheme()` runs before `createRoot`. | `export const useTheme = () => useSharedTheme(store)`. |
+| `useBuildVersion` | `useBuildVersion(request?)` asks `/__version` once. It starts at `dev`, and a refusal or no answer reads `unknown`. | An optional module-level `request` for its fetch wrapper. |
+| `useConnectionStatus` | `useConnectionStatus(probe?)` returns `{ status, error, recheck }`. A healthy daemon is checked every 15 s and a failing one every 5 s; a check over 5 s fails with a `TimeoutError` DOMException. | An optional module-level `probe`. Maps `error` to its own error UI. |
+| `useLocale` | `useLocale()` and `localeFor(language)` give the BCP-47 tag for `Intl.*`. | Nothing. |
+| `useTableLabels` | `useTableLabels({ loading?, selectRow? })` returns the DataTable's fixed strings from `common:table.*`, with `pageStatus` taking `{{page}}`, `{{pageCount}}` and `{{total}}`. | The `common:table.*` keys. |
+
+`useLocale` and `useTableLabels` need `react-i18next` (an optional peer, major 18).
+
+## Shell components (roots-ui-sweep, F-65)
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `Toast`, `toastContext` | `ToastProvider({ labels: { region, dismiss } })` and `useToast().addToast({ type?, title?, message, details?, duration? })`. A toast is an Alert on a raised surface. It clears after 5 s by default, or stays when `duration <= 0`. The testids are `toast` and `toast-viewport`. | A provider wrapper that passes translated labels. niac keeps `showError` on top. Calls change from `addToast(message, type)` to `addToast({ message, type })`. |
+| `test/renderWithToasts` | `renderWithToasts(ui, options)` wraps the render in the provider, inside any given `wrapper`. | Nothing. |
+| `CommandPalette` | cmdk palette (`cmdk` is an optional peer). Props: `groups`, `labels`, `navigate`, `onNavigateError`, the shell actions and `extraActions`. Cmd/Ctrl+K toggles it unless `bindShortcut={false}`. | A wrapper that passes its router's `navigate`, its labels and its logger. |
+| `ErrorBoundary` | A class with `variant: 'app' \| 'page'`. Labels are nodes, so `<Trans>` still follows the language. Also takes `onError`, `fallback` (render prop; return null for the standard fallback), `homeHref` and `showDetails` (development only). | The labels, the logger, and any stale-build `fallback` (niac). Key the page boundary by path. |
+| `PageLoader` | `PageLoader({ label })`, which is `role="status"` with a motion-safe spinner. | The translated label. |
+| `StatusRollup` | `state` is ok, warn, crit, unknown or idle. Also takes `stateLabels`, `headline`, `body`, up to four `figures` (shown as dashes while the state is unknown) and `actions`. The testid is `status-rollup`. | `stateLabels` from `common:rollup.*`. |
+| `NotFound` | `NotFound({ title, hint, action, header? })` renders a region with testid `not-found`. | The header and the home `ButtonLink`. |
+
+## Vitest test kit (roots-ui-sweep, F-69)
+
+For a product's Vitest setup and theme tests. `axe-core` is an optional peer, needed only for `test/a11y`.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `test/browserStubs` | `installBrowserStubs()` puts in matchMedia, ResizeObserver, IntersectionObserver, EventSource and `scrollIntoView`, and makes canvas `getContext` return null. They are plain classes, so `vi.restoreAllMocks()` and `vi.unstubAllGlobals()` leave them alone. `setSystemColorScheme(scheme)` and `setMediaMatches(query, matches)` change an answer and notify its listeners. `installMemoryStorage()` swaps in a fresh `MemoryStorage`. | Its fetch and WebSocket mocks. |
+| `test/a11y` | `expectNoAxeViolations(el, { disabledRules?, allowedIncomplete? })` fails on a violation and on any rule axe could not decide. region, color-contrast and label-content-name-mismatch are always off, because jsdom cannot evaluate them. `runAxe` returns the raw results. | A reason beside every extra disabled or allowed rule. |
+| `test/palette` | `loadPalette(mode, productCssPaths)` returns the `--color-*` hex tokens after the shared theme, then the product sheets, `:root` before `.dark`. Also exports `SURFACES`, `rgb`, `linear` and `contrast`. | The paths of its own stylesheets. |
+| `test/i18nMissingKeyGate` | `installMissingKeyGate(i18next, { ignore? })` fails the test that renders a key which does not resolve. A lookup with a `defaultValue` is treated as optional. `createMissingKeyGate` is the same without the hooks. | `ignore` entries, as `namespace:key`, each with a reason. |
+
+## Playwright helpers (roots-ui-sweep, F-70)
+
+`@playwright/test` is an optional peer. Only `e2e/languageLayout` loads it at run time (for `expect`); the rest import it for types, so the phone-width setup runs under plain node. Route lists and ceilings stay in each product.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `e2e/density` | `findHorizontalOverflow(page, { tolerancePx? })` lists elements wider than their box, skipping `[data-phone-width-exempt]`, `<select>`, `[data-touch-target-overflow]`, ellipsis cells and visually-hidden boxes. `measureHeaderFootprint(page, { trailSelector?, trailGapPx? })` returns the page header's rounded height, less the trail when one is named, or -1 when there is no header. | Its routes and ceilings. |
+| `e2e/languageLayout` | `setLanguage(page, storageKey, lang)`, `expectNoHorizontalScroll(page)` and `expectNoClippedText(page, selector)`. | Its storage key and routes. |
+| `e2e/phoneWidth` | `runPhoneWidthSetup(signIn)` checks `BASE_URL`, `STORAGE_STATE` and `NODE_PATH`, launches the gate's own Playwright from `NODE_PATH`, calls `signIn(context)`, saves the session and always closes the browser. | A `phone-width-sign-in.ts` that passes its sign-in. |
+| `e2e/auth` | `AUTH_STORAGE_STATE`, `disableAnimations(page)`, `skipSetupWizard(page)` and `loginViaApi(request, credentials)`, which throws with the status and body on a refusal. | Its credentials and UI sign-in flow. |
