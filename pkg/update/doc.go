@@ -5,8 +5,9 @@
 //
 // The contract (msn-owner-decisions 2026-09-12 and 2026-12-14) is opt-in and
 // off by default. Checking for a release and installing it automatically are
-// separate opt-ins, persisted in the data directory; while both are off no
-// part of the product makes an update request. The daemon, which runs
+// separate opt-ins, persisted in the data directory. Every update connection
+// passes [CalloutGate] (pkg/callout): before first-run setup is complete, or
+// while both opt-ins are off, no part of the product makes an update request. The daemon, which runs
 // unprivileged, only looks up the newest release (Checker) and writes the
 // opt-in and install requests. A privileged verb, run by a root-owned timer
 // or path trigger, verifies a release offline with pkg/release, copies the

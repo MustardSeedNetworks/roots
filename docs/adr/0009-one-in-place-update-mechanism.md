@@ -32,6 +32,14 @@ an update request: the daemon's `Checker` returns `ErrCheckOff` before
 resolving a source, and the verb's `Due` decides from the data directory
 alone.
 
+**No callout before setup (FR-F1, 2026-12-19).** Every update connection also
+passes `update.CalloutGate` (`pkg/callout`), which stays closed until the
+product reports first-run setup complete. The gate wraps the transport, so it
+holds at the dialer: `NewChecker` requires the product's setup predicate
+and builds its client over the gate, `Due` requires the same predicate, and the
+verb's release source is built over the gate's transport. This holds whatever
+the shipped default of the opt-ins becomes.
+
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
 verb run by a root-owned timer, as in stem. The daemon does two unprivileged

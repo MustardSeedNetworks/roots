@@ -34,7 +34,7 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 			}
 			return errors.Join(errors.New("opened"), root.Close())
 		},
-		"Due":          func() error { _, _, _, err := update.Due(link); return err },
+		"Due":          func() error { _, _, _, err := update.Due(link, claimed); return err },
 		"TakeRequest":  func() error { _, _, err := update.TakeRequest(link); return err },
 		"SaveSettings": func() error { return update.SaveSettings(link, update.Settings{Check: true}) },
 		"RunGuard":     func() error { _, err := update.NewRunGuard(link).Acquire(); return err },

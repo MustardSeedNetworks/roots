@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 )
 
 // HIBPEndpoint is the public Pwned Passwords range API.
@@ -43,19 +45,32 @@ var ErrBreachUnavailable = errors.New("passwordpolicy: breach lookup unavailable
 //
 // It makes a network request, so a product constructs one only when the
 // operator has opted in; the opt-in (an environment variable, a setting) is
-// the product's.
+// the product's. Every request also passes a callout gate that stays closed
+// until first-run setup is complete: the first administrator password gets
+// the local checks only, and its lookup reports [ErrBreachUnavailable]
+// wrapping callout.ErrSetupPending, with no connection attempted.
 type HIBP struct {
 	// Endpoint is the range URL the hash prefix is appended to.
 	Endpoint string
 	// UserAgent identifies the product, which the API's terms require.
 	UserAgent string
-	// Client sends the request.
-	Client *http.Client
+
+	client *http.Client
 }
 
-// NewHIBP returns a checker for the public endpoint.
-func NewHIBP(userAgent string) HIBP {
-	return HIBP{Endpoint: HIBPEndpoint, UserAgent: userAgent, Client: &http.Client{Timeout: hibpTimeout}}
+// NewHIBP returns a checker for the public endpoint whose requests pass the
+// callout gate: setupComplete, required, reports whether first-run setup has
+// claimed the install.
+func NewHIBP(userAgent string, setupComplete func() (bool, error)) (HIBP, error) {
+	gate, err := callout.New(setupComplete, func() (bool, error) { return true, nil })
+	if err != nil {
+		return HIBP{}, err
+	}
+	return HIBP{
+		Endpoint:  HIBPEndpoint,
+		UserAgent: userAgent,
+		client:    &http.Client{Timeout: hibpTimeout, Transport: gate.Transport(nil)},
+	}, nil
 }
 
 // Count returns how many times the corpus has seen candidate, or an error
@@ -74,7 +89,10 @@ func (h HIBP) Count(ctx context.Context, candidate string) (int, error) {
 	req.Header.Set("User-Agent", h.UserAgent)
 	req.Header.Set("Add-Padding", "true")
 
-	resp, err := h.Client.Do(req)
+	if h.client == nil {
+		return 0, fmt.Errorf("%w: %w", ErrBreachUnavailable, callout.ErrNoPredicate)
+	}
+	resp, err := h.client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrBreachUnavailable, err)
 	}

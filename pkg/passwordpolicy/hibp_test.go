@@ -5,12 +5,14 @@ package passwordpolicy_test
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/passwordpolicy"
 )
 
@@ -22,8 +24,17 @@ const strongCandidate = "cobalt-harbor-lantern-97-quietly"
 // checks the hashing rather than repeating it.
 const candidateSHA1 = "AFC8CD4DABD1599A30D0D6DEC2C5EF189D160E7C"
 
-func checker(url string) passwordpolicy.HIBP {
-	return passwordpolicy.HIBP{Endpoint: url + "/range/", UserAgent: "product/test", Client: &http.Client{Timeout: 2 * time.Second}}
+func claimed() (bool, error) { return true, nil }
+
+// checker is a lookup against url on a claimed install.
+func checker(t *testing.T, url string) passwordpolicy.HIBP {
+	t.Helper()
+	h, err := passwordpolicy.NewHIBP("product/test", claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Endpoint = url + "/range/"
+	return h
 }
 
 func TestHIBPCount(t *testing.T) {
@@ -94,7 +105,7 @@ func TestHIBPCount(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			count, err := checker(srv.URL).Count(t.Context(), strongCandidate)
+			count, err := checker(t, srv.URL).Count(t.Context(), strongCandidate)
 			if tc.wantErr {
 				if !errors.Is(err, passwordpolicy.ErrBreachUnavailable) {
 					t.Fatalf("err = %v, want ErrBreachUnavailable", err)
@@ -112,19 +123,70 @@ func TestHIBPUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close()
-	if _, err := checker(url).Count(t.Context(), strongCandidate); !errors.Is(err, passwordpolicy.ErrBreachUnavailable) {
+	if _, err := checker(t, url).Count(t.Context(), strongCandidate); !errors.Is(err, passwordpolicy.ErrBreachUnavailable) {
 		t.Fatalf("err = %v, want ErrBreachUnavailable", err)
 	}
-	bad := passwordpolicy.HIBP{Endpoint: "://bad", Client: http.DefaultClient}
+	bad := checker(t, "")
+	bad.Endpoint = "://bad"
 	if _, err := bad.Count(t.Context(), strongCandidate); !errors.Is(err, passwordpolicy.ErrBreachUnavailable) {
 		t.Fatalf("bad endpoint: err = %v", err)
+	}
+	// A literal HIBP has no gated client, so it cannot call out.
+	literal := passwordpolicy.HIBP{Endpoint: url + "/range/"}
+	if _, err := literal.Count(t.Context(), strongCandidate); !errors.Is(err, callout.ErrNoPredicate) {
+		t.Fatalf("literal HIBP: err = %v; want ErrNoPredicate", err)
 	}
 }
 
 func TestNewHIBP(t *testing.T) {
-	h := passwordpolicy.NewHIBP("product/1.0")
-	if h.Endpoint != passwordpolicy.HIBPEndpoint || h.UserAgent != "product/1.0" || h.Client == nil || h.Client.Timeout == 0 {
-		t.Errorf("NewHIBP = %+v", h)
+	h, err := passwordpolicy.NewHIBP("product/1.0", claimed)
+	if err != nil || h.Endpoint != passwordpolicy.HIBPEndpoint || h.UserAgent != "product/1.0" {
+		t.Errorf("NewHIBP = %+v, %v", h, err)
+	}
+	if _, err := passwordpolicy.NewHIBP("product/1.0", nil); !errors.Is(err, callout.ErrNoPredicate) {
+		t.Errorf("NewHIBP without a setup predicate = %v; want ErrNoPredicate", err)
+	}
+}
+
+// The owner's rule: no callout until first-run setup completes, the opted-in
+// breach lookup included. The setup/complete password check runs with the
+// lookup configured and attempts no connection; it gets the local checks
+// only. Once claimed, the same checker reaches the API.
+func TestHIBPMakesNoConnectionBeforeSetupCompletes(t *testing.T) {
+	var conns atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "0000000000000000000000000000000000A:0\r\n")
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	var setupDone atomic.Bool
+	h, err := passwordpolicy.NewHIBP("product/test", func() (bool, error) { return setupDone.Load(), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Endpoint = srv.URL + "/range/"
+
+	res, err := passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: h})
+	if err != nil || res.BreachChecked || !errors.Is(res.BreachErr, callout.ErrSetupPending) {
+		t.Fatalf("Check during setup = %+v, %v; want local checks only, lookup gated", res, err)
+	}
+	if n := conns.Load(); n != 0 {
+		t.Fatalf("the breach API got %d connections before setup completed", n)
+	}
+
+	setupDone.Store(true)
+	res, err = passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: h})
+	if err != nil || !res.BreachChecked {
+		t.Fatalf("Check once claimed = %+v, %v; want the lookup to run", res, err)
+	}
+	if conns.Load() == 0 {
+		t.Fatal("the breach API got no connection once setup completed")
 	}
 }
 
@@ -141,13 +203,13 @@ func TestCheckWithHIBP(t *testing.T) {
 	}))
 	defer down.Close()
 
-	_, err := passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: checker(hit.URL)})
+	_, err := passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: checker(t, hit.URL)})
 	var rej *passwordpolicy.Rejection
 	if !errors.Is(err, passwordpolicy.ErrBreached) || !errors.As(err, &rej) || rej.BreachCount != 9 {
 		t.Fatalf("breached password: err = %v", err)
 	}
 
-	res, err := passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: checker(down.URL)})
+	res, err := passwordpolicy.Check(t.Context(), strongCandidate, passwordpolicy.Context{Breach: checker(t, down.URL)})
 	if err != nil || res.BreachChecked || !errors.Is(res.BreachErr, passwordpolicy.ErrBreachUnavailable) {
 		t.Fatalf("outage: res = %+v, err = %v", res, err)
 	}
