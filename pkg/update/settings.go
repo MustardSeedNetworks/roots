@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 )
 
 // Three small files in the data directory connect the unprivileged daemon to
@@ -76,7 +78,23 @@ func (s Settings) Validate() error {
 
 // CallsOut reports whether the settings allow any update traffic at all.
 // Automatic install needs checking (Validate), so checking alone decides.
+// It is half of [CalloutGate]; the other half is first-run setup.
 func (s Settings) CallsOut() bool { return s.Check }
+
+// CalloutGate is the gate every update connection passes, in the daemon and
+// in the verb: open only once setupComplete reports the install claimed and
+// the saved settings let the product call out. Both are read on every
+// request and connection. Checker and Due use it; the verb's release.Source
+// must be built over an http.Client whose Transport is this gate's.
+func CalloutGate(dataDir string, setupComplete func() (bool, error)) callout.Gate {
+	return callout.Gate{
+		SetupComplete: setupComplete,
+		Enabled: func() (bool, error) {
+			s, err := LoadSettings(dataDir)
+			return s.CallsOut(), err
+		},
+	}
+}
 
 // LoadSettings reads the opt-in from dataDir. A missing file is the default.
 func LoadSettings(dataDir string) (Settings, error) {

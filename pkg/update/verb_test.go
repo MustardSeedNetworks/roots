@@ -13,6 +13,10 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
+// claimed and unclaimed are the product's first-run setup predicate.
+func claimed() (bool, error)   { return true, nil }
+func unclaimed() (bool, error) { return false, nil }
+
 // Due runs before any network call, so it alone decides whether a scheduled
 // run calls out. A request that is due is left for Updater.Run to take under
 // the run lock; one that is not is dropped.
@@ -20,6 +24,7 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		settings    update.Settings
+		unclaimed   bool
 		request     bool
 		want        update.Trigger
 		wantDropped bool
@@ -36,6 +41,14 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 			name: "request left after checking was turned off", request: true,
 			want: update.TriggerNone, wantDropped: true,
 		},
+		{
+			name: "automatic before setup", settings: update.Settings{Check: true, Automatic: true}, unclaimed: true,
+			want: update.TriggerNone,
+		},
+		{
+			name: "request before setup", settings: update.Settings{Check: true}, unclaimed: true, request: true,
+			want: update.TriggerNone, wantDropped: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -47,7 +60,11 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, _, dropped, err := update.Due(dir)
+			setup := claimed
+			if tc.unclaimed {
+				setup = unclaimed
+			}
+			got, _, dropped, err := update.Due(dir, setup)
 			if err != nil || got != tc.want || dropped != tc.wantDropped {
 				t.Fatalf("Due = %q, dropped %v, %v; want %q, dropped %v", got, dropped, err, tc.want, tc.wantDropped)
 			}
@@ -55,6 +72,25 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 				t.Fatalf("PendingRequest after Due = %v, %v; want %v", pending, err, tc.wantPending)
 			}
 		})
+	}
+}
+
+// A setup state the product cannot read fails closed and drops the request.
+func TestDueDropsTheRequestWhenSetupStateIsUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	if err := update.SaveSettings(dir, update.Settings{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := func() (bool, error) { return false, errors.New("credential store unreadable") }
+	got, _, dropped, err := update.Due(dir, unreadable)
+	if err == nil || got != update.TriggerNone || !dropped {
+		t.Fatalf("Due with an unreadable setup state = %q, dropped %v, %v; want an error, nothing due, dropped", got, dropped, err)
+	}
+	if _, pending, err := update.PendingRequest(dir); err != nil || pending {
+		t.Fatalf("PendingRequest = %v, %v; want the request taken", pending, err)
 	}
 }
 
@@ -148,7 +184,7 @@ func TestDueTakesTheRequestEvenWhenSettingsAreBad(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, update.SettingsName), []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, _, dropped, err := update.Due(dir)
+	got, _, dropped, err := update.Due(dir, claimed)
 	if err == nil || got != update.TriggerNone || !dropped {
 		t.Fatalf("Due with bad settings = %q, dropped %v, %v; want an error, nothing due, request dropped", got, dropped, err)
 	}

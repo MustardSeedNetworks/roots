@@ -76,3 +76,20 @@ export function isRecoveryStatus(value: unknown): value is RecoveryStatus {
     optional(expiresAt, isTime)
   );
 }
+
+/**
+ * Reads the setup code from a first-run link (`/setup#code=<code>`, roots
+ * setupcode.Link) and clears it from the address bar and history, so the code
+ * is not left in a bookmark or the back stack. Call it once when the setup
+ * page loads, with `window.location` and `window.history`. Returns undefined
+ * when the URL carries no code.
+ */
+export function takeSetupCode(
+  location: Pick<Location, 'hash' | 'pathname' | 'search'>,
+  history: Pick<History, 'replaceState' | 'state'>,
+): string | undefined {
+  const code = new URLSearchParams(location.hash.slice(1)).get('code');
+  if (code === null) return undefined;
+  history.replaceState(history.state, '', location.pathname + location.search);
+  return code === '' ? undefined : code;
+}

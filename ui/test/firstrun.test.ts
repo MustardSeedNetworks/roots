@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isRecoveryStatus, isSetupStatus } from '../src/firstrun.js';
+import { isRecoveryStatus, isSetupStatus, takeSetupCode } from '../src/firstrun.js';
 
 const step = {
   file: '/var/lib/seed/setup/setup-code',
@@ -44,4 +44,34 @@ test.each([
   { active: true, expiresAt: 42 },
 ])('rejects recovery status %j', (status) => {
   expect(isRecoveryStatus(status)).toBe(false);
+});
+
+function page(hash: string) {
+  const calls: Array<{ state: unknown; url: string | URL | null | undefined }> = [];
+  const state = { from: 'router' };
+  const history = {
+    state,
+    replaceState(s: unknown, _unused: string, url?: string | URL | null) {
+      calls.push({ state: s, url });
+    },
+  };
+  return { location: { hash, pathname: '/setup', search: '?lang=en' }, history, calls, state };
+}
+
+test('takeSetupCode reads the code and clears it from the URL', () => {
+  const p = page('#code=ABCDEFGHJKLMNPQRSTUV');
+  expect(takeSetupCode(p.location, p.history)).toBe('ABCDEFGHJKLMNPQRSTUV');
+  expect(p.calls).toEqual([{ state: p.state, url: '/setup?lang=en' }]);
+});
+
+test('takeSetupCode clears an empty code but returns none', () => {
+  const p = page('#code=');
+  expect(takeSetupCode(p.location, p.history)).toBeUndefined();
+  expect(p.calls).toHaveLength(1);
+});
+
+test.each(['', '#', '#other=1'])('takeSetupCode leaves a URL without a code alone (%j)', (hash) => {
+  const p = page(hash);
+  expect(takeSetupCode(p.location, p.history)).toBeUndefined();
+  expect(p.calls).toHaveLength(0);
 });

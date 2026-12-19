@@ -80,6 +80,22 @@ serves: `SetupStatus` (`GET /api/v1/setup/status`), `SetupCompleteRequest`
 `setupcode.Status` / `CompleteRequest` and `recovery.Status` /
 `CompleteRequest`; `isSetupStatus` and `isRecoveryStatus` validate a response.
 
+An installer opens or prints the first-run link roots `setupcode.Link` builds,
+`https://<host>:<port>/setup#code=<code>`. The code rides in the fragment, so
+it never reaches a server log or a `Referer`. The setup page calls
+`takeSetupCode(window.location, window.history)` once on load: it returns the
+code and clears it from the address bar and history.
+
+## Host readiness
+
+`@mustardseednetworks/auth-ui/readiness` mirrors roots `readiness.Report`: one
+item per thing the host still needs, `{id, state, title, detail, action}` with
+`state` one of `ready`, `missing` (the action names what the installer should
+have done), `approve` (post to the product's step-up-guarded `route`) or
+`consent` (the host OS's `steps`, plus a `deepLink` into its settings only when
+the browser runs on the daemon's host). `isReadinessReport` validates a
+response, each action against its state. Items and copy are product policy.
+
 ## Validation
 
 Use the repository's pinned Node/npm versions, then run from this directory:

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -37,20 +38,34 @@ func newReleaseServer(t *testing.T, latest string) *releaseServer {
 	return rs
 }
 
-func newChecker(t *testing.T, client *http.Client, settings update.Settings) (*update.Checker, string) {
+// newChecker returns a checker of rs, claimed or not as setup says, and the
+// count of connections its dialer attempted.
+func newChecker(t *testing.T, rs *releaseServer, settings update.Settings, setup func() (bool, error)) (*update.Checker, string, *atomic.Int64) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := update.SaveSettings(dir, settings); err != nil {
 		t.Fatal(err)
 	}
+	base, ok := rs.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("the test server's transport is not an *http.Transport")
+	}
+	base = base.Clone()
+	dials := new(atomic.Int64)
+	var d net.Dialer
+	base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return d.DialContext(ctx, network, addr)
+	}
 	return &update.Checker{
-		Product: widget,
-		DataDir: dir,
-		Running: "v0.28.0",
-		Client:  client,
-		Log:     slog.New(slog.DiscardHandler),
-		Now:     func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
-	}, dir
+		Product:       widget,
+		DataDir:       dir,
+		Running:       "v0.28.0",
+		SetupComplete: setup,
+		Transport:     base,
+		Log:           slog.New(slog.DiscardHandler),
+		Now:           func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
+	}, dir, dials
 }
 
 func TestCheckerReportsTheNewestRelease(t *testing.T) {
@@ -65,7 +80,7 @@ func TestCheckerReportsTheNewestRelease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := newReleaseServer(t, tc.latest)
-			c, _ := newChecker(t, rs.Client(), update.Settings{Check: true, Source: rs.URL})
+			c, _, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
 
 			got, err := c.Check(t.Context())
 			if err != nil {
@@ -88,7 +103,7 @@ func TestCheckerReportsTheNewestRelease(t *testing.T) {
 func TestCheckerReportsANetworkFailure(t *testing.T) {
 	rs := newReleaseServer(t, "v0.29.0")
 	rs.Close()
-	c, _ := newChecker(t, rs.Client(), update.Settings{Check: true, Source: rs.URL})
+	c, _, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
 
 	got, err := c.Check(t.Context())
 	if err == nil || got.Error == "" || got.Available {
@@ -99,29 +114,58 @@ func TestCheckerReportsANetworkFailure(t *testing.T) {
 	}
 }
 
-// Off means off: with neither opt-in set, no part of the check touches the
-// network, whatever the saved source.
-func TestCheckerMakesNoRequestWhileOff(t *testing.T) {
-	rs := newReleaseServer(t, "v0.29.0")
-	c, _ := newChecker(t, rs.Client(), update.Settings{Source: rs.URL})
+// The callout gate holds at the dialer: before setup is complete, or while
+// checking is off, no connection is attempted, whatever the saved source.
+// Open, the same checker dials, so the closed cases are not vacuous.
+func TestCheckerDialsOnlyThroughAnOpenGate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings func(src string) update.Settings
+		setup    func() (bool, error)
+		open     bool
+	}{
+		{name: "off, claimed", settings: func(src string) update.Settings { return update.Settings{Source: src} }, setup: claimed},
+		{name: "on, unclaimed", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} }, setup: unclaimed},
+		{
+			name:     "on, setup state unreadable",
+			settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
+			setup:    func() (bool, error) { return true, errors.New("credential store unreadable") },
+		},
+		{name: "on, no setup predicate", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} }},
+		{
+			name: "on, claimed", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
+			setup: claimed, open: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := newReleaseServer(t, "v0.29.0")
+			c, _, dials := newChecker(t, rs, tc.settings(rs.URL), tc.setup)
 
-	for range 3 {
-		if _, err := c.Check(t.Context()); !errors.Is(err, update.ErrCheckOff) {
-			t.Fatalf("Check while off = %v; want ErrCheckOff", err)
-		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	c.Interval = time.Millisecond
-	go func() { c.Run(ctx); close(done) }()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	<-done
-	if n := rs.requests.Load(); n != 0 {
-		t.Fatalf("the release server got %d requests while updates were off", n)
-	}
-	if _, ok := c.Last(); ok {
-		t.Fatal("Last reports a check that never ran")
+			for range 3 {
+				_, err := c.Check(t.Context())
+				if tc.open != (err == nil) || !tc.open && !errors.Is(err, update.ErrCheckOff) {
+					t.Fatalf("Check = %v; want open=%v (else ErrCheckOff)", err, tc.open)
+				}
+			}
+			if !tc.open {
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				c.Interval = time.Millisecond
+				go func() { c.Run(ctx); close(done) }()
+				time.Sleep(20 * time.Millisecond)
+				cancel()
+				<-done
+			}
+			if n := dials.Load(); tc.open != (n > 0) {
+				t.Fatalf("dialer attempted %d connections; want any=%v", n, tc.open)
+			}
+			if n := rs.requests.Load(); tc.open != (n > 0) {
+				t.Fatalf("the release server got %d requests; want any=%v", n, tc.open)
+			}
+			if _, ok := c.Last(); ok != tc.open {
+				t.Fatalf("Last reports a check: %v; want %v", ok, tc.open)
+			}
+		})
 	}
 }
 
@@ -129,7 +173,7 @@ func TestCheckerMakesNoRequestWhileOff(t *testing.T) {
 // update it is no longer allowed to look for.
 func TestCheckerForgetsWhenTurnedOff(t *testing.T) {
 	rs := newReleaseServer(t, "v0.29.0")
-	c, dir := newChecker(t, rs.Client(), update.Settings{Check: true, Source: rs.URL})
+	c, dir, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
 	if _, err := c.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}

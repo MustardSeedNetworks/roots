@@ -12,11 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 )
 
-// ErrCheckOff reports a check asked for while the operator has not turned
-// checking on. No request was made.
+// ErrCheckOff reports a check asked for while the product may not call out:
+// first-run setup is not complete, or the operator has not turned checking
+// on. No connection was attempted.
 var ErrCheckOff = errors.New("update checking is off")
 
 // DefaultCheckInterval is how often the daemon looks for a release while
@@ -38,8 +40,8 @@ type Availability struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Checker is the daemon's half: it looks up the newest release while the
-// operator has turned checking on, and never otherwise. It only reads the
+// Checker is the daemon's half: it looks up the newest release once setup is
+// complete and the operator has turned checking on, and never otherwise. It only reads the
 // source's latest tag. Installing is the privileged verb's job, after it
 // verifies the release.
 type Checker struct {
@@ -47,9 +49,14 @@ type Checker struct {
 	DataDir string
 	// Running is the running version, with or without the leading v.
 	Running string
+	// SetupComplete reports whether first-run setup has claimed the install.
+	// Required: while it is nil, false or failing, no connection is attempted.
+	SetupComplete func() (bool, error)
 	// NewSource resolves the saved source; release.ParseSource when nil.
 	NewSource func(spec, repository string, client *http.Client) (release.Source, error)
-	Client    *http.Client
+	// Transport is the base the callout gate wraps; nil honours the proxy
+	// environment.
+	Transport *http.Transport
 	Interval  time.Duration
 	Log       *slog.Logger
 	// Now is the clock; time.Now when nil.
@@ -67,18 +74,19 @@ func (c *Checker) Last() (Availability, bool) {
 	return c.last, c.have
 }
 
-// Check looks up the newest release now. It returns ErrCheckOff, having made
-// no request, unless the saved settings let the product call out.
+// Check looks up the newest release now. It returns ErrCheckOff, having
+// attempted no connection, unless the callout gate is open.
 func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	settings, err := LoadSettings(c.DataDir)
 	if err != nil {
 		return Availability{}, err
 	}
-	if !settings.CallsOut() {
+	gate := CalloutGate(c.DataDir, c.SetupComplete)
+	if err = gate.Open(); err != nil {
 		c.mu.Lock()
 		c.last, c.have = Availability{}, false
 		c.mu.Unlock()
-		return Availability{}, ErrCheckOff
+		return Availability{}, fmt.Errorf("%w: %w", ErrCheckOff, err)
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -86,7 +94,7 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	}
 	running := strings.TrimPrefix(c.Running, "v")
 	avail := Availability{CheckedAt: now().UTC(), Running: running}
-	latest, err := c.latest(ctx, settings.SourceSpec())
+	latest, err := c.latest(ctx, settings.SourceSpec(), gate)
 	if err != nil {
 		avail.Error = err.Error()
 		c.log().WarnContext(ctx, "update check failed", "event", "update.check_failed", "error", err)
@@ -108,15 +116,14 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	return avail, nil
 }
 
-func (c *Checker) latest(ctx context.Context, spec string) (string, error) {
+func (c *Checker) latest(ctx context.Context, spec string, gate callout.Gate) (string, error) {
 	parse := release.ParseSource
 	if c.NewSource != nil {
 		parse = c.NewSource
 	}
-	client := c.Client
-	if client == nil {
-		client = &http.Client{Timeout: checkTimeout}
-	}
+	tr := gate.Transport(c.Transport)
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Timeout: checkTimeout, Transport: tr}
 	src, err := parse(spec, c.Product.Repository, client)
 	if err != nil {
 		return "", err

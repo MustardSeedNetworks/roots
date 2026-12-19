@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 )
 
 // Trigger is why a scheduled run of the update verb installs.
@@ -25,11 +27,13 @@ const (
 // verb installs. A request that is due is left in place: Updater.Run takes it
 // once it holds the run lock, so a request made during a run survives the
 // run and installs on the next trigger after it. A request is honoured only
-// while the operator still lets the product call out: one left behind after
-// checking was turned off is dropped, and dropped reports that. A settings
-// file the verb cannot read drops the request too, so a trigger that fires
-// while the file exists cannot run the verb in a loop.
-func Due(dataDir string) (trigger Trigger, settings Settings, dropped bool, err error) {
+// while the [CalloutGate] is open: one left behind after checking was turned
+// off, or found before setup is complete, is dropped, and dropped reports
+// that. A settings file the verb cannot read drops the request too, so a
+// trigger that fires while the file exists cannot run the verb in a loop.
+// Nothing is due before setup is complete; a setup state the product cannot
+// read drops the request and returns the error.
+func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, settings Settings, dropped bool, err error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
 		return TriggerNone, Settings{}, false, err
@@ -44,11 +48,18 @@ func Due(dataDir string) (trigger Trigger, settings Settings, dropped bool, err 
 	if err != nil {
 		return TriggerNone, Settings{}, requested, errors.Join(err, removeRequest(root))
 	}
+	err = CalloutGate(dataDir, setupComplete).Open()
+	if errors.Is(err, callout.ErrUnknown) {
+		return TriggerNone, settings, requested, errors.Join(err, removeRequest(root))
+	}
+	open := err == nil
 	switch {
-	case requested && !settings.CallsOut():
+	case requested && !open:
 		return TriggerNone, settings, true, removeRequest(root)
 	case requested:
 		return TriggerRequest, settings, false, nil
+	case !open:
+		return TriggerNone, settings, false, nil
 	case settings.Automatic:
 		return TriggerAutomatic, settings, false, nil
 	default:
