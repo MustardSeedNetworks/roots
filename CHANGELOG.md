@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.60.0](https://github.com/MustardSeedNetworks/roots/compare/v0.59.1...v0.60.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* update.Checker drops Client for Transport and requires SetupComplete (nil keeps it from ever calling out); update.Due takes a setup predicate.
+
+### Features
+
+* first-run link, host readiness and the callout gate (FR-F1) ([#498](https://github.com/MustardSeedNetworks/roots/issues/498)) ([f129fff](https://github.com/MustardSeedNetworks/roots/commit/f129fff9678f88b33058534c3286474db5561206))
+
 ## [0.59.1](https://github.com/MustardSeedNetworks/roots/compare/v0.59.0...v0.59.1) (2026-12-19)
 
 

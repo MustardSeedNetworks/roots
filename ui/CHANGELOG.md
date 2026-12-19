@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.11.0...auth-ui-v0.12.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* update.Checker drops Client for Transport and requires SetupComplete (nil keeps it from ever calling out); update.Due takes a setup predicate.
+
+### Features
+
+* first-run link, host readiness and the callout gate (FR-F1) ([#498](https://github.com/MustardSeedNetworks/roots/issues/498)) ([f129fff](https://github.com/MustardSeedNetworks/roots/commit/f129fff9678f88b33058534c3286474db5561206))
+
 ## [0.11.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.10.0...auth-ui-v0.11.0) (2026-12-18)
 
 

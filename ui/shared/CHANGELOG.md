@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.2.0...ui-shared-v0.3.0) (2026-12-19)
+
+
+### Features
+
+* **ui-shared:** share the shell kit, test kit and Playwright helpers (F-63, F-65, F-69, F-70) ([#501](https://github.com/MustardSeedNetworks/roots/issues/501)) ([f2edb71](https://github.com/MustardSeedNetworks/roots/commit/f2edb717c01e3bc8e18c4588f7a55e73466c4548))
+
 ## [0.2.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.1.1...ui-shared-v0.2.0) (2026-12-18)
 
 
