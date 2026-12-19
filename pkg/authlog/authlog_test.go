@@ -88,3 +88,54 @@ func TestForbidden_StripsControlCharactersFromCallerValues(t *testing.T) {
 		}
 	}
 }
+
+func TestSucceeded(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		event    authlog.Event
+		username string
+		want     string
+	}{
+		{name: "login", event: authlog.EventLogin, username: "admin", want: "auth.login"},
+		{name: "logout without a known user", event: authlog.EventLogout, want: "auth.logout"},
+		{name: "step-up", event: authlog.EventStepUp, username: "admin", want: "auth.step_up"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, nil))
+			r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/auth/login?next=/x", nil)
+
+			authlog.Succeeded(t.Context(), logger, r, tt.event, "198.51.100.7", tt.username)
+
+			var rec map[string]any
+			if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+				t.Fatalf("record is not JSON: %v", err)
+			}
+			want := map[string]any{
+				"event":     tt.want,
+				"client_ip": "198.51.100.7",
+				"path":      "/api/v1/auth/login",
+				"method":    "POST",
+				"level":     "INFO",
+			}
+			for k, v := range want {
+				if rec[k] != v {
+					t.Errorf("%s = %v, want %v", k, rec[k], v)
+				}
+			}
+			if _, has := rec["reason"]; has {
+				t.Errorf("a success record carries a denial reason: %v", rec)
+			}
+			got, has := rec["username"]
+			if tt.username == "" && has {
+				t.Errorf("username present though none was given: %v", got)
+			}
+			if tt.username != "" && got != tt.username {
+				t.Errorf("username = %v, want %v", got, tt.username)
+			}
+		})
+	}
+}

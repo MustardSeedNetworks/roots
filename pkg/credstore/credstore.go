@@ -46,6 +46,9 @@ var (
 
 	// ErrInvalid means an account was refused before it was written.
 	ErrInvalid = errors.New("credstore: invalid account")
+
+	// ErrClaimed means Claim found an account already in the store.
+	ErrClaimed = errors.New("credstore: account already claimed")
 )
 
 // Options configures Open.
@@ -122,6 +125,33 @@ func (s *Store) Update(fn func(*Account) error) error {
 // the factors change in a single write.
 func (s *Store) ClearSecondFactors() error {
 	return s.update(func(a *Account) error {
+		a.TOTPSecret = ""
+		a.Passkeys = nil
+		return nil
+	}, true)
+}
+
+// Claim creates the account on an unclaimed store, from a password hash the
+// product derived (under its own lockout guard and password policy). It is
+// ErrClaimed when the store already holds an account, so first-time setup can
+// never replace one.
+func (s *Store) Claim(username, passwordHash string) error {
+	return s.update(func(a *Account) error {
+		if a.PasswordHash != "" {
+			return ErrClaimed
+		}
+		a.Username, a.PasswordHash = username, passwordHash
+		return nil
+	}, false)
+}
+
+// ResetPassword is the recovery write: the new password hash and the removal
+// of every second factor in one write, so a crash cannot leave a recovered
+// password beside the old factors. The epoch moves up even when the hash is
+// unchanged, which ends every session. It is ErrUnclaimed on an empty store.
+func (s *Store) ResetPassword(passwordHash string) error {
+	return s.update(func(a *Account) error {
+		a.PasswordHash = passwordHash
 		a.TOTPSecret = ""
 		a.Passkeys = nil
 		return nil

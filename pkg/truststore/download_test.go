@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 	"github.com/MustardSeedNetworks/roots/pkg/truststore"
 )
@@ -103,5 +104,61 @@ func TestDownloadWrite(t *testing.T) {
 	}
 	if res.StatusCode != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), d.Body) {
 		t.Fatalf("status %d, body %q", res.StatusCode, rec.Body.Bytes())
+	}
+}
+
+func TestDownloadHandler(t *testing.T) {
+	t.Parallel()
+	anchor := writeAnchor(t, anchorOpts)
+	foreign := writeAnchor(t, httpserver.CertOptions{CommonName: "other.example", DNSNames: []string{"other.example"}})
+	missing := filepath.Join(t.TempDir(), "absent.crt")
+	for _, tc := range []struct {
+		name     string
+		path     string
+		query    string
+		status   int
+		code     apierr.Code
+		field    string
+		fileName string
+	}{
+		{name: "profile", path: anchor, query: "?format=macos", status: http.StatusOK, fileName: "probe.mobileconfig"},
+		{name: "certificate", path: anchor, query: "?format=crt", status: http.StatusOK, fileName: "probe.crt"},
+		{name: "no format", path: anchor, code: apierr.InvalidInput, field: "format"},
+		{name: "unknown format", path: anchor, query: "?format=der", code: apierr.InvalidInput, field: "format"},
+		{name: "operator certificate", path: foreign, query: "?format=crt", code: apierr.Precondition},
+		{name: "unreadable", path: missing, query: "?format=crt", code: apierr.Internal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var refused *apierr.Error
+			h := truststore.DownloadHandler(truststore.DownloadRoute{
+				Product:  "Probe",
+				CertPath: func() string { return tc.path },
+				Options:  anchorOpts,
+				WriteError: func(w http.ResponseWriter, _ *http.Request, err error) {
+					refused, _ = apierr.As(err)
+					w.WriteHeader(http.StatusTeapot)
+				},
+				LogHint: "Run `probe logs`.",
+			})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/certificate"+tc.query, nil))
+
+			if tc.code == "" {
+				if rec.Code != tc.status || refused != nil {
+					t.Fatalf("status %d, refusal %v; want %d", rec.Code, refused, tc.status)
+				}
+				if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="`+tc.fileName+`"` {
+					t.Errorf("Content-Disposition = %q", got)
+				}
+				return
+			}
+			if refused == nil || refused.Code != tc.code || refused.Field != tc.field {
+				t.Fatalf("refusal = %+v; want code %s field %q", refused, tc.code, tc.field)
+			}
+			if tc.code == apierr.Internal && refused.Hint != "Run `probe logs`." {
+				t.Errorf("internal hint = %q; want the product's log hint", refused.Hint)
+			}
+		})
 	}
 }

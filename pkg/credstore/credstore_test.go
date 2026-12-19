@@ -579,3 +579,54 @@ func TestTrustForSID(t *testing.T) {
 		}
 	}
 }
+
+func TestClaim(t *testing.T) {
+	dir := newDir(t)
+	s := openAt(t, dir)
+	if err := s.Claim("admin", testHash); err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	got := mustAccount(t, openAt(t, dir))
+	if got.Username != "admin" || got.PasswordHash != testHash || got.Epoch != 1 {
+		t.Errorf("account after Claim = %+v; want admin, the hash, epoch 1", got)
+	}
+	if err := s.Claim("intruder", secondHash); !errors.Is(err, ErrClaimed) {
+		t.Fatalf("second Claim = %v; want ErrClaimed", err)
+	}
+	if after := mustAccount(t, s); after.Username != "admin" || after.PasswordHash != testHash {
+		t.Errorf("a refused Claim changed the account: %+v", after)
+	}
+}
+
+func TestResetPassword(t *testing.T) {
+	tests := []struct {
+		name string
+		hash string
+	}{
+		{"new password", secondHash},
+		// The same password still ends every session: recovery is the
+		// operator saying the old sessions are not theirs.
+		{"same password", testHash},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newDir(t)
+			s := openAt(t, dir)
+			claim(t, s)
+			if err := s.ResetPassword(tt.hash); err != nil {
+				t.Fatalf("ResetPassword: %v", err)
+			}
+			for where, got := range map[string]Account{"memory": mustAccount(t, s), "disk": mustAccount(t, openAt(t, dir))} {
+				if got.PasswordHash != tt.hash || got.TOTPSecret != "" || len(got.Passkeys) != 0 || got.Epoch != 2 {
+					t.Errorf("%s: account after reset = %+v; want the hash, no factors, epoch 2", where, got)
+				}
+			}
+		})
+	}
+}
+
+func TestResetPasswordUnclaimed(t *testing.T) {
+	if err := openAt(t, newDir(t)).ResetPassword(testHash); !errors.Is(err, ErrUnclaimed) {
+		t.Fatalf("ResetPassword on an empty store = %v; want ErrUnclaimed", err)
+	}
+}
