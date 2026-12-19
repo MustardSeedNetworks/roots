@@ -84,16 +84,14 @@ func (s Settings) CallsOut() bool { return s.Check }
 // CalloutGate is the gate every update connection passes, in the daemon and
 // in the verb: open only once setupComplete reports the install claimed and
 // the saved settings let the product call out. Both are read on every
-// request and connection. Checker and Due use it; the verb's release.Source
-// must be built over an http.Client whose Transport is this gate's.
-func CalloutGate(dataDir string, setupComplete func() (bool, error)) callout.Gate {
-	return callout.Gate{
-		SetupComplete: setupComplete,
-		Enabled: func() (bool, error) {
-			s, err := LoadSettings(dataDir)
-			return s.CallsOut(), err
-		},
-	}
+// request and connection. setupComplete is required. [NewChecker] and [Due]
+// use it; the verb's release.Source must be built over an http.Client whose
+// Transport is this gate's.
+func CalloutGate(dataDir string, setupComplete func() (bool, error)) (callout.Gate, error) {
+	return callout.New(setupComplete, func() (bool, error) {
+		s, err := LoadSettings(dataDir)
+		return s.CallsOut(), err
+	})
 }
 
 // LoadSettings reads the opt-in from dataDir. A missing file is the default.

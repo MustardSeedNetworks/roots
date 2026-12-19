@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -57,15 +58,22 @@ func newChecker(t *testing.T, rs *releaseServer, settings update.Settings, setup
 		dials.Add(1)
 		return d.DialContext(ctx, network, addr)
 	}
-	return &update.Checker{
-		Product:       widget,
-		DataDir:       dir,
-		Running:       "v0.28.0",
-		SetupComplete: setup,
-		Transport:     base,
-		Log:           slog.New(slog.DiscardHandler),
-		Now:           func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) },
-	}, dir, dials
+	c, err := update.NewChecker(widget, dir, "v0.28.0", setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Transport = base
+	c.Log = slog.New(slog.DiscardHandler)
+	c.Now = func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) }
+	return c, dir, dials
+}
+
+// The setup predicate is required: a checker without one cannot be built, so
+// it can never silently stop checking.
+func TestNewCheckerRequiresTheSetupPredicate(t *testing.T) {
+	if _, err := update.NewChecker(widget, t.TempDir(), "v0.28.0", nil); !errors.Is(err, callout.ErrNoPredicate) {
+		t.Fatalf("NewChecker without a setup predicate = %v; want ErrNoPredicate", err)
+	}
 }
 
 func TestCheckerReportsTheNewestRelease(t *testing.T) {
@@ -131,7 +139,6 @@ func TestCheckerDialsOnlyThroughAnOpenGate(t *testing.T) {
 			settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
 			setup:    func() (bool, error) { return true, errors.New("credential store unreadable") },
 		},
-		{name: "on, no setup predicate", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} }},
 		{
 			name: "on, claimed", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
 			setup: claimed, open: true,

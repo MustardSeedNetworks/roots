@@ -20,24 +20,54 @@ var errRead = errors.New("state unreadable")
 
 func failing() (bool, error) { return true, errRead }
 
+func gate(t *testing.T, setup, enabled func() (bool, error)) callout.Gate {
+	t.Helper()
+	g, err := callout.New(setup, enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestNewRequiresBothPredicates(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		setup, enabled func() (bool, error)
+	}{
+		{"no setup predicate", nil, is(true)},
+		{"no opt-in predicate", is(true), nil},
+		{"neither", nil, nil},
+	} {
+		if _, err := callout.New(tc.setup, tc.enabled); !errors.Is(err, callout.ErrNoPredicate) {
+			t.Errorf("%s: New = %v; want ErrNoPredicate", tc.name, err)
+		}
+	}
+	if err := (callout.Gate{}).Open(); !errors.Is(err, callout.ErrSetupPending) || !errors.Is(err, callout.ErrNoPredicate) {
+		t.Fatalf("zero Gate Open = %v; want closed with ErrNoPredicate", err)
+	}
+}
+
 func TestOpenFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		gate callout.Gate
-		want error
+		name           string
+		setup, enabled func() (bool, error)
+		want           []error
 	}{
-		{name: "zero gate", want: callout.ErrSetupPending},
-		{name: "setup pending", gate: callout.Gate{SetupComplete: is(false), Enabled: is(true)}, want: callout.ErrSetupPending},
-		{name: "setup state unreadable", gate: callout.Gate{SetupComplete: failing, Enabled: is(true)}, want: callout.ErrUnknown},
-		{name: "off", gate: callout.Gate{SetupComplete: is(true), Enabled: is(false)}, want: callout.ErrOff},
-		{name: "no opt-in predicate", gate: callout.Gate{SetupComplete: is(true)}, want: callout.ErrOff},
-		{name: "opt-in unreadable", gate: callout.Gate{SetupComplete: is(true), Enabled: failing}, want: errRead},
-		{name: "open", gate: callout.Gate{SetupComplete: is(true), Enabled: is(true)}},
+		{"setup pending", is(false), is(true), []error{callout.ErrSetupPending}},
+		{"setup state unreadable", failing, is(true), []error{callout.ErrSetupPending, callout.ErrUnknown, errRead}},
+		{"off", is(true), is(false), []error{callout.ErrOff}},
+		{"opt-in unreadable", is(true), failing, []error{callout.ErrOff, callout.ErrUnknown, errRead}},
+		{"open", is(true), is(true), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := tc.gate.Open()
-			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
-				t.Fatalf("Open = %v; want %v", err, tc.want)
+			err := gate(t, tc.setup, tc.enabled).Open()
+			if len(tc.want) == 0 && err != nil {
+				t.Fatalf("Open = %v; want open", err)
+			}
+			for _, w := range tc.want {
+				if !errors.Is(err, w) {
+					t.Fatalf("Open = %v; want %v in it", err, w)
+				}
 			}
 		})
 	}
@@ -57,11 +87,10 @@ func TestTransportGatesTheDialer(t *testing.T) {
 		return d.DialContext(ctx, network, addr)
 	}}
 	var setup, enabled atomic.Bool
-	gate := callout.Gate{
-		SetupComplete: func() (bool, error) { return setup.Load(), nil },
-		Enabled:       func() (bool, error) { return enabled.Load(), nil },
-	}
-	client := &http.Client{Transport: gate.Transport(base)}
+	g := gate(t,
+		func() (bool, error) { return setup.Load(), nil },
+		func() (bool, error) { return enabled.Load(), nil })
+	client := &http.Client{Transport: g.Transport(base)}
 	get := func() error {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 		if err != nil {
@@ -111,7 +140,7 @@ func TestTransportClearsTheTLSDialHook(t *testing.T) {
 		hooked.Add(1)
 		return nil, errors.New("bypassed")
 	}
-	client := &http.Client{Transport: callout.Gate{SetupComplete: is(true), Enabled: is(true)}.Transport(base)}
+	client := &http.Client{Transport: gate(t, is(true), is(true)).Transport(base)}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +161,7 @@ func TestTransportWithoutBase(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(srv.Close)
 	t.Setenv("HTTP_PROXY", "")
-	tr := callout.Gate{SetupComplete: is(true), Enabled: is(true)}.Transport(nil)
+	tr := gate(t, is(true), is(true)).Transport(nil)
 	t.Cleanup(tr.CloseIdleConnections)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if err != nil {

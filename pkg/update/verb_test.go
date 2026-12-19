@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -91,6 +92,18 @@ func TestDueDropsTheRequestWhenSetupStateIsUnreadable(t *testing.T) {
 	}
 	if _, pending, err := update.PendingRequest(dir); err != nil || pending {
 		t.Fatalf("PendingRequest = %v, %v; want the request taken", pending, err)
+	}
+}
+
+// A verb that passes no setup predicate fails loudly and installs nothing.
+func TestDueRequiresTheSetupPredicate(t *testing.T) {
+	dir := t.TempDir()
+	if err := update.SaveSettings(dir, update.Settings{Check: true, Automatic: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _, err := update.Due(dir, nil)
+	if !errors.Is(err, callout.ErrNoPredicate) || got != update.TriggerNone {
+		t.Fatalf("Due without a setup predicate = %q, %v; want nothing due and ErrNoPredicate", got, err)
 	}
 }
 

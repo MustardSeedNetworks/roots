@@ -35,8 +35,8 @@ alone.
 **No callout before setup (FR-F1, 2026-12-19).** Every update connection also
 passes `update.CalloutGate` (`pkg/callout`), which stays closed until the
 product reports first-run setup complete. The gate wraps the transport, so it
-holds at the dialer: `Checker` takes the product's `SetupComplete` predicate
-and builds its client over the gate, `Due` takes the same predicate, and the
+holds at the dialer: `NewChecker` requires the product's setup predicate
+and builds its client over the gate, `Due` requires the same predicate, and the
 verb's release source is built over the gate's transport. This holds whatever
 the shipped default of the opt-ins becomes.
 

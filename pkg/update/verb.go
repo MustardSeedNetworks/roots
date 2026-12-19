@@ -31,8 +31,9 @@ const (
 // off, or found before setup is complete, is dropped, and dropped reports
 // that. A settings file the verb cannot read drops the request too, so a
 // trigger that fires while the file exists cannot run the verb in a loop.
-// Nothing is due before setup is complete; a setup state the product cannot
-// read drops the request and returns the error.
+// Nothing is due before setup is complete; a missing setup predicate, or a
+// setup state the product cannot read, drops the request and returns the
+// error.
 func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, settings Settings, dropped bool, err error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
@@ -48,8 +49,11 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 	if err != nil {
 		return TriggerNone, Settings{}, requested, errors.Join(err, removeRequest(root))
 	}
-	err = CalloutGate(dataDir, setupComplete).Open()
-	if errors.Is(err, callout.ErrUnknown) {
+	gate, err := CalloutGate(dataDir, setupComplete)
+	if err == nil {
+		err = gate.Open()
+	}
+	if errors.Is(err, callout.ErrUnknown) || errors.Is(err, callout.ErrNoPredicate) {
 		return TriggerNone, settings, requested, errors.Join(err, removeRequest(root))
 	}
 	open := err == nil

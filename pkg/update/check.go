@@ -41,17 +41,15 @@ type Availability struct {
 }
 
 // Checker is the daemon's half: it looks up the newest release once setup is
-// complete and the operator has turned checking on, and never otherwise. It only reads the
-// source's latest tag. Installing is the privileged verb's job, after it
-// verifies the release.
+// complete and the operator has turned checking on, and never otherwise. It
+// only reads the source's latest tag. Installing is the privileged verb's job,
+// after it verifies the release. Build it with [NewChecker].
 type Checker struct {
-	Product Product
-	DataDir string
-	// Running is the running version, with or without the leading v.
-	Running string
-	// SetupComplete reports whether first-run setup has claimed the install.
-	// Required: while it is nil, false or failing, no connection is attempted.
-	SetupComplete func() (bool, error)
+	product Product
+	dataDir string
+	running string
+	gate    callout.Gate
+
 	// NewSource resolves the saved source; release.ParseSource when nil.
 	NewSource func(spec, repository string, client *http.Client) (release.Source, error)
 	// Transport is the base the callout gate wraps; nil honours the proxy
@@ -67,6 +65,18 @@ type Checker struct {
 	have bool
 }
 
+// NewChecker returns the checker for product, whose data directory is dataDir
+// and whose running version is running (with or without the leading v).
+// setupComplete reports whether first-run setup has claimed the install; it
+// is required, and until it reports true the checker attempts no connection.
+func NewChecker(product Product, dataDir, running string, setupComplete func() (bool, error)) (*Checker, error) {
+	gate, err := CalloutGate(dataDir, setupComplete)
+	if err != nil {
+		return nil, err
+	}
+	return &Checker{product: product, dataDir: dataDir, running: running, gate: gate}, nil
+}
+
 // Last returns the most recent check, and false before the first one.
 func (c *Checker) Last() (Availability, bool) {
 	c.mu.Lock()
@@ -77,12 +87,11 @@ func (c *Checker) Last() (Availability, bool) {
 // Check looks up the newest release now. It returns ErrCheckOff, having
 // attempted no connection, unless the callout gate is open.
 func (c *Checker) Check(ctx context.Context) (Availability, error) {
-	settings, err := LoadSettings(c.DataDir)
+	settings, err := LoadSettings(c.dataDir)
 	if err != nil {
 		return Availability{}, err
 	}
-	gate := CalloutGate(c.DataDir, c.SetupComplete)
-	if err = gate.Open(); err != nil {
+	if err = c.gate.Open(); err != nil {
 		c.mu.Lock()
 		c.last, c.have = Availability{}, false
 		c.mu.Unlock()
@@ -92,9 +101,9 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	if c.Now != nil {
 		now = c.Now
 	}
-	running := strings.TrimPrefix(c.Running, "v")
+	running := strings.TrimPrefix(c.running, "v")
 	avail := Availability{CheckedAt: now().UTC(), Running: running}
-	latest, err := c.latest(ctx, settings.SourceSpec(), gate)
+	latest, err := c.latest(ctx, settings.SourceSpec())
 	if err != nil {
 		avail.Error = err.Error()
 		c.log().WarnContext(ctx, "update check failed", "event", "update.check_failed", "error", err)
@@ -102,7 +111,7 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 		avail.Latest = strings.TrimPrefix(latest, "v")
 		avail.Available = Newer(avail.Latest, running)
 		if avail.Available {
-			avail.NotesURL = c.Product.ReleaseNotesURL(settings.SourceSpec(), avail.Latest)
+			avail.NotesURL = c.product.ReleaseNotesURL(settings.SourceSpec(), avail.Latest)
 		}
 		c.log().InfoContext(ctx, "update check",
 			"event", "update.checked", "running", running, "latest", avail.Latest, "available", avail.Available)
@@ -116,15 +125,15 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	return avail, nil
 }
 
-func (c *Checker) latest(ctx context.Context, spec string, gate callout.Gate) (string, error) {
+func (c *Checker) latest(ctx context.Context, spec string) (string, error) {
 	parse := release.ParseSource
 	if c.NewSource != nil {
 		parse = c.NewSource
 	}
-	tr := gate.Transport(c.Transport)
+	tr := c.gate.Transport(c.Transport)
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Timeout: checkTimeout, Transport: tr}
-	src, err := parse(spec, c.Product.Repository, client)
+	src, err := parse(spec, c.product.Repository, client)
 	if err != nil {
 		return "", err
 	}

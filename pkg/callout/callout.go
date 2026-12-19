@@ -25,34 +25,45 @@ var (
 	ErrSetupPending = errors.New("callout: first-run setup is not complete")
 	// ErrOff means the operator has not turned this call on.
 	ErrOff = errors.New("callout: turned off")
-	// ErrUnknown accompanies ErrSetupPending or ErrOff when a predicate
-	// could not read the state it reports, so the gate failed closed.
+	// ErrUnknown accompanies ErrSetupPending or ErrOff when the gate could
+	// not read the state it needs, so it failed closed.
 	ErrUnknown = errors.New("callout: state unknown")
+	// ErrNoPredicate means a gate was asked for without one of its
+	// predicates. A zero Gate reports it too, joined with ErrUnknown.
+	ErrNoPredicate = errors.New("callout: a gate needs both its setup and opt-in predicates")
 )
 
-// Gate decides whether the product may call out. Both predicates are
-// required; a nil one keeps the gate closed. Each is asked on every
-// connection, so a change takes effect without a restart.
+// Gate decides whether the product may call out. Build it with [New]; a zero
+// Gate stays closed. Each predicate is asked on every request and connection,
+// so a change takes effect without a restart.
 type Gate struct {
-	// SetupComplete reports whether first-run setup has claimed the install.
-	SetupComplete func() (bool, error)
-	// Enabled reports whether the operator has turned this call on.
-	Enabled func() (bool, error)
+	setupComplete func() (bool, error)
+	enabled       func() (bool, error)
+}
+
+// New returns the gate for one kind of call. setupComplete reports whether
+// first-run setup has claimed the install; enabled reports whether the
+// operator has turned this call on. Both are required.
+func New(setupComplete, enabled func() (bool, error)) (Gate, error) {
+	if setupComplete == nil || enabled == nil {
+		return Gate{}, ErrNoPredicate
+	}
+	return Gate{setupComplete: setupComplete, enabled: enabled}, nil
 }
 
 // Open returns nil when the product may call out, and otherwise why not:
-// [ErrSetupPending] or [ErrOff], joined with [ErrUnknown] and the predicate's
-// own error when it failed. It fails closed.
+// [ErrSetupPending] or [ErrOff], joined with [ErrUnknown] and the cause when
+// the state could not be read. It fails closed.
 func (g Gate) Open() error {
-	if err := ask(g.SetupComplete, ErrSetupPending); err != nil {
+	if err := ask(g.setupComplete, ErrSetupPending); err != nil {
 		return err
 	}
-	return ask(g.Enabled, ErrOff)
+	return ask(g.enabled, ErrOff)
 }
 
 func ask(pred func() (bool, error), closed error) error {
 	if pred == nil {
-		return closed
+		return fmt.Errorf("%w: %w: %w", closed, ErrUnknown, ErrNoPredicate)
 	}
 	ok, err := pred()
 	switch {
