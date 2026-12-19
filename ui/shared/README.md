@@ -459,3 +459,14 @@ For a product's Vitest setup and theme tests. `axe-core` is an optional peer, ne
 | `test/a11y` | `expectNoAxeViolations(el, { disabledRules?, allowedIncomplete? })` fails on a violation and on any rule axe could not decide. region, color-contrast and label-content-name-mismatch are always off, because jsdom cannot evaluate them. `runAxe` returns the raw results. | A reason beside every extra disabled or allowed rule. |
 | `test/palette` | `loadPalette(mode, productCssPaths)` returns the `--color-*` hex tokens after the shared theme, then the product sheets, `:root` before `.dark`. Also exports `SURFACES`, `rgb`, `linear` and `contrast`. | The paths of its own stylesheets. |
 | `test/i18nMissingKeyGate` | `installMissingKeyGate(i18next, { ignore? })` fails the test that renders a key which does not resolve. A lookup with a `defaultValue` is treated as optional. `createMissingKeyGate` is the same without the hooks. | `ignore` entries, as `namespace:key`, each with a reason. |
+
+## Playwright helpers (roots-ui-sweep, F-70)
+
+`@playwright/test` is an optional peer. Only `e2e/languageLayout` loads it at run time (for `expect`); the rest import it for types, so the phone-width setup runs under plain node. Route lists and ceilings stay in each product.
+
+| Module | Use | Product keeps |
+| --- | --- | --- |
+| `e2e/density` | `findHorizontalOverflow(page, { tolerancePx? })` lists elements wider than their box, skipping `[data-phone-width-exempt]`, `<select>`, `[data-touch-target-overflow]`, ellipsis cells and visually-hidden boxes. `measureHeaderFootprint(page, { trailSelector?, trailGapPx? })` returns the page header's rounded height, less the trail when one is named, or -1 when there is no header. | Its routes and ceilings. |
+| `e2e/languageLayout` | `setLanguage(page, storageKey, lang)`, `expectNoHorizontalScroll(page)` and `expectNoClippedText(page, selector)`. | Its storage key and routes. |
+| `e2e/phoneWidth` | `runPhoneWidthSetup(signIn)` checks `BASE_URL`, `STORAGE_STATE` and `NODE_PATH`, launches the gate's own Playwright from `NODE_PATH`, calls `signIn(context)`, saves the session and always closes the browser. | A `phone-width-sign-in.ts` that passes its sign-in. |
+| `e2e/auth` | `AUTH_STORAGE_STATE`, `disableAnimations(page)`, `skipSetupWizard(page)` and `loginViaApi(request, credentials)`, which throws with the status and body on a refusal. | Its credentials and UI sign-in flow. |
