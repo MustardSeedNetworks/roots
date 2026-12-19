@@ -10,6 +10,12 @@
 // file under an operator-chosen data directory). A file in a directory that
 // pkg/securedir manages goes through securedir.WriteFile, which also checks
 // the directory's ownership.
+//
+// A symbolic link at the target is followed on purpose: an operator who links
+// a config file elsewhere keeps the link. That is wrong wherever someone less
+// trusted than the writer could have planted the link, since the write then
+// lands wherever the link points; such a file belongs in a securedir
+// directory, whose writes refuse a link instead.
 package atomicfile
 
 import (
