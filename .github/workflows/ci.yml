@@ -86,7 +86,7 @@ jobs:
               - '**/*.md'
             # Everything that *implements* a gate, not just the workflow that
             # calls it. Naming scripts one at a time is the failure mode: a PR
-            # could rewrite scripts/check-banned-vocabulary.py, run no job
+            # could rewrite scripts/check-file-size.sh, run no job
             # that used it, and merge green — CI Complete accepts `skipped`.
             ci_infra:
               - '.github/workflows/**'
@@ -112,7 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -164,7 +164,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -186,7 +186,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: go build ./...
       - run: go vet ./...
       # -covermode=atomic because the suite runs under -race: the default
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: go build ./...
       - run: go vet ./...
       # Linking, not just compiling, is what proves the -framework LDFLAGS
@@ -274,7 +274,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - run: go build ./...
       - run: go vet ./...
       - run: go test -race ./...
@@ -289,7 +289,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
       - name: Run govulncheck
         # Pinned, not @latest. govulncheck is a hard gate per fleet policy, and
         # an unpinned gate can change behaviour with no code change here --
@@ -316,7 +316,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
 
       # go vet already runs above, but it is not a security linter: it does not
       # run gosec, so until this job existed the module holding the Ed25519
@@ -331,18 +331,17 @@ jobs:
       - name: Format check
         run: test -z "$(gofmt -l .)"
 
-      - name: Enforce customer-facing vocabulary policy
-        run: python3 scripts/check-banned-vocabulary.py
-
       - name: File-size gate (baseline-ratchet)
         run: ./scripts/check-file-size.sh
 
-      # Output escaping is a fleet security invariant; the gate lives once in
-      # .github (G-42), and ci-conformance requires every repo to run it.
+      # Output escaping is a fleet security invariant and the vocabulary policy
+      # is the fleet's term list; both gates live once in .github (G-42, G-53),
+      # and ci-conformance requires every repo to run them. The vocabulary
+      # exceptions stay here, in scripts/banned-vocabulary-exclusions.txt.
       - name: Shared repo checks
-        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
         with:
-          checks: output-escaping
+          checks: banned-vocabulary output-escaping
 
   # Always runs. A secret can land in any file, including docs, and gitleaks
   # scans history rather than the diff the path filter sees.
@@ -384,7 +383,7 @@ jobs:
     name: License Compliance
     needs: [changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci_infra == 'true'
-    uses: MustardSeedNetworks/.github/.github/workflows/license-check.yml@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+    uses: MustardSeedNetworks/.github/.github/workflows/license-check.yml@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
     permissions:
       contents: read
 
@@ -393,7 +392,7 @@ jobs:
   dependency-review:
     name: Dependency Review
     if: github.event_name == 'pull_request'
-    uses: MustardSeedNetworks/.github/.github/workflows/dependency-review.yml@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+    uses: MustardSeedNetworks/.github/.github/workflows/dependency-review.yml@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
     permissions:
       contents: read
       # Only to post the findings comment when it fails.
@@ -406,7 +405,7 @@ jobs:
   # severity, several of which encode deliberate decisions.
   codeql-alert-gate:
     name: CodeQL Alert Gate
-    uses: MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+    uses: MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
     permissions:
       security-events: read
 
@@ -420,7 +419,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
 
       - name: Run actionlint
         run: |
@@ -440,7 +439,7 @@ jobs:
 
   ci-conformance:
     name: CI Conformance
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@cdf41927adf1a004feb2065c545a476d8ec55277 # v1.20.0
     permissions:
       contents: read
       id-token: write

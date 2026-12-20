@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.62.0](https://github.com/MustardSeedNetworks/roots/compare/v0.61.1...v0.62.0) (2026-12-20)
+
+
+### Features
+
+* add the installer side of first run (setupcode.CLI, openurl, install-ca --wait) ([#521](https://github.com/MustardSeedNetworks/roots/issues/521)) ([ad7cdad](https://github.com/MustardSeedNetworks/roots/commit/ad7cdad5a2da7d7e0aaa9e89b20170832d5341e7))
+* **fleet:** product identity and verified sibling probe; openurl for desktop users (LS-F1) ([#512](https://github.com/MustardSeedNetworks/roots/issues/512)) ([b8fb102](https://github.com/MustardSeedNetworks/roots/commit/b8fb10227ddaea3b621cb9bf9e85ab072da343c7))
+* **fleet:** sibling discovery and the siblings route (SW-F1) ([#531](https://github.com/MustardSeedNetworks/roots/issues/531)) ([3a4e813](https://github.com/MustardSeedNetworks/roots/commit/3a4e813cff00e5ecab67895cf8205ffff95e888b))
+
+
+### Documentation
+
+* name all four products and state roots' status in the README ([#523](https://github.com/MustardSeedNetworks/roots/issues/523)) ([8d8af7e](https://github.com/MustardSeedNetworks/roots/commit/8d8af7e4a4689cc1db569c3ba6fab97abb6a7cba))
+
+## [0.61.1](https://github.com/MustardSeedNetworks/roots/compare/v0.61.0...v0.61.1) (2026-12-20)
+
+
+### Continuous Integration
+
+* adopt shared setup composites and repo-check tools ([#507](https://github.com/MustardSeedNetworks/roots/issues/507)) ([9321b73](https://github.com/MustardSeedNetworks/roots/commit/9321b73407a84872fd5c6330c6f6f60eba2a85ff))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.19.8 ([#503](https://github.com/MustardSeedNetworks/roots/issues/503)) ([3e2ffd6](https://github.com/MustardSeedNetworks/roots/commit/3e2ffd673e155dd87153a1dfbd57a16ca2c5dd6b))
+
 ## [0.61.0](https://github.com/MustardSeedNetworks/roots/compare/v0.60.0...v0.61.0) (2026-12-19)
 
 
