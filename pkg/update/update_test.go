@@ -391,7 +391,7 @@ func TestUpdateIgnoresCancellationOnceStarted(t *testing.T) {
 // request made during a run waits for it instead of being lost, and any
 // attempt that got the lock answers the request, whatever its outcome.
 func TestUpdateTakesTheRequestUnderTheRunLock(t *testing.T) {
-	f := newFixture(t, "0.28.0", "v0.28.0")
+	f := newFixture(t, "0.28.0", "v0.29.0")
 	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
@@ -408,10 +408,33 @@ func TestUpdateTakesTheRequestUnderTheRunLock(t *testing.T) {
 	}
 	release()
 
-	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
-		t.Fatalf("Run after the run = %v; want ErrNotNewer", err)
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("Run after the run = %q, %v; want the update to 0.29.0", got, err)
 	}
 	if _, pending, pendErr := update.PendingRequest(f.dataDir); pendErr != nil || pending {
 		t.Fatalf("request after an attempt: pending %v, %v; want it taken", pending, pendErr)
 	}
+}
+
+// A product that is already current says so even while a run holds the lock
+// (stem's reflector holds it for its whole life, D-STEM-110), and the request
+// is answered rather than left to fail the same way again.
+func TestUpdateReportsUpToDateDuringARun(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.28.0")
+	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := update.NewRunGuard(f.dataDir).Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
+		t.Fatalf("Run during a run = %v; want ErrNotNewer", err)
+	}
+	if _, pending, pendErr := update.PendingRequest(f.dataDir); pendErr != nil || pending {
+		t.Fatalf("request after an up-to-date answer: pending %v, %v; want it taken", pending, pendErr)
+	}
+	f.assertUntouched(t)
 }

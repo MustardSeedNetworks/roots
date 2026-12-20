@@ -69,7 +69,32 @@ type Updater struct {
 // the kept rollback point instead and makes no network request. An automatic
 // run that finds only the release an administrator rolled back returns
 // ErrHeld.
+//
+// The version check comes before the run lock, which only an install needs:
+// a product that is already current reports ErrNotNewer even while a run
+// holds the lock (stem's reflector holds it for its whole life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
+	base := u.Log
+	if base == nil {
+		base = slog.Default()
+	}
+	var tgt target
+	pending, waiting, peekErr := PendingRequest(u.DataDir)
+	// An unreadable request is left for TakeRequest under the lock, which
+	// removes it and reports why.
+	resolved := peekErr == nil && (!waiting || pending.Action != ActionRollback)
+	if resolved {
+		var err error
+		if tgt, err = u.resolve(ctx); err != nil {
+			// This attempt answers the request, whatever its outcome.
+			if waiting {
+				_, _, takeErr := TakeRequest(u.DataDir)
+				err = errors.Join(err, takeErr)
+			}
+			return "", err
+		}
+	}
+
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
 		return "", ErrRunActive
@@ -84,31 +109,15 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := u.Log
-	if base == nil {
-		base = slog.Default()
-	}
 	if requested && req.Action == ActionRollback {
 		return u.revert(ctx, base)
 	}
-
-	from := strings.TrimPrefix(u.Running, "v")
-	fromParts, ok := parseVersion(from)
-	if !ok {
-		return "", fmt.Errorf(
-			"%w: the running version %q is not a release, so there is nothing to roll back to",
-			ErrUnsupportedInstall,
-			u.Running,
-		)
+	if !resolved {
+		if tgt, err = u.resolve(ctx); err != nil {
+			return "", err
+		}
 	}
-	latest, err := u.Source.Latest(ctx)
-	if err != nil {
-		return "", fmt.Errorf("find the latest release: %w", err)
-	}
-	to := strings.TrimPrefix(latest, "v")
-	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {
-		return "", fmt.Errorf("%w: the source's latest is %s and this is %s", ErrNotNewer, latest, from)
-	}
+	from, to := tgt.from, tgt.to
 	if !requested && u.held() == to {
 		return "", fmt.Errorf("%w: %s", ErrHeld, to)
 	}
@@ -259,4 +268,31 @@ func isNewer(a, b [3]int) bool {
 		}
 	}
 	return false
+}
+
+// target is the running version and the newer release an install moves to,
+// both without the leading v.
+type target struct{ from, to string }
+
+// resolve finds the release an install would move to, or ErrNotNewer when the
+// source offers nothing newer than the running version.
+func (u *Updater) resolve(ctx context.Context) (target, error) {
+	from := strings.TrimPrefix(u.Running, "v")
+	fromParts, ok := parseVersion(from)
+	if !ok {
+		return target{}, fmt.Errorf(
+			"%w: the running version %q is not a release, so there is nothing to roll back to",
+			ErrUnsupportedInstall,
+			u.Running,
+		)
+	}
+	latest, err := u.Source.Latest(ctx)
+	if err != nil {
+		return target{}, fmt.Errorf("find the latest release: %w", err)
+	}
+	to := strings.TrimPrefix(latest, "v")
+	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {
+		return target{}, fmt.Errorf("%w: the source's latest is %s and this is %s", ErrNotNewer, latest, from)
+	}
+	return target{from: from, to: to}, nil
 }
