@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func TestHandlerPinsTheFourKeys(t *testing.T) {
-	want := Info{Version: "v1.2.3", Commit: "abc1234", BuildTime: "2026-12-01T00:00:00Z", UIBuildHash: "deadbeef"}
+func TestHandlerPinsTheContractKeys(t *testing.T) {
+	want := Info{Product: "seed", Version: "v1.2.3", Commit: "abc1234", BuildTime: "2026-12-01T00:00:00Z", UIBuildHash: "deadbeef"}
 	h := Handler(func() Info { return want }, nil)
 
 	rec := httptest.NewRecorder()
@@ -29,6 +29,7 @@ func TestHandlerPinsTheFourKeys(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	wantDoc := map[string]string{
+		"product":     "seed",
 		"version":     "v1.2.3",
 		"commit":      "abc1234",
 		"buildTime":   "2026-12-01T00:00:00Z",
@@ -46,8 +47,12 @@ func TestHandlerPinsTheFourKeys(t *testing.T) {
 
 func TestHandlerExtrasCannotShadowContractKeys(t *testing.T) {
 	h := Handler(
-		func() Info { return Info{Version: "v1", Commit: "c", BuildTime: "t", UIBuildHash: "h"} },
-		func() map[string]string { return map[string]string{"tlsFingerprint": "AA:BB", "version": "spoofed"} },
+		func() Info {
+			return Info{Product: "niac", Version: "v1", Commit: "c", BuildTime: "t", UIBuildHash: "h"}
+		},
+		func() map[string]string {
+			return map[string]string{"tlsFingerprint": "AA:BB", "version": "spoofed", "product": "spoofed"}
+		},
 	)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Path, nil))
@@ -61,6 +66,9 @@ func TestHandlerExtrasCannotShadowContractKeys(t *testing.T) {
 	}
 	if got["version"] != "v1" {
 		t.Errorf("version = %q, want v1 (an extra must not replace it)", got["version"])
+	}
+	if got["product"] != "niac" {
+		t.Errorf("product = %q, want niac (an extra must not replace it)", got["product"])
 	}
 }
 
@@ -102,23 +110,23 @@ func TestResolve(t *testing.T) {
 	}{
 		{
 			name: "stamped version is authoritative",
-			in:   Info{Version: "v1.0.0", UIBuildHash: "h"},
+			in:   Info{Product: "stem", Version: "v1.0.0", UIBuildHash: "h"},
 			bi:   vcs,
-			want: Info{Version: "v1.0.0", Commit: Unknown, BuildTime: Unknown, UIBuildHash: "h"},
+			want: Info{Product: "stem", Version: "v1.0.0", Commit: Unknown, BuildTime: Unknown, UIBuildHash: "h"},
 		},
 		{
 			name: "unstamped falls back to VCS data",
 			bi:   vcs,
-			want: Info{Version: "v0.9.0", Commit: "0123456", BuildTime: "2026-11-01T10:00:00Z", UIBuildHash: Unknown},
+			want: Info{Product: Unknown, Version: "v0.9.0", Commit: "0123456", BuildTime: "2026-11-01T10:00:00Z", UIBuildHash: Unknown},
 		},
 		{
 			name: "devel module version is dev",
 			bi:   &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}},
-			want: Info{Version: DefaultVersion, Commit: Unknown, BuildTime: Unknown, UIBuildHash: Unknown},
+			want: Info{Product: Unknown, Version: DefaultVersion, Commit: Unknown, BuildTime: Unknown, UIBuildHash: Unknown},
 		},
 		{
 			name: "no build info",
-			want: Info{Version: DefaultVersion, Commit: Unknown, BuildTime: Unknown, UIBuildHash: Unknown},
+			want: Info{Product: Unknown, Version: DefaultVersion, Commit: Unknown, BuildTime: Unknown, UIBuildHash: Unknown},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

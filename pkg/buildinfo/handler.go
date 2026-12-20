@@ -25,14 +25,14 @@ func StartedAt(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-// Handler serves the /__version document: the four [Info] fields plus whatever
+// Handler serves the /__version document: the five [Info] fields plus whatever
 // extra returns (a product's tlsFingerprint, say). It needs no authentication
 // by design, since operators verify a deployment without holding a session.
 // Only GET and HEAD are served; anything else is a 405 with an Allow header.
 //
 // info and extra are called per request, so a late-bound value such as a
 // certificate fingerprint is read when asked. extra may be nil, and a key in it
-// never replaces one of the four contract keys.
+// never replaces one of the five contract keys.
 func Handler(info func() Info, extra func() map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -45,6 +45,7 @@ func Handler(info func() Info, extra func() map[string]string) http.Handler {
 		if extra != nil {
 			maps.Copy(doc, extra())
 		}
+		doc["product"] = i.Product
 		doc["version"] = i.Version
 		doc["commit"] = i.Commit
 		doc["buildTime"] = i.BuildTime
