@@ -1,0 +1,215 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppSwitcher, type FleetSibling, parseSiblings, siblingURL } from '../src/AppSwitcher.js';
+import { expectNoAxeViolations } from '../src/test/a11y.js';
+
+afterEach(cleanup);
+
+const stem: FleetSibling = { product: 'stem', displayName: 'Stem', port: 8444, version: 'v1.0.0' };
+const niac: FleetSibling = { product: 'niac', displayName: 'NIAC', port: 8447, version: 'v2.0.0' };
+const trellis: FleetSibling = {
+  product: 'trellis',
+  displayName: 'Trellis',
+  port: 8446,
+  version: 'v0.9.0',
+};
+
+async function mount(load: () => Promise<unknown>, collapsed = false) {
+  render(<AppSwitcher collapsed={collapsed} label="Mustard Seed apps" load={load} />);
+  await act(async () => {});
+}
+
+describe('AppSwitcher', () => {
+  it('draws nothing when no sibling is running', async () => {
+    await mount(() => Promise.resolve({ siblings: [] }));
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+  });
+
+  it('draws nothing when the lookup fails', async () => {
+    await mount(() => Promise.reject(new Error('401')));
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+  });
+
+  it('links one sibling on this host and its port, in a new tab', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mustard Seed apps' }));
+
+    const link = screen.getByRole('menuitem', { name: 'Stem' });
+    expect(link.getAttribute('href')).toBe(`https://${window.location.hostname}:8444/`);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('opens upward in the expanded rail and beside the collapsed one', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem] }));
+    fireEvent.click(screen.getByTestId('app-switcher'));
+    expect(screen.getByRole('menu').className).toContain('bottom-full');
+    cleanup();
+
+    await mount(() => Promise.resolve({ siblings: [stem] }), true);
+    fireEvent.click(screen.getByTestId('app-switcher'));
+    expect(screen.getByRole('menu').className).toContain('left-full');
+  });
+
+  it('has no accessibility violations with the menu open', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem, niac] }));
+    fireEvent.click(screen.getByTestId('app-switcher'));
+    await expectNoAxeViolations(document.body);
+  });
+
+  it('lists three siblings in the order served', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem, niac, trellis] }));
+    fireEvent.click(screen.getByTestId('app-switcher'));
+
+    const names = screen.getAllByRole('menuitem').map((item) => item.textContent);
+    expect(names).toEqual(['Stem', 'NIAC', 'Trellis']);
+    expect(screen.getByTestId('app-switcher-niac').getAttribute('href')).toContain(':8447/');
+  });
+
+  it('moves with the arrow keys, Home and End, and closes on Escape', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem, niac, trellis] }));
+    const trigger = screen.getByTestId('app-switcher');
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const menu = screen.getByRole('menu', { name: 'Mustard Seed apps' });
+    const [first, second, third] = screen.getAllByRole('menuitem');
+
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(document.activeElement).toBe(third);
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(third);
+    fireEvent.keyDown(menu, { key: 'Home' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(menu, { key: 'x' });
+    expect(screen.getByRole('menu')).toBeTruthy();
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('closes on Tab, on a click elsewhere, and after a link is followed', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem] }));
+    const trigger = screen.getByTestId('app-switcher');
+
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab' });
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.mouseDown(screen.getByRole('menuitem'));
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem'));
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('ignores an answer that arrives after unmount', async () => {
+    let resolve: (body: unknown) => void = () => {};
+    let reject: (err: unknown) => void = () => {};
+    const ok = vi.fn(() => new Promise((r) => (resolve = r)));
+    const { unmount } = render(<AppSwitcher collapsed={false} label="apps" load={ok} />);
+    unmount();
+    await act(async () => resolve({ siblings: [stem] }));
+
+    const failing = vi.fn(() => new Promise((_, r) => (reject = r)));
+    const second = render(<AppSwitcher collapsed={false} label="apps" load={failing} />);
+    second.unmount();
+    await act(async () => reject(new Error('late')));
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+  });
+
+  it('changes no state when the lookup fails or finds nothing, so a late answer needs no act()', async () => {
+    let resolve: (body: unknown) => void = () => {};
+    let reject: (err: unknown) => void = () => {};
+    render(
+      <AppSwitcher collapsed={false} label="apps" load={() => new Promise((r) => (resolve = r))} />,
+    );
+    render(
+      <AppSwitcher
+        collapsed={false}
+        label="apps"
+        load={() => new Promise((_, r) => (reject = r))}
+      />,
+    );
+    // Products run with React's act environment on (this package's suite does
+    // not set it), which is when React logs an update outside act().
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const errors = vi.spyOn(console, 'error');
+
+    // Settled outside act(): a state update here would log React's act warning.
+    resolve({ siblings: [] });
+    reject(new Error('no session'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(errors).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+    errors.mockRestore();
+    delete env.IS_REACT_ACT_ENVIRONMENT;
+  });
+
+  it('looks the siblings up once, however often the header re-renders', async () => {
+    const load = vi.fn(() => Promise.resolve({ siblings: [stem] }));
+    const { rerender } = render(<AppSwitcher collapsed={false} label="apps" load={() => load()} />);
+    await act(async () => {});
+    rerender(<AppSwitcher collapsed={false} label="apps" load={() => load()} />);
+    rerender(<AppSwitcher collapsed={false} label="apps" load={() => load()} />);
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a generic icon for a product it does not know', async () => {
+    await mount(() =>
+      Promise.resolve({
+        siblings: [{ product: 'future', displayName: 'Future', port: 8450, version: 'v1' }],
+      }),
+    );
+    fireEvent.click(screen.getByTestId('app-switcher'));
+    expect(screen.getByRole('menuitem', { name: 'Future' }).querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('parseSiblings', () => {
+  it('keeps well-formed entries and drops the rest', () => {
+    expect(
+      parseSiblings({
+        siblings: [
+          stem,
+          null,
+          'stem',
+          { ...stem, port: '8444' },
+          { ...stem, port: 0 },
+          { ...stem, port: 65536 },
+          { ...stem, port: 8444.5 },
+          { ...stem, displayName: 1 },
+          { product: 'niac', port: 8445 },
+        ],
+      }),
+    ).toEqual([stem]);
+  });
+
+  it('reads nothing from a body that is not the siblings document', () => {
+    expect(parseSiblings(null)).toEqual([]);
+    expect(parseSiblings('x')).toEqual([]);
+    expect(parseSiblings({ siblings: 'x' })).toEqual([]);
+    expect(parseSiblings({})).toEqual([]);
+  });
+});
+
+describe('siblingURL', () => {
+  it('keeps the page host, IPv6 brackets included', () => {
+    expect(siblingURL(stem, '192.0.2.10')).toBe('https://192.0.2.10:8444/');
+    expect(siblingURL(stem, '[fe80::1]')).toBe('https://[fe80::1]:8444/');
+  });
+});

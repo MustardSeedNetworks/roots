@@ -33,6 +33,10 @@ func TestString(t *testing.T) {
 		{"password with a colon", "password: hunter2", "password: [REDACTED]"},
 		{"value on the next line", "password:\nhunter2", "password:\n[REDACTED]"},
 		{"yaml value on the next line", "secret:\n  s3cr3t-value\nname: x", "secret:\n  [REDACTED]\nname: x"},
+		{"yaml sequence under a credential name", "community_includes:\n  - community: x\n", "community_includes:\n  - community: [REDACTED]\n"},
+		{"yaml mapping under a credential name", "auth:\n  token: abc\n  user: bob\n", "auth:\n  token: [REDACTED]\n  user: bob\n"},
+		{"snmpv3 auth protocol is not a secret", "auth_protocol: sha\nauth_password: x", "auth_protocol: sha\nauth_password: [REDACTED]"},
+		{"password variable name is not a secret", "password_env: NIAC_SSH_PASSWORD", "password_env: NIAC_SSH_PASSWORD"},
 		{"email before a pair", "user@example.com password=hunter2", "[REDACTED] password=[REDACTED]"},
 		{"host before a pair", "host.example.com token=abc", "host.example.com token=[REDACTED]"},
 		{"email glued to a pair", "a@example.com;token=abc", "[REDACTED];token=[REDACTED]"},
@@ -272,6 +276,7 @@ func TestKey(t *testing.T) {
 		"username", "email", "id", "name", "count", "status", "path", "method", "duration",
 		"timestamp", "key", "defKey", "ping", "spinner", "author", "scenario", "keyboard",
 		"oauth_provider", "hotp_window", "pinned", "clientName", "client_id",
+		"auth_protocol", "authProtocol", "password_env",
 	} {
 		if redact.Key(key) {
 			t.Errorf("Key(%q) = true, want false", key)

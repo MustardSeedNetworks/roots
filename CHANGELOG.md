@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.63.0](https://github.com/MustardSeedNetworks/roots/compare/v0.62.0...v0.63.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** update.Settings{Check, Automatic} is replaced by Settings{Mode}; Settings.Automatic is now a method. A missing settings file now means checking on. setupcode.CompleteRequest requires updates.
+
+### Features
+
+* **recovery:** reset a forgotten password with a passkey (FR-F5) ([#515](https://github.com/MustardSeedNetworks/roots/issues/515)) ([5fba862](https://github.com/MustardSeedNetworks/roots/commit/5fba8626faa95231d42f9b1612bb1ab0bb3fdd0d))
+* **securedir:** trust named unix accounts beside root (ExtraTrustedUIDs) ([#534](https://github.com/MustardSeedNetworks/roots/issues/534)) ([a9ef230](https://github.com/MustardSeedNetworks/roots/commit/a9ef23077e73028ad6e2e7c335cf2210829e96d0))
+* **update:** updates on by default, changelog and operator rollback (FR-F4) ([#520](https://github.com/MustardSeedNetworks/roots/issues/520)) ([cf4b79e](https://github.com/MustardSeedNetworks/roots/commit/cf4b79e781de14ea220383c24ad2f55cfa3e3ed3))
+
+
+### Continuous Integration
+
+* run banned-vocabulary through the shared repo-checks action ([#517](https://github.com/MustardSeedNetworks/roots/issues/517)) ([e69e35d](https://github.com/MustardSeedNetworks/roots/commit/e69e35dbf45466a45ca9d661337177b91690352d))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.19.11 ([#532](https://github.com/MustardSeedNetworks/roots/issues/532)) ([cf0b491](https://github.com/MustardSeedNetworks/roots/commit/cf0b491881e07c04cc25f4459ac5f6f1895a94f1))
+
+## [0.62.0](https://github.com/MustardSeedNetworks/roots/compare/v0.61.1...v0.62.0) (2026-12-20)
+
+
+### Features
+
+* add the installer side of first run (setupcode.CLI, openurl, install-ca --wait) ([#521](https://github.com/MustardSeedNetworks/roots/issues/521)) ([ad7cdad](https://github.com/MustardSeedNetworks/roots/commit/ad7cdad5a2da7d7e0aaa9e89b20170832d5341e7))
+* **fleet:** product identity and verified sibling probe; openurl for desktop users (LS-F1) ([#512](https://github.com/MustardSeedNetworks/roots/issues/512)) ([b8fb102](https://github.com/MustardSeedNetworks/roots/commit/b8fb10227ddaea3b621cb9bf9e85ab072da343c7))
+* **fleet:** sibling discovery and the siblings route (SW-F1) ([#531](https://github.com/MustardSeedNetworks/roots/issues/531)) ([3a4e813](https://github.com/MustardSeedNetworks/roots/commit/3a4e813cff00e5ecab67895cf8205ffff95e888b))
+
+
+### Documentation
+
+* name all four products and state roots' status in the README ([#523](https://github.com/MustardSeedNetworks/roots/issues/523)) ([8d8af7e](https://github.com/MustardSeedNetworks/roots/commit/8d8af7e4a4689cc1db569c3ba6fab97abb6a7cba))
+
 ## [0.61.1](https://github.com/MustardSeedNetworks/roots/compare/v0.61.0...v0.61.1) (2026-12-20)
 
 

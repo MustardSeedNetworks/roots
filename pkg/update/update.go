@@ -35,9 +35,11 @@ var ErrRunActive = errors.New("a run is active; update after it finishes")
 var ErrRolledBack = errors.New("the update was rolled back")
 
 // Fetcher downloads a release asset and every file that proves it, and
-// returns its path only once it verified. *release.Verifier is the real one.
+// returns its path only once it verified; Verify checks such a download again,
+// offline. *release.Verifier is the real one.
 type Fetcher interface {
 	Fetch(ctx context.Context, src release.Source, tag, asset, dir string) (string, error)
+	Verify(tag, dir, asset string) error
 }
 
 // Updater runs one in-place update.
@@ -59,9 +61,14 @@ type Updater struct {
 	Log           *slog.Logger
 }
 
-// Run updates to the newest release the source offers and returns its
-// version. On any failure after the service stopped, it restores the state
-// copy and the previous version before returning the error.
+// Run answers the waiting request, or the automatic install mode when none is
+// waiting, and returns the version it installed. An install request, or an
+// automatic run, updates to the newest release the source offers; on any
+// failure after the service stopped, it restores the state copy and the
+// previous version before returning the error. A rollback request restores
+// the kept rollback point instead and makes no network request. An automatic
+// run that finds only the release an administrator rolled back returns
+// ErrHeld.
 func (u *Updater) Run(ctx context.Context) (string, error) {
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
@@ -71,10 +78,18 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlock()
-	// Under the run lock, the install request is taken: this attempt answers
-	// it, whatever its outcome, and a request made during a run waited for it.
-	if err = u.takeRequest(); err != nil {
+	// Under the run lock, the request is taken: this attempt answers it,
+	// whatever its outcome, and a request made during a run waited for it.
+	req, requested, err := TakeRequest(u.DataDir)
+	if err != nil {
 		return "", err
+	}
+	base := u.Log
+	if base == nil {
+		base = slog.Default()
+	}
+	if requested && req.Action == ActionRollback {
+		return u.revert(ctx, base)
 	}
 
 	from := strings.TrimPrefix(u.Running, "v")
@@ -94,9 +109,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {
 		return "", fmt.Errorf("%w: the source's latest is %s and this is %s", ErrNotNewer, latest, from)
 	}
-	base := u.Log
-	if base == nil {
-		base = slog.Default()
+	if !requested && u.held() == to {
+		return "", fmt.Errorf("%w: %s", ErrHeld, to)
 	}
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
@@ -129,17 +143,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
 		log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", err)
-		if rbErr := u.rollback(ctx, previous, state, from); rbErr != nil {
-			log.ErrorContext(ctx, "rollback failed",
-				"event", "update.rollback_failed", "error", rbErr, "state_copy", state)
-			return "", fmt.Errorf(
-				"update to %s failed (%w) and so did the rollback to %s (%w); the state copy is kept at %s",
-				to,
-				err,
-				from,
-				rbErr,
-				state,
-			)
+		if restored, rbErr := u.restore(ctx, u.Method.Reapply, previous, state, from); rbErr != nil {
+			return "", restoreFailure(log, "the update to "+to, from, err, rbErr, restored, state)
 		}
 		log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
 		return "", errors.Join(
@@ -147,16 +152,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 			os.RemoveAll(work))
 	}
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
-	return to, os.RemoveAll(work)
-}
-
-func (u *Updater) takeRequest() error {
-	root, err := OpenDataDir(u.DataDir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	return removeRequest(root)
+	u.keepRollbackPoint(ctx, log, work, from, to)
+	return to, nil
 }
 
 // fetch downloads and verifies the target release and the running one, and
@@ -227,17 +224,6 @@ func (u *Updater) install(
 		return fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)
 	}
 	return nil
-}
-
-// rollback restores the state copy and reinstalls the previous version.
-func (u *Updater) rollback(ctx context.Context, previous, state, from string) error {
-	if err := u.Method.Stop(ctx); err != nil {
-		return fmt.Errorf("stop the service: %w", err)
-	}
-	if err := restoreState(u.DataDir, state); err != nil {
-		return fmt.Errorf("restore the state copy: %w", err)
-	}
-	return u.install(ctx, u.Method.Reapply, previous, from)
 }
 
 // parseVersion reads MAJOR.MINOR.PATCH; release tags carry nothing else.

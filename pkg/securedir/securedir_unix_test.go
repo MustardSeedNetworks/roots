@@ -256,7 +256,7 @@ func TestWriteFileRefusesASymlinkedDirectory(t *testing.T) {
 	}
 }
 
-func TestPathsMustBeAbsoluteAndSIDsValid(t *testing.T) {
+func TestPathsMustBeAbsoluteAndPrincipalsValid(t *testing.T) {
 	if securedir.Ensure("relative/dir", securedir.Options{}) == nil ||
 		securedir.Verify("relative/dir", securedir.Options{}) == nil ||
 		securedir.WriteFile("relative/file", nil, securedir.Options{}) == nil {
@@ -269,6 +269,9 @@ func TestPathsMustBeAbsoluteAndSIDsValid(t *testing.T) {
 	}
 	if _, err := os.Lstat(dir); err == nil {
 		t.Error("Ensure created the directory despite the invalid option")
+	}
+	if securedir.Ensure(dir, securedir.Options{ExtraTrustedUIDs: []int{-1}}) == nil {
+		t.Error("a negative UID was accepted")
 	}
 }
 
@@ -550,6 +553,40 @@ func TestAncestorWithAnUntrustedOwnerIsRefused(t *testing.T) {
 		if err := call(); !errors.Is(err, securedir.ErrUntrustedOwner) {
 			t.Errorf("%s = %v; want ErrUntrustedOwner", name, err)
 		}
+	}
+}
+
+// A root process reading a directory a service account owns trusts that
+// account only when it is named.
+func TestExtraTrustedUIDAdmitsTheServiceAccount(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("handing a directory to another user needs root")
+	}
+	const service = 65534
+	_, grand, data := ancestorFixture(t)
+	file := filepath.Join(data, "f")
+	if err := securedir.WriteFile(file, []byte("x"), securedir.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{grand, filepath.Dir(data), data, file} {
+		if err := os.Chown(path, service, service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := securedir.Verify(data, securedir.Options{}); !errors.Is(err, securedir.ErrUntrustedOwner) {
+		t.Fatalf("Verify without the UID = %v; want ErrUntrustedOwner", err)
+	}
+	opts := securedir.Options{ExtraTrustedUIDs: []int{service}, Files: []string{"f"}}
+	if err := securedir.Verify(data, opts); err != nil {
+		t.Fatalf("Verify with the UID: %v", err)
+	}
+	got, err := securedir.OpenFile(file, os.O_RDONLY, opts)
+	if err != nil {
+		t.Fatalf("OpenFile with the UID: %v", err)
+	}
+	_ = got.Close()
+	if err = securedir.Verify(data, securedir.Options{ExtraTrustedUIDs: []int{service + 1}}); !errors.Is(err, securedir.ErrUntrustedOwner) {
+		t.Errorf("Verify with another UID = %v; want ErrUntrustedOwner", err)
 	}
 }
 

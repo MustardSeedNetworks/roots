@@ -23,7 +23,7 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.SaveRequest(real, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(real, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, call := range map[string]func() error{
@@ -36,7 +36,7 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 		},
 		"Due":          func() error { _, _, _, err := update.Due(link, claimed); return err },
 		"TakeRequest":  func() error { _, _, err := update.TakeRequest(link); return err },
-		"SaveSettings": func() error { return update.SaveSettings(link, update.Settings{Check: true}) },
+		"SaveSettings": func() error { return update.SaveSettings(link, update.Settings{Mode: update.ModeCheck}) },
 		"RunGuard":     func() error { _, err := update.NewRunGuard(link).Acquire(); return err },
 		"CopyState":    func() error { return update.CopyState(link, filepath.Join(t.TempDir(), "copy")) },
 	} {
