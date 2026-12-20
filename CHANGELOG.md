@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.63.0](https://github.com/MustardSeedNetworks/roots/compare/v0.62.0...v0.63.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** update.Settings{Check, Automatic} is replaced by Settings{Mode}; Settings.Automatic is now a method. A missing settings file now means checking on. setupcode.CompleteRequest requires updates.
+
+### Features
+
+* **recovery:** reset a forgotten password with a passkey (FR-F5) ([#515](https://github.com/MustardSeedNetworks/roots/issues/515)) ([5fba862](https://github.com/MustardSeedNetworks/roots/commit/5fba8626faa95231d42f9b1612bb1ab0bb3fdd0d))
+* **securedir:** trust named unix accounts beside root (ExtraTrustedUIDs) ([#534](https://github.com/MustardSeedNetworks/roots/issues/534)) ([a9ef230](https://github.com/MustardSeedNetworks/roots/commit/a9ef23077e73028ad6e2e7c335cf2210829e96d0))
+* **update:** updates on by default, changelog and operator rollback (FR-F4) ([#520](https://github.com/MustardSeedNetworks/roots/issues/520)) ([cf4b79e](https://github.com/MustardSeedNetworks/roots/commit/cf4b79e781de14ea220383c24ad2f55cfa3e3ed3))
+
+
+### Continuous Integration
+
+* run banned-vocabulary through the shared repo-checks action ([#517](https://github.com/MustardSeedNetworks/roots/issues/517)) ([e69e35d](https://github.com/MustardSeedNetworks/roots/commit/e69e35dbf45466a45ca9d661337177b91690352d))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.19.11 ([#532](https://github.com/MustardSeedNetworks/roots/issues/532)) ([cf0b491](https://github.com/MustardSeedNetworks/roots/commit/cf0b491881e07c04cc25f4459ac5f6f1895a94f1))
+
 ## [0.62.0](https://github.com/MustardSeedNetworks/roots/compare/v0.61.1...v0.62.0) (2026-12-20)
 
 
