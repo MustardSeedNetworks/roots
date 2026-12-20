@@ -9,28 +9,39 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
-// An install that never chose is off: the timer must find nothing to do.
-func TestLoadSettingsDefaultsToOff(t *testing.T) {
+// An install that never chose looks for releases on GitHub and installs
+// nothing on its own (§36). The callout gate still holds it until setup.
+func TestLoadSettingsDefaultsToCheck(t *testing.T) {
 	got, err := update.LoadSettings(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CallsOut() || got.SourceSpec() != update.DefaultSource {
-		t.Fatalf("LoadSettings with no file = %+v (source %q); want off from %q",
+	if got != update.DefaultSettings() || !got.CallsOut() || got.Automatic() || got.SourceSpec() != update.DefaultSource {
+		t.Fatalf("LoadSettings with no file = %+v (source %q); want check from %q",
 			got, got.SourceSpec(), update.DefaultSource)
+	}
+}
+
+// The zero value is not a mode: settings left by a failed read call out
+// nowhere and are refused on save.
+func TestZeroSettingsCallOutNowhere(t *testing.T) {
+	var zero update.Settings
+	if zero.CallsOut() || zero.Automatic() || !errors.Is(zero.Validate(), update.ErrMode) {
+		t.Fatalf("zero Settings: callsOut=%v automatic=%v validate=%v", zero.CallsOut(), zero.Automatic(), zero.Validate())
 	}
 }
 
 func TestSaveSettingsRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	for _, want := range []update.Settings{
-		{Check: true, Automatic: true, Source: "/srv/widget-releases"},
-		{Check: true, Source: "https://mirror.example/widget"},
-		{Check: true, Automatic: true},
-		{},
+		{Mode: update.ModeAutomatic, Source: "/srv/widget-releases"},
+		{Mode: update.ModeCheck, Source: "https://mirror.example/widget"},
+		{Mode: update.ModeAutomatic},
+		{Mode: update.ModeOff},
 	} {
 		if err := update.SaveSettings(dir, want); err != nil {
 			t.Fatal(err)
@@ -59,21 +70,21 @@ func TestLoadSettingsRefusesWhatItCannotTrust(t *testing.T) {
 		{
 			name: "unknown field",
 			prepare: func(t *testing.T, path string) {
-				writeFile(t, path, `{"automatic":true,"skipVerification":true}`)
+				writeFile(t, path, `{"mode":"automatic","skipVerification":true}`)
 			},
 			wantErr: "unknown field",
 		},
 		{
 			name: "not JSON",
 			prepare: func(t *testing.T, path string) {
-				writeFile(t, path, "automatic=true")
+				writeFile(t, path, "mode=automatic")
 			},
 			wantErr: "not valid",
 		},
 		{
 			name: "oversized",
 			prepare: func(t *testing.T, path string) {
-				writeFile(t, path, `{"source":"`+strings.Repeat("a", 5000)+`"}`)
+				writeFile(t, path, `{"mode":"check","source":"`+strings.Repeat("a", 5000)+`"}`)
 			},
 			wantErr: "larger than",
 		},
@@ -81,12 +92,26 @@ func TestLoadSettingsRefusesWhatItCannotTrust(t *testing.T) {
 			name: "symlink out of the data directory",
 			prepare: func(t *testing.T, path string) {
 				outside := filepath.Join(t.TempDir(), "secret")
-				writeFile(t, outside, `{"automatic":true}`)
+				writeFile(t, outside, `{"mode":"automatic"}`)
 				if err := os.Symlink(outside, path); err != nil {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
 			},
 			wantErr: "read update.json",
+		},
+		{
+			name: "no mode",
+			prepare: func(t *testing.T, path string) {
+				writeFile(t, path, `{"source":"github"}`)
+			},
+			wantErr: "update mode must be",
+		},
+		{
+			name: "unknown mode",
+			prepare: func(t *testing.T, path string) {
+				writeFile(t, path, `{"mode":"always"}`)
+			},
+			wantErr: "update mode must be",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,15 +136,51 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// Installing automatically while checking is off is refused on both sides:
-// the writer will not save it and the verb will not act on it.
-func TestAutomaticNeedsCheck(t *testing.T) {
-	dir := t.TempDir()
-	if err := update.SaveSettings(dir, update.Settings{Automatic: true}); !errors.Is(err, update.ErrAutomaticWithoutCheck) {
-		t.Fatalf("SaveSettings(automatic only) = %v; want ErrAutomaticWithoutCheck", err)
+func TestSaveSettingsRefusesAnUnknownMode(t *testing.T) {
+	if err := update.SaveSettings(t.TempDir(), update.Settings{Mode: "always"}); !errors.Is(err, update.ErrMode) {
+		t.Fatalf("SaveSettings(always) = %v; want ErrMode", err)
 	}
-	writeFile(t, filepath.Join(dir, update.SettingsName), `{"check":false,"automatic":true}`)
-	if got, err := update.LoadSettings(dir); !errors.Is(err, update.ErrAutomaticWithoutCheck) || got.CallsOut() {
-		t.Fatalf("LoadSettings(automatic only) = %+v, %v; want refused and off", got, err)
+}
+
+func TestSaveSetupChoice(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		saved   *update.Settings
+		choice  setupcode.Updates
+		want    update.Settings
+		wantErr error
+	}{
+		{name: "on", choice: setupcode.UpdatesOn, want: update.Settings{Mode: update.ModeCheck}},
+		{name: "off", choice: setupcode.UpdatesOff, want: update.Settings{Mode: update.ModeOff}},
+		{
+			name: "off keeps the source", choice: setupcode.UpdatesOff,
+			saved: &update.Settings{Mode: update.ModeAutomatic, Source: "/srv/widget"},
+			want:  update.Settings{Mode: update.ModeOff, Source: "/srv/widget"},
+		},
+		{name: "empty", choice: "", wantErr: setupcode.ErrUpdates},
+		{name: "unknown", choice: "automatic", wantErr: setupcode.ErrUpdates},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.saved != nil {
+				if err := update.SaveSettings(dir, *tc.saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := update.SaveSetupChoice(dir, tc.choice)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("SaveSetupChoice(%q) = %v; want %v", tc.choice, err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				if _, statErr := os.Stat(filepath.Join(dir, update.SettingsName)); !os.IsNotExist(statErr) {
+					t.Fatalf("a refused choice wrote the settings file: %v", statErr)
+				}
+				return
+			}
+			got, err := update.LoadSettings(dir)
+			if err != nil || got != tc.want {
+				t.Fatalf("LoadSettings = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
 	}
 }

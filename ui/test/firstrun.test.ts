@@ -3,6 +3,7 @@ import {
   isPasskeyRecoveryGrant,
   isRecoveryStatus,
   isSetupStatus,
+  isUpdatesChoice,
   takeSetupCode,
 } from '../src/firstrun.js';
 
@@ -19,6 +20,7 @@ test.each([
     defaultUsername: 'admin',
     setupCodeStep: step,
     expiresAt: '2026-12-17T10:15:00Z',
+    defaultUpdates: 'on',
   },
 ])('accepts setup status %j', (status) => {
   expect(isSetupStatus(status)).toBe(true);
@@ -31,8 +33,20 @@ test.each([
   { needsSetup: true, defaultUsername: 1 },
   { needsSetup: true, setupCodeStep: { file: '/x' } },
   { needsSetup: true, expiresAt: 'soon' },
+  { needsSetup: true, defaultUpdates: 'automatic' },
 ])('rejects setup status %j', (status) => {
   expect(isSetupStatus(status)).toBe(false);
+});
+
+test.each([
+  ['on', true],
+  ['off', true],
+  ['', false],
+  ['On', false],
+  [true, false],
+  [undefined, false],
+])('isUpdatesChoice(%j) is %s', (value, want) => {
+  expect(isUpdatesChoice(value)).toBe(want);
 });
 
 test.each([

@@ -82,7 +82,7 @@ const normalised: ApiError = toApiError(new TypeError('Failed to fetch'));
 if (normalised.code !== 'network') throw new Error('Invalid errors export');
 const step: HostStep = { file: '/x', command: 'sudo cat /x', shell: 'posix' };
 if (!isHostStep(step)) throw new Error('Invalid hoststep export');
-const claim: SetupCompleteRequest = { code: 'c', username: 'admin', password: 'p' };
+const claim: SetupCompleteRequest = { code: 'c', username: 'admin', password: 'p', updates: 'on' };
 if (claim.code !== 'c' || !isSetupStatus({ needsSetup: false })) throw new Error('Invalid firstrun export');
 const report: ReadinessReport = { ready: true, items: [] };
 if (!isReadinessReport(report)) throw new Error('Invalid readiness export');
