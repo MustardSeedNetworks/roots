@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.64.0](https://github.com/MustardSeedNetworks/roots/compare/v0.63.0...v0.64.0) (2026-12-20)
+
+
+### Features
+
+* **httpserver:** start and drain the server the listener serves (F-45) ([#541](https://github.com/MustardSeedNetworks/roots/issues/541)) ([7737656](https://github.com/MustardSeedNetworks/roots/commit/773765603ddf2137a56189c40d464b30246fd1f2))
+* **truststore:** let a product supply the vetted certificate to install-ca ([#530](https://github.com/MustardSeedNetworks/roots/issues/530)) ([e935a5a](https://github.com/MustardSeedNetworks/roots/commit/e935a5aa907897d56bd4c40f3cee68911e9ef002)), closes [#528](https://github.com/MustardSeedNetworks/roots/issues/528)
+
+
+### Bug Fixes
+
+* **redact:** leave nested YAML blocks and two diagnostic keys intact ([#529](https://github.com/MustardSeedNetworks/roots/issues/529)) ([7c21c98](https://github.com/MustardSeedNetworks/roots/commit/7c21c982ebbb65dc0c75f11b5d8b018ea4472554)), closes [#527](https://github.com/MustardSeedNetworks/roots/issues/527)
+* **update:** compare versions before taking the run lock ([#543](https://github.com/MustardSeedNetworks/roots/issues/543)) ([a6a7e60](https://github.com/MustardSeedNetworks/roots/commit/a6a7e609dcd42bf521cd7a824b50d9d8cdd41178))
+
+
+### Miscellaneous
+
+* release main ([#538](https://github.com/MustardSeedNetworks/roots/issues/538)) ([ee2bab4](https://github.com/MustardSeedNetworks/roots/commit/ee2bab43ef548ce29b2e5e62fc2d2ce613a63443))
+
 ## [0.63.0](https://github.com/MustardSeedNetworks/roots/compare/v0.62.0...v0.63.0) (2026-12-20)
 
 
