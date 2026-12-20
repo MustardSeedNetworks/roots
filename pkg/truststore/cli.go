@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 // ErrUsage marks a command line install-ca cannot run: an unknown flag, a
@@ -48,6 +50,10 @@ type Flags struct {
 	Cert             string
 	Uninstall        bool
 	PrintFingerprint bool
+	// Wait is how long an install waits for the service to write its
+	// certificate: an installer starts the service and trusts its
+	// certificate in one step.
+	Wait time.Duration
 }
 
 // Register binds --cert, --uninstall and --print-fingerprint on fs. A product
@@ -59,6 +65,8 @@ func (f *Flags) Register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.Uninstall, "uninstall", false, "remove the certificate from the trust store")
 	fs.BoolVar(&f.PrintFingerprint, "print-fingerprint", false,
 		"print the certificate's SHA-256 fingerprint and change nothing")
+	fs.DurationVar(&f.Wait, "wait", 0,
+		"how long to wait for the service to write its certificate before trusting it")
 }
 
 // Run parses args and runs install-ca, writing what it did to w. -h or --help
@@ -103,10 +111,14 @@ type env struct {
 	goos       string
 	euid       int
 	executable func() (string, error)
+	sleep      func(context.Context, time.Duration) error
 }
 
 func hostEnv() env {
-	return env{backend: hostBackend, now: time.Now, goos: runtime.GOOS, euid: os.Geteuid(), executable: os.Executable}
+	return env{
+		backend: hostBackend, now: time.Now, goos: runtime.GOOS, euid: os.Geteuid(), executable: os.Executable,
+		sleep: sleepCtx,
+	}
 }
 
 func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
@@ -125,7 +137,40 @@ func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
 	case f.Uninstall:
 		return uninstallCA(ctx, w, opts, e.backend)
 	default:
+		if err = waitForCert(ctx, opts.Locator, f.Wait, e); err != nil {
+			return err
+		}
 		return installCA(ctx, w, opts, e.backend, e.now)
+	}
+}
+
+// certPoll is how often an install looks for the certificate while it waits.
+const certPoll = 500 * time.Millisecond
+
+// waitForCert returns once the certificate exists or wait has passed;
+// whatever is then wrong with it, install reports in its own words.
+func waitForCert(ctx context.Context, loc httpserver.Locator, wait time.Duration, e env) error {
+	deadline := e.now().Add(wait)
+	for e.now().Before(deadline) {
+		var missing *httpserver.NotFoundError
+		if _, err := loc.Find(); !errors.As(err, &missing) {
+			return nil
+		}
+		if err := e.sleep(ctx, certPoll); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
