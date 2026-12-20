@@ -11,7 +11,7 @@
  */
 
 import { NODE_HEIGHT } from './layout.js';
-import type { DeviceNode } from './types.js';
+import type { TopologyCanvasNode } from './types.js';
 
 /** One horizontal band behind a rank of devices. */
 export interface Tier {
@@ -49,7 +49,7 @@ const BAND_PADDING = 60;
  * single band labelled "Core" would assert a tier the layout never derived —
  * so that case returns nothing, as does an empty graph.
  */
-export function deriveTiers(nodes: DeviceNode[]): Tier[] {
+export function deriveTiers(nodes: TopologyCanvasNode[]): Tier[] {
   if (nodes.length === 0) {
     return [];
   }
@@ -80,7 +80,7 @@ export function deriveTiers(nodes: DeviceNode[]): Tier[] {
  * too wide for a screen is wrapped onto several rows, so its members no longer
  * share a y. Bucketing by y is kept for the layouts that assign no rank.
  */
-function groupByRank(nodes: DeviceNode[]): number[][] {
+function groupByRank(nodes: TopologyCanvasNode[]): number[][] {
   const ranked = nodes.filter((node) => typeof node.data.rank === 'number');
   if (ranked.length === nodes.length && nodes.length > 0) {
     const byRank = new Map<number, number[]>();
@@ -94,7 +94,7 @@ function groupByRank(nodes: DeviceNode[]): number[][] {
 }
 
 /** groupByPosition buckets node y positions into ascending ranks. */
-function groupByPosition(nodes: DeviceNode[]): number[][] {
+function groupByPosition(nodes: TopologyCanvasNode[]): number[][] {
   const [firstY, ...restY] = nodes.map((n) => n.position.y).sort((a, b) => a - b);
 
   // No nodes means no ranks. The previous form seeded the first bucket with

@@ -89,7 +89,7 @@ describe('buildLayout', () => {
     const devices = [device('a'), device('b'), device('c')];
     const links = [link('a', 'b', { sourceInterface: 'Gi0/1' }), link('b', 'c')];
 
-    const layout = buildLayout(devices, links, 'hierarchical');
+    const layout = buildLayout(devices, links, 'hierarchical', new Set());
 
     expect(layout.nodes.map((n) => n.id).sort((a, b) => a.localeCompare(b))).toEqual([
       'a',
@@ -98,6 +98,62 @@ describe('buildLayout', () => {
     ]);
     expect(layout.edges).toHaveLength(2);
     expect(layout.placements.size).toBe(2);
+    expect(layout.links).toBe(links);
+  });
+
+  // A core over two access switches, so the core is not itself a leaf.
+  const hosts = ['h1', 'h2', 'h3'];
+  const campus = (): { devices: TopologyNode[]; links: TopologyLink[] } => ({
+    devices: [
+      device('core', undefined, 'router'),
+      device('access'),
+      device('access-2'),
+      ...hosts.map((name) => device(name, undefined, 'host')),
+    ],
+    links: [
+      link('core', 'access'),
+      link('core', 'access-2'),
+      ...hosts.map((host) => link('access', host)),
+    ],
+  });
+
+  it('lays a collapsed group out as a group node a rank below its parent, with one edge', () => {
+    const { devices, links } = campus();
+
+    const layout = buildLayout(devices, links, 'hierarchical', new Set());
+
+    const group = layout.nodes.find((node) => node.type === 'deviceGroup');
+    const parent = layout.nodes.find((node) => node.id === 'access');
+    expect(parent?.data.rank).toBe(1);
+    expect(group?.id).toBe('group:access');
+    expect(group?.data).toEqual({ rank: 2, type: 'host', parent: 'access', members: hosts });
+    expect(group?.position.y).toBeGreaterThan(parent?.position.y ?? Number.POSITIVE_INFINITY);
+    expect(layout.nodes.map((node) => node.id)).not.toContain('h1');
+    expect(layout.edges.map((edge) => [edge.source, edge.target])).toEqual([
+      ['core', 'access'],
+      ['core', 'access-2'],
+      ['access', 'group:access'],
+    ]);
+    expect(layout.links).toHaveLength(layout.edges.length);
+  });
+
+  it('collapses under the grid layout too, which assigns no rank', () => {
+    const { devices, links } = campus();
+
+    const group = buildLayout(devices, links, 'grid', new Set()).nodes.find(
+      (node) => node.type === 'deviceGroup',
+    );
+
+    expect(group?.data).toEqual({ type: 'host', parent: 'access', members: hosts });
+  });
+
+  it('draws an expanded group member by member', () => {
+    const { devices, links } = campus();
+
+    const layout = buildLayout(devices, links, 'hierarchical', new Set(['group:access']));
+
+    expect(layout.nodes.every((node) => node.type === 'device')).toBe(true);
+    expect(layout.nodes).toHaveLength(devices.length);
     expect(layout.links).toBe(links);
   });
 });

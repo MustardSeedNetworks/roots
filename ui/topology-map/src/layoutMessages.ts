@@ -7,6 +7,8 @@ export interface LayoutRequest {
   nodes: TopologyNode[];
   links: TopologyLink[];
   mode: LayoutMode;
+  /** Group ids the product shows expanded. A Set survives postMessage. */
+  expanded: ReadonlySet<string>;
 }
 
 export interface LayoutReply {

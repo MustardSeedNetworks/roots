@@ -3,6 +3,7 @@
  */
 
 import type { Edge, Node } from '@xyflow/react';
+import type { DeviceType } from './vocabulary.js';
 
 /**
  * Data for device nodes in the topology graph
@@ -78,6 +79,27 @@ export interface LinkEdgeData extends Record<string, unknown> {
  * Full node type for React Flow with device data
  */
 export type DeviceNode = Node<DeviceNodeData, 'device'>;
+
+/** Data for a group node: a parent's leaves drawn as one counted node. */
+export interface GroupNodeData extends Record<string, unknown> {
+  /** The rank the layout put the group in, as on `DeviceNodeData`. */
+  rank?: number;
+  /** The members' most common device type, which picks the symbol. */
+  type: DeviceType;
+  /** The device the members hang off. */
+  parent: string;
+  /** The members' names, in input order. The count is its length. */
+  members: string[];
+}
+
+/**
+ * A group node. Its React Flow type is `deviceGroup`: `group` is one of React
+ * Flow's built-in node types.
+ */
+export type GroupNode = Node<GroupNodeData, 'deviceGroup'>;
+
+/** Every node the layout puts on the canvas. */
+export type TopologyCanvasNode = DeviceNode | GroupNode;
 
 /**
  * Full edge type for React Flow with link data

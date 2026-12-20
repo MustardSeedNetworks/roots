@@ -14,6 +14,8 @@ Go module and of `@mustardseednetworks/auth-ui`.
   import from a Web Worker:
   - the input model: `TopologyNode`, `TopologyLink`, `TopologyNeighbor`;
   - the pipeline: `mergeLinks`, `filterGraph`, `neighbourhood`, `sitesOf`;
+  - the grouped overview: `collapseLeaves`, `groupId`, `MIN_GROUP_SIZE`,
+    `DeviceGroup`;
   - the layout: `buildLayout`, `layoutNodes`, `createEdges`, leaf packing,
     rank wrapping and chain folding;
   - label placement: `placeLabels`, `decorateEdges`;
@@ -23,7 +25,7 @@ Go module and of `@mustardseednetworks/auth-ui`.
     device colours.
 - `@mustardseednetworks/topology-map/react` holds what needs React or React
   Flow at runtime: the device symbols and `deviceTypeIcons`, `DeviceSymbolNode`,
-  `placeNodes` and `useTierBands`.
+  `GroupSymbolNode`, `placeNodes` and `useTierBands`.
 
 `react` and `@xyflow/react` are peer dependencies.
 
@@ -38,7 +40,12 @@ product's tooltip can wrap it. The product also owns:
   `buildLayout`. Bundlers resolve `new Worker(new URL(...))` reliably only
   inside the product's own source;
 - the names of the layout modes in `LAYOUT_MODES` and of the tier bands
-  (`Tier.label` is a key, not copy).
+  (`Tier.label` is a key, not copy);
+- the grouped overview's state. `buildLayout` collapses each device's leaves
+  into one `deviceGroup` node, except the group ids in the `expanded` set it is
+  given. The product keeps that set, remembers it per pack, and renders
+  `GroupSymbolNode` with its own label and accessible name, adding the id to
+  the set from `onExpand`.
 
 The input model is NIAC's API shape, so NIAC passes its responses straight
 in. A product whose device and link records differ maps them onto

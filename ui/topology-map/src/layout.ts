@@ -129,7 +129,10 @@ function gridLayout(devices: TopologyNode[]): DeviceNode[] {
  * A device with no links at all is not a leaf: it has no parent to sit under,
  * and dagre still has to place it.
  */
-function leavesByParent(devices: TopologyNode[], links: TopologyLink[]): Map<string, string[]> {
+export function leavesByParent(
+  devices: TopologyNode[],
+  links: TopologyLink[],
+): Map<string, string[]> {
   const present = new Set(devices.map((device) => device.name));
   const neighbours = new Map<string, Set<string>>();
   for (const link of links) {

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { type LayoutMode, NODE_WIDTH } from './layout.js';
 import { BAND_MARGIN, deriveTiers, type Tier, type TierExtent } from './tiers.js';
-import type { DeviceNode } from './types.js';
+import type { TopologyCanvasNode } from './types.js';
 
 /**
  * useTierBands derives the bands and their horizontal extent from the nodes
@@ -12,7 +12,7 @@ import type { DeviceNode } from './types.js';
  * them would assert a structure the layout never derived.
  */
 export function useTierBands(
-  nodes: DeviceNode[],
+  nodes: TopologyCanvasNode[],
   layoutMode: LayoutMode,
 ): { tiers: Tier[]; extent: TierExtent } {
   const tiers = useMemo(

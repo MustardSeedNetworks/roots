@@ -1,7 +1,7 @@
 import { type NodeHandle, Position } from '@xyflow/react';
 import { IN_FOCUS_CLASS } from './labelPlacement.js';
 import { NODE_HEIGHT, NODE_WIDTH } from './layout.js';
-import type { DeviceNode } from './types.js';
+import type { TopologyCanvasNode } from './types.js';
 
 // React Flow mounts every node it has not measured, whatever the culling says,
 // and holds fitView until they are all measured. A DeviceNode's box is fixed
@@ -25,7 +25,7 @@ const NODE_HANDLES: NodeHandle[] = [
 
 interface Placement {
   /** The nodes on the canvas now, as React Flow last reported them. */
-  current: DeviceNode[];
+  current: TopologyCanvasNode[];
   /** The focused node's neighbourhood; null when nothing is focused. */
   adjacent: ReadonlySet<string> | null;
   /** Positions the operator dragged to, saved across reloads. */
@@ -43,9 +43,9 @@ interface Placement {
  * neighbourhood rather than the pack.
  */
 export function placeNodes(
-  laidOut: DeviceNode[],
+  laidOut: TopologyCanvasNode[],
   { current, adjacent, saved, sameLayout }: Placement,
-): DeviceNode[] {
+): TopologyCanvasNode[] {
   const currentByName = new Map(current.map((node) => [node.id, node]));
   return laidOut.map((node) => {
     const existing = currentByName.get(node.id);

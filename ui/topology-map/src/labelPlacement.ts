@@ -15,7 +15,7 @@
  */
 
 import { NODE_HEIGHT, NODE_WIDTH } from './layout.js';
-import type { DeviceNode, LinkEdge, LinkEdgeData } from './types.js';
+import type { LinkEdge, LinkEdgeData, TopologyCanvasNode } from './types.js';
 
 /** A label box in canvas units, centred on (x, y). */
 interface Box {
@@ -76,7 +76,7 @@ function labelBox(x: number, y: number, text: string): Box {
 }
 
 /** The centre of a device's box, which is what edges run between. */
-function centreOf(node: DeviceNode): Box {
+function centreOf(node: TopologyCanvasNode): Box {
   return {
     x: node.position.x + NODE_WIDTH / 2,
     y: node.position.y + NODE_HEIGHT / 2,
@@ -94,7 +94,7 @@ function centreOf(node: DeviceNode): Box {
  * rows to spare — to work around it.
  */
 export function placeLabels(
-  nodes: DeviceNode[],
+  nodes: TopologyCanvasNode[],
   edges: LinkEdge[],
 ): Map<string, EdgeLabelPlacement> {
   const byId = new Map(nodes.map((node) => [node.id, node]));
