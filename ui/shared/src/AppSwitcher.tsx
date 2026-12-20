@@ -100,17 +100,17 @@ export function AppSwitcher({
 
   useEffect(() => {
     let live = true;
+    // The menu starts empty and is looked up once, so only a non-empty answer
+    // changes state. A failed or empty lookup renders nothing new, which keeps
+    // a product's shell tests from seeing a late update they never awaited.
     lookUp().then(
       (body) => {
-        if (live) {
-          setSiblings(parseSiblings(body));
+        const found = parseSiblings(body);
+        if (live && found.length > 0) {
+          setSiblings(found);
         }
       },
-      () => {
-        if (live) {
-          setSiblings([]);
-        }
-      },
+      () => {},
     );
     return () => {
       live = false;
