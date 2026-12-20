@@ -129,6 +129,36 @@ describe('AppSwitcher', () => {
     expect(screen.queryByTestId('app-switcher')).toBeNull();
   });
 
+  it('changes no state when the lookup fails or finds nothing, so a late answer needs no act()', async () => {
+    let resolve: (body: unknown) => void = () => {};
+    let reject: (err: unknown) => void = () => {};
+    render(
+      <AppSwitcher collapsed={false} label="apps" load={() => new Promise((r) => (resolve = r))} />,
+    );
+    render(
+      <AppSwitcher
+        collapsed={false}
+        label="apps"
+        load={() => new Promise((_, r) => (reject = r))}
+      />,
+    );
+    // Products run with React's act environment on (this package's suite does
+    // not set it), which is when React logs an update outside act().
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+    const errors = vi.spyOn(console, 'error');
+
+    // Settled outside act(): a state update here would log React's act warning.
+    resolve({ siblings: [] });
+    reject(new Error('no session'));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(errors).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+    errors.mockRestore();
+    delete env.IS_REACT_ACT_ENVIRONMENT;
+  });
+
   it('looks the siblings up once, however often the header re-renders', async () => {
     const load = vi.fn(() => Promise.resolve({ siblings: [stem] }));
     const { rerender } = render(<AppSwitcher collapsed={false} label="apps" load={() => load()} />);
