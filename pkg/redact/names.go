@@ -34,6 +34,11 @@ var (
 		{"license", "key"}, {"signing", "key"}, {"encryption", "key"},
 		{"ssh", "key"}, {"master", "key"}, {"pan", "key"},
 	}
+	// exemptKeys contain a credential word but name no secret, so a support
+	// bundle keeps their diagnostic value: an SNMPv3 auth_protocol is an
+	// algorithm (sha), and password_env names the variable a password is read
+	// from, not the password. Matched whole, separators removed.
+	exemptKeys = []string{"authprotocol", "passwordenv"}
 )
 
 // Key reports whether a log attribute, map or header key names a secret:
@@ -51,6 +56,9 @@ func (r *Redactor) Key(key string) bool {
 func (r *Redactor) keyMatches(key, except string) bool {
 	words := splitWords(key)
 	joined := strings.Join(words, "")
+	if slices.Contains(exemptKeys, joined) {
+		return false
+	}
 	for _, w := range substringWords {
 		if w != except && strings.Contains(joined, w) {
 			return true
@@ -130,6 +138,18 @@ func (r *Redactor) credentialName(s string, start, end int) bool {
 	return r.keyMatches(name[strings.LastIndexByte(name, '.')+1:], "session")
 }
 
+// opensBlock reports a name whose value, found on a later line, is not a
+// scalar but the start of a nested YAML block: a sequence item (- ...) or a
+// mapping key (key: ...). Masking it would corrupt the document, and the
+// block's own credential-named keys are still found and masked on their own.
+// A value on the same line is never a block.
+func opensBlock(separator, value string) bool {
+	if !strings.Contains(separator, "\n") {
+		return false
+	}
+	return value == "-" || strings.HasSuffix(value, ":")
+}
+
 // replaceAssigned masks the value of every pair whose name is a credential's,
 // keeping the name, the separator and the value's quotes. A pair whose name
 // is not a credential's is skipped without consuming its value, so the
@@ -147,6 +167,9 @@ func (r *Redactor) replaceAssigned(s string) string {
 			continue
 		}
 		valueEnd := valueStart + loc[1]
+		if opensBlock(s[m[4]:m[5]], s[valueStart:valueEnd]) {
+			continue
+		}
 		if schemeAlreadyRedacted(s[valueStart:valueEnd], s[valueEnd:]) {
 			continue
 		}
