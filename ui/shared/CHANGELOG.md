@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.3.0...ui-shared-v0.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ui-shared:** make the error details block keyboard-reachable ([#511](https://github.com/MustardSeedNetworks/roots/issues/511)) ([d5bf85b](https://github.com/MustardSeedNetworks/roots/commit/d5bf85b6b7343d4ac364e9b1eeaaf008cc791bbc))
+
 ## [0.3.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.2.0...ui-shared-v0.3.0) (2026-12-19)
 
 
