@@ -34,7 +34,7 @@ type Product struct {
 	DisplayName string
 	// Port is the canonical port. A product that finds it taken binds the
 	// first free one in Port+1..Port+httpserver.MaxPortOffset.
-	Port int
+	Port uint16
 }
 
 var table = []Product{
@@ -60,9 +60,9 @@ func Lookup(name string) (Product, bool) {
 
 // Ports is every port the product can bind under the default address: the
 // canonical port first, then the fallback window httpserver.Bind walks.
-func (p Product) Ports() []int {
-	ports := make([]int, 0, httpserver.MaxPortOffset+1)
-	for offset := range httpserver.MaxPortOffset + 1 {
+func (p Product) Ports() []uint16 {
+	ports := make([]uint16, 0, httpserver.MaxPortOffset+1)
+	for offset := range uint16(httpserver.MaxPortOffset + 1) {
 		ports = append(ports, p.Port+offset)
 	}
 	return ports

@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"strconv"
+	"net/netip"
+	"net/url"
 	"sync"
 	"time"
 
@@ -34,7 +34,7 @@ var ErrNotRunning = errors.New("fleet: product is not running")
 type Instance struct {
 	Product     string `json:"product"`
 	DisplayName string `json:"displayName"`
-	Port        int    `json:"port"`
+	Port        uint16 `json:"port"`
 	Version     string `json:"version"`
 }
 
@@ -75,13 +75,24 @@ func Find(ctx context.Context, product, host string) (Instance, error) {
 }
 
 func checkHost(host string) error {
-	if host == "localhost" || net.ParseIP(host) != nil {
-		return nil
-	}
-	return fmt.Errorf("fleet: host %q is not localhost or an IP address", host)
+	_, err := hostAddr(host)
+	return err
 }
 
-func find(ctx context.Context, client *http.Client, host string, p Product, ports []int) (Instance, error) {
+// hostAddr is the address a probe connects to: an IP literal, or IPv4
+// loopback for "localhost", where every product's default listener answers.
+func hostAddr(host string) (netip.Addr, error) {
+	if host == "localhost" {
+		return netip.AddrFrom4([4]byte{127, 0, 0, 1}), nil
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || addr.Zone() != "" {
+		return netip.Addr{}, fmt.Errorf("fleet: host %q is not localhost or an IP address", host)
+	}
+	return addr, nil
+}
+
+func find(ctx context.Context, client *http.Client, host string, p Product, ports []uint16) (Instance, error) {
 	found := make([]Instance, len(ports))
 	var wg sync.WaitGroup
 	for i, port := range ports {
@@ -105,9 +116,13 @@ func find(ctx context.Context, client *http.Client, host string, p Product, port
 	return Instance{}, ErrNotRunning
 }
 
-func probe(ctx context.Context, client *http.Client, host string, port int) (buildinfo.Info, error) {
-	url := "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + buildinfo.Path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func probe(ctx context.Context, client *http.Client, host string, port uint16) (buildinfo.Info, error) {
+	addr, err := hostAddr(host)
+	if err != nil {
+		return buildinfo.Info{}, err
+	}
+	target := url.URL{Scheme: "https", Host: netip.AddrPortFrom(addr, port).String(), Path: buildinfo.Path}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return buildinfo.Info{}, err
 	}

@@ -18,7 +18,7 @@ import (
 
 // product starts a TLS server answering /__version as name and returns its
 // loopback port.
-func product(t *testing.T, name, version string) int {
+func product(t *testing.T, name, version string) uint16 {
 	t.Helper()
 	srv := httptest.NewTLSServer(buildinfo.Handler(func() buildinfo.Info {
 		return buildinfo.Info{Product: name, Version: version}.Resolve()
@@ -28,7 +28,7 @@ func product(t *testing.T, name, version string) int {
 }
 
 // stranger is a TLS server on the window that is not a fleet product.
-func stranger(t *testing.T) int {
+func stranger(t *testing.T) uint16 {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>not a product</html>"))
@@ -38,31 +38,31 @@ func stranger(t *testing.T) int {
 }
 
 // closedPort is a loopback port nothing listens on.
-func closedPort(t *testing.T) int {
+func closedPort(t *testing.T) uint16 {
 	t.Helper()
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	port := ln.Addr().(*net.TCPAddr).AddrPort().Port()
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return port
 }
 
-func portOf(t *testing.T, raw string) int {
+func portOf(t *testing.T, raw string) uint16 {
 	t.Helper()
 	u, err := url.Parse(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port, err := strconv.Atoi(u.Port())
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return port
+	return uint16(port)
 }
 
 func TestFind(t *testing.T) {
@@ -75,15 +75,15 @@ func TestFind(t *testing.T) {
 
 	for _, tc := range []struct {
 		name     string
-		ports    []int
-		wantPort int
+		ports    []uint16
+		wantPort uint16
 		wantVer  string
 	}{
-		{name: "canonical port", ports: []int{canonical, closed}, wantPort: canonical, wantVer: "v1.2.3"},
-		{name: "fallback port", ports: []int{closed, sibling, other, fallback}, wantPort: fallback, wantVer: "v1.2.4"},
-		{name: "lowest matching port wins", ports: []int{canonical, fallback}, wantPort: canonical, wantVer: "v1.2.3"},
-		{name: "sibling answering as the wrong product", ports: []int{sibling, other}},
-		{name: "nothing running", ports: []int{closed}},
+		{name: "canonical port", ports: []uint16{canonical, closed}, wantPort: canonical, wantVer: "v1.2.3"},
+		{name: "fallback port", ports: []uint16{closed, sibling, other, fallback}, wantPort: fallback, wantVer: "v1.2.4"},
+		{name: "lowest matching port wins", ports: []uint16{canonical, fallback}, wantPort: canonical, wantVer: "v1.2.3"},
+		{name: "sibling answering as the wrong product", ports: []uint16{sibling, other}},
+		{name: "nothing running", ports: []uint16{closed}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := find(t.Context(), probeClient, "127.0.0.1", seed, tc.ports)
@@ -108,7 +108,7 @@ func TestFindCancelled(t *testing.T) {
 	seed, _ := Lookup(Seed)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := find(ctx, probeClient, "127.0.0.1", seed, []int{product(t, Seed, "v1")})
+	_, err := find(ctx, probeClient, "127.0.0.1", seed, []uint16{product(t, Seed, "v1")})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("find on a cancelled context = %v, want context.Canceled", err)
 	}
@@ -117,11 +117,11 @@ func TestFindCancelled(t *testing.T) {
 func TestFindDoesNotFollowRedirects(t *testing.T) {
 	target := product(t, Seed, "v1")
 	srv := httptest.NewTLSServer(http.RedirectHandler(
-		"https://127.0.0.1:"+strconv.Itoa(target)+buildinfo.Path, http.StatusFound))
+		"https://127.0.0.1:"+strconv.Itoa(int(target))+buildinfo.Path, http.StatusFound))
 	t.Cleanup(srv.Close)
 
 	seed, _ := Lookup(Seed)
-	if _, err := find(t.Context(), probeClient, "127.0.0.1", seed, []int{portOf(t, srv.URL)}); !errors.Is(err, ErrNotRunning) {
+	if _, err := find(t.Context(), probeClient, "127.0.0.1", seed, []uint16{portOf(t, srv.URL)}); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("find through a redirect = %v, want ErrNotRunning", err)
 	}
 }
@@ -132,6 +132,7 @@ func TestFindRejectsInput(t *testing.T) {
 		{product: Seed, host: "example.com"},
 		{product: Seed, host: "127.0.0.1:8443"},
 		{product: Seed, host: ""},
+		{product: Seed, host: "fe80::1%en0"},
 	} {
 		if _, err := Find(t.Context(), tc.product, tc.host); err == nil || errors.Is(err, ErrNotRunning) {
 			t.Errorf("Find(%q, %q) = %v, want an input error", tc.product, tc.host, err)
@@ -149,5 +150,18 @@ func TestVersionDocIsBounded(t *testing.T) {
 	t.Cleanup(srv.Close)
 	if _, err := probe(t.Context(), probeClient, "127.0.0.1", portOf(t, srv.URL)); err == nil {
 		t.Fatal("probe accepted a document past the size cap")
+	}
+}
+
+func TestHostAddr(t *testing.T) {
+	for host, want := range map[string]string{
+		"localhost":  "127.0.0.1",
+		"192.0.2.10": "192.0.2.10",
+		"::1":        "::1",
+	} {
+		got, err := hostAddr(host)
+		if err != nil || got.String() != want {
+			t.Errorf("hostAddr(%q) = %v, %v; want %s", host, got, err, want)
+		}
 	}
 }
