@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.13.0...auth-ui-v0.14.0) (2026-12-20)
+
+
+### Features
+
+* **auth-ui:** shared first-run setup wizard (FR-F2) ([#526](https://github.com/MustardSeedNetworks/roots/issues/526)) ([31fdba5](https://github.com/MustardSeedNetworks/roots/commit/31fdba5e4ffa6a342421a75d06bb20e307041069))
+
 ## [0.13.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.12.0...auth-ui-v0.13.0) (2026-12-20)
 
 
