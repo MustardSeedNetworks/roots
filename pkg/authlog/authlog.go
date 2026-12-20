@@ -2,8 +2,8 @@
 
 // Package authlog emits the fleet-wide authentication records, so one SIEM
 // rule matches them in any product: event=auth.forbidden for every denial,
-// 401 or 403, and event=auth.login, auth.logout or auth.step_up for a
-// sign-in, sign-out or step-up that succeeded. Which requests are denied or
+// 401 or 403, and event=auth.login, auth.logout, auth.step_up or auth.recovery
+// for a sign-in, sign-out, step-up or password recovery that succeeded. Which requests are denied or
 // admitted, and why, is the product's decision; this package fixes the event
 // names, the reason vocabulary and the attribute keys. A product adds
 // attributes of its own through the logger it passes (logger.With).
@@ -58,6 +58,9 @@ const (
 	// EventStepUp: a signed-in caller re-entered their password to confirm a
 	// sensitive action.
 	EventStepUp Event = "auth.step_up"
+	// EventRecovery: a forgotten password was reset, by a passkey proof or
+	// by file-trigger recovery.
+	EventRecovery Event = "auth.recovery"
 )
 
 // Succeeded logs one successful authentication step at info level, with the

@@ -79,6 +79,12 @@ serves: `SetupStatus` (`GET /api/v1/setup/status`), `SetupCompleteRequest`
 (`POST /api/v1/recovery/complete`: `token`, `password`). They mirror roots
 `setupcode.Status` / `CompleteRequest` and `recovery.Status` /
 `CompleteRequest`; `isSetupStatus` and `isRecoveryStatus` validate a response.
+Passkey recovery ("Forgot password" for an account with a passkey) adds
+`PasskeyRecoveryGrant` (`POST /api/v1/recovery/passkey/finish`: `grant`,
+`expiresAt`, checked by `isPasskeyRecoveryGrant`) and
+`PasskeyRecoveryCompleteRequest` (`POST /api/v1/recovery/passkey/complete`:
+`grant`, `password`), mirroring roots `recovery.PasskeyGrant` /
+`PasskeyCompleteRequest`.
 
 An installer opens or prints the first-run link roots `setupcode.Link` builds,
 `https://<host>:<port>/setup#code=<code>`. The code rides in the fragment, so
