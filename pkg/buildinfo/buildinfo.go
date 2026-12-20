@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package buildinfo is the fleet's build-metadata contract: the four fields a
-// release binary is stamped with and the unauthenticated GET /__version
-// document that reports them, so an operator can verify which binary is
-// running and that its UI was embedded.
+// Package buildinfo is the fleet's build-metadata contract: which product a
+// binary is, the four fields a release is stamped with, and the
+// unauthenticated GET /__version document that reports them, so an operator
+// can verify which binary is running and that its UI was embedded, and a
+// launcher probing a port can tell which product answered.
 //
 // The ldflags variables stay in each product's internal/version package, since
 // -X can only set a package-level string and the import path is the product's.
@@ -21,13 +22,19 @@ const (
 	// DefaultVersion is reported when neither ldflags nor the toolchain
 	// supplied a version.
 	DefaultVersion = "dev"
-	// Unknown is reported for a commit, build time or UI hash that is not known.
+	// Unknown is reported for a product, commit, build time or UI hash that is
+	// not known.
 	Unknown = "unknown"
 )
 
 // Info is the build metadata. The JSON keys are the contract shared by every
 // product's /__version.
 type Info struct {
+	// Product is the fleet name ("seed", "stem", "niac", "trellis"), a
+	// constant the product sets rather than an ldflags stamp. The products'
+	// fallback port windows overlap, so a port alone does not say which
+	// product is behind it.
+	Product     string `json:"product"`
 	Version     string `json:"version"`
 	Commit      string `json:"commit"`
 	BuildTime   string `json:"buildTime"`
@@ -44,6 +51,9 @@ func (i Info) Resolve() Info {
 }
 
 func (i Info) resolve(bi *debug.BuildInfo) Info {
+	if i.Product == "" {
+		i.Product = Unknown
+	}
 	if i.Version == "" {
 		i.Version, i.Commit, i.BuildTime = fromBuildInfo(bi)
 	}

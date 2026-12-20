@@ -47,6 +47,16 @@ linters:
         linters:
           - gosec
         text: G204|G702
+      # G402 flags InsecureSkipVerify. The fleet probe reads the public
+      # /__version document of a sibling product on this machine and sends
+      # nothing; before the installer trusts the fleet CA every product's
+      # certificate is self-signed, so verifying would fail exactly when
+      # discovery is first needed. Scoped to the probe, so a skipped
+      # verification anywhere else is still a finding.
+      - path: pkg/fleet/find\.go
+        linters:
+          - gosec
+        text: G402
       # G401 and G505 flag SHA-1. The Pwned Passwords range API is keyed by
       # SHA-1 and nothing else: the digest only picks the 5-character range
       # prefix the request sends, and is never stored or compared for

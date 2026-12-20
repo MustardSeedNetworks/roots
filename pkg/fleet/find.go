@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package fleet
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/buildinfo"
+)
+
+// ProbeTimeout bounds each port probe. Every port of a product's window is
+// probed at once, so this is also roughly how long a miss takes.
+const ProbeTimeout = 300 * time.Millisecond
+
+// maxVersionDoc caps how much of a /__version answer is read. The document is
+// a handful of short strings; anything larger is not a product.
+const maxVersionDoc = 4 << 10
+
+// ErrNotRunning is returned by [Find] when no port in the product's window
+// answers as that product.
+var ErrNotRunning = errors.New("fleet: product is not running")
+
+// Instance is a running product found by [Find].
+type Instance struct {
+	Product     string `json:"product"`
+	DisplayName string `json:"displayName"`
+	Port        int    `json:"port"`
+	Version     string `json:"version"`
+}
+
+// probeClient skips certificate verification for this probe only. The probe
+// reads the public /__version document and sends nothing, and before the
+// installer trusts the fleet CA a product's certificate is self-signed, so
+// verification would fail exactly when the launcher is first used. No proxy:
+// the target is this machine or the interface a request arrived on.
+var probeClient = &http.Client{
+	Timeout: ProbeTimeout,
+	Transport: &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+		TLSClientConfig: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true,
+		},
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+// Find probes https://host:port/__version over every port in product's window
+// concurrently and returns the lowest port whose answer names product. host
+// must be "localhost" or an IP literal (the address a request arrived on);
+// Find never probes a port outside the fleet table, so a caller cannot turn it
+// into a request to an arbitrary service.
+func Find(ctx context.Context, product, host string) (Instance, error) {
+	p, ok := Lookup(product)
+	if !ok {
+		return Instance{}, fmt.Errorf("fleet: unknown product %q", product)
+	}
+	if err := checkHost(host); err != nil {
+		return Instance{}, err
+	}
+	return find(ctx, probeClient, host, p, p.Ports())
+}
+
+func checkHost(host string) error {
+	if host == "localhost" || net.ParseIP(host) != nil {
+		return nil
+	}
+	return fmt.Errorf("fleet: host %q is not localhost or an IP address", host)
+}
+
+func find(ctx context.Context, client *http.Client, host string, p Product, ports []int) (Instance, error) {
+	found := make([]Instance, len(ports))
+	var wg sync.WaitGroup
+	for i, port := range ports {
+		wg.Go(func() {
+			doc, err := probe(ctx, client, host, port)
+			if err == nil && doc.Product == p.Name {
+				found[i] = Instance{Product: p.Name, DisplayName: p.DisplayName, Port: port, Version: doc.Version}
+			}
+		})
+	}
+	wg.Wait()
+
+	for _, inst := range found {
+		if inst.Port != 0 {
+			return inst, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Instance{}, fmt.Errorf("fleet: find %s: %w", p.Name, err)
+	}
+	return Instance{}, ErrNotRunning
+}
+
+func probe(ctx context.Context, client *http.Client, host string, port int) (buildinfo.Info, error) {
+	url := "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + buildinfo.Path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return buildinfo.Info{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return buildinfo.Info{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return buildinfo.Info{}, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	var doc buildinfo.Info
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxVersionDoc)).Decode(&doc); err != nil {
+		return buildinfo.Info{}, err
+	}
+	if doc.Version == "" {
+		doc.Version = buildinfo.Unknown
+	}
+	return doc, nil
+}
