@@ -423,3 +423,39 @@ describe('RailFooter touch targets', () => {
     }
   });
 });
+
+describe('RailFooter apps', () => {
+  it('leads the actions with the app switcher when siblings run', async () => {
+    vi.useRealTimers();
+    const load = () =>
+      Promise.resolve({
+        siblings: [{ product: 'stem', displayName: 'Stem', port: 8444, version: 'v1' }],
+      });
+    render(<RailFooter {...full()} apps={{ label: 'Mustard Seed apps', load }} />);
+    await act(async () => {});
+
+    const apps = screen.getByTestId('rail-apps');
+    expect(apps.getAttribute('aria-label')).toBe('Mustard Seed apps');
+    expect(apps.className).toContain('h-10');
+    const row = apps.closest('div.flex.min-w-0.gap-1');
+    expect(row?.querySelector('button')).toBe(apps);
+
+    fireEvent.click(apps);
+    expect(
+      within(screen.getByTestId('rail-apps-menu')).getByRole('menuitem', { name: 'Stem' }),
+    ).toBeTruthy();
+  });
+
+  it('draws no switcher when no sibling runs', async () => {
+    vi.useRealTimers();
+    render(
+      <RailFooter
+        {...full()}
+        apps={{ label: 'apps', load: () => Promise.resolve({ siblings: [] }) }}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.queryByTestId('rail-apps')).toBeNull();
+    expect(screen.getByTestId('rail-help')).toBeTruthy();
+  });
+});
