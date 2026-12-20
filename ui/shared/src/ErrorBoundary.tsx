@@ -14,7 +14,8 @@
  * next page.
  */
 import { CircleAlert, RefreshCw } from 'lucide-react';
-import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useId } from 'react';
+import { useScrollable } from './useScrollable.js';
 
 export interface ErrorBoundaryLabels {
   title: ReactNode;
@@ -24,6 +25,8 @@ export interface ErrorBoundaryLabels {
   retry?: ReactNode;
   /** The app boundary's Home link, shown with `homeHref`. */
   home?: ReactNode;
+  /** Names the error-message block that `showDetails` prints. Default: the title. */
+  details?: ReactNode;
 }
 
 export interface ErrorFallbackProps {
@@ -49,6 +52,31 @@ export interface ErrorBoundaryProps {
 
 interface State {
   error: Error | null;
+}
+
+// A long message scrolls sideways, and a scroller must be reachable from the
+// keyboard (axe scrollable-region-focusable). While it overflows it takes
+// focus and a name, as DataTable's frame does; the name comes from a hidden
+// element, which aria-labelledby still reads.
+function ErrorDetails({ message, label }: { message: string; label: ReactNode }): ReactNode {
+  const labelId = useId();
+  const block = useScrollable<HTMLPreElement>();
+  const focusable = block.scrolls ? { tabIndex: 0, role: 'group', 'aria-labelledby': labelId } : {};
+  return (
+    <>
+      <span id={labelId} hidden>
+        {label}
+      </span>
+      <pre
+        ref={block.ref}
+        data-testid="error-boundary-details"
+        {...focusable}
+        className="mt-3 overflow-x-auto rounded text-left text-text-muted text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary focus-visible:outline-offset-2"
+      >
+        {message}
+      </pre>
+    </>
+  );
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
@@ -80,14 +108,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
 
   private details(error: Error): ReactNode {
     if (!this.props.showDetails) return null;
-    return (
-      <pre
-        data-testid="error-boundary-details"
-        className="mt-3 overflow-x-auto text-left text-xs text-text-muted"
-      >
-        {error.message}
-      </pre>
-    );
+    const { labels } = this.props;
+    return <ErrorDetails message={error.message} label={labels.details ?? labels.title} />;
   }
 
   private renderApp(error: Error): ReactNode {
