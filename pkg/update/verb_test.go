@@ -65,7 +65,7 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 				}
 			}
 			if tc.request {
-				if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+				if err := update.SaveRequest(dir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -90,7 +90,7 @@ func TestDueDropsTheRequestWhenSetupStateIsUnreadable(t *testing.T) {
 	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeCheck}); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(dir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	unreadable := func() (bool, error) { return false, errors.New("credential store unreadable") }
@@ -132,7 +132,7 @@ func TestTakeRequestRefusesWhatItCannotTrust(t *testing.T) {
 // take it.
 func TestPendingRequestReadsWithoutTaking(t *testing.T) {
 	dir := t.TempDir()
-	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(dir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -199,7 +199,7 @@ func TestSaveNeverWritesThroughALeftoverTempFile(t *testing.T) {
 // trigger watching for the request cannot loop.
 func TestDueTakesTheRequestEvenWhenSettingsAreBad(t *testing.T) {
 	dir := t.TempDir()
-	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(dir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, update.SettingsName), []byte("not json"), 0o600); err != nil {

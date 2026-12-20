@@ -4,7 +4,6 @@ package update
 
 import (
 	"errors"
-	"io/fs"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
@@ -21,35 +20,41 @@ const (
 	TriggerRequest Trigger = "request"
 	// TriggerAutomatic is the automatic install mode.
 	TriggerAutomatic Trigger = "automatic"
+	// TriggerRollback is an administrator's rollback request. It makes no
+	// network request, so the callout gate does not hold it.
+	TriggerRollback Trigger = "rollback"
 )
 
 // Due decides, from the data directory alone, whether a scheduled run of the
-// verb installs. A request that is due is left in place: Updater.Run takes it
+// verb runs. A request that is due is left in place: Updater.Run takes it
 // once it holds the run lock, so a request made during a run survives the
-// run and installs on the next trigger after it. A request is honoured only
-// while the [CalloutGate] is open: one left behind after checking was turned
-// off, or found before setup is complete, is dropped, and dropped reports
-// that. A settings file the verb cannot read drops the request too, so a
-// trigger that fires while the file exists cannot run the verb in a loop.
-// Nothing is due before setup is complete; a missing setup predicate, or a
-// setup state the product cannot read, drops the request and returns the
-// error.
+// run and runs on the next trigger after it. An install request is honoured
+// only while the [CalloutGate] is open: one left behind after updates were
+// turned off, or found before setup is complete, is dropped, and dropped
+// reports that. A rollback request calls out nowhere, so it is due whatever
+// the gate says. A request or settings file the verb cannot read drops the
+// request too, so a trigger that fires while the file exists cannot run the
+// verb in a loop. Nothing calls out before setup is complete; a missing setup
+// predicate drops the request and returns the error, and so does a setup
+// state the product cannot read, unless a rollback is due.
 func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, settings Settings, dropped bool, err error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
 		return TriggerNone, Settings{}, false, err
 	}
 	defer root.Close()
-	_, err = root.Lstat(RequestName)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return TriggerNone, Settings{}, false, err
+	req, requested, err := readRequest(root)
+	if err != nil {
+		return TriggerNone, Settings{}, requested, errors.Join(err, removeRequest(root))
 	}
-	requested := err == nil
 	settings, err = LoadSettings(dataDir)
 	if err != nil {
 		return TriggerNone, Settings{}, requested, errors.Join(err, removeRequest(root))
 	}
 	gate, err := CalloutGate(dataDir, setupComplete)
+	if err == nil && requested && req.Action == ActionRollback {
+		return TriggerRollback, settings, false, nil
+	}
 	if err == nil {
 		err = gate.Open()
 	}
@@ -72,10 +77,13 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 }
 
 // StatusFor is the record of an attempt from running to the version it
-// installed, given the updater's result.
+// installed, given the updater's result. Run installs only a newer release,
+// or an older one on a rollback request, so the versions tell them apart.
 func StatusFor(at time.Time, running, installed string, err error) Status {
 	st := Status{At: at.UTC(), From: running, To: installed, Outcome: OutcomeInstalled}
 	switch {
+	case err == nil && installed != "" && Newer(running, installed):
+		st.Outcome = OutcomeReverted
 	case err == nil:
 	case errors.Is(err, ErrNotNewer):
 		st.Outcome = OutcomeUpToDate
@@ -83,6 +91,8 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 		st.Outcome = OutcomeRunActive
 	case errors.Is(err, ErrRolledBack):
 		st.Outcome = OutcomeRolledBack
+	case errors.Is(err, ErrHeld):
+		st.Outcome = OutcomeHeld
 	default:
 		st.Outcome = OutcomeFailed
 	}

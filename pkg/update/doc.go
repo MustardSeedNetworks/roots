@@ -15,8 +15,10 @@
 // timer or path trigger, verifies a release offline with pkg/release, copies
 // the state directory, installs it with the method that owns the running
 // binary, and rolls back to the verified previous release if the new one is
-// not healthy (Updater). Only a newer release is ever installed, and never
-// while the product's run lock is held.
+// not healthy (Updater). It keeps the previous release and state as a
+// rollback point, which an administrator's rollback request restores. Only a
+// newer release is ever installed, except by that request, and never while
+// the product's run lock is held.
 //
 // Product policy stays in each product: its Product (names and paths), what
 // holds the run lock, and how its health is read.

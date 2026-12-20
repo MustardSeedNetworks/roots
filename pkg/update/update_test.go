@@ -23,9 +23,16 @@ import (
 type fakeSource struct {
 	latest string
 	err    error
+	// lookups, when set, counts calls to Latest.
+	lookups *int
 }
 
-func (s fakeSource) Latest(context.Context) (string, error) { return s.latest, s.err }
+func (s fakeSource) Latest(context.Context) (string, error) {
+	if s.lookups != nil {
+		*s.lookups++
+	}
+	return s.latest, s.err
+}
 
 func (fakeSource) Open(context.Context, string, string) (io.ReadCloser, error) {
 	return nil, errors.New("not used")
@@ -34,8 +41,17 @@ func (fakeSource) Open(context.Context, string, string) (io.ReadCloser, error) {
 var errNetworkDown = errors.New("dial tcp: network is unreachable")
 
 // fakeFetcher writes the asset as if it had verified, unless the tag is
-// listed as failing verification.
+// listed as failing verification. Verify accepts an asset that still holds
+// its tag.
 type fakeFetcher struct{ refuse map[string]bool }
+
+func (f fakeFetcher) Verify(tag, dir, asset string) error {
+	got, err := os.ReadFile(filepath.Join(dir, asset)) // #nosec G304 -- test fixture
+	if err != nil || f.refuse[tag] || string(got) != tag {
+		return release.ErrVerification
+	}
+	return nil
+}
 
 func (f fakeFetcher) Fetch(_ context.Context, _ release.Source, tag, asset, dir string) (string, error) {
 	if f.refuse[tag] {
@@ -54,6 +70,9 @@ type fakeMethod struct {
 	restarts int
 	// crashOn makes the service restart itself once after starting this tag.
 	crashOn string
+	// failStop makes the nth call to Stop (from 1) fail.
+	failStop int
+	stops    int
 }
 
 func (*fakeMethod) Name() string { return "fake" }
@@ -81,6 +100,10 @@ func (m *fakeMethod) Apply(_ context.Context, path string) error { return m.inst
 func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.install("reapply", path) }
 
 func (m *fakeMethod) Stop(context.Context) error {
+	m.stops++
+	if m.stops == m.failStop {
+		return errors.New("the service manager refused")
+	}
 	m.calls = append(m.calls, "stop")
 	return nil
 }
@@ -196,8 +219,12 @@ func TestUpdateInstallsTheNewerRelease(t *testing.T) {
 	if want := []string{"stop", "apply v0.29.0", "start"}; !slices.Equal(f.method.calls, want) {
 		t.Fatalf("calls = %v; want %v", f.method.calls, want)
 	}
-	if left := f.leftovers(t); len(left) != 0 {
-		t.Fatalf("left behind %v; want the staging directory removed", left)
+	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
+		t.Fatalf("left behind %v; want only the rollback point", left)
+	}
+	point, found, err := update.LoadRollbackPoint(f.dataDir)
+	if err != nil || !found || point.Version != "0.28.0" || point.ReplacedBy != "0.29.0" || point.At.IsZero() {
+		t.Fatalf("LoadRollbackPoint = %+v, %v, %v", point, found, err)
 	}
 }
 
@@ -358,7 +385,7 @@ func TestUpdateIgnoresCancellationOnceStarted(t *testing.T) {
 // attempt that got the lock answers the request, whatever its outcome.
 func TestUpdateTakesTheRequestUnderTheRunLock(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.28.0")
-	if err := update.SaveRequest(f.dataDir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 

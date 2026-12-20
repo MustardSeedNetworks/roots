@@ -23,7 +23,7 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.SaveRequest(real, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(real, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, call := range map[string]func() error{

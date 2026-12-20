@@ -160,51 +160,100 @@ func SaveSetupChoice(dataDir string, choice setupcode.Updates) error {
 	return SaveSettings(dataDir, settings)
 }
 
-// Request is an administrator's request to install the newest release now.
-// It names no version or source: the verb resolves and verifies the newest
-// release from the saved source, exactly as a scheduled run does.
+// Action is what an administrator's request asks the verb to do.
+type Action string
+
+// The actions. There is no zero action.
+const (
+	// ActionInstall installs the newest release now.
+	ActionInstall Action = "install"
+	// ActionRollback restores the release, and the state, from before the
+	// last update ([RollbackPoint]). It makes no network request.
+	ActionRollback Action = "rollback"
+)
+
+// ErrAction reports a request whose action is neither install nor rollback.
+var ErrAction = errors.New(`update request action must be "install" or "rollback"`)
+
+// Request is an administrator's request to the verb. It names no version or
+// source: an install resolves and verifies the newest release from the saved
+// source, exactly as a scheduled run does, and a rollback restores only the
+// point the verb itself kept. Admin scope, step-up and CSRF on the route that
+// writes it are the product's.
 type Request struct {
+	Action      Action    `json:"action"`
 	RequestedAt time.Time `json:"requestedAt"`
 	// By is the account that asked, for the log.
 	By string `json:"by"`
 }
 
-// SaveRequest writes an install request for the verb to pick up.
+// Validate refuses an action the verb would have to guess at.
+func (r Request) Validate() error {
+	if r.Action != ActionInstall && r.Action != ActionRollback {
+		return fmt.Errorf("%w, not %q", ErrAction, r.Action)
+	}
+	return nil
+}
+
+// SaveRequest writes a request for the verb to pick up, replacing any that is
+// waiting.
 func SaveRequest(dataDir string, req Request) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
 	return writeFile(dataDir, RequestName, req)
 }
 
-// TakeRequest reads and removes the install request, so one request causes
-// at most one attempt. A missing file is no request.
+// TakeRequest reads and removes the request, so one request causes at most
+// one attempt. A missing file is no request; one the verb cannot read or
+// validate is removed and returned as an error.
 func TakeRequest(dataDir string) (Request, bool, error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
 		return Request{}, false, err
 	}
 	defer root.Close()
-	var req Request
-	found, err := readIn(root, RequestName, &req)
-	if err != nil || !found {
-		return Request{}, found, err
+	req, found, err := readRequest(root)
+	if !found {
+		return Request{}, false, err
 	}
-	if err = removeRequest(root); err != nil {
+	if rmErr := removeRequest(root); rmErr != nil || err != nil {
+		return Request{}, false, errors.Join(err, rmErr)
+	}
+	return req, true, nil
+}
+
+// PendingRequest returns the waiting request, without taking it. found is
+// false when none is waiting.
+func PendingRequest(dataDir string) (req Request, found bool, err error) {
+	root, err := OpenDataDir(dataDir)
+	if err != nil {
+		return Request{}, false, err
+	}
+	defer root.Close()
+	req, found, err = readRequest(root)
+	if err != nil || !found {
 		return Request{}, false, err
 	}
 	return req, true, nil
 }
 
-// PendingRequest returns the waiting install request, without taking it.
-// found is false when none is waiting.
-func PendingRequest(dataDir string) (req Request, found bool, err error) {
-	found, err = readFile(dataDir, RequestName, &req)
-	if err != nil || !found {
-		return Request{}, found, err
+// readRequest reads the request in the opened data directory. found is true
+// whenever the file exists, even when err reports it unreadable.
+func readRequest(root *os.Root) (req Request, found bool, err error) {
+	if _, err = root.Lstat(RequestName); errors.Is(err, fs.ErrNotExist) {
+		return Request{}, false, nil
+	} else if err != nil {
+		return Request{}, true, fmt.Errorf("read %s: %w", RequestName, err)
 	}
-	return req, true, nil
+	if _, err = readIn(root, RequestName, &req); err == nil {
+		err = req.Validate()
+	}
+	return req, true, err
 }
 
-// removeRequest removes the install request, if there is one, without
-// reading it: a request the verb cannot parse is still consumed.
+// removeRequest removes the request, if there is one, without reading it: a
+// request the verb cannot parse is still consumed.
 func removeRequest(root *os.Root) error {
 	if err := root.Remove(RequestName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove the update request: %w", err)
@@ -222,6 +271,12 @@ const (
 	OutcomeRolledBack Outcome = "rolled_back"
 	OutcomeFailed     Outcome = "failed"
 	OutcomeRunActive  Outcome = "run_active"
+	// OutcomeReverted is a rollback an administrator asked for. A failed
+	// update that undid itself is OutcomeRolledBack.
+	OutcomeReverted Outcome = "reverted"
+	// OutcomeHeld is an automatic run that found only the release an
+	// administrator rolled back.
+	OutcomeHeld Outcome = "held"
 )
 
 // Status is the outcome of the last update attempt, for the UI.

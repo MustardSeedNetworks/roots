@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/release"
+	"github.com/MustardSeedNetworks/roots/pkg/update"
+)
+
+// updated is a fixture that updated 0.28.0 to 0.29.0 and then saved new
+// results, and now runs 0.29.0.
+func updated(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dataDir, "widget.db"), []byte("migrated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.updater.Running = "0.29.0"
+	f.method.calls = nil
+	return f
+}
+
+func requestRollback(t *testing.T, dir string) {
+	t.Helper()
+	if err := update.SaveRequest(dir, update.Request{Action: update.ActionRollback, RequestedAt: time.Now(), By: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rollbackDir(f *fixture) string {
+	return filepath.Join(filepath.Dir(f.dataDir), ".widget-rollback")
+}
+
+// An administrator's rollback restores the previous release with the state
+// it last ran on, without a network request, and holds the release it
+// replaced from the next automatic run.
+func TestRollbackRestoresThePreviousRelease(t *testing.T) {
+	f := updated(t)
+	lookups := 0
+	f.updater.Source = fakeSource{latest: "v0.29.0", lookups: &lookups}
+	requestRollback(t, f.dataDir)
+
+	got, err := f.updater.Run(t.Context())
+	if err != nil || got != "0.28.0" {
+		t.Fatalf("Run = %q, %v; want 0.28.0", got, err)
+	}
+	if want := []string{"stop", "reapply v0.28.0", "start"}; !slices.Equal(f.method.calls, want) {
+		t.Fatalf("calls = %v; want %v", f.method.calls, want)
+	}
+	if lookups != 0 {
+		t.Fatalf("the rollback looked up the source %d times", lookups)
+	}
+	if got := f.read(t, "widget.db"); got != "results" {
+		t.Fatalf("widget.db after rollback = %q; want the state from before the update", got)
+	}
+	if _, found, err := update.LoadRollbackPoint(f.dataDir); found || err != nil {
+		t.Fatalf("the rollback is still offered: %v, %v", found, err)
+	}
+	if _, pending, _ := update.PendingRequest(f.dataDir); pending {
+		t.Fatal("the rollback request was not taken")
+	}
+	if st := update.StatusFor(time.Now(), "0.29.0", got, err); st.Outcome != update.OutcomeReverted {
+		t.Fatalf("status = %+v; want reverted", st)
+	}
+
+	// The release it replaced is held from an automatic run...
+	f.updater.Running = "0.28.0"
+	f.method.calls = nil
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Fatalf("automatic Run after rollback = %v; want ErrHeld", err)
+	}
+	if st := update.StatusFor(time.Now(), "0.28.0", "", err); st.Outcome != update.OutcomeHeld {
+		t.Fatalf("status = %+v; want held", st)
+	}
+	if len(f.method.calls) != 0 {
+		t.Fatalf("a held run touched the service: %v", f.method.calls)
+	}
+	// ...a second rollback has nothing to restore...
+	requestRollback(t, f.dataDir)
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNoRollbackPoint) {
+		t.Fatalf("second rollback = %v; want ErrNoRollbackPoint", err)
+	}
+	// ...and an explicit install request installs it again.
+	if err = update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("requested Run after rollback = %q, %v; want 0.29.0", got, err)
+	}
+}
+
+// A rollback refuses before touching anything when there is nothing it can
+// trust to restore.
+func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(*testing.T, *fixture)
+		wantIs  error
+		wantErr string
+	}{
+		{
+			name: "no update kept",
+			prepare: func(t *testing.T, f *fixture) {
+				if err := os.RemoveAll(rollbackDir(f)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantIs: update.ErrNoRollbackPoint,
+		},
+		{
+			name:    "another version is running",
+			prepare: func(_ *testing.T, f *fixture) { f.updater.Running = "0.30.0" },
+			wantIs:  update.ErrNoRollbackPoint,
+		},
+		{
+			name: "kept artifact altered",
+			prepare: func(t *testing.T, f *fixture) {
+				path := filepath.Join(rollbackDir(f), "previous", "widget_0.28.0_amd64.deb")
+				if err := os.WriteFile(path, []byte("v0.27.0"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantIs: release.ErrVerification,
+		},
+		{
+			name: "kept forward artifact refused",
+			prepare: func(_ *testing.T, f *fixture) {
+				f.updater.Verifier = fakeFetcher{refuse: map[string]bool{"v0.29.0": true}}
+			},
+			wantIs: release.ErrVerification,
+		},
+		{
+			name: "directory others can write",
+			prepare: func(t *testing.T, f *fixture) {
+				if runtime.GOOS == "windows" {
+					t.Skip("the Windows rollback directory is guarded by its ACL")
+				}
+				if err := os.Chmod(rollbackDir(f), 0o777); err != nil { // #nosec G302 -- the case under test
+					t.Fatal(err)
+				}
+			},
+			wantErr: "not a directory only this user can use",
+		},
+		{
+			name: "a run is active",
+			prepare: func(t *testing.T, f *fixture) {
+				unlock, err := update.NewRunGuard(f.dataDir).Acquire()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(unlock)
+			},
+			wantIs: update.ErrRunActive,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := updated(t)
+			requestRollback(t, f.dataDir)
+			tc.prepare(t, f)
+
+			_, err := f.updater.Run(t.Context())
+			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("Run = %v; want %v %q", err, tc.wantIs, tc.wantErr)
+			}
+			if len(f.method.calls) != 0 {
+				t.Fatalf("calls = %v; want none", f.method.calls)
+			}
+			if got := f.read(t, "widget.db"); got != "migrated" {
+				t.Fatalf("widget.db = %q; want it untouched", got)
+			}
+		})
+	}
+}
+
+// A rollback whose previous release does not come up goes forward again, to
+// the release and the state it started from.
+func TestFailedRollbackRestoresTheRunningRelease(t *testing.T) {
+	f := updated(t)
+	f.healthy = func(v string) bool { return v != "0.28.0" }
+	requestRollback(t, f.dataDir)
+
+	_, err := f.updater.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "the rollback to 0.28.0 failed and 0.29.0 was restored") {
+		t.Fatalf("Run = %v; want a failed rollback that restored 0.29.0", err)
+	}
+	want := []string{"stop", "reapply v0.28.0", "start", "stop", "apply v0.29.0", "start"}
+	if !slices.Equal(f.method.calls, want) {
+		t.Fatalf("calls = %v; want %v", f.method.calls, want)
+	}
+	if got := f.read(t, "installed"); got != "v0.29.0" {
+		t.Fatalf("installed = %q; want v0.29.0", got)
+	}
+	if got := f.read(t, "widget.db"); got != "migrated" {
+		t.Fatalf("widget.db = %q; want the state the rollback started from", got)
+	}
+	if left := f.leftovers(t); len(left) != 0 {
+		t.Fatalf("left behind %v; the used rollback point and staging should be gone", left)
+	}
+}
+
+// roots#478: a failed update whose rollback also fails names the state copy
+// only while it exists.
+func TestRollbackFailureNamesOnlyAStateCopyThatExists(t *testing.T) {
+	t.Run("state restored, previous release unhealthy", func(t *testing.T) {
+		f := newFixture(t, "0.28.0", "v0.29.0")
+		f.healthy = func(string) bool { return false }
+		_, err := f.updater.Run(t.Context())
+		if err == nil || errors.Is(err, update.ErrRolledBack) || strings.Contains(err.Error(), "kept at") ||
+			!strings.Contains(err.Error(), "0.28.0 was reinstalled on its restored state") {
+			t.Fatalf("Run = %v; want the state named as restored, no copy path", err)
+		}
+	})
+	t.Run("service would not stop for the restore", func(t *testing.T) {
+		f := newFixture(t, "0.28.0", "v0.29.0")
+		f.healthy = func(v string) bool { return v != "0.29.0" }
+		f.method.failStop = 2
+		_, err := f.updater.Run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "the state copy is kept at ") {
+			t.Fatalf("Run = %v; want the state copy named", err)
+		}
+		path := err.Error()[strings.LastIndex(err.Error(), "kept at ")+len("kept at "):]
+		if _, statErr := os.Stat(filepath.Join(path, "widget.db")); statErr != nil {
+			t.Fatalf("the named state copy %s does not exist: %v", path, statErr)
+		}
+	})
+}
+
+// A rollback request calls out nowhere, so Due runs it even while updates are
+// off or setup state is unreadable; an install request is still dropped.
+func TestDueRunsARollbackWhateverTheGate(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  update.Mode
+		setup func() (bool, error)
+	}{
+		{name: "off", mode: update.ModeOff, setup: claimed},
+		{name: "setup state unreadable", mode: update.ModeCheck, setup: func() (bool, error) { return false, errors.New("unreadable") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := update.SaveSettings(dir, update.Settings{Mode: tc.mode}); err != nil {
+				t.Fatal(err)
+			}
+			requestRollback(t, dir)
+			got, _, dropped, err := update.Due(dir, tc.setup)
+			if err != nil || got != update.TriggerRollback || dropped {
+				t.Fatalf("Due = %q, dropped %v, %v; want rollback", got, dropped, err)
+			}
+			if _, _, _, err = update.Due(dir, nil); err == nil {
+				t.Fatal("Due without a setup predicate ran the rollback")
+			}
+		})
+	}
+}
+
+func TestRequestsNeedAnAction(t *testing.T) {
+	dir := t.TempDir()
+	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now()}); !errors.Is(err, update.ErrAction) {
+		t.Fatalf("SaveRequest without an action = %v; want ErrAction", err)
+	}
+	writeFile(t, filepath.Join(dir, update.RequestName), `{"action":"downgrade","requestedAt":"2026-12-19T00:00:00Z","by":"x"}`)
+	if _, _, dropped, err := update.Due(dir, claimed); !errors.Is(err, update.ErrAction) || !dropped {
+		t.Fatalf("Due with an unknown action = dropped %v, %v; want dropped with ErrAction", dropped, err)
+	}
+	if _, pending, err := update.PendingRequest(dir); pending || err != nil {
+		t.Fatalf("the bad request is still waiting: %v, %v", pending, err)
+	}
+}

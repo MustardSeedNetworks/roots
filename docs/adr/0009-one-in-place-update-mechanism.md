@@ -45,6 +45,19 @@ and builds its client over the gate, `Due` requires the same predicate, and the
 verb's release source is built over the gate's transport, so the default of
 `check` never calls out before the wizard finishes.
 
+**Operator rollback (FR-F4, 2026-12-19).** After a successful update the verb
+keeps one rollback point beside the data directory, in a directory only it
+can write: the previous release's verified artifact and proofs, the new
+release's (so a failed rollback can go forward again), and the state copy
+taken before the update. It publishes `update-rollback.json` in the data
+directory for the UI. A `Request{Action: "rollback"}` names no version: the
+verb restores only its own point, re-verifies both artifacts offline before
+it stops the service, and installs the previous release on the state it last
+ran on, so anything saved since the update is discarded. The rollback runs
+under the run lock and calls out nowhere, so `Due` runs it whatever the
+callout gate says. The release it replaced is then held: an automatic run
+skips it (`ErrHeld`) and only an install request reinstalls it.
+
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
 verb run by a root-owned timer, as in stem. The daemon does two unprivileged
