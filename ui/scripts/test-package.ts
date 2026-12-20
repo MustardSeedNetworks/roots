@@ -42,13 +42,44 @@ try {
     'dist/readiness.js',
     'dist/restart.d.ts',
     'dist/restart.js',
+    ...[
+      'AccountStep',
+      'ReadinessStep',
+      'SecureStep',
+      'SetupWizard',
+      'StepFrame',
+      'UpdatesStep',
+    ].flatMap((m) => [`dist/setup/${m}.d.ts`, `dist/setup/${m}.js`]),
+    ...['adapter', 'index', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
+      `dist/setup/${m}.d.ts`,
+      `dist/setup/${m}.js`,
+    ]),
     'dist/stepup.d.ts',
     'dist/stepup.js',
     'dist/webauthn.d.ts',
     'dist/webauthn.js',
     'package.json',
   ]);
-  writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
+  // The setup wizard's optional peers, as a product installs them: ui-shared
+  // by its release asset URL, which npm 12 fetches only with allow-remote.
+  const manifest: unknown = JSON.parse(readFileSync('package.json', 'utf8'));
+  assert(typeof manifest === 'object' && manifest !== null && 'devDependencies' in manifest);
+  const dev = manifest.devDependencies as Record<string, string>;
+  writeFileSync(
+    join(consumer, 'package.json'),
+    JSON.stringify({
+      private: true,
+      type: 'module',
+      dependencies: Object.fromEntries(
+        ['@mustardseednetworks/ui-shared', 'lucide-react', 'react', 'react-dom'].map((name) => [
+          name,
+          dev[name],
+        ]),
+      ),
+      devDependencies: { '@types/react': dev['@types/react'] },
+    }),
+  );
+  writeFileSync(join(consumer, '.npmrc'), 'allow-remote=all\n');
   execFileSync(
     process.execPath,
     [
@@ -74,6 +105,7 @@ import { isReadinessReport, type ReadinessReport } from '@mustardseednetworks/au
 import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui/stepup';
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
+import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 const outcome: SignInOutcome = { status: 'authenticated' };
 type Result = Awaited<ReturnType<SignInAdapter['password']>>;
 const result: Result = outcome;
@@ -90,6 +122,10 @@ const grant: StepUpGrant = { token: 't', expiresAt: '2026-12-14T00:00:00Z' };
 if (grant.token !== 't' || isStepUpRequired(normalised, 'X-Step-Up')) throw new Error('Invalid stepup export');
 const waitOptions: Pick<WaitForRestartOptions, 'since'> = { since: 'x' };
 if (typeof waitForRestart !== 'function' || waitOptions.since !== 'x') throw new Error('Invalid restart export');
+const onComplete: SetupAdapter['onComplete'] = (outcome) => {
+  if (outcome !== 'signed-in' && outcome !== 'claimed') throw new Error('Invalid setup outcome');
+};
+if (typeof SetupWizard !== 'function' || typeof onComplete !== 'function') throw new Error('Invalid setup export');
 if (typeof createPasskeyCredential !== 'function' || typeof getPasskeyCredential !== 'function') {
   throw new Error('Missing runtime exports');
 }

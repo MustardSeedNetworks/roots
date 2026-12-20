@@ -45,6 +45,10 @@
     "./webauthn": {
       "types": "./dist/webauthn.d.ts",
       "import": "./dist/webauthn.js"
+    },
+    "./setup": {
+      "types": "./dist/setup/index.d.ts",
+      "import": "./dist/setup/index.js"
     }
   },
   "engines": {
@@ -58,15 +62,45 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check . --error-on-warnings",
     "fmt-check": "biome format .",
-    "test": "vitest run --dir test",
-    "test:coverage": "vitest run --dir test --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
     "test:package": "node scripts/test-package.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
+  "peerDependencies": {
+    "@mustardseednetworks/ui-shared": ">=0.3.0",
+    "lucide-react": "^1.89.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "peerDependenciesMeta": {
+    "@mustardseednetworks/ui-shared": {
+      "optional": true
+    },
+    "lucide-react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@mustardseednetworks/ui-shared": "https://github.com/MustardSeedNetworks/roots/releases/download/ui-shared-v0.3.0/mustardseednetworks-ui-shared-0.3.0.tgz",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@vitest/coverage-v8": "5.1.2",
+    "axe-core": "4.14.1",
+    "jsdom": "31.0.1",
+    "lucide-react": "1.89.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
