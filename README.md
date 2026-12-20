@@ -1,13 +1,18 @@
 # roots
 
 Fleet-shared, security-critical plumbing for the MustardSeedNetworks products
-(**Seed**, **Stem**, **NIAC**). One implementation, tested once, consumed by all
-three — so a fix to license validation or CSRF lands in **one place**, not three.
+(**Seed**, **Stem**, **NIAC**, **Trellis**). One implementation, tested once,
+consumed by all four, so a fix to license validation, CSRF or the auth core
+lands in **one place**.
 
-Source-available under **BUSL-1.1** (same as Seed) so Seed still builds
-standalone as open-core; Stem and NIAC (proprietary, MSN-owned) import it freely.
-Seed and Stem consume `pkg/license`; NIAC has no runtime tier and uses
-`pkg/csrf` only.
+Source-available under **BUSL-1.1**, like the products. roots holds mechanism;
+policy (tiers, feature catalogs, route lists, copy) stays in each product. Seed
+and Stem consume `pkg/license`; NIAC and Trellis have no runtime tier.
+
+**Status: maintained, changed on demand.** roots gains a package when two or
+more products need the same mechanism, and every change ships as a tagged
+release the products adopt (Renovate, or a bump PR when a product needs the fix
+sooner). Defects and requests are issues on this repository.
 
 ## Packages
 
