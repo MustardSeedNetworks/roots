@@ -8,9 +8,11 @@
 // user's login session, on Windows in the active console session under that
 // user's token.
 //
-// Linux has no installer-time desktop to reach (a package is installed from a
-// terminal, often over SSH), so there Open returns [ErrUnsupported] and the
-// package prints the link instead.
+// A desktop user's own process, such as a product's open command started from
+// the app menu, opens the page directly on every OS (open, ShellExecute,
+// xdg-open). Linux has no installer-time desktop to reach (a package is
+// installed from a terminal, often over SSH), so there root gets
+// [ErrUnsupported] and the package prints the link instead.
 package openurl
 
 import (
