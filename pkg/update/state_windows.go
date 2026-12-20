@@ -20,16 +20,11 @@ func shareInDataDir(*os.Root, string) error { return nil }
 // which is the data directory's own.
 func copyOwner(*os.Root, string, fs.FileInfo) error { return nil }
 
-// checkPrivateDir refuses dir unless it is a real directory. Ownership is
-// left to its ACL, which it inherits from the ProgramData directory the
-// privileged verb creates it in.
+// rollbackSupported is false until the rollback point is a pkg/securedir
+// tree; see rollback.go.
+const rollbackSupported = false
+
+// checkPrivateDir trusts nothing on Windows, where no rollback point is kept.
 func checkPrivateDir(dir string) error {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-	return nil
+	return fmt.Errorf("%s: no rollback point is kept on Windows", dir)
 }

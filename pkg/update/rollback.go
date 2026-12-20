@@ -22,7 +22,8 @@ import (
 // One generation is kept; the next update replaces it. An administrator's
 // rollback request restores that release together with that state: the old
 // binary only ever runs on the state it last ran on, so anything saved since
-// the update is discarded (the UI says so, using RollbackPoint.At). After a
+// the update is discarded (the UI says so, using RollbackPoint.At), except
+// the update choice, which keeps its current value. After a
 // rollback the release it replaced is held: a scheduled automatic run does
 // not reinstall it, and only an explicit install request does.
 //
@@ -31,6 +32,10 @@ import (
 // takes the versions from its point.json, derives the asset names from the
 // install method, and verifies both artifacts again, offline, before it
 // stops the service.
+//
+// Windows has no rollback point yet: the staging directory there inherits
+// the %ProgramData% ACL, which lets any user add entries, so the point would
+// need a pkg/securedir tree first (roots#524).
 
 // RollbackName is the daemon-readable copy of the rollback point, for the UI.
 // The verb writes it; nothing privileged reads it.
@@ -85,6 +90,12 @@ func (u *Updater) rollbackDir() string {
 // rollback point, replacing the last one. A failure leaves the update
 // installed and only loses the way back, so it is logged, not returned.
 func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
+	if !rollbackSupported {
+		if err := os.RemoveAll(work); err != nil {
+			log.WarnContext(ctx, "the staging directory was not removed", "event", "update.cleanup_failed", "error", err)
+		}
+		return
+	}
 	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
 	err := errors.Join(
 		os.Rename(filepath.Join(work, from), filepath.Join(work, previousName)),
@@ -131,6 +142,9 @@ func (u *Updater) held() string {
 // revert restores the rollback point: the previous release and the state it
 // last ran on. It runs under the run lock, after the request was taken.
 func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) {
+	if !rollbackSupported {
+		return "", fmt.Errorf("%w: operator rollback is not available on this platform yet", ErrNoRollbackPoint)
+	}
 	running := strings.TrimPrefix(u.Running, "v")
 	dir := u.rollbackDir()
 	var point RollbackPoint
@@ -154,6 +168,15 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if info, statErr := os.Lstat(filepath.Join(dir, stateName)); statErr != nil || !info.IsDir() {
+		return "", fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
+	}
+	// The operator's current update choice survives the rollback: restoring
+	// the old state must not turn updates back on.
+	settings, err := LoadSettings(u.DataDir)
+	if err != nil {
+		return "", err
+	}
 	log = log.With("from", running, "to", point.Version, "method", u.Method.Name())
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
 
@@ -170,6 +193,9 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
 	err = restoreState(u.DataDir, filepath.Join(dir, stateName))
+	if err == nil {
+		err = SaveSettings(u.DataDir, settings)
+	}
 	if err == nil {
 		err = u.install(ctx, u.Method.Reapply, previous, point.Version)
 	}

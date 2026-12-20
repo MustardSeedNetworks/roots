@@ -49,6 +49,10 @@ func copyOwner(root *os.Root, name string, info fs.FileInfo) error {
 	return root.Lchown(name, int(st.Uid), int(st.Gid))
 }
 
+// rollbackSupported: the rollback point is a 0700 directory of the verb's
+// own user.
+const rollbackSupported = true
+
 // checkPrivateDir refuses dir unless it is a real directory that this
 // process's user owns and nobody else can write or read.
 func checkPrivateDir(dir string) error {

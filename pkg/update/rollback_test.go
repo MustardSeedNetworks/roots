@@ -142,6 +142,22 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 			wantIs: release.ErrVerification,
 		},
 		{
+			name: "state copy missing",
+			prepare: func(t *testing.T, f *fixture) {
+				if err := os.RemoveAll(filepath.Join(rollbackDir(f), "state")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantIs: update.ErrNoRollbackPoint,
+		},
+		{
+			name: "settings unreadable",
+			prepare: func(t *testing.T, f *fixture) {
+				writeFile(t, filepath.Join(f.dataDir, update.SettingsName), `{"mode":"sometimes"}`)
+			},
+			wantIs: update.ErrMode,
+		},
+		{
 			name: "directory others can write",
 			prepare: func(t *testing.T, f *fixture) {
 				if runtime.GOOS == "windows" {
@@ -181,6 +197,29 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 				t.Fatalf("widget.db = %q; want it untouched", got)
 			}
 		})
+	}
+}
+
+// The old state carries the old update choice; the operator's current one
+// wins, so turning updates off and then rolling back keeps them off.
+func TestRollbackKeepsTheCurrentUpdateChoice(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	if err := update.SaveSettings(f.dataDir, update.Settings{Mode: update.ModeAutomatic}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	f.updater.Running = "0.29.0"
+	if err := update.SaveSettings(f.dataDir, update.Settings{Mode: update.ModeOff}); err != nil {
+		t.Fatal(err)
+	}
+	requestRollback(t, f.dataDir)
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if got, err := update.LoadSettings(f.dataDir); err != nil || got.Mode != update.ModeOff {
+		t.Fatalf("settings after rollback = %+v, %v; want off", got, err)
 	}
 }
 
