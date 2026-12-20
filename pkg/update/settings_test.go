@@ -153,6 +153,16 @@ func TestSaveSetupChoice(t *testing.T) {
 		{name: "on", choice: setupcode.UpdatesOn, want: update.Settings{Mode: update.ModeCheck}},
 		{name: "off", choice: setupcode.UpdatesOff, want: update.Settings{Mode: update.ModeOff}},
 		{
+			name: "on keeps the installer's automatic", choice: setupcode.UpdatesOn,
+			saved: &update.Settings{Mode: update.ModeAutomatic, Source: "/srv/widget"},
+			want:  update.Settings{Mode: update.ModeAutomatic, Source: "/srv/widget"},
+		},
+		{
+			name: "on overrides an installer's off", choice: setupcode.UpdatesOn,
+			saved: &update.Settings{Mode: update.ModeOff},
+			want:  update.Settings{Mode: update.ModeCheck},
+		},
+		{
 			name: "off keeps the source", choice: setupcode.UpdatesOff,
 			saved: &update.Settings{Mode: update.ModeAutomatic, Source: "/srv/widget"},
 			want:  update.Settings{Mode: update.ModeOff, Source: "/srv/widget"},
