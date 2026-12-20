@@ -12,17 +12,23 @@ import (
 
 const maxPending = 1024
 
-// Purpose prevents registration state from being used for sign-in or vice versa.
+// Purpose keeps each ceremony to the step it was begun for: registration state
+// never signs in, and a sign-in challenge never authorises password recovery,
+// nor the reverse.
 type Purpose uint8
 
 const (
 	Registration Purpose = iota + 1
 	Login
+	// Recovery is a discoverable sign-in ceremony whose proof only earns a
+	// [recovery.Grants] grant to set a new password, never a session.
+	Recovery
 )
 
 // Binding comes from server-validated state, not from a submitted account name.
 // Browser is a random, at least 32-character HttpOnly/Secure/SameSite cookie.
-// AccountID is the stable WebAuthn user handle for enrollment, empty for login.
+// AccountID is the stable WebAuthn user handle for enrollment, empty for login
+// and recovery.
 type Binding struct {
 	Browser   string
 	AccountID string
@@ -113,5 +119,5 @@ func validBinding(session Session, binding Binding) bool {
 	if session.registration {
 		return binding.Purpose == Registration && binding.AccountID != "" && binding.AccountID == string(session.data.UserID)
 	}
-	return binding.Purpose == Login && binding.AccountID == ""
+	return (binding.Purpose == Login || binding.Purpose == Recovery) && binding.AccountID == ""
 }

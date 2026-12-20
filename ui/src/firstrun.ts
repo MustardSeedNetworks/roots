@@ -2,7 +2,8 @@
 // product (roots setupcode.Status / CompleteRequest and recovery.Status /
 // CompleteRequest). Routes: GET /api/v1/setup/status, POST
 // /api/v1/setup/complete, GET /api/v1/recovery/status, POST
-// /api/v1/recovery/complete.
+// /api/v1/recovery/complete, and passkey recovery (recovery.PasskeyGrant /
+// PasskeyCompleteRequest): POST /api/v1/recovery/passkey/{begin,finish,complete}.
 
 import { type HostStep, isHostStep } from './hoststep.js';
 
@@ -42,6 +43,19 @@ export interface RecoveryCompleteRequest {
   password: string;
 }
 
+/** POST /api/v1/recovery/passkey/finish: a passkey proof's grant (roots recovery.PasskeyGrant). */
+export interface PasskeyRecoveryGrant {
+  grant: string;
+  /** RFC 3339 time the grant stops working. */
+  expiresAt: string;
+}
+
+/** POST /api/v1/recovery/passkey/complete. */
+export interface PasskeyRecoveryCompleteRequest {
+  grant: string;
+  password: string;
+}
+
 function optional(value: unknown, check: (v: unknown) => boolean): boolean {
   return value === undefined || check(value);
 }
@@ -75,6 +89,13 @@ export function isRecoveryStatus(value: unknown): value is RecoveryStatus {
     optional(tokenStep, isHostStep) &&
     optional(expiresAt, isTime)
   );
+}
+
+/** Validates a passkey recovery grant. */
+export function isPasskeyRecoveryGrant(value: unknown): value is PasskeyRecoveryGrant {
+  if (typeof value !== 'object' || value === null) return false;
+  const { grant, expiresAt } = value as Record<string, unknown>;
+  return typeof grant === 'string' && grant !== '' && isTime(expiresAt);
 }
 
 /**
