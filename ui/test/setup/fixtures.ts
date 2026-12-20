@@ -50,7 +50,6 @@ export const copy: SetupCopy = {
     totpCode: 'Code from the app',
     totpConfirm: 'Verify',
     totpDone: 'Authenticator added.',
-    passkeyCreate: 'Create passkey',
     passkeyDone: 'Passkey added.',
     passkeyUnsupported: 'This browser cannot create passkeys.',
     passkeyCancelled: 'The passkey prompt closed without a passkey.',

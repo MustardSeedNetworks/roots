@@ -150,6 +150,78 @@ describe('ReadinessStep approve', () => {
   });
 });
 
+describe('ReadinessStep focus', () => {
+  const two: ReadinessReport = {
+    ready: false,
+    items: [
+      readinessFixtures.approve.items[0] as ReadinessReport['items'][number],
+      readinessFixtures.consent.items[0] as ReadinessReport['items'][number],
+    ],
+  };
+  const approved: ReadinessReport = {
+    ready: false,
+    items: [
+      { id: 'interface', state: 'ready', title: 'Interface eth1' },
+      readinessFixtures.consent.items[0] as ReadinessReport['items'][number],
+    ],
+  };
+
+  function rowOf(id: string) {
+    const found = screen.getAllByTestId(ids.readinessItem).find((r) => r.dataset.itemId === id);
+    if (!found) throw new Error(`no row ${id}`);
+    return found;
+  }
+
+  test('an approved row keeps focus while the rest of the report stays', async () => {
+    renderStep(capability([two, approved]));
+    fireEvent.click(await screen.findByTestId(ids.readinessApprove));
+    fireEvent.change(screen.getByTestId(ids.readinessPassword), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByTestId(ids.readinessApproveSubmit));
+    await vi.waitFor(() => expect(rowOf('interface').dataset.state).toBe('ready'));
+    expect(document.activeElement).toBe(rowOf('interface'));
+    expect(rowOf('location').dataset.state).toBe('consent');
+  });
+
+  test('Check again keeps the report on screen while it reloads', async () => {
+    let finish: (r: ReadinessReport) => void = () => {};
+    const readiness: ReadinessCapability = {
+      load: vi
+        .fn<ReadinessCapability['load']>()
+        .mockResolvedValueOnce(two)
+        .mockImplementationOnce(
+          () =>
+            new Promise((r) => {
+              finish = r;
+            }),
+        ),
+      approve: vi.fn(),
+    };
+    renderStep(readiness);
+    await screen.findAllByTestId(ids.readinessItem);
+    fireEvent.click(screen.getByTestId(ids.readinessRecheck));
+    expect(document.activeElement).toBe(rowOf('location'));
+    expect(screen.getAllByTestId(ids.readinessItem)).toHaveLength(2);
+    expect(screen.getByRole('list', { busy: true })).toBeTruthy();
+    finish(approved);
+    await vi.waitFor(() => expect(screen.queryByRole('list', { busy: true })).toBeNull());
+  });
+
+  test('a failed reload keeps the last report and offers Retry', async () => {
+    const readiness: ReadinessCapability = {
+      load: vi
+        .fn<ReadinessCapability['load']>()
+        .mockResolvedValueOnce(two)
+        .mockRejectedValueOnce(apiError({ code: 'internal', message: 'Down.' })),
+      approve: vi.fn(),
+    };
+    renderStep(readiness);
+    await screen.findAllByTestId(ids.readinessItem);
+    fireEvent.click(screen.getByTestId(ids.readinessRecheck));
+    expect((await screen.findByTestId(ids.stepError)).textContent).toContain('Down.');
+    expect(screen.getAllByTestId(ids.readinessItem)).toHaveLength(2);
+  });
+});
+
 describe('ReadinessStep load', () => {
   test('shows a failed report with Retry, then the report', async () => {
     const readiness: ReadinessCapability = {

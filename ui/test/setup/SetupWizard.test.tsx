@@ -82,6 +82,37 @@ describe('SetupWizard status', () => {
     expect(status).toHaveBeenCalledTimes(2);
   });
 
+  test('a failed Retry keeps the failure on screen and focus on Retry; a recovered one focuses the first heading', async () => {
+    let settle: { resolve: (s: SetupStatus) => void; reject: (e: unknown) => void } = {
+      resolve: () => {},
+      reject: () => {},
+    };
+    const status = vi
+      .fn<SetupAdapter['status']>()
+      .mockRejectedValueOnce(apiError({ code: 'unavailable', message: 'Unavailable.' }))
+      .mockImplementation(
+        () =>
+          new Promise<SetupStatus>((resolve, reject) => {
+            settle = { resolve, reject };
+          }),
+      );
+    render(<SetupWizard adapter={makeAdapter({ status })} />);
+    const retryButton = await screen.findByTestId(ids.retry);
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    expect(screen.getByTestId(ids.loading).textContent).toBe(copy.loading);
+    settle.reject(apiError({ code: 'unavailable', message: 'Still unavailable.' }));
+    await vi.waitFor(() =>
+      expect(screen.getByTestId(ids.statusError).textContent).toContain('Still unavailable.'),
+    );
+    expect(screen.queryByTestId(ids.loading)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId(ids.retry));
+    fireEvent.click(screen.getByTestId(ids.retry));
+    settle.resolve(pending);
+    await screen.findByTestId(ids.usernameInput);
+    expect(document.activeElement).toBe(heading());
+  });
+
   test('a rate-limited status says so', async () => {
     const status = vi.fn(() => Promise.reject(apiError({ code: 'rate_limited' })));
     render(<SetupWizard adapter={makeAdapter({ status })} />);
@@ -158,6 +189,36 @@ describe('SetupWizard flow', () => {
     expect(heading().textContent).toBe('SNMP');
     fireEvent.click(screen.getByRole('button', { name: 'Save SNMP' }));
     expect(adapter.onComplete).toHaveBeenCalledWith('signed-in');
+  });
+
+  test('a product that rebuilds its adapter after the claim keeps the wizard going', async () => {
+    const first = fullAdapter();
+    const { rerender } = render(<SetupWizard adapter={first} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    await screen.findByTestId(ids.totpStart);
+    const rebuilt = fullAdapter({ status: vi.fn(() => Promise.resolve({ needsSetup: false })) });
+    rerender(<SetupWizard adapter={rebuilt} />);
+    await Promise.resolve();
+    expect(screen.getByTestId(ids.totpStart)).toBeTruthy();
+    expect(first.status).toHaveBeenCalledOnce();
+    expect(rebuilt.status).not.toHaveBeenCalled();
+    expect(rebuilt.onAlreadySetUp).not.toHaveBeenCalled();
+  });
+
+  test('says passkeys are unavailable only when the product offers them', async () => {
+    vi.mocked(supportsPasskeys).mockReturnValue(false);
+    render(
+      <SetupWizard
+        adapter={makeAdapter({
+          totp: { begin: vi.fn(), confirm: vi.fn() },
+          passkey: { begin: vi.fn(), finish: vi.fn() },
+        })}
+      />,
+    );
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    expect(await screen.findByText(copy.secure.passkeyUnsupported)).toBeTruthy();
   });
 
   test('defaults to On and honours a server default of Off', async () => {

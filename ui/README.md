@@ -140,8 +140,10 @@ install calls `onAlreadySetUp`; the last step, or a claim that returned
 Every string and every test ID comes from the adapter; the package ships no
 product copy. Pass the link's code as the `code` prop, read once with
 `takeSetupCode` where the setup route is entered (not in render: it clears the
-fragment). The adapter must be stable across renders (module scope or
-`useMemo`), because the wizard reloads when its capabilities change.
+fragment). Status is read once per mount and on Retry, never after the claim,
+so an adapter rebuilt when the new session appears does not end the wizard. Keep
+`/setup` mounted until `onComplete`: a route guard on "signed in and set up"
+would unmount it after the claim.
 
 roots has no Storybook, so the readiness step's visual fixtures are one report
 per state in `test/setup/fixtures.ts` (ready, missing, approve, consent, consent

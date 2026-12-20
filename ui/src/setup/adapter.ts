@@ -106,9 +106,8 @@ export interface SetupCopy {
     totpCode: string;
     totpConfirm: string;
     totpDone: string;
-    passkeyCreate: string;
     passkeyDone: string;
-    /** The browser has no passkey support; offered only when TOTP exists. */
+    /** The product offers passkeys but this browser cannot create one. */
     passkeyUnsupported: string;
     /** The browser ceremony ended without a credential (cancelled or timed out). */
     passkeyCancelled: string;

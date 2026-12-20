@@ -19,6 +19,8 @@ interface SecureStepProps {
   totp: TotpCapability | undefined;
   /** Omitted, too, when the browser cannot create passkeys. */
   passkey: PasskeyCapability | undefined;
+  /** The product offers passkeys but this browser cannot create one. */
+  passkeyUnsupported: boolean;
   onNext(): void;
   copy: SetupCopy;
   ids: SetupTestIds;
@@ -36,7 +38,14 @@ export function offeredPasskey(passkey: PasskeyCapability | undefined) {
   return passkey && supportsPasskeys() ? passkey : undefined;
 }
 
-export function SecureStep({ totp, passkey, onNext, copy, ids }: SecureStepProps) {
+export function SecureStep({
+  totp,
+  passkey,
+  passkeyUnsupported,
+  onNext,
+  copy,
+  ids,
+}: SecureStepProps) {
   const text = copy.secure;
   const unmountSignal = useUnmountSignal();
   const [phase, setPhase] = useState<Phase>({ kind: 'choose' });
@@ -105,7 +114,7 @@ export function SecureStep({ totp, passkey, onNext, copy, ids }: SecureStepProps
       <p className="text-sm text-text-secondary">{text.intro}</p>
       {phase.kind === 'choose' ? (
         <>
-          {totp && !passkey ? (
+          {passkeyUnsupported ? (
             <p className="text-xs text-text-muted">{text.passkeyUnsupported}</p>
           ) : null}
           <div className="flex flex-wrap gap-3">

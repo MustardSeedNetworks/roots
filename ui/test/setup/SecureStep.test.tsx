@@ -31,9 +31,18 @@ function passkey(overrides: Partial<PasskeyCapability> = {}): PasskeyCapability 
   };
 }
 
-function renderStep(t?: TotpCapability, p?: PasskeyCapability) {
+function renderStep(t?: TotpCapability, p?: PasskeyCapability, passkeyUnsupported = false) {
   const onNext = vi.fn();
-  const view = render(<SecureStep totp={t} passkey={p} onNext={onNext} copy={copy} ids={ids} />);
+  const view = render(
+    <SecureStep
+      totp={t}
+      passkey={p}
+      passkeyUnsupported={passkeyUnsupported}
+      onNext={onNext}
+      copy={copy}
+      ids={ids}
+    />,
+  );
   return { ...view, onNext };
 }
 
@@ -63,10 +72,15 @@ describe('SecureStep', () => {
     expect(onNext).toHaveBeenCalledOnce();
   });
 
-  test('says passkeys are unavailable when only TOTP is offered', () => {
-    renderStep(totp());
+  test('says passkeys are unavailable when the product offers them and the browser cannot', () => {
+    renderStep(totp(), undefined, true);
     expect(screen.getByText(copy.secure.passkeyUnsupported)).toBeTruthy();
     expect(screen.queryByTestId(ids.passkeyStart)).toBeNull();
+  });
+
+  test('says nothing about passkeys when the product offers none', () => {
+    renderStep(totp());
+    expect(screen.queryByText(copy.secure.passkeyUnsupported)).toBeNull();
   });
 
   test('makes the passkey primary when it is the only factor', () => {

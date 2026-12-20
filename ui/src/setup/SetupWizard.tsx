@@ -13,6 +13,7 @@ import { ReadinessStep } from './ReadinessStep.js';
 import { offeredPasskey, SecureStep } from './SecureStep.js';
 import { errorText, StepFrame } from './StepFrame.js';
 import { UpdatesStep } from './UpdatesStep.js';
+import { useLatest } from './useLatest.js';
 import { useUnmountSignal } from './useUnmountSignal.js';
 
 export interface SetupWizardProps {
@@ -56,14 +57,18 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
   const [current, setCurrent] = useState(0);
   const [moved, setMoved] = useState(false);
 
+  const [retrying, setRetrying] = useState(false);
+  const latest = useLatest(adapter);
+  // Status is read once per mount and on Retry, never after the claim: the
+  // claimed install answers needsSetup: false and would end the wizard.
   const loadStatus = useCallback(
     (signal: AbortSignal) => {
-      setStatus({ kind: 'loading' });
-      adapter.status(signal).then(
+      latest.current.status(signal).then(
         (result) => {
           if (signal.aborted) return;
+          setRetrying(false);
           if (!result.needsSetup) {
-            adapter.onAlreadySetUp();
+            latest.current.onAlreadySetUp();
             return;
           }
           setStatus({ kind: 'pending', status: result });
@@ -73,17 +78,26 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
           setUpdates(result.defaultUpdates ?? 'on');
         },
         (err: unknown) => {
-          if (!signal.aborted) setStatus({ kind: 'failed', error: toApiError(err) });
+          if (signal.aborted) return;
+          setRetrying(false);
+          setStatus({ kind: 'failed', error: toApiError(err) });
         },
       );
     },
-    [adapter],
+    [latest],
   );
   useEffect(() => {
     const controller = new AbortController();
     loadStatus(controller.signal);
     return () => controller.abort();
   }, [loadStatus]);
+  const retry = () => {
+    // The failure stays on screen, Retry keeps focus, and a recovered status
+    // moves focus to the first step's heading.
+    setRetrying(true);
+    setMoved(true);
+    loadStatus(unmountSignal());
+  };
 
   const passkey = offeredPasskey(adapter.passkey);
   const steps: Step[] = [
@@ -152,12 +166,12 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
         <Alert tone="error" title={copy.statusErrorTitle} data-testid={ids.statusError}>
           <p>{errorText(status.error, copy)}</p>
           {status.error.hint ? <p>{status.error.hint}</p> : null}
-          <Button
-            size="sm"
-            className="mt-2"
-            onClick={() => loadStatus(unmountSignal())}
-            data-testid={ids.retry}
-          >
+          {retrying ? (
+            <p role="status" data-testid={ids.loading}>
+              {copy.loading}
+            </p>
+          ) : null}
+          <Button size="sm" className="mt-2" onClick={retry} data-testid={ids.retry}>
             {copy.retry}
           </Button>
         </Alert>
@@ -198,7 +212,14 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
         );
       case 'secure':
         return (
-          <SecureStep totp={adapter.totp} passkey={passkey} onNext={next} copy={copy} ids={ids} />
+          <SecureStep
+            totp={adapter.totp}
+            passkey={passkey}
+            passkeyUnsupported={adapter.passkey !== undefined && passkey === undefined}
+            onNext={next}
+            copy={copy}
+            ids={ids}
+          />
         );
       case 'readiness':
         return <ReadinessStep readiness={step.readiness} onNext={next} copy={copy} ids={ids} />;
