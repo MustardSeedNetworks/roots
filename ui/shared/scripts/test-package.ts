@@ -87,6 +87,7 @@ try {
     'Toast',
     'Toggle',
     'Tooltip',
+    'TrustCertificate',
     'accessibleName',
     'cx',
     'documentTitle',
