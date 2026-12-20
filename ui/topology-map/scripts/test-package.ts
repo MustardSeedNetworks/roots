@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -116,6 +124,15 @@ if (typeof useTierBands !== 'function') throw new Error('Missing hook export');
     readFileSync(join(consumer, `node_modules/${NAME}/LICENSE`)),
     readFileSync(new URL('../../../LICENSE', import.meta.url)),
   );
+  // A product never compiles node_modules, so every React module must ship
+  // already compiled or it renders without the memoisation the compiler adds.
+  const installed = join(consumer, `node_modules/${NAME}/dist`);
+  const uncompiled = readdirSync(installed).filter((file) => {
+    if (!file.endsWith('.js')) return false;
+    const code = readFileSync(join(installed, file), 'utf8');
+    return /from "react(?:\/jsx-runtime)?"/.test(code) && !code.includes('react/compiler-runtime');
+  });
+  assert.deepEqual(uncompiled, []);
   execFileSync(
     process.execPath,
     [

@@ -126,6 +126,44 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 }
 
 func (c *Checker) latest(ctx context.Context, spec string) (string, error) {
+	var latest string
+	err := c.withSource(ctx, spec, func(ctx context.Context, src release.Source) (err error) {
+		latest, err = src.Latest(ctx)
+		return err
+	})
+	return latest, err
+}
+
+// Changelog returns the release notes of every release newer than the running
+// one and no newer than target, newest first, from the saved source. Like
+// [Checker.Check] it returns ErrCheckOff, having attempted no connection,
+// unless the callout gate is open. A target that is not newer returns
+// ErrNotNewer, and a source that publishes no notes (a mirror or a directory)
+// returns release.ErrNoNotes; the UI then links [Availability.NotesURL] or
+// shows none. The notes are the source's unsigned text: render them as text.
+func (c *Checker) Changelog(ctx context.Context, target string) ([]release.Notes, error) {
+	settings, err := LoadSettings(c.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.gate.Open(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCheckOff, err)
+	}
+	from, to := "v"+strings.TrimPrefix(c.running, "v"), "v"+strings.TrimPrefix(target, "v")
+	if !Newer(to, from) {
+		return nil, fmt.Errorf("%w: %s is not newer than %s", ErrNotNewer, to, from)
+	}
+	var notes []release.Notes
+	err = c.withSource(ctx, settings.SourceSpec(), func(ctx context.Context, src release.Source) (err error) {
+		notes, err = release.NotesBetween(ctx, src, from, to)
+		return err
+	})
+	return notes, err
+}
+
+// withSource runs use against the saved source, over a client whose every
+// request and connection passes the callout gate, within checkTimeout.
+func (c *Checker) withSource(ctx context.Context, spec string, use func(context.Context, release.Source) error) error {
 	parse := release.ParseSource
 	if c.NewSource != nil {
 		parse = c.NewSource
@@ -135,11 +173,11 @@ func (c *Checker) latest(ctx context.Context, spec string) (string, error) {
 	client := &http.Client{Timeout: checkTimeout, Transport: tr}
 	src, err := parse(spec, c.product.Repository, client)
 	if err != nil {
-		return "", err
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	return src.Latest(ctx)
+	return use(ctx, src)
 }
 
 // Run checks at once and then every Interval until ctx ends. Each round

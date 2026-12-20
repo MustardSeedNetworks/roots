@@ -17,7 +17,7 @@
 // link, and nobody outside the trusted set can write, delete or re-ACL it.
 // The trusted set on Windows is SYSTEM, BUILTIN\Administrators and
 // NT SERVICE\TrustedInstaller plus Options.ExtraTrustedSIDs; on unix it is
-// root and the effective user.
+// root and the effective user plus Options.ExtraTrustedUIDs.
 //
 // Ensure is for the installer or first start, which holds the privilege to
 // take over a directory. Verify is for service start, where the process only
@@ -60,6 +60,15 @@ type Options struct {
 	// everywhere but unused on unix.
 	ExtraTrustedSIDs []string
 
+	// ExtraTrustedUIDs are additional unix accounts that may own the
+	// directory, its files and its ancestors, beside root and the effective
+	// user: the service account, for a root process that reads a directory
+	// that account owns. Look the account up by name; a UID taken from the
+	// directory's own owner would make the check vacuous. Verify and OpenFile
+	// accept them; Ensure and WriteFile still create entries owned by the
+	// effective user. Unix only; validated everywhere but unused on Windows.
+	ExtraTrustedUIDs []int
+
 	// ExcludeAdministrators leaves BUILTIN\Administrators out of the DACL of
 	// files WriteFile and OpenFile create, so only SYSTEM and ExtraTrustedSIDs
 	// can read them: for a private key that the service account alone should
@@ -89,6 +98,8 @@ type trustSet struct {
 	// extras are the caller's additions, in order, deduplicated; they are what
 	// Ensure and WriteFile grant beyond SYSTEM and Administrators.
 	extras []string
+	// uids are the unix owners trusted beside root and the effective user.
+	uids map[int]struct{}
 }
 
 func newTrustSet(opts Options) (trustSet, error) {
@@ -108,6 +119,15 @@ func newTrustSet(opts Options) (trustSet, error) {
 		}
 		set.trusted[sid] = struct{}{}
 		set.extras = append(set.extras, sid)
+	}
+	for _, uid := range opts.ExtraTrustedUIDs {
+		if uid < 0 {
+			return trustSet{}, fmt.Errorf("securedir: invalid trusted UID %d", uid)
+		}
+		if set.uids == nil {
+			set.uids = make(map[int]struct{}, len(opts.ExtraTrustedUIDs))
+		}
+		set.uids[uid] = struct{}{}
 	}
 	return set, nil
 }

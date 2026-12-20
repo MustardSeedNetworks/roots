@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.4.0...ui-shared-v0.4.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ui-shared:** change no state when the app switcher finds no siblings ([#536](https://github.com/MustardSeedNetworks/roots/issues/536)) ([ae029b0](https://github.com/MustardSeedNetworks/roots/commit/ae029b05123c92d9ac6fe9bed67038f15d52dfbb))
+
 ## [0.4.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.3.1...ui-shared-v0.4.0) (2026-12-20)
 
 
