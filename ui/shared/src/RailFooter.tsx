@@ -7,7 +7,7 @@
  *   +------------------------------+
  *   | (a) status    ● Online       |  `status`, optional, a StatusPill
  *   | (b) slot      Profile  ⌄     |  `productSlot`, optional, ONE control
- *   | (c) actions   ? ⚙ ☾ ⎋        |  Help, Settings, Theme, Sign out (icons)
+ *   | (c) actions   ▦ ? ⚙ ☾ ⎋      |  Apps, Help, Settings, Theme, Sign out (icons)
  *   | (d) version   v0.285.3       |  "v<semver>"; build detail in a tooltip
  *   | (e) mark      ◆ Mustard Seed Networks   ‹ |  (f) collapse, same row
  *   +------------------------------+
@@ -21,7 +21,9 @@
  *   links, in this order in every product. Sign out renders only when the
  *   product has auth (`signOut` passed). Theme is the quick toggle on the same
  *   store as Settings' 3-way control; `theme.label` names what a click does
- *   ("Switch to dark theme"). Help opens the current page's section.
+ *   ("Switch to dark theme"). Help opens the current page's section. Apps
+ *   (`apps`, an `AppSwitcher`) lists the other fleet products running beside
+ *   this one and draws nothing when there are none.
  * - The version is `formatVersion(raw)`: "v0.285.3", never "-dirty" or a commit
  *   in the visible line. When the raw string says more, it is the Tooltip, and
  *   the version is keyboard-focusable so the tooltip is reachable.
@@ -38,12 +40,13 @@
  *   the vendored glyph's URL, which each product imports from its own assets.
  *
  * Test ids are fixed (`rail-footer`, `rail-status`, `rail-product-slot`,
- * `rail-help`, `rail-settings`, `rail-theme`, `rail-sign-out`, `rail-version`,
+ * `rail-apps`, `rail-help`, `rail-settings`, `rail-theme`, `rail-sign-out`, `rail-version`,
  * `rail-mark`, `rail-collapse`) so a spec reads the same in every product. The
  * footer does not own the rail's width, scrolling or the product mark at its top.
  */
 import { ChevronLeft, ChevronRight, CircleHelp, LogOut, Moon, Settings, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { AppSwitcher, type AppSwitcherProps } from './AppSwitcher.js';
 import { cx } from './cx.js';
 import { RailProductSlot, type RailProductSlotProps } from './RailProductSlot.js';
 import { buildDetail, formatVersion } from './railVersion.js';
@@ -82,6 +85,8 @@ export interface RailFooterProps {
   /** The connection or daemon verdict. Omit when the product has none. */
   status?: RailStatus;
   productSlot?: RailProductSlotProps;
+  /** The sibling-product menu (`AppSwitcher`); it hides itself when none runs. */
+  apps?: AppSwitcherProps;
   help: RailAction;
   settings: RailAction;
   theme: RailAction & { isDark: boolean };
@@ -132,6 +137,7 @@ export function RailFooter({
   variant = 'rail',
   status,
   productSlot,
+  apps,
   help,
   settings,
   theme,
@@ -183,6 +189,7 @@ export function RailFooter({
         {productSlot ? <RailProductSlot collapsed={collapsed} {...productSlot} /> : null}
 
         <div className={cx('flex min-w-0 gap-1', collapsed ? 'flex-col' : 'flex-row')}>
+          {apps ? <AppSwitcher data-testid="rail-apps" {...apps} collapsed={collapsed} /> : null}
           <ActionButton
             action={help}
             testId="rail-help"

@@ -1,0 +1,228 @@
+/**
+ * The "Mustard Seed apps" menu: the other fleet products running on the
+ * machine this page came from, one link each. It is a rail-footer action
+ * (`RailFooter`'s `apps`), since no product has a header bar; it opens upward
+ * in the expanded rail and beside the rail when it is collapsed to icons, like
+ * the product slot.
+ *
+ * The product backend serves `GET /api/v1/fleet/siblings` (roots
+ * `pkg/fleet`), discovered on the address the browser used, so every listed
+ * port is reachable from here. Each link is `https://<this page's host>:<port>`
+ * and opens in a new tab; every product keeps its own sign-in. With no sibling
+ * running, the menu is not drawn at all.
+ *
+ * `load` is the product's own authenticated GET of {@link SIBLINGS_PATH}: the
+ * route needs a session, and only the product knows how it sends one.
+ */
+import { Activity, LayoutGrid, Network, Sprout, Wifi } from 'lucide-react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import { cx } from './cx.js';
+import { Tooltip } from './Tooltip.js';
+
+export const SIBLINGS_PATH = '/api/v1/fleet/siblings';
+
+export interface FleetSibling {
+  product: string;
+  displayName: string;
+  port: number;
+  version: string;
+}
+
+export interface AppSwitcherProps {
+  /** The menu's name and tooltip, "Mustard Seed apps". Already translated. */
+  label: string;
+  /** The product's authenticated GET of SIBLINGS_PATH, returning the JSON body. */
+  load: () => Promise<unknown>;
+  'data-testid'?: string;
+}
+
+const icons: Record<string, ReactNode> = {
+  seed: <Sprout />,
+  stem: <Activity />,
+  niac: <Network />,
+  trellis: <Wifi />,
+};
+
+function isSibling(value: unknown): value is FleetSibling {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const s = value as Record<string, unknown>;
+  return (
+    typeof s.product === 'string' &&
+    typeof s.displayName === 'string' &&
+    typeof s.version === 'string' &&
+    typeof s.port === 'number' &&
+    Number.isInteger(s.port) &&
+    s.port > 0 &&
+    s.port < 65536
+  );
+}
+
+/** The siblings in a SIBLINGS_PATH body; anything malformed is dropped. */
+export function parseSiblings(body: unknown): FleetSibling[] {
+  if (typeof body !== 'object' || body === null) {
+    return [];
+  }
+  const list = (body as { siblings?: unknown }).siblings;
+  return Array.isArray(list) ? list.filter(isSibling) : [];
+}
+
+/** Where a sibling answers, on the host this page was loaded from. */
+export function siblingURL(sibling: FleetSibling, hostname = window.location.hostname): string {
+  return `https://${hostname}:${sibling.port}/`;
+}
+
+export function AppSwitcher({
+  label,
+  load,
+  collapsed,
+  'data-testid': testId = 'app-switcher',
+}: AppSwitcherProps & { collapsed: boolean }) {
+  const menuId = useId();
+  const [siblings, setSiblings] = useState<FleetSibling[]>([]);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const items = useRef<(HTMLAnchorElement | null)[]>([]);
+
+  // An effect event, so a product passing an inline arrow does not refetch on
+  // every render: the siblings are looked up once per mount.
+  const lookUp = useEffectEvent(load);
+
+  useEffect(() => {
+    let live = true;
+    lookUp().then(
+      (body) => {
+        if (live) {
+          setSiblings(parseSiblings(body));
+        }
+      },
+      () => {
+        if (live) {
+          setSiblings([]);
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    items.current[0]?.focus();
+    const away = (event: MouseEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+
+  if (siblings.length === 0) {
+    return null;
+  }
+
+  const close = (restoreFocus: boolean) => {
+    setOpen(false);
+    if (restoreFocus) {
+      triggerRef.current?.focus();
+    }
+  };
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const refs = items.current.filter((item): item is HTMLAnchorElement => item !== null);
+    const at = refs.indexOf(document.activeElement as HTMLAnchorElement);
+    const move = (to: number) => {
+      event.preventDefault();
+      refs[(to + refs.length) % refs.length]?.focus();
+    };
+    if (event.key === 'ArrowDown') {
+      move(at + 1);
+    } else if (event.key === 'ArrowUp') {
+      move(at - 1);
+    } else if (event.key === 'Home') {
+      move(0);
+    } else if (event.key === 'End') {
+      move(refs.length - 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (event.key === 'Tab') {
+      close(false);
+    }
+  };
+
+  return (
+    <div ref={rootRef} className="relative flex shrink-0 grow">
+      <Tooltip text={open ? undefined : label}>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          aria-label={label}
+          data-testid={testId}
+          onClick={() => setOpen((current) => !current)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
+          className="inline-flex h-10 min-h-10 w-full min-w-10 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
+        >
+          <LayoutGrid className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {open ? (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          data-testid={`${testId}-menu`}
+          onKeyDown={onMenuKey}
+          className={cx(
+            'absolute z-50 min-w-48 rounded-lg border border-surface-border bg-surface-raised p-1 shadow-xl',
+            collapsed ? 'bottom-0 left-full ml-2' : 'bottom-full left-0 mb-1',
+          )}
+        >
+          {siblings.map((sibling, index) => (
+            <a
+              key={sibling.product}
+              ref={(node) => {
+                items.current[index] = node;
+              }}
+              role="menuitem"
+              tabIndex={-1}
+              href={siblingURL(sibling)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid={`${testId}-${sibling.product}`}
+              onClick={() => close(false)}
+              className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
+            >
+              <span className="shrink-0 text-text-muted [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true">
+                {icons[sibling.product] ?? <LayoutGrid />}
+              </span>
+              <span className="truncate">{sibling.displayName}</span>
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
