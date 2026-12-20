@@ -39,6 +39,7 @@ try {
   const modules = [
     'DeviceNode',
     'GroupNode',
+    'NodeName',
     'buildLayout',
     'canvasNodes',
     'chains',
@@ -50,6 +51,7 @@ try {
     'layout',
     'layoutMessages',
     'model',
+    'names',
     'react',
     'tierBands',
     'tiers',

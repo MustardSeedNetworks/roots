@@ -19,6 +19,7 @@ Go module and of `@mustardseednetworks/auth-ui`.
   - the layout: `buildLayout`, `layoutNodes`, `createEdges`, leaf packing,
     rank wrapping and chain folding;
   - label placement: `placeLabels`, `decorateEdges`;
+  - names: `visibleNames`, `nameZoom`, `ZOOM_VARIABLE` and the name metrics;
   - the tier bands: `deriveTiers`;
   - the worker messages: `LayoutRequest`, `LayoutReply`;
   - the vocabulary: `AUTHORED_DEVICE_TYPES`, `normalizeDeviceType` and the
@@ -45,7 +46,13 @@ product's tooltip can wrap it. The product also owns:
   into one `deviceGroup` node, except the group ids in the `expanded` set it is
   given. The product keeps that set, remembers it per pack, and renders
   `GroupSymbolNode` with its own label and accessible name, adding the id to
-  the set from `onExpand`.
+  the set from `onExpand`;
+- the zoom the names follow. Device and group names are drawn at a fixed size
+  on screen, so the product sets `ZOOM_VARIABLE` (`--topology-zoom`) on the
+  canvas to the current zoom, and passes each node `nameVisible` from
+  `visibleNames(nodes, nameZoom(zoom), nameOf)`, recomputed when `nameZoom`
+  changes. Names that would overlap another name or a symbol are hidden; core
+  and group names claim their space first.
 
 The input model is NIAC's API shape, so NIAC passes its responses straight
 in. A product whose device and link records differ maps them onto

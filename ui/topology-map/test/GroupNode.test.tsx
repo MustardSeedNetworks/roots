@@ -10,7 +10,7 @@ const data: GroupNodeData = {
   members: ['a1', 'a2', 'a3', 'a4'],
 };
 
-function renderGroup(onExpand: () => void = () => {}, selected = false) {
+function renderGroup(onExpand: () => void = () => {}, selected = false, nameVisible?: boolean) {
   const { container } = render(
     <ReactFlowProvider>
       <GroupSymbolNode
@@ -19,6 +19,7 @@ function renderGroup(onExpand: () => void = () => {}, selected = false) {
         label="4 clients"
         description="4 clients on sw-a, expand"
         onExpand={onExpand}
+        {...(nameVisible === undefined ? {} : { nameVisible })}
       />
     </ReactFlowProvider>,
     { container: document.body.appendChild(document.createElement('div')) },
@@ -27,6 +28,18 @@ function renderGroup(onExpand: () => void = () => {}, selected = false) {
 }
 
 describe('GroupSymbolNode', () => {
+  it('keeps the label one size on screen and hides it when it does not fit', () => {
+    const shown = renderGroup().getByTestId('topology-group-label');
+    expect(shown.getAttribute('data-visible')).toBe('true');
+    expect(shown.getAttribute('aria-hidden')).toBe('true');
+    expect(shown.style.fontSize).toBe('11px');
+    expect(shown.style.transform).toContain('var(--topology-zoom, 1)');
+
+    const hidden = renderGroup(() => {}, false, false).getByTestId('topology-group-label');
+    expect(hidden.getAttribute('data-visible')).toBe('false');
+    expect(hidden.style.visibility).toBe('hidden');
+  });
+
   it('shows the member count and the product label', () => {
     const view = renderGroup();
 

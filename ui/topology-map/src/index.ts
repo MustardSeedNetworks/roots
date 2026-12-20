@@ -29,6 +29,17 @@ export {
 } from './layout.js';
 export type { LayoutReply, LayoutRequest } from './layoutMessages.js';
 export type { TopologyLink, TopologyNeighbor, TopologyNode } from './model.js';
+export {
+  NAME_FONT_PX,
+  NAME_GAP_PX,
+  NAME_LINE_PX,
+  NAME_MAX_WIDTH_PX,
+  nameWidthPx,
+  nameZoom,
+  SYMBOL_SIZE,
+  visibleNames,
+  ZOOM_VARIABLE,
+} from './names.js';
 export { deriveTiers, type Tier, type TierExtent } from './tiers.js';
 export type {
   DeviceNode,

@@ -2,6 +2,7 @@ import { Handle, Position } from '@xyflow/react';
 import { memo } from 'react';
 import { getTopologyDeviceIcon } from './icons.js';
 import { NODE_WIDTH } from './layout.js';
+import { NodeName } from './NodeName.js';
 import type { GroupNodeData } from './types.js';
 import { getTopologyDeviceColor } from './vocabulary.js';
 
@@ -12,6 +13,8 @@ export type GroupSymbolNodeProps = {
   label: string;
   /** The node's accessible name, which should say that activating it expands the group. */
   description: string;
+  /** Whether the label fits on the canvas at its zoom (see visibleNames). */
+  nameVisible?: boolean;
   /** Called when the operator activates the node. The product owns the expanded set. */
   onExpand: () => void;
 };
@@ -28,6 +31,7 @@ export const GroupSymbolNode = memo(function GroupSymbolNode({
   selected,
   label,
   description,
+  nameVisible = true,
   onExpand,
 }: GroupSymbolNodeProps) {
   const Icon = getTopologyDeviceIcon(data.type);
@@ -40,7 +44,7 @@ export const GroupSymbolNode = memo(function GroupSymbolNode({
       aria-label={description}
       aria-expanded={false}
       onClick={onExpand}
-      className="group relative flex flex-col items-center gap-tight bg-transparent"
+      className="group relative flex flex-col items-center bg-transparent"
       style={{ width: `${NODE_WIDTH}px` }}
     >
       <Handle
@@ -83,12 +87,7 @@ export const GroupSymbolNode = memo(function GroupSymbolNode({
         </span>
       </div>
 
-      <div
-        data-testid="topology-group-label"
-        className="w-full text-center text-xs font-medium leading-tight text-text-primary line-clamp-2 break-words"
-      >
-        {label}
-      </div>
+      <NodeName name={label} visible={nameVisible} testId="topology-group-label" />
     </button>
   );
 });

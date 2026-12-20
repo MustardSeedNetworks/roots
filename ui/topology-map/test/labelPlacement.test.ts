@@ -12,7 +12,7 @@ import { decorateEdges, IN_FOCUS_CLASS, placeLabels } from '../src/labelPlacemen
 import type { DeviceNode, LinkEdge } from '../src/types.js';
 
 const NODE_W = 112;
-const NODE_H = 96;
+const NODE_H = 72;
 
 function node(id: string, x: number, y: number): DeviceNode {
   return {

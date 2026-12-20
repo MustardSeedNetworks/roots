@@ -2,6 +2,7 @@ import { Handle, Position } from '@xyflow/react';
 import { type ButtonHTMLAttributes, memo } from 'react';
 import { getTopologyDeviceIcon } from './icons.js';
 import { NODE_WIDTH } from './layout.js';
+import { NodeName } from './NodeName.js';
 import type { DeviceNodeData } from './types.js';
 import { getTopologyDeviceColor } from './vocabulary.js';
 
@@ -14,6 +15,8 @@ export type DeviceSymbolNodeProps = {
    * this and usually shows the same text in its own tooltip.
    */
   description: string;
+  /** Whether the name fits on the canvas at its zoom (see visibleNames). */
+  nameVisible?: boolean;
 } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-describedby' | 'onClick'>;
 
 /**
@@ -33,6 +36,7 @@ export const DeviceSymbolNode = memo(function DeviceSymbolNode({
   data,
   selected,
   description,
+  nameVisible = true,
   'aria-describedby': describedBy,
   onClick,
 }: DeviceSymbolNodeProps) {
@@ -47,9 +51,9 @@ export const DeviceSymbolNode = memo(function DeviceSymbolNode({
       aria-label={description}
       aria-describedby={describedBy}
       onClick={onClick}
-      className="group relative flex flex-col items-center gap-tight bg-transparent"
-      // NODE_WIDTH is what dagre spaces on. The label is allowed two lines
-      // beneath a fixed-height symbol, so every node occupies the same box
+      className="group relative flex flex-col items-center bg-transparent"
+      // NODE_WIDTH is what dagre spaces on. The name hangs below the box at a
+      // fixed screen size (NodeName), so every node occupies the same box
       // whatever its name.
       style={{ width: `${NODE_WIDTH}px` }}
     >
@@ -88,12 +92,7 @@ export const DeviceSymbolNode = memo(function DeviceSymbolNode({
         <Icon className="w-8 h-8" />
       </div>
 
-      <div
-        data-testid="topology-device-label"
-        className="w-full text-center text-xs font-medium leading-tight text-text-primary line-clamp-2 break-words"
-      >
-        {data.label}
-      </div>
+      <NodeName name={data.label} visible={nameVisible} testId="topology-device-label" />
     </button>
   );
 });
