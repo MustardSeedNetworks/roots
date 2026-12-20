@@ -35,6 +35,16 @@ type CAOptions struct {
 	// comes from the same value; build it once and share it.
 	Locator httpserver.Locator
 
+	// Source, when set, supplies the certificate in place of Locator: the
+	// path it was read from, which messages show and nothing opens again, and
+	// its PEM bytes. It is for a product whose service account owns the
+	// certificate directory, which Locator refuses because it trusts only
+	// root and the caller: the product vets the file itself and install-ca
+	// uses exactly the bytes it returns. An error wrapping
+	// *httpserver.NotFoundError means the service has not generated a
+	// certificate yet; any other error is reported as it is.
+	Source func() (path string, pemBytes []byte, err error)
+
 	// StartHint is the command that makes the service generate its
 	// certificate ("seed web", "systemctl start seed"). It is the next step
 	// when no certificate exists yet.
@@ -340,20 +350,41 @@ func load(opts CAOptions) (httpserver.Location, certData, error) {
 	if err := checkName(opts.Product); err != nil {
 		return httpserver.Location{}, certData{}, err
 	}
+	if opts.Source != nil {
+		return loadFromSource(opts)
+	}
 	loc, err := opts.Locator.Find()
 	if err != nil {
 		return loc, certData{}, locateError(opts, err)
 	}
 	cd, err := loadCert(loc.CertPath)
 	if err != nil {
-		return loc, certData{}, &Error{
-			What: fmt.Sprintf("cannot use %s as a certificate", loc.CertPath),
-			Why:  err.Error(),
-			Next: "pass --cert with a file that holds exactly one PEM-encoded certificate (the server.crt the service generated)",
-			Err:  err,
-		}
+		return loc, certData{}, unusableCert(loc.CertPath, err)
 	}
 	return loc, cd, nil
+}
+
+// loadFromSource is load for a product that supplies the certificate itself.
+func loadFromSource(opts CAOptions) (httpserver.Location, certData, error) {
+	path, pemBytes, err := opts.Source()
+	if err != nil {
+		return httpserver.Location{}, certData{}, locateError(opts, err)
+	}
+	loc := httpserver.Location{Dir: filepath.Dir(path), CertPath: path, Found: true}
+	cd, err := parseCert(pemBytes)
+	if err != nil {
+		return loc, certData{}, unusableCert(path, err)
+	}
+	return loc, cd, nil
+}
+
+func unusableCert(path string, err error) error {
+	return &Error{
+		What: fmt.Sprintf("cannot use %s as a certificate", path),
+		Why:  err.Error(),
+		Next: "pass --cert with a file that holds exactly one PEM-encoded certificate (the server.crt the service generated)",
+		Err:  err,
+	}
 }
 
 func locateError(opts CAOptions, err error) error {

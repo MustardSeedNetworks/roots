@@ -567,3 +567,73 @@ func TestInstallCATrustsOnlyTheProductsCertificate(t *testing.T) {
 		})
 	}
 }
+
+// A product that vets its own certificate (a service account owns the
+// directory, which Locator refuses) hands install-ca the bytes it read, and
+// install-ca trusts exactly those: the file is gone before the install runs.
+func TestInstallCA_SourceSuppliesTheVettedBytes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cert := writeServerCert(t, dir, fixedNow.Add(24*time.Hour))
+	path := filepath.Join(dir, "server.crt")
+
+	o := opts("")
+	o.Source = func() (string, []byte, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", nil, err
+		}
+		return path, data, os.Remove(path)
+	}
+	fb := &fakeBackend{}
+	var out bytes.Buffer
+	if err := installCA(t.Context(), &out, o, fb.backend(), func() time.Time { return fixedNow }); err != nil {
+		t.Fatalf("installCA: %v", err)
+	}
+	if len(fb.installed) != 1 || fb.installed[0] != "seed "+Fingerprint(cert) {
+		t.Fatalf("installed = %q, want the certificate Source returned", fb.installed)
+	}
+	if !strings.Contains(out.String(), path) {
+		t.Errorf("summary does not name the source path %s:\n%s", path, out.String())
+	}
+}
+
+func TestInstallCA_SourceErrors(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		source func() (string, []byte, error)
+		want   []string
+	}{
+		"not generated yet": {
+			func() (string, []byte, error) {
+				return "", nil, &httpserver.NotFoundError{Tried: []string{"/var/lib/seed/certs/server.crt"}}
+			},
+			[]string{"no certificate found", "/var/lib/seed/certs/server.crt", "`seed web`"},
+		},
+		"product refusal": {
+			func() (string, []byte, error) { return "", nil, errors.New("owned by uid 1234") },
+			[]string{"cannot look for the certificate", "owned by uid 1234"},
+		},
+		"not a certificate": {
+			func() (string, []byte, error) { return "/var/lib/seed/certs/server.crt", []byte("junk"), nil },
+			[]string{"cannot use /var/lib/seed/certs/server.crt as a certificate"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o := opts("")
+			o.Source = tc.source
+			fb := &fakeBackend{}
+			err := installCA(t.Context(), &bytes.Buffer{}, o, fb.backend(), func() time.Time { return fixedNow })
+			if err == nil || len(fb.installed) != 0 {
+				t.Fatalf("err = %v, backend calls = %d; want a refusal", err, len(fb.installed))
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error missing %q:\n%s", want, err)
+				}
+			}
+		})
+	}
+}
