@@ -4,6 +4,7 @@ package truststore
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 // testCLI is a CLI over the certificate in dir. It records the --cert value
@@ -248,5 +251,43 @@ func TestShellQuote(t *testing.T) {
 		if got := shellQuote(in); got != want {
 			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// An installer starts the service and trusts its certificate in one step; the
+// service writes the certificate a moment later.
+func TestCLIWaitsForTheCertificate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fb := &fakeBackend{}
+	e := testEnv(fb, "linux", 0)
+	clock := fixedNow
+	e.now = func() time.Time { return clock }
+	sleeps := 0
+	e.sleep = func(_ context.Context, d time.Duration) error {
+		if sleeps++; sleeps == 3 {
+			writeServerCert(t, dir, fixedNow.Add(24*time.Hour))
+		}
+		clock = clock.Add(d)
+		return nil
+	}
+	var gotCert string
+	var out bytes.Buffer
+	if err := testCLI(dir, &gotCert).exec(t.Context(), &out, Flags{Wait: time.Minute}, e); err != nil {
+		t.Fatalf("install after the certificate appeared: %v", err)
+	}
+	if sleeps != 3 {
+		t.Fatalf("slept %d times; want 3", sleeps)
+	}
+
+	// Without --wait, or once it runs out, the missing certificate is
+	// install's own error, after no more than the wait.
+	empty := t.TempDir()
+	sleeps = 0
+	e.sleep = func(_ context.Context, d time.Duration) error { sleeps++; clock = clock.Add(d); return nil }
+	err := testCLI(empty, &gotCert).exec(t.Context(), &out, Flags{Wait: 2 * time.Second}, e)
+	var missing *httpserver.NotFoundError
+	if !errors.As(err, &missing) || sleeps != 4 {
+		t.Fatalf("exec = %v after %d sleeps; want NotFoundError after 4", err, sleeps)
 	}
 }

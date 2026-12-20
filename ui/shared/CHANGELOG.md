@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.3.1...ui-shared-v0.4.0) (2026-12-20)
+
+
+### Features
+
+* **ui-shared:** the header app switcher (SW-F2) ([#533](https://github.com/MustardSeedNetworks/roots/issues/533)) ([484f191](https://github.com/MustardSeedNetworks/roots/commit/484f191bdb3d1a77d17d51b54bdb4028814fcfa5))
+
 ## [0.3.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.3.0...ui-shared-v0.3.1) (2026-12-20)
 
 

@@ -448,6 +448,7 @@ wrapper and translations.
 | `PageLoader` | `PageLoader({ label })`, which is `role="status"` with a motion-safe spinner. | The translated label. |
 | `StatusRollup` | `state` is ok, warn, crit, unknown or idle. Also takes `stateLabels`, `headline`, `body`, up to four `figures` (shown as dashes while the state is unknown) and `actions`. The testid is `status-rollup`. | `stateLabels` from `common:rollup.*`. |
 | `NotFound` | `NotFound({ title, hint, action, header? })` renders a region with testid `not-found`. | The header and the home `ButtonLink`. |
+| `AppSwitcher` | The "Mustard Seed apps" menu, drawn by `RailFooter` as its first action when the product passes `apps={{ label, load }}` (no product has a header bar). It opens upward in the expanded rail and beside the collapsed one. `load` is the product's authenticated GET of `SIBLINGS_PATH` (`/api/v1/fleet/siblings`, served by roots `pkg/fleet`). Each sibling links to `https://<page host>:<port>/` in a new tab, with its display name and icon. With no sibling, or if the lookup fails, it draws nothing. In the footer the testids are `rail-apps`, `rail-apps-menu` and `rail-apps-<product>`. `parseSiblings` and `siblingURL` are exported. | The translated label and the `load` call through its own API client. |
 
 ## Vitest test kit (roots-ui-sweep, F-69)
 
