@@ -19,7 +19,7 @@ const (
 	TriggerNone Trigger = ""
 	// TriggerRequest is an administrator's Install button.
 	TriggerRequest Trigger = "request"
-	// TriggerAutomatic is the automatic install opt-in.
+	// TriggerAutomatic is the automatic install mode.
 	TriggerAutomatic Trigger = "automatic"
 )
 
@@ -64,7 +64,7 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 		return TriggerRequest, settings, false, nil
 	case !open:
 		return TriggerNone, settings, false, nil
-	case settings.Automatic:
+	case settings.Automatic():
 		return TriggerAutomatic, settings, false, nil
 	default:
 		return TriggerNone, settings, false, nil

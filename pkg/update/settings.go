@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
+	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 )
 
 // Three small files in the data directory connect the unprivileged daemon to
-// the privileged update verb. The daemon writes the opt-in (from Settings)
+// the privileged update verb. The daemon writes the choice (from Settings)
 // and the install request (from the Install button); the verb, which runs as
 // root, writes the outcome of each attempt. Each is given the data
 // directory's owner, so the daemon can write and replace it without root.
@@ -27,7 +28,7 @@ import (
 // size, and is strict JSON. The account gains nothing by writing them: the
 // verb installs only a newer release that passes every check.
 const (
-	// SettingsName holds the opt-in.
+	// SettingsName holds the update choice.
 	SettingsName = "update.json"
 	// RequestName is an administrator's request to install now.
 	RequestName = "update-request.json"
@@ -44,16 +45,35 @@ const (
 	fileMode = 0o640
 )
 
-// Settings is the persisted opt-in. The zero value is the shipped default:
-// nothing checked, nothing installed, from GitHub. While both are off
-// nothing in the product, daemon or verb, makes a network call for updates.
+// Mode is how far the product goes on its own about updates.
+type Mode string
+
+// The modes. There is no zero mode: an empty or unknown one is refused, so a
+// settings value built from a failed read never opens the callout gate.
+const (
+	// ModeOff makes no update request at all: the air-gapped choice.
+	ModeOff Mode = "off"
+	// ModeCheck lets the daemon look for a newer release and show it, with
+	// its changelog, for an administrator to install. It is the default.
+	ModeCheck Mode = "check"
+	// ModeAutomatic also lets the scheduled verb install a newer release
+	// unattended. It is its own opt-in.
+	ModeAutomatic Mode = "automatic"
+)
+
+// Settings is the persisted update choice. The shipped default, used while
+// no settings file exists, is [DefaultSettings]. The zero value is invalid
+// and calls out nowhere.
 type Settings struct {
-	// Check lets the daemon look for a newer release and show it in the UI.
-	Check bool `json:"check"`
-	// Automatic lets the scheduled verb install a newer release unattended.
-	Automatic bool   `json:"automatic"`
-	Source    string `json:"source,omitempty"`
+	Mode   Mode   `json:"mode"`
+	Source string `json:"source,omitempty"`
 }
+
+// DefaultSettings is the shipped default (msn-owner-decisions §36): look for
+// releases on GitHub and show them, install only when an administrator asks.
+// Nothing calls out before first-run setup completes ([CalloutGate]), and the
+// setup wizard records the operator's choice ([SaveSetupChoice]).
+func DefaultSettings() Settings { return Settings{Mode: ModeCheck} }
 
 // SourceSpec returns the source to update from.
 func (s Settings) SourceSpec() string {
@@ -63,23 +83,25 @@ func (s Settings) SourceSpec() string {
 	return s.Source
 }
 
-// ErrAutomaticWithoutCheck reports settings that would install updates the
-// operator has not let the product look for.
-var ErrAutomaticWithoutCheck = errors.New("automatic install needs update checking on")
+// ErrMode reports a mode that is none of off, check and automatic.
+var ErrMode = errors.New(`update mode must be "off", "check" or "automatic"`)
 
-// Validate refuses the one combination that makes no sense: installing
-// automatically while checking is off.
+// Validate refuses a mode the verb would have to guess at.
 func (s Settings) Validate() error {
-	if s.Automatic && !s.Check {
-		return ErrAutomaticWithoutCheck
+	switch s.Mode {
+	case ModeOff, ModeCheck, ModeAutomatic:
+		return nil
+	default:
+		return fmt.Errorf("%w, not %q", ErrMode, s.Mode)
 	}
-	return nil
 }
 
 // CallsOut reports whether the settings allow any update traffic at all.
-// Automatic install needs checking (Validate), so checking alone decides.
 // It is half of [CalloutGate]; the other half is first-run setup.
-func (s Settings) CallsOut() bool { return s.Check }
+func (s Settings) CallsOut() bool { return s.Mode == ModeCheck || s.Mode == ModeAutomatic }
+
+// Automatic reports whether the scheduled verb may install unattended.
+func (s Settings) Automatic() bool { return s.Mode == ModeAutomatic }
 
 // CalloutGate is the gate every update connection passes, in the daemon and
 // in the verb: open only once setupComplete reports the install claimed and
@@ -94,12 +116,16 @@ func CalloutGate(dataDir string, setupComplete func() (bool, error)) (callout.Ga
 	})
 }
 
-// LoadSettings reads the opt-in from dataDir. A missing file is the default.
+// LoadSettings reads the update choice from dataDir. A missing file is
+// [DefaultSettings]; on any error the returned settings call out nowhere.
 func LoadSettings(dataDir string) (Settings, error) {
 	var settings Settings
 	found, err := readFile(dataDir, SettingsName, &settings)
-	if err != nil || !found {
+	if err != nil {
 		return Settings{}, err
+	}
+	if !found {
+		return DefaultSettings(), nil
 	}
 	if err = settings.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("%s: %w", filepath.Join(dataDir, SettingsName), err)
@@ -107,12 +133,31 @@ func LoadSettings(dataDir string) (Settings, error) {
 	return settings, nil
 }
 
-// SaveSettings replaces the opt-in in dataDir atomically.
+// SaveSettings replaces the update choice in dataDir atomically.
 func SaveSettings(dataDir string, settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
 	return writeFile(dataDir, SettingsName, settings)
+}
+
+// SaveSetupChoice persists the operator's first-run update choice: on is
+// [ModeCheck], off is [ModeOff]. A saved source is kept. Call it before the
+// install is marked claimed: a missing file reads as [DefaultSettings], so
+// saving after would leave a moment in which an Off install could call out.
+func SaveSetupChoice(dataDir string, choice setupcode.Updates) error {
+	if err := choice.Validate(); err != nil {
+		return err
+	}
+	settings, err := LoadSettings(dataDir)
+	if err != nil {
+		return err
+	}
+	settings.Mode = ModeCheck
+	if choice == setupcode.UpdatesOff {
+		settings.Mode = ModeOff
+	}
+	return SaveSettings(dataDir, settings)
 }
 
 // Request is an administrator's request to install the newest release now.

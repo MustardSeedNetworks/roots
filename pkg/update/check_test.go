@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
+	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -47,6 +48,14 @@ func newChecker(t *testing.T, rs *releaseServer, settings update.Settings, setup
 	if err := update.SaveSettings(dir, settings); err != nil {
 		t.Fatal(err)
 	}
+	return newCheckerIn(t, dir, rs, setup)
+}
+
+// newCheckerIn is newChecker over an existing data directory. Whatever source
+// the settings name, the checker reaches rs, so the default "github" source
+// never leaves the test.
+func newCheckerIn(t *testing.T, dir string, rs *releaseServer, setup func() (bool, error)) (*update.Checker, string, *atomic.Int64) {
+	t.Helper()
 	base, ok := rs.Client().Transport.(*http.Transport)
 	if !ok {
 		t.Fatal("the test server's transport is not an *http.Transport")
@@ -63,6 +72,9 @@ func newChecker(t *testing.T, rs *releaseServer, settings update.Settings, setup
 		t.Fatal(err)
 	}
 	c.Transport = base
+	c.NewSource = func(_, repository string, client *http.Client) (release.Source, error) {
+		return release.ParseSource(rs.URL, repository, client)
+	}
 	c.Log = slog.New(slog.DiscardHandler)
 	c.Now = func() time.Time { return time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC) }
 	return c, dir, dials
@@ -88,7 +100,7 @@ func TestCheckerReportsTheNewestRelease(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := newReleaseServer(t, tc.latest)
-			c, _, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
+			c, _, _ := newChecker(t, rs, update.Settings{Mode: update.ModeCheck, Source: rs.URL}, claimed)
 
 			got, err := c.Check(t.Context())
 			if err != nil {
@@ -111,7 +123,7 @@ func TestCheckerReportsTheNewestRelease(t *testing.T) {
 func TestCheckerReportsANetworkFailure(t *testing.T) {
 	rs := newReleaseServer(t, "v0.29.0")
 	rs.Close()
-	c, _, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
+	c, _, _ := newChecker(t, rs, update.Settings{Mode: update.ModeCheck, Source: rs.URL}, claimed)
 
 	got, err := c.Check(t.Context())
 	if err == nil || got.Error == "" || got.Available {
@@ -128,25 +140,33 @@ func TestCheckerReportsANetworkFailure(t *testing.T) {
 func TestCheckerDialsOnlyThroughAnOpenGate(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		settings func(src string) update.Settings
+		settings func(src string) update.Settings // nil: no file, the default
 		setup    func() (bool, error)
 		open     bool
 	}{
-		{name: "off, claimed", settings: func(src string) update.Settings { return update.Settings{Source: src} }, setup: claimed},
-		{name: "on, unclaimed", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} }, setup: unclaimed},
+		{name: "default, unclaimed", setup: unclaimed},
+		{name: "default, claimed", setup: claimed, open: true},
+		{name: "off, claimed", settings: func(src string) update.Settings { return update.Settings{Mode: update.ModeOff, Source: src} }, setup: claimed},
+		{name: "on, unclaimed", settings: func(src string) update.Settings { return update.Settings{Mode: update.ModeCheck, Source: src} }, setup: unclaimed},
 		{
 			name:     "on, setup state unreadable",
-			settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
+			settings: func(src string) update.Settings { return update.Settings{Mode: update.ModeCheck, Source: src} },
 			setup:    func() (bool, error) { return true, errors.New("credential store unreadable") },
 		},
 		{
-			name: "on, claimed", settings: func(src string) update.Settings { return update.Settings{Check: true, Source: src} },
+			name: "on, claimed", settings: func(src string) update.Settings { return update.Settings{Mode: update.ModeCheck, Source: src} },
 			setup: claimed, open: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rs := newReleaseServer(t, "v0.29.0")
-			c, _, dials := newChecker(t, rs, tc.settings(rs.URL), tc.setup)
+			var c *update.Checker
+			var dials *atomic.Int64
+			if tc.settings == nil {
+				c, _, dials = newCheckerIn(t, t.TempDir(), rs, tc.setup)
+			} else {
+				c, _, dials = newChecker(t, rs, tc.settings(rs.URL), tc.setup)
+			}
 
 			for range 3 {
 				_, err := c.Check(t.Context())
@@ -180,11 +200,11 @@ func TestCheckerDialsOnlyThroughAnOpenGate(t *testing.T) {
 // update it is no longer allowed to look for.
 func TestCheckerForgetsWhenTurnedOff(t *testing.T) {
 	rs := newReleaseServer(t, "v0.29.0")
-	c, dir, _ := newChecker(t, rs, update.Settings{Check: true, Source: rs.URL}, claimed)
+	c, dir, _ := newChecker(t, rs, update.Settings{Mode: update.ModeCheck, Source: rs.URL}, claimed)
 	if _, err := c.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := update.SaveSettings(dir, update.Settings{Source: rs.URL}); err != nil {
+	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeOff, Source: rs.URL}); err != nil {
 		t.Fatal(err)
 	}
 	before := rs.requests.Load()
@@ -222,5 +242,84 @@ func TestNewer(t *testing.T) {
 		if got := update.Newer(tc.candidate, tc.running); got != tc.want {
 			t.Errorf("Newer(%q, %q) = %v; want %v", tc.candidate, tc.running, got, tc.want)
 		}
+	}
+}
+
+// notesSource publishes notes the way GitHub does, fetching through the
+// checker's client so the dialer sees every request.
+type notesSource struct {
+	release.Source
+	client *http.Client
+	url    string
+}
+
+func (s notesSource) NotesBetween(ctx context.Context, from, to string) ([]release.Notes, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url+"/latest", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	_ = resp.Body.Close()
+	return []release.Notes{{Tag: to, Body: "since " + from}}, nil
+}
+
+// The changelog passes the same gate as the check, at the dialer.
+func TestChangelogDialsOnlyThroughAnOpenGate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings *update.Settings // nil: no file, the default
+		setup    func() (bool, error)
+		open     bool
+	}{
+		{name: "default, unclaimed", setup: unclaimed},
+		{name: "off, claimed", settings: &update.Settings{Mode: update.ModeOff}, setup: claimed},
+		{name: "check, unclaimed", settings: &update.Settings{Mode: update.ModeCheck}, setup: unclaimed},
+		{name: "default, claimed", setup: claimed, open: true},
+		{name: "automatic, claimed", settings: &update.Settings{Mode: update.ModeAutomatic}, setup: claimed, open: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := newReleaseServer(t, "v0.29.0")
+			dir := t.TempDir()
+			if tc.settings != nil {
+				if err := update.SaveSettings(dir, *tc.settings); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c, _, dials := newCheckerIn(t, dir, rs, tc.setup)
+			c.NewSource = func(_, repository string, client *http.Client) (release.Source, error) {
+				src, err := release.ParseSource(rs.URL, repository, client)
+				return notesSource{Source: src, client: client, url: rs.URL}, err
+			}
+			got, err := c.Changelog(t.Context(), "0.30.0")
+			if tc.open {
+				if err != nil || len(got) != 1 || got[0].Tag != "v0.30.0" || got[0].Body != "since v0.28.0" {
+					t.Fatalf("Changelog = %+v, %v", got, err)
+				}
+			} else if !errors.Is(err, update.ErrCheckOff) {
+				t.Fatalf("Changelog = %v; want ErrCheckOff", err)
+			}
+			if n := dials.Load(); tc.open != (n > 0) {
+				t.Fatalf("dialer attempted %d connections; want any=%v", n, tc.open)
+			}
+		})
+	}
+}
+
+func TestChangelogRefusesWhatItCannotList(t *testing.T) {
+	rs := newReleaseServer(t, "v0.29.0")
+	c, _, dials := newChecker(t, rs, update.Settings{Mode: update.ModeCheck, Source: rs.URL}, claimed)
+	for _, target := range []string{"0.28.0", "v0.27.9", "latest"} {
+		if _, err := c.Changelog(t.Context(), target); !errors.Is(err, update.ErrNotNewer) {
+			t.Errorf("Changelog(%q) = %v; want ErrNotNewer", target, err)
+		}
+	}
+	if dials.Load() != 0 {
+		t.Fatal("a target that is not newer still dialed")
+	}
+	if _, err := c.Changelog(t.Context(), "0.29.0"); !errors.Is(err, release.ErrNoNotes) {
+		t.Fatalf("Changelog from a mirror = %v; want release.ErrNoNotes", err)
 	}
 }

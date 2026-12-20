@@ -6,6 +6,14 @@
 
 import { type HostStep, isHostStep } from './hoststep.js';
 
+/** The update choice at setup: `off` is the air-gapped choice and never calls out. */
+export type UpdatesChoice = 'on' | 'off';
+
+/** Validates an update choice. */
+export function isUpdatesChoice(value: unknown): value is UpdatesChoice {
+  return value === 'on' || value === 'off';
+}
+
 /** GET /api/v1/setup/status. A claimed install answers only `{ needsSetup: false }`. */
 export interface SetupStatus {
   needsSetup: boolean;
@@ -15,6 +23,8 @@ export interface SetupStatus {
   setupCodeStep?: HostStep;
   /** RFC 3339 time the outstanding code stops working. */
   expiresAt?: string;
+  /** The update choice the form pre-selects. */
+  defaultUpdates?: UpdatesChoice;
 }
 
 /** POST /api/v1/setup/complete. */
@@ -22,6 +32,7 @@ export interface SetupCompleteRequest {
   code: string;
   username: string;
   password: string;
+  updates: UpdatesChoice;
 }
 
 /** GET /api/v1/recovery/status. */
@@ -53,7 +64,7 @@ function isTime(value: unknown): boolean {
 /** Validates a setup status response. */
 export function isSetupStatus(value: unknown): value is SetupStatus {
   if (typeof value !== 'object' || value === null) return false;
-  const { needsSetup, defaultUsername, setupCodeStep, expiresAt } = value as Record<
+  const { needsSetup, defaultUsername, setupCodeStep, expiresAt, defaultUpdates } = value as Record<
     string,
     unknown
   >;
@@ -61,7 +72,8 @@ export function isSetupStatus(value: unknown): value is SetupStatus {
     typeof needsSetup === 'boolean' &&
     optional(defaultUsername, (v) => typeof v === 'string') &&
     optional(setupCodeStep, isHostStep) &&
-    optional(expiresAt, isTime)
+    optional(expiresAt, isTime) &&
+    optional(defaultUpdates, isUpdatesChoice)
   );
 }
 

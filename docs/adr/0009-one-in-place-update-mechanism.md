@@ -25,20 +25,25 @@ moving it here.
 repository, launchd label, macOS binary path, Windows service name), decides
 what holds the run lock, and reads its own health. Everything else is shared.
 
-**Two opt-ins, both off.** `update.json` in the data directory holds
-`check` (look for a newer release and show it) and `automatic` (install it
-unattended), plus the source. While both are off no part of the product makes
-an update request: the daemon's `Checker` returns `ErrCheckOff` before
-resolving a source, and the verb's `Due` decides from the data directory
-alone.
+**On by default, automatic install opt-in (FR-F4, §36, 2026-12-19).**
+`update.json` in the data directory holds a `mode`, `off`, `check` (look for a
+newer release and show it with its changelog) or `automatic` (also install it
+unattended), plus the source. A missing file is the shipped default, `check`
+from GitHub; an empty or unknown mode is refused, so settings left by a failed
+read call out nowhere. The first-run wizard records the operator's choice
+(`setupcode.CompleteRequest.Updates`, persisted by `update.SaveSetupChoice`
+before the install is marked claimed). While the mode is `off` no part of the
+product makes an update request: the daemon's `Checker` returns `ErrCheckOff`
+before resolving a source, and the verb's `Due` decides from the data
+directory alone. (Until 2026-12-19 both opt-ins shipped off.)
 
 **No callout before setup (FR-F1, 2026-12-19).** Every update connection also
 passes `update.CalloutGate` (`pkg/callout`), which stays closed until the
 product reports first-run setup complete. The gate wraps the transport, so it
 holds at the dialer: `NewChecker` requires the product's setup predicate
 and builds its client over the gate, `Due` requires the same predicate, and the
-verb's release source is built over the gate's transport. This holds whatever
-the shipped default of the opt-ins becomes.
+verb's release source is built over the gate's transport, so the default of
+`check` never calls out before the wizard finishes.
 
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged

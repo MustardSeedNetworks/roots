@@ -24,7 +24,7 @@ func unclaimed() (bool, error) { return false, nil }
 func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		settings    update.Settings
+		settings    *update.Settings // nil: no file, the default
 		unclaimed   bool
 		request     bool
 		want        update.Trigger
@@ -32,29 +32,37 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 		wantPending bool
 	}{
 		{name: "default", want: update.TriggerNone},
-		{name: "checking only", settings: update.Settings{Check: true}, want: update.TriggerNone},
-		{name: "automatic", settings: update.Settings{Check: true, Automatic: true}, want: update.TriggerAutomatic},
+		{name: "default, requested", request: true, want: update.TriggerRequest, wantPending: true},
+		{name: "off", settings: &update.Settings{Mode: update.ModeOff}, want: update.TriggerNone},
+		{name: "checking only", settings: &update.Settings{Mode: update.ModeCheck}, want: update.TriggerNone},
+		{name: "automatic", settings: &update.Settings{Mode: update.ModeAutomatic}, want: update.TriggerAutomatic},
 		{
-			name: "requested", settings: update.Settings{Check: true}, request: true,
+			name: "requested", settings: &update.Settings{Mode: update.ModeCheck}, request: true,
 			want: update.TriggerRequest, wantPending: true,
 		},
 		{
-			name: "request left after checking was turned off", request: true,
+			name: "request left after updates were turned off", settings: &update.Settings{Mode: update.ModeOff}, request: true,
 			want: update.TriggerNone, wantDropped: true,
 		},
 		{
-			name: "automatic before setup", settings: update.Settings{Check: true, Automatic: true}, unclaimed: true,
+			name: "automatic before setup", settings: &update.Settings{Mode: update.ModeAutomatic}, unclaimed: true,
 			want: update.TriggerNone,
 		},
 		{
-			name: "request before setup", settings: update.Settings{Check: true}, unclaimed: true, request: true,
+			name: "request before setup", settings: &update.Settings{Mode: update.ModeCheck}, unclaimed: true, request: true,
+			want: update.TriggerNone, wantDropped: true,
+		},
+		{
+			name: "default, request before setup", unclaimed: true, request: true,
 			want: update.TriggerNone, wantDropped: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := update.SaveSettings(dir, tc.settings); err != nil {
-				t.Fatal(err)
+			if tc.settings != nil {
+				if err := update.SaveSettings(dir, *tc.settings); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.request {
 				if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
@@ -79,7 +87,7 @@ func TestDueDecidesFromTheDataDirectory(t *testing.T) {
 // A setup state the product cannot read fails closed and drops the request.
 func TestDueDropsTheRequestWhenSetupStateIsUnreadable(t *testing.T) {
 	dir := t.TempDir()
-	if err := update.SaveSettings(dir, update.Settings{Check: true}); err != nil {
+	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeCheck}); err != nil {
 		t.Fatal(err)
 	}
 	if err := update.SaveRequest(dir, update.Request{RequestedAt: time.Now(), By: "admin"}); err != nil {
@@ -98,7 +106,7 @@ func TestDueDropsTheRequestWhenSetupStateIsUnreadable(t *testing.T) {
 // A verb that passes no setup predicate fails loudly and installs nothing.
 func TestDueRequiresTheSetupPredicate(t *testing.T) {
 	dir := t.TempDir()
-	if err := update.SaveSettings(dir, update.Settings{Check: true, Automatic: true}); err != nil {
+	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeAutomatic}); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _, err := update.Due(dir, nil)
@@ -179,7 +187,7 @@ func TestSaveNeverWritesThroughALeftoverTempFile(t *testing.T) {
 	if err := os.Link(outside, filepath.Join(dir, update.SettingsName+".tmp")); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}
-	if err := update.SaveSettings(dir, update.Settings{Check: true}); err != nil {
+	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeCheck}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep" { // #nosec G304 -- test fixture

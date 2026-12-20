@@ -15,8 +15,8 @@ func TestPendingStatus(t *testing.T) {
 	t.Parallel()
 	expires := time.Date(2026, 12, 17, 10, 15, 0, 0, time.FixedZone("CET", 3600))
 	got := PendingStatus(Issued{Path: "/var/lib/product/setup/setup-code", ExpiresAt: expires})
-	if !got.NeedsSetup || got.DefaultUsername != DefaultUsername {
-		t.Fatalf("status = %+v, want needsSetup and the default name", got)
+	if !got.NeedsSetup || got.DefaultUsername != DefaultUsername || got.DefaultUpdates != UpdatesOn {
+		t.Fatalf("status = %+v, want needsSetup, the default name and updates on", got)
 	}
 	if got.SetupCodeStep == nil || got.SetupCodeStep.File != "/var/lib/product/setup/setup-code" ||
 		got.SetupCodeStep.Command == "" {
@@ -57,5 +57,35 @@ func TestUnavailable(t *testing.T) {
 	}
 	if strings.Contains(got.Message+got.Hint, "read-only") {
 		t.Fatal("the cause leaked into the response text")
+	}
+}
+
+func TestUpdatesValidate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in    Updates
+		valid bool
+	}{
+		{UpdatesOn, true},
+		{UpdatesOff, true},
+		{"", false},
+		{"On", false},
+		{"automatic", false},
+	} {
+		if err := tc.in.Validate(); (err == nil) != tc.valid || (err != nil && !errors.Is(err, ErrUpdates)) {
+			t.Errorf("Updates(%q).Validate() = %v; want valid=%v", tc.in, err, tc.valid)
+		}
+	}
+}
+
+// The wire names are the contract with auth-ui's SetupCompleteRequest.
+func TestCompleteRequestJSON(t *testing.T) {
+	t.Parallel()
+	var req CompleteRequest
+	if err := json.Unmarshal([]byte(`{"code":"c","username":"admin","password":"p","updates":"off"}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Updates != UpdatesOff || req.Updates.Validate() != nil {
+		t.Fatalf("request = %+v; want updates off", req)
 	}
 }
