@@ -46,3 +46,23 @@ func TestStoreRejectsInvalidSessionAndBinding(t *testing.T) {
 		t.Fatal("accepted unknown ceremony")
 	}
 }
+
+func TestStoreKeepsRecoveryAndLoginApart(t *testing.T) {
+	t.Parallel()
+	store := NewStore()
+	recovery := Binding{Browser: browserBinding.Browser, Purpose: Recovery}
+	id := addLogin(t, store, recovery)
+	if _, ok := store.Take(id, browserBinding); ok {
+		t.Fatal("a recovery ceremony completed as a sign-in")
+	}
+	if _, ok := store.Take(id, recovery); !ok {
+		t.Fatal("rejected the recovery binding")
+	}
+	id = addLogin(t, store, browserBinding)
+	if _, ok := store.Take(id, recovery); ok {
+		t.Fatal("a sign-in ceremony completed as a recovery")
+	}
+	if _, err := store.Add(loginSession(t), Binding{Browser: browserBinding.Browser, Purpose: Recovery, AccountID: "x"}); err == nil {
+		t.Fatal("accepted an account on a recovery ceremony")
+	}
+}

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import {
+  isPasskeyRecoveryGrant,
   isRecoveryStatus,
   isSetupStatus,
   isUpdatesChoice,
@@ -92,4 +93,14 @@ test.each(['', '#', '#other=1'])('takeSetupCode leaves a URL without a code alon
   const p = page(hash);
   expect(takeSetupCode(p.location, p.history)).toBeUndefined();
   expect(p.calls).toHaveLength(0);
+});
+
+test.each([
+  [{ grant: 'g', expiresAt: '2026-12-19T12:00:00Z' }, true],
+  [{ grant: '', expiresAt: '2026-12-19T12:00:00Z' }, false],
+  [{ grant: 'g' }, false],
+  [{ grant: 'g', expiresAt: 'soon' }, false],
+  [null, false],
+])('isPasskeyRecoveryGrant(%j) is %s', (value, want) => {
+  expect(isPasskeyRecoveryGrant(value)).toBe(want);
 });
