@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.12.0...auth-ui-v0.13.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** update.Settings{Check, Automatic} is replaced by Settings{Mode}; Settings.Automatic is now a method. A missing settings file now means checking on. setupcode.CompleteRequest requires updates.
+
+### Features
+
+* **recovery:** reset a forgotten password with a passkey (FR-F5) ([#515](https://github.com/MustardSeedNetworks/roots/issues/515)) ([5fba862](https://github.com/MustardSeedNetworks/roots/commit/5fba8626faa95231d42f9b1612bb1ab0bb3fdd0d))
+* **update:** updates on by default, changelog and operator rollback (FR-F4) ([#520](https://github.com/MustardSeedNetworks/roots/issues/520)) ([cf4b79e](https://github.com/MustardSeedNetworks/roots/commit/cf4b79e781de14ea220383c24ad2f55cfa3e3ed3))
+
 ## [0.12.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.11.0...auth-ui-v0.12.0) (2026-12-19)
 
 
