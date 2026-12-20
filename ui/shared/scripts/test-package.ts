@@ -44,6 +44,7 @@ try {
   const modules = [
     'ActionError',
     'Alert',
+    'AppSwitcher',
     'Breadcrumbs',
     'Button',
     'Card',
