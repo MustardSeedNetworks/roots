@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -218,6 +219,12 @@ func TestUpdateInstallsTheNewerRelease(t *testing.T) {
 	}
 	if want := []string{"stop", "apply v0.29.0", "start"}; !slices.Equal(f.method.calls, want) {
 		t.Fatalf("calls = %v; want %v", f.method.calls, want)
+	}
+	if runtime.GOOS == "windows" {
+		if left := f.leftovers(t); len(left) != 0 {
+			t.Fatalf("left behind %v; want nothing (no rollback point on Windows yet)", left)
+		}
+		return
 	}
 	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
 		t.Fatalf("left behind %v; want only the rollback point", left)
