@@ -86,7 +86,7 @@ jobs:
               - '**/*.md'
             # Everything that *implements* a gate, not just the workflow that
             # calls it. Naming scripts one at a time is the failure mode: a PR
-            # could rewrite scripts/check-banned-vocabulary.py, run no job
+            # could rewrite scripts/check-file-size.sh, run no job
             # that used it, and merge green — CI Complete accepts `skipped`.
             ci_infra:
               - '.github/workflows/**'
@@ -331,18 +331,17 @@ jobs:
       - name: Format check
         run: test -z "$(gofmt -l .)"
 
-      - name: Enforce customer-facing vocabulary policy
-        run: python3 scripts/check-banned-vocabulary.py
-
       - name: File-size gate (baseline-ratchet)
         run: ./scripts/check-file-size.sh
 
-      # Output escaping is a fleet security invariant; the gate lives once in
-      # .github (G-42), and ci-conformance requires every repo to run it.
+      # Output escaping is a fleet security invariant and the vocabulary policy
+      # is the fleet's term list; both gates live once in .github (G-42, G-53),
+      # and ci-conformance requires every repo to run them. The vocabulary
+      # exceptions stay here, in scripts/banned-vocabulary-exclusions.txt.
       - name: Shared repo checks
         uses: MustardSeedNetworks/.github/.github/actions/repo-checks@4f238e92acb99cd36a35254fe299ba7bdae45d28 # v1.19.7
         with:
-          checks: output-escaping
+          checks: banned-vocabulary output-escaping
 
   # Always runs. A secret can land in any file, including docs, and gitleaks
   # scans history rather than the diff the path filter sees.
