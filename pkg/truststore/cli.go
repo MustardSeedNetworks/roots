@@ -137,7 +137,7 @@ func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
 	case f.Uninstall:
 		return uninstallCA(ctx, w, opts, e.backend)
 	default:
-		if err = waitForCert(ctx, opts.Locator, f.Wait, e); err != nil {
+		if err = waitForCert(ctx, opts, f.Wait, e); err != nil {
 			return err
 		}
 		return installCA(ctx, w, opts, e.backend, e.now)
@@ -149,11 +149,19 @@ const certPoll = 500 * time.Millisecond
 
 // waitForCert returns once the certificate exists or wait has passed;
 // whatever is then wrong with it, install reports in its own words.
-func waitForCert(ctx context.Context, loc httpserver.Locator, wait time.Duration, e env) error {
+func waitForCert(ctx context.Context, opts CAOptions, wait time.Duration, e env) error {
+	find := func() error {
+		if opts.Source != nil {
+			_, _, err := opts.Source()
+			return err
+		}
+		_, err := opts.Locator.Find()
+		return err
+	}
 	deadline := e.now().Add(wait)
 	for e.now().Before(deadline) {
 		var missing *httpserver.NotFoundError
-		if _, err := loc.Find(); !errors.As(err, &missing) {
+		if err := find(); !errors.As(err, &missing) {
 			return nil
 		}
 		if err := e.sleep(ctx, certPoll); err != nil {
