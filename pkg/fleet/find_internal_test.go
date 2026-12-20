@@ -4,6 +4,7 @@ package fleet
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net"
@@ -25,6 +26,17 @@ func product(t *testing.T, name, version string) uint16 {
 	}, nil))
 	t.Cleanup(srv.Close)
 	return portOf(t, srv.URL)
+}
+
+// trusting is a probe client whose trust store holds the certificate every
+// httptest TLS server presents.
+func trusting(t *testing.T) *http.Client {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	return newProbeClient(pool)
 }
 
 // stranger is a TLS server on the window that is not a fleet product.
@@ -86,7 +98,7 @@ func TestFind(t *testing.T) {
 		{name: "nothing running", ports: []uint16{closed}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := find(t.Context(), probeClient, "127.0.0.1", seed, tc.ports)
+			got, err := find(t.Context(), trusting(t), "127.0.0.1", seed, tc.ports)
 			if tc.wantPort == 0 {
 				if !errors.Is(err, ErrNotRunning) {
 					t.Fatalf("find = %+v, %v; want ErrNotRunning", got, err)
@@ -104,11 +116,27 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestFindUntrustedIsNotStopped(t *testing.T) {
+	seed, _ := Lookup(Seed)
+	nobody := newProbeClient(x509.NewCertPool())
+	target := product(t, Seed, "v1")
+
+	if _, err := find(t.Context(), nobody, "127.0.0.1", seed, []uint16{closedPort(t), target}); !errors.Is(err, ErrUnverified) {
+		t.Fatalf("find against an untrusted certificate = %v, want ErrUnverified", err)
+	}
+	if _, err := find(t.Context(), nobody, "127.0.0.1", seed, []uint16{closedPort(t)}); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("find with nothing listening = %v, want ErrNotRunning", err)
+	}
+	if got, err := find(t.Context(), trusting(t), "127.0.0.1", seed, []uint16{target}); err != nil || got.Port != target {
+		t.Fatalf("find with the CA trusted = %+v, %v; want port %d", got, err, target)
+	}
+}
+
 func TestFindCancelled(t *testing.T) {
 	seed, _ := Lookup(Seed)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := find(ctx, probeClient, "127.0.0.1", seed, []uint16{product(t, Seed, "v1")})
+	_, err := find(ctx, trusting(t), "127.0.0.1", seed, []uint16{product(t, Seed, "v1")})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("find on a cancelled context = %v, want context.Canceled", err)
 	}
@@ -121,7 +149,7 @@ func TestFindDoesNotFollowRedirects(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	seed, _ := Lookup(Seed)
-	if _, err := find(t.Context(), probeClient, "127.0.0.1", seed, []uint16{portOf(t, srv.URL)}); !errors.Is(err, ErrNotRunning) {
+	if _, err := find(t.Context(), trusting(t), "127.0.0.1", seed, []uint16{portOf(t, srv.URL)}); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("find through a redirect = %v, want ErrNotRunning", err)
 	}
 }
@@ -148,7 +176,7 @@ func TestVersionDocIsBounded(t *testing.T) {
 		})
 	}))
 	t.Cleanup(srv.Close)
-	if _, err := probe(t.Context(), probeClient, "127.0.0.1", portOf(t, srv.URL)); err == nil {
+	if _, err := probe(t.Context(), trusting(t), "127.0.0.1", portOf(t, srv.URL)); err == nil {
 		t.Fatal("probe accepted a document past the size cap")
 	}
 }
