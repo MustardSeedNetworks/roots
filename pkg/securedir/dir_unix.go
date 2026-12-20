@@ -27,8 +27,13 @@ const (
 func isDir(st *unix.Stat_t) bool  { return st.Mode&unix.S_IFMT == unix.S_IFDIR }
 func isLink(st *unix.Stat_t) bool { return st.Mode&unix.S_IFMT == unix.S_IFLNK }
 
-func ownerTrusted(st *unix.Stat_t) error {
-	if uid := int(st.Uid); uid != 0 && uid != os.Geteuid() {
+func (s trustSet) hasUID(uid int) bool {
+	_, ok := s.uids[uid]
+	return ok
+}
+
+func ownerTrusted(st *unix.Stat_t, trust trustSet) error {
+	if uid := int(st.Uid); uid != 0 && uid != os.Geteuid() && !trust.hasUID(uid) {
 		return fmt.Errorf("%w: owned by uid %d", ErrUntrustedOwner, uid)
 	}
 	return nil
@@ -37,8 +42,8 @@ func ownerTrusted(st *unix.Stat_t) error {
 // checkEntry is the check for the directory itself, its contents and the
 // directory each file lives in: trusted owner, not writable by group or others,
 // and no second name for a file.
-func checkEntry(path string, st *unix.Stat_t) error {
-	if err := ownerTrusted(st); err != nil {
+func checkEntry(path string, st *unix.Stat_t, trust trustSet) error {
+	if err := ownerTrusted(st, trust); err != nil {
 		return fmt.Errorf("%w (%s)", err, path)
 	}
 	if st.Mode&writableByOthers != 0 {
@@ -57,8 +62,8 @@ func checkEntry(path string, st *unix.Stat_t) error {
 // such as /tmp passes the second test, because there nobody can remove an entry
 // they do not own, and the owner test on the next component down is what
 // guarantees that entry is ours.
-func checkAncestor(path string, st *unix.Stat_t) error {
-	if err := ownerTrusted(st); err != nil {
+func checkAncestor(path string, st *unix.Stat_t, trust trustSet) error {
+	if err := ownerTrusted(st, trust); err != nil {
 		return fmt.Errorf("ancestor %s: %w", path, err)
 	}
 	if st.Mode&writableByOthers != 0 && st.Mode&unix.S_ISVTX == 0 {
@@ -104,9 +109,9 @@ func components(path string) []string {
 
 const maxLinkHops = 40
 
-func canonical(path string, _ trustSet) (string, error) {
+func canonical(path string, trust trustSet) (string, error) {
 	for range maxLinkHops {
-		resolved, next, err := canonicalOnce(path)
+		resolved, next, err := canonicalOnce(path, trust)
 		if err != nil {
 			return "", err
 		}
@@ -121,7 +126,7 @@ func canonical(path string, _ trustSet) (string, error) {
 // canonicalOnce walks path from / without following anything. It returns the
 // resolved path, or, when it meets a link it may follow, the path to restart
 // from with the link's target spliced in.
-func canonicalOnce(path string) (resolved, next string, err error) {
+func canonicalOnce(path string, trust trustSet) (resolved, next string, err error) {
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return "", "", err
@@ -135,7 +140,7 @@ func canonicalOnce(path string) (resolved, next string, err error) {
 	parts := components(path)
 	current := "/"
 	for i, name := range parts {
-		if err = checkAncestor(current, st); err != nil {
+		if err = checkAncestor(current, st, trust); err != nil {
 			return "", "", err
 		}
 		// The directory's ACL decides who can retarget a link in it just as
@@ -200,7 +205,7 @@ func readlinkAt(dirfd int, name string) (string, error) {
 // With strict, every ancestor is
 // checked with checkAncestor; Ensure passes false because it is the step that
 // builds the chain. The caller owns the descriptor and the leaf's checks.
-func openChain(path string, strict bool) (int, *unix.Stat_t, error) {
+func openChain(path string, strict bool, trust trustSet) (int, *unix.Stat_t, error) {
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, nil, err
@@ -218,7 +223,7 @@ func openChain(path string, strict bool) (int, *unix.Stat_t, error) {
 		// ACL grant is the one thing that lets a user act on a directory whose
 		// mode looks closed.
 		if strict {
-			err = checkAncestor(walked, st)
+			err = checkAncestor(walked, st, trust)
 		}
 		if err == nil {
 			err = checkACL(fd, walked, true, true)
@@ -246,7 +251,7 @@ func openChain(path string, strict bool) (int, *unix.Stat_t, error) {
 // root or the effective user, nothing writable by group or others, no file with
 // a second name. Each directory is entered through openat without following
 // links.
-func walkTree(dirfd int, prefix string) error {
+func walkTree(dirfd int, prefix string, trust trustSet) error {
 	listing, err := unix.Openat(dirfd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -267,7 +272,7 @@ func walkTree(dirfd int, prefix string) error {
 			return fmt.Errorf("%w: %s", ErrReparsePoint, path)
 		}
 		if st.Mode&unix.S_IFMT == unix.S_IFREG {
-			if err = checkFileAt(dirfd, entry.Name(), path); err != nil {
+			if err = checkFileAt(dirfd, entry.Name(), path, trust); err != nil {
 				return err
 			}
 			continue
@@ -277,7 +282,7 @@ func walkTree(dirfd int, prefix string) error {
 			// something a privileged caller should open.
 			return fmt.Errorf("%w: %s is not a regular file or directory", ErrUnsafeAccess, path)
 		}
-		if err = checkEntry(path, st); err != nil {
+		if err = checkEntry(path, st, trust); err != nil {
 			return err
 		}
 		sub, openErr := openDirAt(dirfd, entry.Name())
@@ -286,7 +291,7 @@ func walkTree(dirfd int, prefix string) error {
 		}
 		err = checkACL(sub, path, false, true)
 		if err == nil {
-			err = walkTree(sub, path)
+			err = walkTree(sub, path, trust)
 		}
 		_ = unix.Close(sub)
 		if err != nil {
@@ -301,7 +306,7 @@ func walkTree(dirfd int, prefix string) error {
 // writable by group or others, no second name, and no ACL grant to an untrusted
 // principal. It runs on the open descriptor, so it describes the file that will
 // be read.
-func checkOpenFile(fd int, path string) error {
+func checkOpenFile(fd int, path string, trust trustSet) error {
 	st, err := fstat(fd)
 	if err != nil {
 		return err
@@ -309,7 +314,7 @@ func checkOpenFile(fd int, path string) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafeAccess, path)
 	}
-	if err = checkEntry(path, st); err != nil {
+	if err = checkEntry(path, st, trust); err != nil {
 		return err
 	}
 	return checkACL(fd, path, false, false)
@@ -317,23 +322,23 @@ func checkOpenFile(fd int, path string) error {
 
 // checkFileAt opens a regular file without following a link and applies
 // checkOpenFile to it.
-func checkFileAt(dirfd int, name, path string) error {
+func checkFileAt(dirfd int, name, path string, trust trustSet) error {
 	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open %s to check it: %w", path, err)
 	}
 	defer unix.Close(fd)
-	return checkOpenFile(fd, path)
+	return checkOpenFile(fd, path, trust)
 }
 
-func ensure(path string, _ trustSet) error {
+func ensure(path string, trust trustSet) error {
 	parent := filepath.Dir(path)
-	parentFD, _, err := openChain(parent, false)
+	parentFD, _, err := openChain(parent, false, trust)
 	if errors.Is(err, fs.ErrNotExist) && parent != path {
-		if err = ensure(parent, trustSet{}); err != nil {
+		if err = ensure(parent, trust); err != nil {
 			return err
 		}
-		parentFD, _, err = openChain(parent, false)
+		parentFD, _, err = openChain(parent, false, trust)
 	}
 	if err != nil {
 		return err
@@ -344,12 +349,12 @@ func ensure(path string, _ trustSet) error {
 		return err
 	}
 
-	fd, st, err := openChain(path, false)
+	fd, st, err := openChain(path, false, trust)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	if err = ownerTrusted(st); err != nil {
+	if err = ownerTrusted(st, trust); err != nil {
 		return fmt.Errorf("%w (%s)", err, path)
 	}
 	// An ACL survives chmod and can grant a user write access to a 0700
@@ -363,25 +368,25 @@ func ensure(path string, _ trustSet) error {
 	if err = unix.Fchmod(fd, dirMode); err != nil {
 		return err
 	}
-	if err = walkTree(fd, path); err != nil {
+	if err = walkTree(fd, path, trust); err != nil {
 		return fmt.Errorf("refusing to trust the contents of %s: %w", path, err)
 	}
 	return nil
 }
 
-func verify(path string, files []string, _ trustSet) error {
-	fd, st, err := openChain(path, true)
+func verify(path string, files []string, trust trustSet) error {
+	fd, st, err := openChain(path, true, trust)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	if err = checkEntry(path, st); err != nil {
+	if err = checkEntry(path, st, trust); err != nil {
 		return err
 	}
 	if err = checkACL(fd, path, false, true); err != nil {
 		return err
 	}
-	if err = walkTree(fd, path); err != nil {
+	if err = walkTree(fd, path, trust); err != nil {
 		return err
 	}
 	for _, rel := range files {
@@ -395,12 +400,12 @@ func verify(path string, files []string, _ trustSet) error {
 
 // pinDir opens and checks the directory a file operation will use, and calls
 // the test hook.
-func pinDir(dir string) (int, error) {
-	fd, st, err := openChain(dir, true)
+func pinDir(dir string, trust trustSet) (int, error) {
+	fd, st, err := openChain(dir, true, trust)
 	if err != nil {
 		return -1, err
 	}
-	if err = checkEntry(dir, st); err == nil {
+	if err = checkEntry(dir, st, trust); err == nil {
 		err = checkACL(fd, dir, false, true)
 	}
 	if err != nil {
@@ -413,12 +418,12 @@ func pinDir(dir string) (int, error) {
 	return fd, nil
 }
 
-func writeFile(path string, data []byte, _ trustSet) error {
+func writeFile(path string, data []byte, trust trustSet) error {
 	dir, base := filepath.Split(path)
 	if err := plainName(base); err != nil {
 		return err
 	}
-	fd, err := pinDir(filepath.Clean(dir))
+	fd, err := pinDir(filepath.Clean(dir), trust)
 	if err != nil {
 		return err
 	}
@@ -451,12 +456,12 @@ func writeFile(path string, data []byte, _ trustSet) error {
 	return nil
 }
 
-func openFile(path string, flag int, _ trustSet) (*os.File, error) {
+func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	dir, base := filepath.Split(path)
 	if err := plainName(base); err != nil {
 		return nil, err
 	}
-	dirfd, err := pinDir(filepath.Clean(dir))
+	dirfd, err := pinDir(filepath.Clean(dir), trust)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +484,7 @@ func openFile(path string, flag int, _ trustSet) (*os.File, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	file := os.NewFile(uintptr(fd), path)
-	err = checkOpenFile(fd, path)
+	err = checkOpenFile(fd, path, trust)
 	if err == nil && flag&unix.O_NONBLOCK == 0 {
 		err = clearNonblock(fd)
 	}
