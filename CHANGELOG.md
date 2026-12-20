@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.64.1](https://github.com/MustardSeedNetworks/roots/compare/v0.64.0...v0.64.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **update:** keep the installer's automatic mode when setup says on ([#545](https://github.com/MustardSeedNetworks/roots/issues/545)) ([6b16cfa](https://github.com/MustardSeedNetworks/roots/commit/6b16cfafc1e1428962fb508f4053484e2084b62c))
+
 ## [0.64.0](https://github.com/MustardSeedNetworks/roots/compare/v0.63.0...v0.64.0) (2026-12-20)
 
 
