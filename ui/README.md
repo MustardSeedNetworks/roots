@@ -25,7 +25,8 @@ The interface describes the shared target, not current product readiness:
 - Stem must integrate restart-safe credential storage before claiming readiness.
 - NIAC must implement human sessions and authentication endpoints first.
 
-Setup, account recovery and account-security screens are subsequent slices.
+The first-run setup wizard ships (`./setup`, below). Sign-in, account recovery
+and account-security screens are subsequent slices.
 Their server-enforced ownership and recent-authentication boundaries must exist
 before replacing the corresponding product flows. Existing TOTP stays supported.
 Sharing this package does not share accounts or introduce cross-product SSO.
@@ -101,6 +102,51 @@ have done), `approve` (post to the product's step-up-guarded `route`) or
 `consent` (the host OS's `steps`, plus a `deepLink` into its settings only when
 the browser runs on the daemon's host). `isReadinessReport` validates a
 response, each action against its state. Items and copy are product policy.
+
+## Setup wizard
+
+`@mustardseednetworks/auth-ui/setup` exports `SetupWizard`, the one first-run
+flow every product mounts at `/setup`, and its `SetupAdapter` contract. It needs
+the optional peers `react`, `react-dom`, `lucide-react` and
+`@mustardseednetworks/ui-shared` (the products already carry all four).
+
+Steps, in order:
+
+1. **Account**: the setup code (from the first-run link, otherwise a field
+   beside the host command `setupCodeStep` names), the username
+   (`defaultUsername`) and a password field marked `new-password`, so the
+   browser's password manager offers one. The server never suggests a password.
+2. **Updates**: "On (recommended)" or "Off (air-gapped)", preselected from
+   `defaultUpdates` (On without it). Its submit posts `setup/complete` with
+   `updates`, so the claim and the choice land together and the callout gate
+   never opens before the operator chose. A refused code, username or password
+   returns to the Account step with the message on that field.
+3. **Secure your account** (signed in): an authenticator app or a passkey, or
+   Skip. Shown only when the adapter offers `totp`, or `passkey` and the browser
+   supports passkeys. A cancelled or timed-out ceremony, an unsupported browser
+   and a server failure each say so.
+4. **Host readiness** (when the adapter offers `readiness`): the product's
+   report. `approve` items ask for the password and call `readiness.approve`,
+   which performs the product's step-up; a wrong password stays on the field and
+   nothing is retried. `consent` items list the host OS's steps, the settings
+   deep link when the report carries one, and "Check again".
+5. **Product steps**: `productSteps`, each a title and a body that calls `next`.
+
+A failed `setup/status` (the 503 `setupcode.Unavailable` included) shows the
+error's message and hint with Retry, which requests the status again. A claimed
+install calls `onAlreadySetUp`; the last step, or a claim that returned
+`claimed` without a session, calls `onComplete`.
+
+Every string and every test ID comes from the adapter; the package ships no
+product copy. Pass the link's code as the `code` prop, read once with
+`takeSetupCode` where the setup route is entered (not in render: it clears the
+fragment). The adapter must be stable across renders (module scope or
+`useMemo`), because the wizard reloads when its capabilities change.
+
+roots has no Storybook, so the readiness step's visual fixtures are one report
+per state in `test/setup/fixtures.ts` (ready, missing, approve, consent, consent
+with a deep link), each rendered and checked with axe in
+`test/setup/ReadinessStep.test.tsx`.
 
 ## Validation
 

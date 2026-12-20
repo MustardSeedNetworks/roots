@@ -19,6 +19,14 @@ rendering or transport belongs here.
 Adapters validate wire responses, publish sessions and preserve failed saves.
 No token-bearing result is part of the shared interface.
 
+## First-run setup wizard
+
+`src/setup/SetupWizard.tsx` orchestrates the steps over `SetupAdapter`
+(`src/setup/adapter.ts`): transport, optional TOTP/passkey/readiness
+capabilities, product steps, copy and test IDs. Each step is its own component
+(`AccountStep`, `UpdatesStep`, `SecureStep`, `ReadinessStep`). No HTTP, CSRF,
+token or product copy belongs here.
+
 ## Package verification
 
 `scripts/test-package.ts` installs the actual packed artifact into an isolated
