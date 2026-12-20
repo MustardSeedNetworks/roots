@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.61.1](https://github.com/MustardSeedNetworks/roots/compare/v0.61.0...v0.61.1) (2026-12-20)
+
+
+### Continuous Integration
+
+* adopt shared setup composites and repo-check tools ([#507](https://github.com/MustardSeedNetworks/roots/issues/507)) ([9321b73](https://github.com/MustardSeedNetworks/roots/commit/9321b73407a84872fd5c6330c6f6f60eba2a85ff))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.19.8 ([#503](https://github.com/MustardSeedNetworks/roots/issues/503)) ([3e2ffd6](https://github.com/MustardSeedNetworks/roots/commit/3e2ffd673e155dd87153a1dfbd57a16ca2c5dd6b))
+
 ## [0.61.0](https://github.com/MustardSeedNetworks/roots/compare/v0.60.0...v0.61.0) (2026-12-19)
 
 
