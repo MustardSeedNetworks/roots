@@ -63,9 +63,8 @@ export function TrustCertificate({ labels, fetchCertificate, renderError }: Trus
       save(await fetchCertificate(format));
     } catch (error) {
       setFailure({ error });
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   };
 
   const button = (format: CertificateFormat, primary: boolean, label: string) => (
