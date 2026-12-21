@@ -123,7 +123,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
       >
         <div className="panel w-full max-w-md p-6 text-center">
           <CircleAlert className="mx-auto h-12 w-12 text-status-error" aria-hidden="true" />
-          <h1 className="mt-4 font-semibold text-lg">{labels.title}</h1>
+          <h1 className="mt-4 text-xl font-bold leading-tight tracking-tight text-text-primary sm:text-2xl">
+            {labels.title}
+          </h1>
           <p className="mt-2 text-sm text-text-secondary">{labels.description}</p>
           {this.details(error)}
           <div className="mt-6 flex justify-center gap-3">
