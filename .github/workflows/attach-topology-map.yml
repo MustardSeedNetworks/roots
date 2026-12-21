@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TOPOLOGY_MAP_RELEASE_TAG^{commit}")"
           git merge-base --is-ancestor HEAD origin/main
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@2065bae10967839c456f58d2ff9d47dc84fbf885 # v1.23.2
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@dd626205b4d7dea1e86718d810764b33dce491fb # v1.25.0
         with:
           # Release path: a restored cache entry must not reach a published artifact.
           cache: ''
