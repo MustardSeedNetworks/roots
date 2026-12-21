@@ -121,6 +121,7 @@ try {
       'LICENSE',
       'README.md',
       'package.json',
+      'theme/msn-scale.css',
       'theme/msn-shared.css',
       ...modules.flatMap((m) => [`dist/${m}.d.ts`, `dist/${m}.js`]),
     ].sort((a, b) => a.localeCompare(b)),
@@ -177,6 +178,8 @@ if (typeof findHorizontalOverflow !== 'function' || typeof runPhoneWidthSetup !=
 }
 const theme = readFileSync(createRequire(import.meta.url).resolve('@mustardseednetworks/ui-shared/theme.css'), 'utf8');
 if (!theme.includes('--color-surface-base')) throw new Error('Invalid theme export');
+const scale = readFileSync(createRequire(import.meta.url).resolve('@mustardseednetworks/ui-shared/scale.css'), 'utf8');
+if (!scale.includes('.heading-1')) throw new Error('Invalid scale export');
 `,
   );
   assert.deepEqual(

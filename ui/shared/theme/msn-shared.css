@@ -10,11 +10,10 @@
    Change the colours HERE and release the package; each product takes the
    change when it bumps its ui-shared pin.
 
-   Scope: colour tokens plus the small component layer built on them. It is
-   deliberately NOT the place for a product's own type scale — trellis had
-   added .heading-1/.body-small/.gap-* here because it lacked them, while the
-   siblings define them in their own index.css; that block belongs in
-   trellis's index.css beside its siblings' (UI-TRL-8).
+   Scope: colour tokens plus the small component layer built on them. The
+   type and spacing scale (.heading-1, .body-small, .gap-*) is its own file,
+   msn-scale.css, imported right after this one. Until 2026-12-21 each product
+   kept that scale in its own index.css, and the copies drifted.
 
    Import order in each repo's index.css:
 
@@ -236,8 +235,11 @@
     background: var(--color-surface-hover);
   }
 
-  /* 44px minimum interactive target — was enforced per product, now shared. */
+  /* 44px minimum interactive target in both directions — was enforced per
+     product, now shared. Seed's copy already set the width too; a square
+     44px floor is what the iOS guideline and WCAG 2.5.5 describe. */
   .target {
     min-height: 2.75rem;
+    min-width: 2.75rem;
   }
 }

@@ -8,8 +8,9 @@
  * which Tailwind does not generate for `@layer components`), or a colour from
  * the token set every product maps: trellis's `@theme` is the floor, so a name
  * that only seed, stem or niac defines (`bg-bg-surface`, `border-border-muted`)
- * fails here. Spacing helpers and type classes that live in a product's own
- * index.css (`gap-tight`, `heading-1`) are refused for the same reason.
+ * fails here. The type and spacing classes (`gap-tight`, `heading-1`) are
+ * refused too: they ship in scale.css, but a product that has not imported it
+ * yet would render them as nothing.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
