@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/MustardSeedNetworks/roots/compare/topology-map-v0.2.0...topology-map-v0.3.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **topology-map:** buildLayout(nodes, links, mode, expanded) and LayoutRequest.expanded; TopologyLayout.nodes is TopologyCanvasNode[] (DeviceNode | GroupNode); NODE_HEIGHT is 72 and the device label is NodeName, drawn below the node box; DeviceSymbolNode and GroupSymbolNode take nameVisible.
+
+### Features
+
+* **topology-map:** collapse leaves into counted group nodes ([#547](https://github.com/MustardSeedNetworks/roots/issues/547)) ([1170cb4](https://github.com/MustardSeedNetworks/roots/commit/1170cb4acadd393eab158b687dcced4009574ecc))
+
 ## [0.2.0](https://github.com/MustardSeedNetworks/roots/compare/topology-map-v0.1.1...topology-map-v0.2.0) (2026-12-18)
 
 
