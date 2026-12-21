@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.14.0...auth-ui-v0.15.0) (2026-12-21)
+
+
+### Features
+
+* **auth-ui:** passkey recovery page, setup-code copy, readiness procedures (F-84, F-86-F-88) ([#555](https://github.com/MustardSeedNetworks/roots/issues/555)) ([38707f2](https://github.com/MustardSeedNetworks/roots/commit/38707f2e10368fa2edc1f2c5e64bbf5f3a726818))
+
 ## [0.14.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.13.0...auth-ui-v0.14.0) (2026-12-20)
 
 

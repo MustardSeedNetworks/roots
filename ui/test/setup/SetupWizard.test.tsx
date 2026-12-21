@@ -292,6 +292,84 @@ describe('SetupWizard claim failures', () => {
     expect(heading().textContent).toBe(copy.account.title);
   });
 
+  test('a refused code re-reads its expiry and keeps the update choice', async () => {
+    const status = vi
+      .fn<SetupAdapter['status']>()
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({
+        ...pending,
+        expiresAt: '2026-12-19T12:45:00Z',
+        defaultUpdates: 'on',
+      });
+    const complete = vi.fn(() =>
+      Promise.reject(apiError({ code: 'invalid_input', field: 'code', message: 'Expired.' })),
+    );
+    render(<SetupWizard adapter={makeAdapter({ status, complete })} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesOff));
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    expect(await screen.findByText('Code expires 2026-12-19T12:45:00.000Z')).toBeTruthy();
+    expect(status).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId(ids.accountContinue));
+    expect((screen.getByTestId(ids.updatesOff) as HTMLInputElement).checked).toBe(true);
+  });
+
+  test('a failed re-read after a refused code keeps the account step', async () => {
+    const status = vi
+      .fn<SetupAdapter['status']>()
+      .mockResolvedValueOnce(pending)
+      .mockRejectedValueOnce(apiError({ code: 'network' }));
+    const complete = vi.fn(() =>
+      Promise.reject(apiError({ code: 'invalid_input', field: 'code', message: 'Expired.' })),
+    );
+    render(<SetupWizard adapter={makeAdapter({ status, complete })} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    expect(await screen.findByText('Expired.')).toBeTruthy();
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId(ids.statusError)).toBeNull();
+    expect(screen.getByText('Code expires 2026-12-19T12:15:00.000Z')).toBeTruthy();
+  });
+
+  test('a re-read that finds setup done hands over to the product', async () => {
+    const status = vi
+      .fn<SetupAdapter['status']>()
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ needsSetup: false });
+    const complete = vi.fn(() =>
+      Promise.reject(apiError({ code: 'invalid_input', field: 'code', message: 'Expired.' })),
+    );
+    const adapter = makeAdapter({ status, complete });
+    render(<SetupWizard adapter={adapter} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    await vi.waitFor(() => expect(adapter.onAlreadySetUp).toHaveBeenCalledOnce());
+  });
+
+  test('a re-read still pending when the wizard unmounts is dropped', async () => {
+    let resolveReread: (status: SetupStatus) => void = () => {};
+    const status = vi
+      .fn<SetupAdapter['status']>()
+      .mockResolvedValueOnce(pending)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveReread = resolve;
+        }),
+      );
+    const complete = vi.fn(() =>
+      Promise.reject(apiError({ code: 'invalid_input', field: 'code', message: 'Expired.' })),
+    );
+    const adapter = makeAdapter({ status, complete });
+    const { unmount } = render(<SetupWizard adapter={adapter} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    await vi.waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+    unmount();
+    resolveReread({ needsSetup: false });
+    await Promise.resolve();
+    expect(adapter.onAlreadySetUp).not.toHaveBeenCalled();
+  });
+
   test('a refused password goes back to its field', async () => {
     const complete = vi.fn(() =>
       Promise.reject(apiError({ code: 'invalid_input', field: 'password', message: 'Too short.' })),

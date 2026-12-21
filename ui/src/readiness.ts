@@ -7,8 +7,10 @@ export type ReadinessState = 'ready' | 'missing' | 'approve' | 'consent';
 
 /** Resolves an item; only the fields of its item's state are set. */
 export interface ReadinessAction {
-  /** approve: the product's step-up-guarded API route to post to. */
+  /** approve, or procedure: the product's step-up-guarded REST route to post to. */
   route?: string;
+  /** approve, or route: the product's step-up-guarded Connect procedure, `/pkg.Service/Method`. */
+  procedure?: string;
   /** consent: the daemon host's OS (Go runtime.GOOS). */
   os?: string;
   /** consent: what the host's user does, in order. */
@@ -34,6 +36,21 @@ export interface ReadinessReport {
   items: ReadinessItem[];
 }
 
+/** What an approve item calls: exactly one of a REST route or a Connect procedure. */
+export type ApproveTarget =
+  | { route: string; procedure?: never }
+  | { procedure: string; route?: never };
+
+// A package-qualified service and a method; the dot keeps a REST route out.
+const procedurePath = /^\/[A-Za-z_]\w*(\.[A-Za-z_]\w*)+\/[A-Za-z_]\w*$/;
+
+/** The approve target of a validated approve item's action. */
+export function approveTarget(action: ReadinessAction | undefined): ApproveTarget | undefined {
+  if (action?.route !== undefined) return { route: action.route };
+  if (action?.procedure !== undefined) return { procedure: action.procedure };
+  return undefined;
+}
+
 const deepLinkSchemes = ['x-apple.systempreferences:', 'ms-settings:'];
 
 function isString(v: unknown): v is string {
@@ -43,12 +60,14 @@ function isString(v: unknown): v is string {
 function isAction(state: unknown, value: unknown): boolean {
   if (state === 'ready') return value === undefined;
   if (typeof value !== 'object' || value === null) return false;
-  const { route, os, steps, deepLink, installer } = value as Record<string, unknown>;
+  const { route, procedure, os, steps, deepLink, installer } = value as Record<string, unknown>;
   switch (state) {
     case 'missing':
       return isString(installer);
     case 'approve':
-      return isString(route) && route.startsWith('/api/');
+      return route === undefined
+        ? isString(procedure) && procedurePath.test(procedure)
+        : procedure === undefined && isString(route) && route.startsWith('/api/');
     case 'consent':
       return (
         isString(os) &&

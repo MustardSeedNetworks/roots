@@ -91,6 +91,22 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
     loadStatus(controller.signal);
     return () => controller.abort();
   }, [loadStatus]);
+  // A refused code may have expired, and the server may have issued a fresh
+  // one: re-read only the code's status so "works until" is not stale. The
+  // operator's choices stay, and a failed re-read keeps the screen as it is.
+  const refreshCode = (signal: AbortSignal) => {
+    latest.current.status(signal).then(
+      (result) => {
+        if (signal.aborted) return;
+        if (!result.needsSetup) {
+          latest.current.onAlreadySetUp();
+          return;
+        }
+        setStatus({ kind: 'pending', status: result });
+      },
+      () => undefined,
+    );
+  };
   const retry = () => {
     // The failure stays on screen, Retry keeps focus, and a recovered status
     // moves focus to the first step's heading.
@@ -139,7 +155,10 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
     } catch (err) {
       const error = toApiError(err);
       if (error.field !== undefined && accountFields.has(error.field)) {
-        if (error.field === 'code') setCodeFromLink(false);
+        if (error.field === 'code') {
+          setCodeFromLink(false);
+          refreshCode(unmountSignal());
+        }
         setFieldErrors({ [error.field]: errorText(error, copy) });
         goTo(0);
       } else {

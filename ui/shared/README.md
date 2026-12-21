@@ -91,6 +91,7 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `CollapsibleSection` | A foldable block: any title, count, status, read-only reason; uncontrolled or controlled. | seed, stem, niac `CollapsibleSection` |
 | `Alert` | An inline message in a status tone, `md` or in-card `sm`. | seed, stem, niac `Alert` |
 | `ActionError`, `useActionError` | Why a failed action failed, inline next to it: message, hint (backtick spans as code), always-visible request id with a Copy button, optional Retry; the hook keeps it until the action's inputs change. Takes a structural `{ message, hint?, requestId?, code? }`, so roots' `ApiError` fits as it is. | new (the wire contract is roots' `ApiError`) |
+| `TrustCertificate` | Trust this certificate: the product's certificate downloaded for the browser's own computer (macOS profile or `.crt`, its own form first) with the three OS steps. The product fetches the file (`{ blob, filename }`) and renders a failure. | seed, stem, niac, trellis `TrustCertificate` |
 | `Tooltip` | Short text on hover and focus; hoverable, persistent and dismissable (WCAG 1.4.13); optional text; element or render-prop child. Portalled to `document.body`, flips and follows scroll. | all four `Tooltip`s |
 | `Modal`, `ConfirmDialog`, `InputModal` | A blocking task of any size, the confirmation every destructive action gets, a one-field prompt. | seed, stem, niac `Modal`, `ConfirmModal`, `InputModal` |
 | `Skeleton` | A loading placeholder: line, paragraph, block or circle. | seed and niac `Skeleton` |

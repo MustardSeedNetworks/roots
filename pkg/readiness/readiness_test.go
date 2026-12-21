@@ -41,6 +41,19 @@ func TestReportSchema(t *testing.T) {
 	}
 }
 
+func TestProcedureSchema(t *testing.T) {
+	got, err := json.Marshal(readiness.ApproveProcedure("adapter", "Capture adapter", "",
+		"/trellis.daemon.v1.DaemonService/ApproveCaptureAdapter"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"id":"adapter","state":"approve","title":"Capture adapter",` +
+		`"action":{"procedure":"/trellis.daemon.v1.DaemonService/ApproveCaptureAdapter"}}`
+	if string(got) != want {
+		t.Fatalf("item JSON\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestReadyOnlyWhenEveryItemIs(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -73,6 +86,16 @@ func TestValidateRefusesMismatchedActions(t *testing.T) {
 		{"missing with a route", withAction(npcap, readiness.Action{Installer: "x", Route: "/api/v1/x"})},
 		{"approve outside the API", readiness.Approve("id", "T", "", "https://example.com/approve")},
 		{"approve with steps", withAction(adapter, readiness.Action{Route: "/api/v1/x", Steps: []string{"x"}})},
+		{"approve with neither route nor procedure", withAction(adapter, readiness.Action{})},
+		{"approve with both route and procedure", withAction(adapter, readiness.Action{Route: "/api/v1/x", Procedure: "/a.v1.S/M"})},
+		{"procedure without a package", readiness.ApproveProcedure("id", "T", "", "/DaemonService/Approve")},
+		{"procedure that is a REST route", readiness.ApproveProcedure("id", "T", "", "/api/v1/interfaces/approve")},
+		{"procedure without a method", readiness.ApproveProcedure("id", "T", "", "/trellis.daemon.v1.DaemonService/")},
+		{"procedure with a query", readiness.ApproveProcedure("id", "T", "", "/a.v1.S/M?x=1")},
+		{"procedure with an extra segment", readiness.ApproveProcedure("id", "T", "", "/a.v1.S/M/N")},
+		{"procedure as a full URL", readiness.ApproveProcedure("id", "T", "", "https://example.com/a.v1.S/M")},
+		{"missing with a procedure", withAction(npcap, readiness.Action{Installer: "x", Procedure: "/a.v1.S/M"})},
+		{"consent with a procedure", withAction(location, readiness.Action{OS: "darwin", Steps: []string{"x"}, Procedure: "/a.v1.S/M"})},
 		{"consent without steps", readiness.Consent("id", "T", "", "darwin", nil, "")},
 		{"consent without OS", readiness.Consent("id", "T", "", "", []string{"x"}, "")},
 		{"consent with a web deep link", readiness.Consent("id", "T", "", "darwin", []string{"x"}, "https://example.com")},
@@ -87,6 +110,15 @@ func TestValidateRefusesMismatchedActions(t *testing.T) {
 				t.Fatalf("New = %v; want ErrItem", err)
 			}
 		})
+	}
+	for _, ok := range []readiness.Item{
+		adapter,
+		readiness.ApproveProcedure("adapter", "Capture adapter", "", "/trellis.daemon.v1.DaemonService/ApproveCaptureAdapter"),
+		readiness.ApproveProcedure("adapter", "Capture adapter", "", "/a.S/M"),
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Fatalf("Validate(%+v) = %v", ok.Action, err)
+		}
 	}
 	ok := readiness.Consent("wlan", "Location", "", "windows", []string{"Open Settings."}, "ms-settings:privacy-location")
 	if err := ok.Validate(); err != nil {

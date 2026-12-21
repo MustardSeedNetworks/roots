@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.4.1...ui-shared-v0.5.0) (2026-12-20)
+
+
+### Features
+
+* **ui-shared:** one TrustCertificate for the four products (F-61) ([#549](https://github.com/MustardSeedNetworks/roots/issues/549)) ([cf80b6a](https://github.com/MustardSeedNetworks/roots/commit/cf80b6abe6776a287bf797e6b135aa3134073a0f))
+
 ## [0.4.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.4.0...ui-shared-v0.4.1) (2026-12-20)
 
 

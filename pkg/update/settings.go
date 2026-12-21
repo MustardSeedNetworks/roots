@@ -142,7 +142,10 @@ func SaveSettings(dataDir string, settings Settings) error {
 }
 
 // SaveSetupChoice persists the operator's first-run update choice: on is
-// [ModeCheck], off is [ModeOff]. A saved source is kept. Call it before the
+// [ModeCheck], off is [ModeOff]. On keeps a saved [ModeAutomatic]: setup runs
+// after the install, and the installer's own "automatic updates" answer (the
+// macOS pkg option, the deb debconf question) is the more specific choice.
+// A saved source is kept. Call it before the
 // install is marked claimed: a missing file reads as [DefaultSettings], so
 // saving after would leave a moment in which an Off install could call out.
 func SaveSetupChoice(dataDir string, choice setupcode.Updates) error {
@@ -153,9 +156,11 @@ func SaveSetupChoice(dataDir string, choice setupcode.Updates) error {
 	if err != nil {
 		return err
 	}
-	settings.Mode = ModeCheck
-	if choice == setupcode.UpdatesOff {
+	switch {
+	case choice == setupcode.UpdatesOff:
 		settings.Mode = ModeOff
+	case settings.Mode != ModeAutomatic:
+		settings.Mode = ModeCheck
 	}
 	return SaveSettings(dataDir, settings)
 }

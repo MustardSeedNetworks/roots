@@ -11,7 +11,8 @@
 //   - missing: something the installer should have done is absent; the
 //     action names it, since only a reinstall or an administrator fixes it.
 //   - approve: the product can do it itself once an administrator approves;
-//     the page posts to the product's existing step-up-guarded route.
+//     the page calls the product's existing step-up-guarded REST route or
+//     Connect procedure.
 //   - consent: only the operating system's user can grant it (macOS Location,
 //     Windows Location); the action carries the host OS's steps, and a deep
 //     link into its settings when the browser runs on the same host.
@@ -22,6 +23,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -45,11 +47,14 @@ type Item struct {
 }
 
 // Action resolves an item. Exactly the fields of its item's state are set:
-// Route for approve; OS, Steps and optionally DeepLink for consent; Installer
-// for missing. A ready item has none.
+// one of Route or Procedure for approve; OS, Steps and optionally DeepLink
+// for consent; Installer for missing. A ready item has none.
 type Action struct {
-	// Route is the product's step-up-guarded API route the page posts to.
+	// Route is the product's step-up-guarded REST route the page posts to.
 	Route string `json:"route,omitempty"`
+	// Procedure is the product's step-up-guarded Connect procedure, as its
+	// path "/pkg.Service/Method"; the product's adapter decides how to call it.
+	Procedure string `json:"procedure,omitempty"`
 	// OS is the daemon host's operating system, as runtime.GOOS names it.
 	OS string `json:"os,omitempty"`
 	// Steps are what the host's user does to grant consent, in order.
@@ -71,9 +76,15 @@ func Missing(id, title, detail, installer string) Item {
 	return Item{ID: id, State: StateMissing, Title: title, Detail: detail, Action: &Action{Installer: installer}}
 }
 
-// Approve is an item an administrator approves through route.
+// Approve is an item an administrator approves through a REST route.
 func Approve(id, title, detail, route string) Item {
 	return Item{ID: id, State: StateApprove, Title: title, Detail: detail, Action: &Action{Route: route}}
+}
+
+// ApproveProcedure is an item an administrator approves through a Connect
+// procedure, given as its path "/pkg.Service/Method".
+func ApproveProcedure(id, title, detail, procedure string) Item {
+	return Item{ID: id, State: StateApprove, Title: title, Detail: detail, Action: &Action{Procedure: procedure}}
 }
 
 // Consent is an item only the host's user can grant, on goos, by following
@@ -88,6 +99,10 @@ func Consent(id, title, detail, goos string, steps []string, deepLink string) It
 // deepLinkSchemes are the OS settings schemes a deep link may use, so a
 // report can never send the page to an arbitrary URL.
 var deepLinkSchemes = []string{"x-apple.systempreferences:", "ms-settings:"}
+
+// procedurePath is a Connect procedure path: a package-qualified service and
+// a method. The dot the service needs keeps a REST route from passing as one.
+var procedurePath = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+/[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ErrItem means an item does not follow the contract.
 var ErrItem = errors.New("readiness: invalid item")
@@ -108,15 +123,29 @@ func (it Item) Validate() error {
 			return bad("a ready item has no action")
 		}
 	case StateMissing:
-		if a.Installer == "" || a.Route != "" || a.OS != "" || len(a.Steps) > 0 || a.DeepLink != "" {
+		if a.Installer == "" || a.Route != "" || a.Procedure != "" || a.OS != "" || len(a.Steps) > 0 || a.DeepLink != "" {
 			return bad("a missing item names only what the installer should have done")
 		}
 	case StateApprove:
-		if !strings.HasPrefix(a.Route, "/api/") || a.Installer != "" || a.OS != "" || len(a.Steps) > 0 || a.DeepLink != "" {
-			return bad("an approve item carries only the product's /api/ route")
+		if a.Installer != "" || a.OS != "" || len(a.Steps) > 0 || a.DeepLink != "" {
+			return bad("an approve item carries only the product's route or procedure")
+		}
+		switch {
+		case a.Route != "" && a.Procedure != "":
+			return bad("an approve item carries a route or a procedure, not both")
+		case a.Route != "":
+			if !strings.HasPrefix(a.Route, "/api/") {
+				return bad("an approve route must be under /api/")
+			}
+		case a.Procedure != "":
+			if !procedurePath.MatchString(a.Procedure) {
+				return bad("an approve procedure must be a Connect path /pkg.Service/Method")
+			}
+		default:
+			return bad("an approve item needs a route or a procedure")
 		}
 	case StateConsent:
-		if a.OS == "" || len(a.Steps) == 0 || a.Route != "" || a.Installer != "" {
+		if a.OS == "" || len(a.Steps) == 0 || a.Route != "" || a.Procedure != "" || a.Installer != "" {
 			return bad("a consent item carries the host OS and its steps")
 		}
 		if a.DeepLink != "" && !hasDeepLinkScheme(a.DeepLink) {

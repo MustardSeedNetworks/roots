@@ -25,6 +25,10 @@ import (
 //  3. POST /api/v1/recovery/passkey/complete takes a [PasskeyCompleteRequest]
 //     and calls [Grants.Redeem], whose apply sets the new hash.
 //
+// auth-ui's PasskeyRecovery page relies on these answers: finish refuses a
+// passkey no account holds with 401; complete answers [ErrNoGrant] with 401
+// and a password the policy rejects with 400 and field "password".
+//
 // Rate-limit begin, finish and complete with the product's auth limiter, log
 // a completed recovery as authlog.EventRecovery and a refused one as
 // auth.forbidden. Unlike file-trigger recovery the account keeps its TOTP and
