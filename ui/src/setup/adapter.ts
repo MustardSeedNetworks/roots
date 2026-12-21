@@ -76,6 +76,10 @@ export interface SetupCopy {
     code: string;
     /** Introduces the host command that reads the code, per shell. */
     codeStep: Record<HostShell, string>;
+    /** Copies the host command. */
+    copy: string;
+    /** The command is on the clipboard. */
+    copied: string;
     /** The link carried the code, so there is no field. */
     codeFromLink: string;
     /** When the outstanding code stops working. */
@@ -141,6 +145,7 @@ export interface SetupTestIds {
   stepHeading: string;
   codeInput: string;
   codeStep: string;
+  codeStepCopy: string;
   usernameInput: string;
   passwordInput: string;
   accountContinue: string;
