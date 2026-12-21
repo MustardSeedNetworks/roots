@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.65.1](https://github.com/MustardSeedNetworks/roots/compare/v0.65.0...v0.65.1) (2026-12-21)
+
+
+### Continuous Integration
+
+* scan for secrets with the fleet's reusable gitleaks workflow ([#560](https://github.com/MustardSeedNetworks/roots/issues/560)) ([e565b05](https://github.com/MustardSeedNetworks/roots/commit/e565b05c621201b7d8775d700fc98341e8ce56f3))
+
+
+### Miscellaneous
+
+* **deps:** update github actions ([#571](https://github.com/MustardSeedNetworks/roots/issues/571)) ([19ee7db](https://github.com/MustardSeedNetworks/roots/commit/19ee7dbd64287e241af1a28da61107b919e67915))
+* **deps:** update mustardseednetworks/.github action to v1.22.0 ([#561](https://github.com/MustardSeedNetworks/roots/issues/561)) ([11378e5](https://github.com/MustardSeedNetworks/roots/commit/11378e56b9a8a246b858cd7061faf25782430338))
+* **deps:** update pre-commit hooks ([#572](https://github.com/MustardSeedNetworks/roots/issues/572)) ([a62e83c](https://github.com/MustardSeedNetworks/roots/commit/a62e83c37ec1d00f93b7b93a4d3ab4b57d9b1cd8))
+* release main ([#556](https://github.com/MustardSeedNetworks/roots/issues/556)) ([bd29514](https://github.com/MustardSeedNetworks/roots/commit/bd29514217d3765d146d4bcb379213ac9d38fa8a))
+
 ## [0.65.0](https://github.com/MustardSeedNetworks/roots/compare/v0.64.1...v0.65.0) (2026-12-21)
 
 

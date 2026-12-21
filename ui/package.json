@@ -1,6 +1,6 @@
 {
   "name": "@mustardseednetworks/auth-ui",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "repository": {
     "type": "git",
@@ -21,10 +21,6 @@
     "./errors": {
       "types": "./dist/errors.d.ts",
       "import": "./dist/errors.js"
-    },
-    "./contracts": {
-      "types": "./dist/contracts.d.ts",
-      "import": "./dist/contracts.js"
     },
     "./stepup": {
       "types": "./dist/stepup.d.ts",
@@ -61,6 +57,10 @@
     "./recovery": {
       "types": "./dist/recovery/index.d.ts",
       "import": "./dist/recovery/index.js"
+    },
+    "./signin": {
+      "types": "./dist/signin/index.d.ts",
+      "import": "./dist/signin/index.js"
     }
   },
   "engines": {
@@ -75,7 +75,7 @@
     "lint": "biome check . --error-on-warnings",
     "fmt-check": "biome format .",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
+    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.include=\"src/signin/**\" --coverage.include=\"src/HostStepCommand.tsx\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
     "test:package": "node scripts/test-package.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
