@@ -408,6 +408,26 @@ code). The second is covered by a test that dispatches the events outside
 `act()`; that one passes on the old code in jsdom, whose scheduler is too eager
 to show the gap, so it is a guard, not a reproduction.
 
+## Control sizes (UI-C-ROOTS-2)
+
+Button, Input, Select and SearchInput share one height scale, so a toolbar
+or form row lines up: `sm` is 32px and `md` (the default) 40px, both at 14px
+type. Button also has `xs` (24px, 12px type) for dense table rows. Before
+this, Input, Select and SearchInput came only at 40px, so products
+hand-rolled 30-37px toolbar controls, and Button `sm` set 12px type, so
+switching a button's size changed its font too. The audit counted seven
+rendered button heights in one product.
+
+| Component | Change | Action |
+| --- | --- | --- |
+| `Input`, `Select`, `SearchInput` | `size?: 'sm' \| 'md'`. It replaces the native `size` attribute (character width, or visible rows on a select), which no product used. | Replace hand-rolled 30-37px toolbar controls with `size="sm"`. |
+| `Button` | `sm` is 14px type, not 12px. | None: check density and phone-width ratchets after the bump. |
+| `Modal`, `RightDrawer` | The close button is a ghost `Button` at `sm`, 32px instead of 36px. | None. |
+| `SearchInput` | The clear button is a ghost `Button`, one step under the box: 32px at `md`, 24px at `sm`. | None. |
+| `ErrorBoundary` | Its actions are `Button` and `ButtonLink` (40px, `rounded-lg`) instead of hand-rolled 44px buttons. | None. |
+| `CollapsibleSection` | The header row is 40px, not 36px. | None. |
+| `controlClass` | Now `controlClass(size)`. | Only the package used it. |
+
 ## Tests
 
 The component tests live in `test/` and run in roots CI. They import from

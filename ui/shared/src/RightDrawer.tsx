@@ -19,6 +19,7 @@
  */
 import { X } from 'lucide-react';
 import { type ReactNode, type RefObject, useId } from 'react';
+import { Button } from './Button.js';
 import { cx } from './cx.js';
 import { useDialog } from './useDialog.js';
 import { useScrollable } from './useScrollable.js';
@@ -88,15 +89,16 @@ export function RightDrawer({
           <h2 id={titleId} className="min-w-0 truncate text-lg font-semibold text-text-primary">
             {title}
           </h2>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={<X className="h-4 w-4" />}
             onClick={onClose}
             aria-label={closeLabel}
             data-testid={`${testId}-close`}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+            className="shrink-0"
+          />
         </div>
         <div
           ref={body.ref}

@@ -35,7 +35,9 @@
  * read as a secondary one. Say why in a `title` or the surrounding copy.
  *
  * `size` is `xs` (24px, the WCAG 2.5.8 floor, for dense toolbars and table
- * rows), `sm` (32px) or `md` (40px).
+ * rows, at 12px type), `sm` (32px) or `md` (40px), both at 14px type so a
+ * row that mixes them keeps one text size. `sm` and `md` match Input, Select
+ * and SearchInput of the same size, so a toolbar lines up.
  *
  * ButtonLink is the same control as a link: an `<a href>` by default, or a
  * router link through `renderLink`, with the same variants, sizes and icon.
@@ -110,7 +112,7 @@ const variants: Record<ButtonVariant, string> = {
 
 const sizes: Record<ButtonSize, string> = {
   xs: 'min-h-6 px-2 text-xs',
-  sm: 'min-h-8 px-3 text-xs',
+  sm: 'min-h-8 px-3 text-sm',
   md: 'min-h-10 px-4 text-sm',
 };
 
