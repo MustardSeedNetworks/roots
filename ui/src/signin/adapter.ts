@@ -41,8 +41,12 @@ export interface SignInCopy {
   totpSubmit: string;
   /** Back from the code step to the password form. */
   totpBack: string;
+  /**
+   * A wrong code. The challenge is spent, so the form returns to the password
+   * step; say so, e.g. "That code was wrong. Enter your password and a new code."
+   */
   totpInvalid: string;
-  /** The MFA challenge expired or was spent; sign in again. */
+  /** The MFA challenge expired; sign in again. */
   totpExpired: string;
   /** A rate-limited or locked attempt; `seconds` is the server's Retry-After, when sent. */
   rateLimited(seconds: number | undefined): string;
@@ -73,9 +77,10 @@ export interface SignInAdapter {
     signal: AbortSignal,
   ): Promise<PasswordSignIn>;
   /**
-   * POST auth/login/totp. A wrong code rejects
-   * 401 `unauthenticated` with field `code`; any other 401 means the
-   * challenge is spent or expired.
+   * POST auth/login/totp. The challenge is redeemed once: a wrong code
+   * spends it too (one password buys one guess), and rejects 401
+   * `unauthenticated` with field `code`, after which SignIn asks for the
+   * password again. Any other 401 means the challenge expired or was spent.
    */
   totp(input: { challenge: string; code: string }, signal: AbortSignal): Promise<void>;
   /** Passkey sign-in, when the product has it. */

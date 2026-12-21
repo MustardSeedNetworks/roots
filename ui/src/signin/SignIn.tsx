@@ -5,9 +5,8 @@ import { Button } from '@mustardseednetworks/ui-shared/Button';
 import { Card } from '@mustardseednetworks/ui-shared/Card';
 import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
-import { useHeadingFocus } from '../setup/useHeadingFocus.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
 import { getPasskeyCredential, supportsPasskeys } from '../webauthn.js';
 import type { SignInCopy, SignInProps } from './adapter.js';
@@ -31,14 +30,22 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
   const [missing, setMissing] = useState<Partial<Record<Field, string | undefined>>>({});
   const [failure, setFailure] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  // A phase change moves focus to the heading, so it is announced.
-  const [focusRequests, setFocusRequests] = useState(0);
-  const heading = useHeadingFocus(focusRequests);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const [focusRequest, setFocusRequest] = useState<{ target: 'heading' | 'password' }>();
   const passkey = adapter.passkey !== undefined && supportsPasskeys() ? adapter.passkey : undefined;
 
-  const goTo = (next: Phase) => {
+  // A phase change moves focus to the heading, so it is announced, or to the
+  // password field when that is what the operator must fill in next. A layout
+  // effect, as in useHeadingFocus: the phase changes after a request resolves,
+  // outside any event, and a passive effect would leave focus on body a task.
+  useLayoutEffect(() => {
+    if (focusRequest === undefined) return;
+    (focusRequest.target === 'password' ? passwordInput : heading).current?.focus();
+  }, [focusRequest]);
+  const goTo = (next: Phase, target: 'heading' | 'password' = 'heading') => {
     setPhase(next);
-    setFocusRequests((n) => n + 1);
+    setFocusRequest({ target });
   };
 
   const run = async (work: () => Promise<void>) => {
@@ -93,7 +100,13 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
         const error = toApiError(err);
         if (error.code === 'aborted') return;
         setCode('');
-        if (error.code === 'unauthenticated' && error.field !== 'code') {
+        // Every redeemed challenge is spent, so a wrong code needs the
+        // password again: one password buys one guess.
+        if (error.code === 'unauthenticated' && error.field === 'code') {
+          setPassword('');
+          goTo({ kind: 'password' }, 'password');
+          setFailure(copy.totpInvalid);
+        } else if (error.code === 'unauthenticated') {
           goTo({ kind: 'password' });
           setFailure(copy.totpExpired);
         } else {
@@ -163,6 +176,7 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                 {(control) => (
                   <Input
                     {...control}
+                    ref={passwordInput}
                     type="password"
                     data-testid={ids.passwordInput}
                     autoComplete="current-password"
