@@ -71,7 +71,7 @@
     }
   },
   "devDependencies": {
-    "@babel/core": "7.29.17",
+    "@babel/core": "7.29.19",
     "@babel/plugin-transform-react-jsx": "7.29.17",
     "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
@@ -85,9 +85,9 @@
     "axe-core": "4.14.1",
     "babel-plugin-react-compiler": "1.0.0",
     "cmdk": "1.1.1",
-    "i18next": "27.2.11",
-    "jsdom": "31.0.1",
-    "lucide-react": "1.89.0",
+    "i18next": "27.2.12",
+    "jsdom": "31.3.0",
+    "lucide-react": "1.91.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-i18next": "18.0.3",
