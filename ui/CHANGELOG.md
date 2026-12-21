@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.15.0...auth-ui-v0.16.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth-ui:** @mustardseednetworks/auth-ui/contracts is removed; ./signin replaces its SignInAdapter.
+
+### Features
+
+* **auth-ui:** public ReadinessPanel for the wizard and Settings (F-90) ([#564](https://github.com/MustardSeedNetworks/roots/issues/564)) ([8077adc](https://github.com/MustardSeedNetworks/roots/commit/8077adc826bbcef4a3fc9515e6c096ab45600cd4))
+* **auth-ui:** shared account-security page (UI-AUTH-3) ([#563](https://github.com/MustardSeedNetworks/roots/issues/563)) ([9faf0c1](https://github.com/MustardSeedNetworks/roots/commit/9faf0c1ff4d6c43afa60538f9d82d39f0b623d26))
+* **auth-ui:** shared sign-in, file recovery and auth gate (F-60) ([#559](https://github.com/MustardSeedNetworks/roots/issues/559)) ([09518b3](https://github.com/MustardSeedNetworks/roots/commit/09518b3305a665f776e86459b14fdbce8836c5b8)), closes [#558](https://github.com/MustardSeedNetworks/roots/issues/558)
+
 ## [0.15.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.14.0...auth-ui-v0.15.0) (2026-12-21)
 
 
