@@ -17,6 +17,9 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/totp"
 )
 
+// sid is the browser session that begins an enrolment.
+const sid = "session-a"
+
 const testHash = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
 
 type clock struct{ unix atomic.Int64 }
@@ -71,11 +74,11 @@ func (f *fixture) code(t *testing.T, secret string) string {
 // confirms is spent, so the clock moves on a step before returning.
 func (f *fixture) enrol(t *testing.T) string {
 	t.Helper()
-	e, err := f.auth.BeginEnrolment()
+	e, err := f.auth.BeginEnrolment(sid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.auth.ConfirmEnrolment(f.code(t, e.Secret)); err != nil {
+	if err = f.auth.ConfirmEnrolment(sid, f.code(t, e.Secret)); err != nil {
 		t.Fatalf("ConfirmEnrolment: %v", err)
 	}
 	f.clock.Advance(30 * time.Second)
@@ -88,7 +91,7 @@ func TestEnrolment_PersistsOnlyAfterAValidCode(t *testing.T) {
 	if on, err := f.auth.Enabled(); err != nil || on {
 		t.Fatalf("Enabled before enrolment = %v, %v", on, err)
 	}
-	e, err := f.auth.BeginEnrolment()
+	e, err := f.auth.BeginEnrolment(sid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +99,14 @@ func TestEnrolment_PersistsOnlyAfterAValidCode(t *testing.T) {
 		t.Fatalf("enrolment = %+v", e)
 	}
 
-	if err = f.auth.ConfirmEnrolment("000000"); !errors.Is(err, totp.ErrInvalidCode) {
+	if err = f.auth.ConfirmEnrolment(sid, "000000"); !errors.Is(err, totp.ErrInvalidCode) {
 		t.Fatalf("wrong code: got %v", err)
 	}
 	if acct, _ := f.store.Account(); acct.TOTPSecret != "" {
 		t.Fatal("secret stored before a valid code")
 	}
 
-	if err = f.auth.ConfirmEnrolment(f.code(t, e.Secret)); err != nil {
+	if err = f.auth.ConfirmEnrolment(sid, f.code(t, e.Secret)); err != nil {
 		t.Fatalf("right code: %v", err)
 	}
 	if acct, _ := f.store.Account(); acct.TOTPSecret != e.Secret {
@@ -112,7 +115,7 @@ func TestEnrolment_PersistsOnlyAfterAValidCode(t *testing.T) {
 	if on, _ := f.auth.Enabled(); !on {
 		t.Fatal("Enabled false after enrolment")
 	}
-	if err = f.auth.ConfirmEnrolment(f.code(t, e.Secret)); !errors.Is(err, totp.ErrNoEnrolment) {
+	if err = f.auth.ConfirmEnrolment(sid, f.code(t, e.Secret)); !errors.Is(err, totp.ErrNoEnrolment) {
 		t.Fatalf("confirming twice: got %v", err)
 	}
 }
@@ -123,48 +126,70 @@ func TestEnrolment_Refusals(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, true)
 		f.enrol(t)
-		if _, err := f.auth.BeginEnrolment(); !errors.Is(err, totp.ErrAlreadyEnrolled) {
+		if _, err := f.auth.BeginEnrolment(sid); !errors.Is(err, totp.ErrAlreadyEnrolled) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("unclaimed account", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, false)
-		if _, err := f.auth.BeginEnrolment(); !errors.Is(err, credstore.ErrUnclaimed) {
+		if _, err := f.auth.BeginEnrolment(sid); !errors.Is(err, credstore.ErrUnclaimed) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("nothing staged", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, true)
-		if err := f.auth.ConfirmEnrolment("123456"); !errors.Is(err, totp.ErrNoEnrolment) {
+		if err := f.auth.ConfirmEnrolment(sid, "123456"); !errors.Is(err, totp.ErrNoEnrolment) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("staged secret expires", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, true)
-		e, err := f.auth.BeginEnrolment()
+		e, err := f.auth.BeginEnrolment(sid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.clock.Advance(11 * time.Minute)
-		if err = f.auth.ConfirmEnrolment(f.code(t, e.Secret)); !errors.Is(err, totp.ErrNoEnrolment) {
+		if err = f.auth.ConfirmEnrolment(sid, f.code(t, e.Secret)); !errors.Is(err, totp.ErrNoEnrolment) {
 			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("no session", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, true)
+		if _, err := f.auth.BeginEnrolment(""); !errors.Is(err, totp.ErrNoEnrolment) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("another session cannot confirm, nor spend the enrolment", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, true)
+		e, err := f.auth.BeginEnrolment(sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := f.code(t, e.Secret)
+		if err = f.auth.ConfirmEnrolment("session-b", code); !errors.Is(err, totp.ErrNoEnrolment) {
+			t.Fatalf("other session: got %v", err)
+		}
+		if err = f.auth.ConfirmEnrolment(sid, code); err != nil {
+			t.Fatalf("the beginning session after a foreign attempt: %v", err)
 		}
 	})
 	t.Run("beginning again replaces the staged secret", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, true)
-		first, _ := f.auth.BeginEnrolment()
-		second, err := f.auth.BeginEnrolment()
+		first, _ := f.auth.BeginEnrolment(sid)
+		second, err := f.auth.BeginEnrolment(sid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if first.Secret == second.Secret {
 			t.Fatal("same secret staged twice")
 		}
-		if err = f.auth.ConfirmEnrolment(f.code(t, first.Secret)); !errors.Is(err, totp.ErrInvalidCode) {
+		if err = f.auth.ConfirmEnrolment(sid, f.code(t, first.Secret)); !errors.Is(err, totp.ErrInvalidCode) {
 			t.Fatalf("code for the replaced secret: got %v", err)
 		}
 	})
@@ -200,9 +225,9 @@ func TestVerify(t *testing.T) {
 	t.Run("the confirming code is spent", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, true)
-		e, _ := f.auth.BeginEnrolment()
+		e, _ := f.auth.BeginEnrolment(sid)
 		code := f.code(t, e.Secret)
-		if err := f.auth.ConfirmEnrolment(code); err != nil {
+		if err := f.auth.ConfirmEnrolment(sid, code); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.auth.Verify(code); !errors.Is(err, totp.ErrInvalidCode) {

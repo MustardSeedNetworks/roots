@@ -37,9 +37,12 @@ type Authenticator struct {
 	now    func() time.Time
 	codes  *Verifier
 
-	mu       sync.Mutex
-	staged   string
-	stagedAt time.Time
+	mu sync.Mutex
+	// staged is the one enrolment in progress, bound to the session that
+	// began it.
+	staged        string
+	stagedSession string
+	stagedAt      time.Time
 }
 
 // New returns an authenticator over store. issuer names the product in
@@ -60,11 +63,15 @@ func (a *Authenticator) Enabled() (bool, error) {
 	return acct.TOTPSecret != "", nil
 }
 
-// BeginEnrolment stages a new secret in memory and returns what the UI needs.
-// Nothing is stored until [Authenticator.ConfirmEnrolment] sees a valid code,
-// so an abandoned enrolment leaves nothing behind. Beginning again replaces
-// the staged secret.
-func (a *Authenticator) BeginEnrolment() (Enrolment, error) {
+// BeginEnrolment stages a new secret in memory for the browser session that
+// asked, after the product's step-up, and returns what the UI needs. Nothing
+// is stored until [Authenticator.ConfirmEnrolment] from the same session sees
+// a valid code, so an abandoned enrolment leaves nothing behind. Beginning
+// again replaces the staged secret.
+func (a *Authenticator) BeginEnrolment(session string) (Enrolment, error) {
+	if session == "" {
+		return Enrolment{}, ErrNoEnrolment
+	}
 	acct, err := a.store.Account()
 	if err != nil {
 		return Enrolment{}, fmt.Errorf("totp: %w", err)
@@ -78,17 +85,21 @@ func (a *Authenticator) BeginEnrolment() (Enrolment, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.staged, a.stagedAt = secret, a.now()
+	a.staged, a.stagedSession, a.stagedAt = secret, session, a.now()
 	return Enrolment{Secret: secret, URI: ProvisioningURI(a.issuer, acct.Username, secret)}, nil
 }
 
-// ConfirmEnrolment stores the staged secret if code is valid for it. The code
-// that confirms is spent, like any other.
-func (a *Authenticator) ConfirmEnrolment(code string) error {
+// ConfirmEnrolment stores the staged secret if session began it and code is
+// valid for it. The enrolment is spent by the confirmation, and the code that
+// confirms is spent like any other. Another session's confirmation is refused
+// and leaves the enrolment in place.
+func (a *Authenticator) ConfirmEnrolment(session, code string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.staged == "" || a.now().Sub(a.stagedAt) > enrolmentTTL {
-		a.staged = ""
+	if a.staged != "" && a.now().Sub(a.stagedAt) > enrolmentTTL {
+		a.staged, a.stagedSession = "", ""
+	}
+	if a.staged == "" || session != a.stagedSession {
 		return ErrNoEnrolment
 	}
 	if err := a.codes.Verify(a.staged, code); err != nil {
@@ -105,7 +116,7 @@ func (a *Authenticator) ConfirmEnrolment(code string) error {
 	if err != nil {
 		return err
 	}
-	a.staged = ""
+	a.staged, a.stagedSession = "", ""
 	return nil
 }
 
