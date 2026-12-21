@@ -27,6 +27,13 @@ capabilities, product steps, copy and test IDs. Each step is its own component
 (`AccountStep`, `UpdatesStep`, `SecureStep`, `ReadinessStep`). No HTTP, CSRF,
 token or product copy belongs here.
 
+## Passkey recovery
+
+`src/recovery/PasskeyRecovery.tsx` is the "Forgot password" page over
+`PasskeyRecoveryAdapter` (`src/recovery/adapter.ts`): begin, the WebAuthn get
+(`src/webauthn.ts`), finish to a grant, the new password, complete. It reuses
+the wizard's `errorText` and `useUnmountSignal`.
+
 ## Package verification
 
 `scripts/test-package.ts` installs the actual packed artifact into an isolated

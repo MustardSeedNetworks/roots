@@ -53,6 +53,7 @@ export const copy: SetupCopy = {
     totpConfirm: 'Verify',
     totpDone: 'Authenticator added.',
     passkeyDone: 'Passkey added.',
+    passkeyRecovers: 'This passkey can also reset your password if you forget it.',
     passkeyUnsupported: 'This browser cannot create passkeys.',
     passkeyCancelled: 'The passkey prompt closed without a passkey.',
   },

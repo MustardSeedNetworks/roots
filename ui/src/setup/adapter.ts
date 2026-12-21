@@ -112,6 +112,8 @@ export interface SetupCopy {
     totpConfirm: string;
     totpDone: string;
     passkeyDone: string;
+    /** Under passkeyDone: "This passkey can also reset your password if you forget it." */
+    passkeyRecovers: string;
     /** The product offers passkeys but this browser cannot create one. */
     passkeyUnsupported: string;
     /** The browser ceremony ended without a credential (cancelled or timed out). */

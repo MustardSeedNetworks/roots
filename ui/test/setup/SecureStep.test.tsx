@@ -102,6 +102,7 @@ describe('SecureStep', () => {
     fireEvent.change(input, { target: { value: ' 123456 ' } });
     fireEvent.submit(input);
     expect(await screen.findByText(copy.secure.totpDone)).toBeTruthy();
+    expect(screen.queryByText(copy.secure.passkeyRecovers)).toBeNull();
     expect(t.confirm).toHaveBeenCalledWith('123456', expect.any(AbortSignal));
     fireEvent.click(screen.getByTestId(ids.secureContinue));
     expect(onNext).toHaveBeenCalledOnce();
@@ -152,6 +153,7 @@ describe('SecureStep', () => {
     renderStep(undefined, p);
     fireEvent.click(screen.getByTestId(ids.passkeyStart));
     expect(await screen.findByText(copy.secure.passkeyDone)).toBeTruthy();
+    expect(screen.getByText(copy.secure.passkeyRecovers)).toBeTruthy();
     expect(createPasskeyCredential).toHaveBeenCalledWith(options, expect.any(AbortSignal));
     expect(p.finish).toHaveBeenCalledWith(registration, expect.any(AbortSignal));
   });

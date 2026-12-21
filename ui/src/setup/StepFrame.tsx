@@ -44,6 +44,6 @@ export function StepFrame({
 }
 
 /** The words for a failure: the rate-limit sentence, otherwise the server's message. */
-export function errorText(error: ApiError, copy: SetupCopy): string {
+export function errorText(error: ApiError, copy: Pick<SetupCopy, 'rateLimited'>): string {
   return error.code === 'rate_limited' ? copy.rateLimited(error.retryAfter) : error.message;
 }

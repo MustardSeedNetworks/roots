@@ -31,7 +31,7 @@ type Failure = { message: string; hint?: string };
 type Phase =
   | { kind: 'choose' }
   | { kind: 'totp'; enrolment: TotpEnrolment }
-  | { kind: 'done'; message: string };
+  | { kind: 'done'; message: string; passkey: boolean };
 
 /** The passkey the step offers: the product's capability, when this browser can use it. */
 export function offeredPasskey(passkey: PasskeyCapability | undefined) {
@@ -82,7 +82,7 @@ export function SecureStep({
     void run(async () => {
       try {
         await capability.confirm(code.trim(), unmountSignal());
-        setPhase({ kind: 'done', message: text.totpDone });
+        setPhase({ kind: 'done', message: text.totpDone, passkey: false });
       } catch (err) {
         fail(toApiError(err));
       }
@@ -95,7 +95,7 @@ export function SecureStep({
         const options = await capability.begin(unmountSignal());
         const credential = await createPasskeyCredential(options, unmountSignal());
         await capability.finish(credential, unmountSignal());
-        setPhase({ kind: 'done', message: text.passkeyDone });
+        setPhase({ kind: 'done', message: text.passkeyDone, passkey: true });
       } catch (err) {
         // A cancelled and a timed-out ceremony both arrive as NotAllowedError;
         // the copy covers both rather than guessing which.
@@ -186,7 +186,10 @@ export function SecureStep({
       ) : null}
       {phase.kind === 'done' ? (
         <>
-          <Alert tone="success">{phase.message}</Alert>
+          <Alert tone="success">
+            <p>{phase.message}</p>
+            {phase.passkey ? <p>{text.passkeyRecovers}</p> : null}
+          </Alert>
           <div>
             <Button variant="primary" onClick={onNext} data-testid={ids.secureContinue}>
               {copy.continue}

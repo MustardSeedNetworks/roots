@@ -37,7 +37,9 @@ export interface ReadinessReport {
 }
 
 /** What an approve item calls: exactly one of a REST route or a Connect procedure. */
-export type ApproveTarget = { route: string; procedure?: never } | { procedure: string; route?: never };
+export type ApproveTarget =
+  | { route: string; procedure?: never }
+  | { procedure: string; route?: never };
 
 // A package-qualified service and a method; the dot keeps a REST route out.
 const procedurePath = /^\/[A-Za-z_]\w*(\.[A-Za-z_]\w*)+\/[A-Za-z_]\w*$/;

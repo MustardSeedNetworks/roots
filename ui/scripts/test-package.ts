@@ -40,6 +40,10 @@ try {
     'dist/hoststep.js',
     'dist/readiness.d.ts',
     'dist/readiness.js',
+    ...['PasskeyRecovery', 'adapter', 'index'].flatMap((m) => [
+      `dist/recovery/${m}.d.ts`,
+      `dist/recovery/${m}.js`,
+    ]),
     'dist/restart.d.ts',
     'dist/restart.js',
     ...[
@@ -106,6 +110,7 @@ import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
+import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
 const outcome: SignInOutcome = { status: 'authenticated' };
 type Result = Awaited<ReturnType<SignInAdapter['password']>>;
 const result: Result = outcome;
@@ -126,6 +131,8 @@ const onComplete: SetupAdapter['onComplete'] = (outcome) => {
   if (outcome !== 'signed-in' && outcome !== 'claimed') throw new Error('Invalid setup outcome');
 };
 if (typeof SetupWizard !== 'function' || typeof onComplete !== 'function') throw new Error('Invalid setup export');
+const onSignIn: PasskeyRecoveryAdapter['onSignIn'] = () => undefined;
+if (typeof PasskeyRecovery !== 'function' || typeof onSignIn !== 'function') throw new Error('Invalid recovery export');
 if (typeof createPasskeyCredential !== 'function' || typeof getPasskeyCredential !== 'function') {
   throw new Error('Missing runtime exports');
 }

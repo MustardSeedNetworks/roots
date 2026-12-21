@@ -25,8 +25,9 @@ The interface describes the shared target, not current product readiness:
 - Stem must integrate restart-safe credential storage before claiming readiness.
 - NIAC must implement human sessions and authentication endpoints first.
 
-The first-run setup wizard ships (`./setup`, below). Sign-in, account recovery
-and account-security screens are subsequent slices.
+The first-run setup wizard (`./setup`) and the passkey recovery page
+(`./recovery`) ship, below. Sign-in, file-trigger recovery and account-security
+screens are subsequent slices.
 Their server-enforced ownership and recent-authentication boundaries must exist
 before replacing the corresponding product flows. Existing TOTP stays supported.
 Sharing this package does not share accounts or introduce cross-product SSO.
@@ -98,7 +99,8 @@ code and clears it from the address bar and history.
 `@mustardseednetworks/auth-ui/readiness` mirrors roots `readiness.Report`: one
 item per thing the host still needs, `{id, state, title, detail, action}` with
 `state` one of `ready`, `missing` (the action names what the installer should
-have done), `approve` (post to the product's step-up-guarded `route`) or
+have done), `approve` (the product's step-up-guarded REST `route` or Connect
+`procedure`, `/pkg.Service/Method`: exactly one) or
 `consent` (the host OS's `steps`, plus a `deepLink` into its settings only when
 the browser runs on the daemon's host). `isReadinessReport` validates a
 response, each action against its state. Items and copy are product policy.
@@ -120,14 +122,18 @@ Steps, in order:
    `defaultUpdates` (On without it). Its submit posts `setup/complete` with
    `updates`, so the claim and the choice land together and the callout gate
    never opens before the operator chose. A refused code, username or password
-   returns to the Account step with the message on that field.
+   returns to the Account step with the message on that field; a refused code
+   also re-reads setup status, so the expiry shown is current. The host command
+   wraps and has a Copy button.
 3. **Secure your account** (signed in): an authenticator app or a passkey, or
-   Skip. Shown only when the adapter offers `totp`, or `passkey` and the browser
+   Skip. A passkey added here also says it can reset the password
+   (`secure.passkeyRecovers`). Shown only when the adapter offers `totp`, or `passkey` and the browser
    supports passkeys. A cancelled or timed-out ceremony, an unsupported browser
    and a server failure each say so.
 4. **Host readiness** (when the adapter offers `readiness`): the product's
-   report. `approve` items ask for the password and call `readiness.approve`,
-   which performs the product's step-up; a wrong password stays on the field and
+   report. `approve` items ask for the password and call `readiness.approve`
+   with the item's target (`{ route }` or `{ procedure }`), which performs the
+   product's step-up and the call; a wrong password stays on the field and
    nothing is retried. `consent` items list the host OS's steps, the settings
    deep link when the report carries one, and "Check again".
 5. **Product steps**: `productSteps`, each a title and a body that calls `next`.
@@ -149,6 +155,24 @@ roots has no Storybook, so the readiness step's visual fixtures are one report
 per state in `test/setup/fixtures.ts` (ready, missing, approve, consent, consent
 with a deep link), each rendered and checked with axe in
 `test/setup/ReadinessStep.test.tsx`.
+
+## Passkey recovery
+
+`@mustardseednetworks/auth-ui/recovery` exports `PasskeyRecovery`, the
+"Forgot password" page for an account with a passkey, and its
+`PasskeyRecoveryAdapter`. The product mounts it from the sign-in page's
+"Forgot password" link and serves the three routes (roots `pkg/recovery`).
+The flow: the passkey prompt (`begin`, a discoverable WebAuthn get, `finish` to
+a five-minute grant), then the new password (`complete`), then back to sign-in
+with `onSignIn`. The grant stays in component state; nothing is stored.
+
+The page relies on these answers: `finish` refuses a passkey no account holds
+with 401; `complete` refuses a spent or expired grant with 401 and a password
+the policy rejects with 400 and field `password` (which keeps the grant). A
+grant past its `expiresAt` restarts the flow without a request. A cancelled
+prompt, a browser with no passkey for the site, an unsupported browser and an
+unknown passkey each show their own copy, which should name the fallback: ask
+an administrator, or use the recovery file on the host.
 
 ## Validation
 
