@@ -50,6 +50,13 @@ password), with their adapters in `src/signin/adapter.ts`.
 `src/HostStepCommand.tsx` renders a host-only command with its copy button for
 setup and recovery.
 
+## Account security
+
+`src/account/AccountSecurity.tsx` is the signed-in security page over
+`AccountAdapter` (`src/account/adapter.ts`): password change, optional passkeys
+and authenticator-app capabilities, and sign-out. Each factor change takes the
+current password for the product's step-up.
+
 ## Package verification
 
 `scripts/test-package.ts` installs the actual packed artifact into an isolated

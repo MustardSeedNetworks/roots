@@ -32,6 +32,10 @@ try {
     'README.md',
     'dist/HostStepCommand.d.ts',
     'dist/HostStepCommand.js',
+    ...['AccountSecurity', 'adapter', 'index'].flatMap((m) => [
+      `dist/account/${m}.d.ts`,
+      `dist/account/${m}.js`,
+    ]),
     'dist/errors.d.ts',
     'dist/errors.js',
     'dist/firstrun.d.ts',
@@ -120,6 +124,9 @@ import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetwo
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
 import { AuthGate, FileRecovery, type GateState, SignIn, type SignInAdapter } from '@mustardseednetworks/auth-ui/signin';
+import { type AccountAdapter, AccountSecurity } from '@mustardseednetworks/auth-ui/account';
+const signOut: AccountAdapter['signOut'] = () => Promise.resolve();
+if (typeof AccountSecurity !== 'function' || typeof signOut !== 'function') throw new Error('Invalid account export');
 type Result = Awaited<ReturnType<SignInAdapter['password']>>;
 const result: Result = { status: 'totp-required', challenge: 'm' };
 const gate: GateState = 'signed-out';
