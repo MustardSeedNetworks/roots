@@ -25,9 +25,9 @@ The interface describes the shared target, not current product readiness:
 - Stem must integrate restart-safe credential storage before claiming readiness.
 - NIAC must implement human sessions and authentication endpoints first.
 
-The first-run setup wizard (`./setup`) and the passkey recovery page
-(`./recovery`) ship, below. Sign-in, file-trigger recovery and account-security
-screens are subsequent slices.
+The first-run setup wizard (`./setup`), the passkey recovery page
+(`./recovery`), sign-in with file-trigger recovery and the auth gate
+(`./signin`) and the account-security page (`./account`) ship, below.
 Their server-enforced ownership and recent-authentication boundaries must exist
 before replacing the corresponding product flows. Existing TOTP stays supported.
 Sharing this package does not share accounts or introduce cross-product SSO.
@@ -182,6 +182,30 @@ grant past its `expiresAt` restarts the flow without a request. A cancelled
 prompt, a browser with no passkey for the site, an unsupported browser and an
 unknown passkey each show their own copy, which should name the fallback: ask
 an administrator, or use the recovery file on the host.
+
+## Sign-in and the auth gate
+
+`@mustardseednetworks/auth-ui/signin` exports three screens, each with an
+adapter (transport, copy and test IDs, as in `./setup`):
+
+- `AuthGate` probes setup and session state (`probe`: `setup`, `signed-out` or
+  `signed-in`). It renders the product's setup, one signed-out screen
+  (`sign-in`, `file-recovery` or `passkey-recovery`, switched with
+  `navigation.show`) or the app. Inside the app, `useAuthGate().recheck()`
+  probes again after a sign-out or a 401. A daemon that cannot answer shows a
+  retry. Pass a stable adapter: a new one re-probes.
+- `SignIn`: username and password, then the authenticator-app code when
+  `password` resolves `totp-required` with the server's MFA token, plus a
+  passkey button when the adapter has `passkey` and the browser supports it.
+  Wrong credentials (401) show one sentence for both fields; `rate_limited`
+  shows the Retry-After. A wrong code is a 401 on field `code`, and any other
+  401 on the code step means the challenge expired, so the form returns to the
+  password step. `notice` explains why the operator is here; `extras` holds
+  product-owned controls such as SSO buttons and the certificate trust link.
+- `FileRecovery`: shows the trigger command until a token is outstanding,
+  polling `status` every `RECOVERY_POLL_MS`, then the token command, its
+  expiry, and the token and new-password form. `complete` is never retried; a
+  refusal on field `token` or `password` shows on that field.
 
 ## Account security
 
