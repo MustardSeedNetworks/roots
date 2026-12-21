@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.66.0](https://github.com/MustardSeedNetworks/roots/compare/v0.65.3...v0.66.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **passkey:** totp.Authenticator.BeginEnrolment and ConfirmEnrolment take the session ID of the browser session doing the enrolment.
+
+### Features
+
+* **passkey:** account passkeys and browser-bound ceremonies (F-91) ([#584](https://github.com/MustardSeedNetworks/roots/issues/584)) ([8beec38](https://github.com/MustardSeedNetworks/roots/commit/8beec38b0c8002933b6b6a53e8ac28d5517adaac))
+
 ## [0.65.3](https://github.com/MustardSeedNetworks/roots/compare/v0.65.2...v0.65.3) (2026-12-21)
 
 
