@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.17.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.16.1...auth-ui-v0.17.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth-ui:** TotpCapability.begin and PasskeyCapability.begin in ./setup take (password, signal) instead of (signal).
+
+### Features
+
+* **auth-ui:** give the setup factor begin the claim password ([#588](https://github.com/MustardSeedNetworks/roots/issues/588)) ([c508971](https://github.com/MustardSeedNetworks/roots/commit/c508971c2f21ebe3dbd63971d8c7df3ca32b5afe))
+
 ## [0.16.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.16.0...auth-ui-v0.16.1) (2026-12-21)
 
 
