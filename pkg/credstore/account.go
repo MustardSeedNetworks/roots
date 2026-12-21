@@ -52,8 +52,10 @@ type Account struct {
 
 // Passkey is one enrolled credential with its product metadata.
 type Passkey struct {
-	Name       string
-	CreatedAt  time.Time
+	Name      string
+	CreatedAt time.Time
+	// LastUsedAt is the last sign-in with the passkey, zero until the first.
+	LastUsedAt time.Time
 	Credential webauthn.Credential
 }
 
@@ -71,6 +73,7 @@ type recordJSON struct {
 type passkeyRec struct {
 	Name       string          `json:"name"`
 	CreatedAt  time.Time       `json:"createdAt"`
+	LastUsedAt time.Time       `json:"lastUsedAt,omitzero"`
 	Credential json.RawMessage `json:"credential"`
 }
 
@@ -103,7 +106,7 @@ func (a Account) validate() error {
 	for _, p := range a.Passkeys {
 		id := string(p.Credential.ID)
 		switch {
-		case !validText(p.Name):
+		case !validPasskeyName(p.Name):
 			return fmt.Errorf("%w: passkey name", ErrInvalid)
 		case p.CreatedAt.IsZero():
 			return fmt.Errorf("%w: passkey creation time", ErrInvalid)
@@ -135,7 +138,9 @@ func (a Account) encode() ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: passkey credential: %w", ErrInvalid, err)
 		}
-		rec.Passkeys = append(rec.Passkeys, passkeyRec{Name: p.Name, CreatedAt: p.CreatedAt, Credential: cred})
+		rec.Passkeys = append(rec.Passkeys, passkeyRec{
+			Name: p.Name, CreatedAt: p.CreatedAt, LastUsedAt: p.LastUsedAt, Credential: cred,
+		})
 	}
 	out, err := json.Marshal(rec)
 	if err != nil || len(out) > maxRecordBytes {
@@ -175,7 +180,9 @@ func decodeAccount(plain []byte) (Account, error) {
 		if err != nil {
 			return Account{}, fmt.Errorf("%w: passkey credential: %w", ErrCorrupt, err)
 		}
-		acct.Passkeys = append(acct.Passkeys, Passkey{Name: p.Name, CreatedAt: p.CreatedAt, Credential: cred})
+		acct.Passkeys = append(acct.Passkeys, Passkey{
+			Name: p.Name, CreatedAt: p.CreatedAt, LastUsedAt: p.LastUsedAt, Credential: cred,
+		})
 	}
 	if err := acct.validate(); err != nil {
 		return Account{}, fmt.Errorf("%w: %w", ErrCorrupt, err)

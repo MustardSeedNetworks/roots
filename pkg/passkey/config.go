@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -78,7 +77,7 @@ func validPort(origin *url.URL) bool {
 
 func libraryConfig(cfg Config) *webauthn.Config {
 	required := true
-	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: 5 * time.Minute}
+	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: CeremonyTimeout}
 	return &webauthn.Config{
 		RPID: cfg.RPID, RPDisplayName: cfg.DisplayName, RPOrigins: []string{cfg.Origin},
 		AttestationPreference: protocol.PreferNoAttestation,
