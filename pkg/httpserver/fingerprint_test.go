@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
@@ -86,34 +85,5 @@ func TestFingerprintPEMErrors(t *testing.T) {
 func TestFingerprintFileMissing(t *testing.T) {
 	if _, err := httpserver.FingerprintFile(filepath.Join(t.TempDir(), "absent.crt")); err == nil {
 		t.Fatal("want an error for a missing file")
-	}
-}
-
-func TestFingerprintCache(t *testing.T) {
-	path, der := writeCert(t)
-	var c httpserver.FingerprintCache
-
-	if fp, err := c.Get(""); fp != "" || err != nil {
-		t.Errorf("Get(\"\") = %q, %v; want empty, nil", fp, err)
-	}
-	first, err := c.Get(path)
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if want := sha256Fingerprint(der); first != want {
-		t.Errorf("Get = %s, want %s", first, want)
-	}
-
-	// A hit never re-reads the file: removing it must not change the answer.
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := c.Get(path); err != nil || again != first {
-		t.Errorf("cached Get = %q, %v; want %q, nil", again, err, first)
-	}
-
-	// A different path is a miss, and a failure is reported, not cached.
-	if _, err := c.Get(strings.TrimSuffix(path, ".crt") + "-other.crt"); err == nil {
-		t.Error("Get on a missing different path: want an error")
 	}
 }

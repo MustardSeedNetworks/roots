@@ -96,51 +96,43 @@ func SelfSignedCertificate(opts CertOptions) (tls.Certificate, error) {
 // install this one, and the log is the only place that can tell them why.
 // A nil logger logs nothing, as with [Bind].
 func EnsureCertificate(logger *slog.Logger, certPath, keyPath string, opts CertOptions) (tls.Certificate, error) {
-	ips, ipErr := ipAddresses(opts)
-	if ipErr != nil {
-		return tls.Certificate{}, ipErr
-	}
-	dirOpts, optsErr := certDirOptions(opts.Dir)
-	if optsErr != nil {
-		return tls.Certificate{}, optsErr
-	}
-	keyOpts := dirOpts
-	keyOpts.ExcludeAdministrators = true
+	cert, _, err := ensureCertificate(logger, certPath, keyPath, opts)
+	return cert, err
+}
 
-	// securedir never follows a link, so the paths are resolved once here; a
-	// link an unprivileged user planted in them is an error, not a pair to use.
-	certReal, resolveErr := resolvePath(certPath, dirOpts)
-	if resolveErr != nil {
-		return tls.Certificate{}, resolveErr
+// ensureCertificate is [EnsureCertificate], also returning the resolved pair
+// a [Listener] reloads through.
+func ensureCertificate(logger *slog.Logger, certPath, keyPath string, opts CertOptions) (tls.Certificate, managedPair, error) {
+	pair, err := prepareManagedPair(certPath, keyPath, opts)
+	if err != nil {
+		return tls.Certificate{}, managedPair{}, err
 	}
-	keyReal, resolveErr := resolvePath(keyPath, dirOpts)
-	if resolveErr != nil {
-		return tls.Certificate{}, resolveErr
-	}
+	cert, err := pair.ensure(logger, certPath, keyPath)
+	return cert, pair, err
+}
 
-	existing, keyPEM, reason := loadTrustedPair(certReal, keyReal, dirOpts, keyOpts)
+func (p managedPair) ensure(logger *slog.Logger, certPath, keyPath string) (tls.Certificate, error) {
+	existing, keyPEM, reason := p.loadExisting()
 	if reason == "" {
-		if reason = certificateProblem(existing, opts, ips); reason == "" {
-			if refreshErr := refreshKeyDescriptor(logger, keyReal, keyPEM, keyOpts); refreshErr != nil {
-				return tls.Certificate{}, refreshErr
-			}
-			return existing, nil
+		if refreshErr := refreshKeyDescriptor(logger, p.keyPath, keyPEM, p.keyOpts); refreshErr != nil {
+			return tls.Certificate{}, refreshErr
 		}
+		return existing, nil
 	}
 
-	certPEM, newKeyPEM, genErr := selfSignedPEM(opts)
+	certPEM, newKeyPEM, genErr := selfSignedPEM(p.opts)
 	if genErr != nil {
 		return tls.Certificate{}, genErr
 	}
-	for _, dir := range uniqueDirs(certReal, keyReal) {
-		if ensureErr := securedir.Ensure(dir, dirOpts); ensureErr != nil {
+	for _, dir := range uniqueDirs(p.certPath, p.keyPath) {
+		if ensureErr := securedir.Ensure(dir, p.dirOpts); ensureErr != nil {
 			return tls.Certificate{}, fmt.Errorf("secure certificate directory %s: %w", dir, ensureErr)
 		}
 	}
-	if writeErr := securedir.WriteFile(certReal, certPEM, dirOpts); writeErr != nil {
+	if writeErr := securedir.WriteFile(p.certPath, certPEM, p.dirOpts); writeErr != nil {
 		return tls.Certificate{}, fmt.Errorf("write certificate %s: %w", certPath, writeErr)
 	}
-	if writeErr := securedir.WriteFile(keyReal, newKeyPEM, keyOpts); writeErr != nil {
+	if writeErr := securedir.WriteFile(p.keyPath, newKeyPEM, p.keyOpts); writeErr != nil {
 		return tls.Certificate{}, fmt.Errorf("write private key %s: %w", keyPath, writeErr)
 	}
 
@@ -150,6 +142,64 @@ func EnsureCertificate(logger *slog.Logger, certPath, keyPath string, opts CertO
 	}
 	if logger != nil {
 		logGenerated(logger, cert, certPath, reason)
+	}
+	return cert, nil
+}
+
+// managedPair is a self-signed pair's location and trust options, resolved
+// once: [EnsureCertificate] loads or writes through it, and [Listener] reloads
+// through it without writing.
+type managedPair struct {
+	certPath, keyPath string // resolved by securedir.Canonical
+	dirOpts, keyOpts  securedir.Options
+	opts              CertOptions
+	ips               []net.IP
+}
+
+func prepareManagedPair(certPath, keyPath string, opts CertOptions) (managedPair, error) {
+	ips, ipErr := ipAddresses(opts)
+	if ipErr != nil {
+		return managedPair{}, ipErr
+	}
+	dirOpts, optsErr := certDirOptions(opts.Dir)
+	if optsErr != nil {
+		return managedPair{}, optsErr
+	}
+	keyOpts := dirOpts
+	keyOpts.ExcludeAdministrators = true
+
+	// securedir never follows a link, so the paths are resolved once here; a
+	// link an unprivileged user planted in them is an error, not a pair to use.
+	certReal, resolveErr := resolvePath(certPath, dirOpts)
+	if resolveErr != nil {
+		return managedPair{}, resolveErr
+	}
+	keyReal, resolveErr := resolvePath(keyPath, dirOpts)
+	if resolveErr != nil {
+		return managedPair{}, resolveErr
+	}
+	return managedPair{certPath: certReal, keyPath: keyReal, dirOpts: dirOpts, keyOpts: keyOpts, opts: opts, ips: ips}, nil
+}
+
+// loadExisting loads the pair on disk if it is trusted and still covers what
+// opts asks for; otherwise reason says why not.
+func (p managedPair) loadExisting() (cert tls.Certificate, keyPEM []byte, reason string) {
+	cert, keyPEM, reason = loadTrustedPair(p.certPath, p.keyPath, p.dirOpts, p.keyOpts)
+	if reason == "" {
+		reason = certificateProblem(cert, p.opts, p.ips)
+	}
+	return cert, keyPEM, reason
+}
+
+// reload loads the pair for [Listener]: exactly what a restart would accept
+// without regenerating, and nothing is written.
+func (p managedPair) reload() (tls.Certificate, error) {
+	cert, _, reason := p.loadExisting()
+	if reason == "" {
+		reason = validityProblem(cert)
+	}
+	if reason != "" {
+		return tls.Certificate{}, errors.New(reason)
 	}
 	return cert, nil
 }

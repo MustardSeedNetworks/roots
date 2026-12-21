@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 )
 
 // errNoCertificateBlock is returned when PEM data holds no CERTIFICATE block.
@@ -60,40 +59,4 @@ func FingerprintFile(path string) (string, error) {
 		return "", fmt.Errorf("read certificate: %w", err)
 	}
 	return FingerprintPEM(data)
-}
-
-// FingerprintCache memoises [FingerprintFile] for one path so a frequently
-// polled /__version does not re-read the disk. The certificate is not rotated
-// under a running listener (a restart reads it afresh), so a hit stays valid; a
-// different path is a miss. The zero value is ready to use and safe for
-// concurrent use.
-type FingerprintCache struct {
-	mu          sync.RWMutex
-	path        string
-	fingerprint string
-}
-
-// Get returns the fingerprint of the certificate at path. An empty path yields
-// an empty fingerprint and no error, for a server with no certificate. Errors
-// are not cached.
-func (c *FingerprintCache) Get(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	c.mu.RLock()
-	if c.path == path && c.fingerprint != "" {
-		fp := c.fingerprint
-		c.mu.RUnlock()
-		return fp, nil
-	}
-	c.mu.RUnlock()
-
-	fp, err := FingerprintFile(path)
-	if err != nil {
-		return "", err
-	}
-	c.mu.Lock()
-	c.path, c.fingerprint = path, fp
-	c.mu.Unlock()
-	return fp, nil
 }
