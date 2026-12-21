@@ -72,7 +72,12 @@ func TestPinnedClientConfig(t *testing.T) {
 	if err := get(httpserver.Fingerprint([]byte("another certificate"))); !errors.Is(err, httpserver.ErrPinMismatch) {
 		t.Fatalf("other certificate: err = %v, want ErrPinMismatch", err)
 	}
+	// An empty pin, as from a descriptor that lost its fingerprint, fails
+	// closed: the config builds but trusts no certificate at all.
+	if err := get(""); !errors.Is(err, httpserver.ErrPinMismatch) {
+		t.Fatalf("empty pin: err = %v, want ErrPinMismatch", err)
+	}
 	if requests != 1 {
-		t.Errorf("requests reaching the server = %d, want 1 (none from the refused connection)", requests)
+		t.Errorf("requests reaching the server = %d, want 1 (none from the refused connections)", requests)
 	}
 }
