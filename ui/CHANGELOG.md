@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.18.0...auth-ui-v0.18.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **ui:** a wrong sign-in code asks for the password again (F-102) ([#613](https://github.com/MustardSeedNetworks/roots/issues/613)) ([d25021e](https://github.com/MustardSeedNetworks/roots/commit/d25021e7d0a05273121a9a300fdfc203e1e604e0))
+
 ## [0.18.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.17.0...auth-ui-v0.18.0) (2026-12-21)
 
 
