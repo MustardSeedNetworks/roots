@@ -111,10 +111,26 @@ describe('ReadinessStep approve', () => {
     expect(await screen.findByText(copy.readiness.allReady)).toBeTruthy();
     expect(approve).toHaveBeenCalledOnce();
     expect(approve).toHaveBeenCalledWith(
-      '/api/v1/interfaces/eth1/approve',
+      { route: '/api/v1/interfaces/eth1/approve' },
       'pw',
       expect.any(AbortSignal),
     );
+  });
+
+  test('passes a Connect procedure through to the product adapter', async () => {
+    const approve = vi.fn(() => Promise.resolve());
+    const procedure = '/trellis.daemon.v1.DaemonService/ApproveCaptureAdapter';
+    const viaProcedure: ReadinessReport = {
+      ready: false,
+      items: [{ id: 'adapter', state: 'approve', title: 'Adapter', action: { procedure } }],
+    };
+    renderStep(capability([viaProcedure, readinessFixtures.ready], approve));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve: Adapter' }));
+    const password = screen.getByTestId(ids.readinessPassword);
+    fireEvent.change(password, { target: { value: 'pw' } });
+    fireEvent.submit(password);
+    expect(await screen.findByText(copy.readiness.allReady)).toBeTruthy();
+    expect(approve).toHaveBeenCalledWith({ procedure }, 'pw', expect.any(AbortSignal));
   });
 
   test('a wrong password stays on the field and is never retried', async () => {

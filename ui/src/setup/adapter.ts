@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import type { SetupCompleteRequest, SetupStatus } from '../firstrun.js';
 import type { HostShell } from '../hoststep.js';
-import type { ReadinessReport, ReadinessState } from '../readiness.js';
+import type { ApproveTarget, ReadinessReport, ReadinessState } from '../readiness.js';
 
 /**
  * What a successful claim left behind. `signed-in`: the browser holds the new
@@ -40,11 +40,12 @@ export interface PasskeyCapability {
 export interface ReadinessCapability {
   load(signal: AbortSignal): Promise<ReadinessReport>;
   /**
-   * Trades the password for a step-up grant and posts the item's route with
-   * it. Never retried: a retry counts toward the lock and replays a spent
-   * grant. A wrong password rejects as `isStepUpPasswordWrong`.
+   * Trades the password for a step-up grant and calls the item's route or
+   * procedure with it; the product decides how. Never retried: a retry counts
+   * toward the lock and replays a spent grant. A wrong password rejects as
+   * `isStepUpPasswordWrong`.
    */
-  approve(route: string, password: string, signal: AbortSignal): Promise<void>;
+  approve(target: ApproveTarget, password: string, signal: AbortSignal): Promise<void>;
 }
 
 /** A product's own step, after the shared ones. */
@@ -75,6 +76,10 @@ export interface SetupCopy {
     code: string;
     /** Introduces the host command that reads the code, per shell. */
     codeStep: Record<HostShell, string>;
+    /** Copies the host command. */
+    copy: string;
+    /** The command is on the clipboard. */
+    copied: string;
     /** The link carried the code, so there is no field. */
     codeFromLink: string;
     /** When the outstanding code stops working. */
@@ -107,6 +112,8 @@ export interface SetupCopy {
     totpConfirm: string;
     totpDone: string;
     passkeyDone: string;
+    /** Under passkeyDone: "This passkey can also reset your password if you forget it." */
+    passkeyRecovers: string;
     /** The product offers passkeys but this browser cannot create one. */
     passkeyUnsupported: string;
     /** The browser ceremony ended without a credential (cancelled or timed out). */
@@ -140,6 +147,7 @@ export interface SetupTestIds {
   stepHeading: string;
   codeInput: string;
   codeStep: string;
+  codeStepCopy: string;
   usernameInput: string;
   passwordInput: string;
   accountContinue: string;

@@ -47,6 +47,35 @@ function Harness({
 }
 
 describe('AccountStep', () => {
+  test('copies the host command, and the command wraps instead of scrolling', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<Harness />);
+    const command = screen.getByText('sudo cat /var/lib/p/setup/code').closest('pre');
+    expect(command?.className).toContain('whitespace-pre-wrap');
+    expect(command?.className).toContain('break-all');
+    expect(command?.className).not.toContain('overflow-x-auto');
+    const button = screen.getByTestId(ids.codeStepCopy);
+    expect(button.textContent).toBe('Copy');
+    fireEvent.click(button);
+    expect(writeText).toHaveBeenCalledWith('sudo cat /var/lib/p/setup/code');
+    expect(await screen.findByText('Copied')).toBe(button);
+  });
+
+  test('a refused or missing clipboard leaves the button as it was', async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error('denied')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<Harness />);
+    const button = screen.getByTestId(ids.codeStepCopy);
+    fireEvent.click(button);
+    await Promise.resolve();
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(button.textContent).toBe('Copy');
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    fireEvent.click(button);
+    expect(button.textContent).toBe('Copy');
+  });
+
   test('asks for the code with the host command when the link carried none', async () => {
     const { container } = render(<Harness expiresAt="2026-12-19T12:15:00Z" />);
     expect(screen.getByTestId(ids.codeStep).textContent).toContain(
