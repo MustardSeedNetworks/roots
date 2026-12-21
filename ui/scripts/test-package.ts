@@ -30,8 +30,8 @@ try {
   assert.deepEqual(files.sort(), [
     'LICENSE',
     'README.md',
-    'dist/contracts.d.ts',
-    'dist/contracts.js',
+    'dist/HostStepCommand.d.ts',
+    'dist/HostStepCommand.js',
     'dist/errors.d.ts',
     'dist/errors.js',
     'dist/firstrun.d.ts',
@@ -57,6 +57,10 @@ try {
     ...['adapter', 'index', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
       `dist/setup/${m}.d.ts`,
       `dist/setup/${m}.js`,
+    ]),
+    ...['AuthGate', 'FileRecovery', 'SignIn', 'adapter', 'index'].flatMap((m) => [
+      `dist/signin/${m}.d.ts`,
+      `dist/signin/${m}.js`,
     ]),
     'dist/stepup.d.ts',
     'dist/stepup.js',
@@ -101,7 +105,6 @@ try {
   writeFileSync(
     join(consumer, 'consumer.ts'),
     `
-import type { SignInAdapter, SignInOutcome } from '@mustardseednetworks/auth-ui/contracts';
 import { type ApiError, toApiError } from '@mustardseednetworks/auth-ui/errors';
 import { isSetupStatus, type SetupCompleteRequest } from '@mustardseednetworks/auth-ui/firstrun';
 import { type HostStep, isHostStep } from '@mustardseednetworks/auth-ui/hoststep';
@@ -111,10 +114,14 @@ import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
-const outcome: SignInOutcome = { status: 'authenticated' };
+import { AuthGate, FileRecovery, type GateState, SignIn, type SignInAdapter } from '@mustardseednetworks/auth-ui/signin';
 type Result = Awaited<ReturnType<SignInAdapter['password']>>;
-const result: Result = outcome;
-if (result.status !== 'authenticated') throw new Error('Invalid exported outcome');
+const result: Result = { status: 'totp-required', challenge: 'm' };
+const gate: GateState = 'signed-out';
+if (result.status !== 'totp-required' || gate !== 'signed-out') throw new Error('Invalid signin types');
+if (typeof SignIn !== 'function' || typeof FileRecovery !== 'function' || typeof AuthGate !== 'function') {
+  throw new Error('Invalid signin export');
+}
 const normalised: ApiError = toApiError(new TypeError('Failed to fetch'));
 if (normalised.code !== 'network') throw new Error('Invalid errors export');
 const step: HostStep = { file: '/x', command: 'sudo cat /x', shell: 'posix' };

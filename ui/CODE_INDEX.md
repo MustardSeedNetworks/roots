@@ -15,9 +15,9 @@ rendering or transport belongs here.
 
 ## Product boundary
 
-`src/contracts.ts` defines `SignInAdapter`, `SignInOutcome` and `AuthFailure`.
-Adapters validate wire responses, publish sessions and preserve failed saves.
-No token-bearing result is part of the shared interface.
+Each screen takes a product adapter: transport, copy and test IDs. Adapters
+validate wire responses, publish sessions and preserve failed saves. No
+token-bearing result is part of the shared interface.
 
 ## First-run setup wizard
 
@@ -33,6 +33,15 @@ token or product copy belongs here.
 `PasskeyRecoveryAdapter` (`src/recovery/adapter.ts`): begin, the WebAuthn get
 (`src/webauthn.ts`), finish to a grant, the new password, complete. It reuses
 the wizard's `errorText` and `useUnmountSignal`.
+
+## Sign-in and the auth gate
+
+`src/signin/` holds `AuthGate` (probe, then setup / signed-out view / app, with
+`useAuthGate().recheck`), `SignIn` (password, the TOTP code step, passkey) and
+`FileRecovery` (trigger and token host steps, polled status, token and new
+password), with their adapters in `src/signin/adapter.ts`.
+`src/HostStepCommand.tsx` renders a host-only command with its copy button for
+setup and recovery.
 
 ## Package verification
 
