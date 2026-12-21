@@ -174,6 +174,28 @@ prompt, a browser with no passkey for the site, an unsupported browser and an
 unknown passkey each show their own copy, which should name the fallback: ask
 an administrator, or use the recovery file on the host.
 
+## Account security
+
+`@mustardseednetworks/auth-ui/account` exports `AccountSecurity`, the signed-in
+operator's security page, over `AccountAdapter`. It covers:
+
+- **Password change.** Needs the current password. A policy refusal is a 400
+  on field `newPassword`.
+- **Passkeys** (optional `passkeys` capability): list, add with a name, rename,
+  and remove.
+- **Authenticator app** (optional `totp` capability): set it up (secret, the
+  product's QR code, then the first code), or remove it with the password and a
+  current code.
+- **Sign-out.**
+
+Every change that adds, removes or replaces a factor takes the current
+password. The adapter trades it for the product's step-up grant before the
+guarded request, so the server enforces recent authentication; a wrong
+password is `permission_denied` on field `password`. A change is shown as saved
+only after the server accepted it, and the lists are re-read from the server.
+Recovery codes are not part of design B: recovery is the host file trigger and,
+with a passkey, `./recovery`.
+
 ## Validation
 
 Use the repository's pinned Node/npm versions, then run from this directory:

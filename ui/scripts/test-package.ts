@@ -30,6 +30,10 @@ try {
   assert.deepEqual(files.sort(), [
     'LICENSE',
     'README.md',
+    ...['AccountSecurity', 'adapter', 'index'].flatMap((m) => [
+      `dist/account/${m}.d.ts`,
+      `dist/account/${m}.js`,
+    ]),
     'dist/contracts.d.ts',
     'dist/contracts.js',
     'dist/errors.d.ts',
@@ -111,6 +115,9 @@ import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
+import { type AccountAdapter, AccountSecurity } from '@mustardseednetworks/auth-ui/account';
+const signOut: AccountAdapter['signOut'] = () => Promise.resolve();
+if (typeof AccountSecurity !== 'function' || typeof signOut !== 'function') throw new Error('Invalid account export');
 const outcome: SignInOutcome = { status: 'authenticated' };
 type Result = Awaited<ReturnType<SignInAdapter['password']>>;
 const result: Result = outcome;
