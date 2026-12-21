@@ -105,6 +105,18 @@ have done), `approve` (the product's step-up-guarded REST `route` or Connect
 the browser runs on the daemon's host). `isReadinessReport` validates a
 response, each action against its state. Items and copy are product policy.
 
+`@mustardseednetworks/auth-ui/readiness-panel` exports `ReadinessPanel`, the
+one rendering of a report: the setup wizard's readiness step and a product's
+Settings both mount it. It takes a `ReadinessCapability` (`load`, and `approve`
+which performs the product's step-up and the call), `ReadinessPanelCopy` and
+`ReadinessPanelTestIds`, and needs the same optional peers as the wizard. It
+loads on mount, shows a failed load with Retry, and keeps the report on screen
+while it reloads. `approve` items ask for the password and call `approve` with
+the item's target (`{ route }` or `{ procedure }`); a wrong password stays on
+the field and nothing is retried. `consent` items list the host OS's steps, the
+settings deep link when the report carries one, and a re-check. The pure
+`readiness` entry stays free of React.
+
 ## Setup wizard
 
 `@mustardseednetworks/auth-ui/setup` exports `SetupWizard`, the one first-run
@@ -131,11 +143,8 @@ Steps, in order:
    supports passkeys. A cancelled or timed-out ceremony, an unsupported browser
    and a server failure each say so.
 4. **Host readiness** (when the adapter offers `readiness`): the product's
-   report. `approve` items ask for the password and call `readiness.approve`
-   with the item's target (`{ route }` or `{ procedure }`), which performs the
-   product's step-up and the call; a wrong password stays on the field and
-   nothing is retried. `consent` items list the host OS's steps, the settings
-   deep link when the report carries one, and "Check again".
+   report in `ReadinessPanel` (see Host readiness), then Continue, whether or
+   not items are still open.
 5. **Product steps**: `productSteps`, each a title and a body that calls `next`.
 
 A failed `setup/status` (the 503 `setupcode.Unavailable` included) shows the
@@ -154,7 +163,7 @@ would unmount it after the claim.
 roots has no Storybook, so the readiness step's visual fixtures are one report
 per state in `test/setup/fixtures.ts` (ready, missing, approve, consent, consent
 with a deep link), each rendered and checked with axe in
-`test/setup/ReadinessStep.test.tsx`.
+`test/setup/ReadinessStep.test.tsx` and `test/readiness-panel/ReadinessPanel.test.tsx`.
 
 ## Passkey recovery
 
@@ -173,6 +182,43 @@ grant past its `expiresAt` restarts the flow without a request. A cancelled
 prompt, a browser with no passkey for the site, an unsupported browser and an
 unknown passkey each show their own copy, which should name the fallback: ask
 an administrator, or use the recovery file on the host.
+
+## Account security
+
+`@mustardseednetworks/auth-ui/account` exports `AccountSecurity`, the signed-in
+operator's security page, over `AccountAdapter`. It covers:
+
+- **Password change.** Needs the current password. A policy refusal is a 400
+  on field `newPassword`.
+- **Passkeys** (optional `passkeys` capability): list, add with a name, rename,
+  and remove.
+- **Authenticator app** (optional `totp` capability): set it up (secret, the
+  product's QR code, then the first code), or remove it with the password and a
+  current code.
+- **Sign-out.**
+
+Every change that adds, removes or replaces a factor takes the current
+password. The adapter trades it for the product's step-up grant before the
+guarded request, so the server enforces recent authentication; a wrong
+password is `permission_denied` on field `password`. A change is shown as saved
+only after the server accepted it, and the lists are re-read from the server.
+Recovery codes are not part of design B: recovery is the host file trigger and,
+with a passkey, `./recovery`.
+
+The screen's shape relies on these server rules. Every product must
+implement them the same way:
+
+- **Registration is bound to its begin.** Passkey `finish` and TOTP `confirm`
+  carry no password. The server binds each to the single-use, short-lived
+  ceremony that the step-up-gated `begin` created, for the same account and
+  session, and refuses a `finish` or `confirm` that has no matching `begin`.
+- **Rename and remove go by id, scoped to the signed-in account.** Another
+  account's id is a 404, not a 403.
+- **Passkey sign-in requires user verification.** It requests
+  `userVerification: "required"`, which is why a passkey sign-in satisfies the
+  TOTP requirement.
+- **The password always remains a way in.** Removing the last passkey is
+  allowed.
 
 ## Validation
 
