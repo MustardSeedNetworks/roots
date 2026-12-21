@@ -28,7 +28,7 @@ const copy: SignInCopy = {
   totpCode: 'Code',
   totpSubmit: 'Verify',
   totpBack: 'Back',
-  totpInvalid: 'That code is wrong.',
+  totpInvalid: 'That code was wrong. Enter your password and a new code.',
   totpExpired: 'The sign-in expired. Sign in again.',
   rateLimited: (s) => (s === undefined ? 'Too many attempts.' : `Wait ${String(s)}s.`),
 };
@@ -134,10 +134,7 @@ describe('SignIn', () => {
   test('a second factor asks for the authenticator code, then signs in', async () => {
     const adapter = makeAdapter({
       password: vi.fn(() => Promise.resolve({ status: 'totp-required' as const, challenge: 'm1' })),
-      totp: vi
-        .fn()
-        .mockRejectedValueOnce(apiError({ code: 'unauthenticated', field: 'code' }))
-        .mockResolvedValueOnce(undefined),
+      totp: vi.fn(() => Promise.resolve()),
     });
     const onSignedIn = vi.fn();
     const { container } = render(
@@ -155,13 +152,48 @@ describe('SignIn', () => {
     expect(screen.getByText(copy.required)).toBeTruthy();
     fireEvent.change(code, { target: { value: '000000' } });
     expect(screen.queryByText(copy.required)).toBeNull();
-    fireEvent.click(screen.getByTestId(ids.totpSubmit));
-    expect((await screen.findByTestId(ids.error)).textContent).toBe(copy.totpInvalid);
     fireEvent.change(code, { target: { value: ' 123456 ' } });
     fireEvent.click(screen.getByTestId(ids.totpSubmit));
     await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledOnce());
     expect(adapter.totp).toHaveBeenLastCalledWith(
       { challenge: 'm1', code: '123456' },
+      expect.any(AbortSignal),
+    );
+  });
+
+  test('a wrong code spends the challenge: the password is asked again', async () => {
+    const adapter = makeAdapter({
+      password: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'totp-required' as const, challenge: 'm1' })
+        .mockResolvedValueOnce({ status: 'totp-required' as const, challenge: 'm2' }),
+      totp: vi
+        .fn()
+        .mockRejectedValueOnce(apiError({ code: 'unauthenticated', field: 'code' }))
+        .mockResolvedValueOnce(undefined),
+    });
+    const onSignedIn = vi.fn();
+    render(<SignIn adapter={adapter} onSignedIn={onSignedIn} />);
+    typeCredentials();
+    fireEvent.change(await screen.findByTestId(ids.totpCodeInput), {
+      target: { value: '000000' },
+    });
+    fireEvent.click(screen.getByTestId(ids.totpSubmit));
+
+    expect((await screen.findByTestId(ids.error)).textContent).toBe(copy.totpInvalid);
+    const password = screen.getByTestId(ids.passwordInput) as HTMLInputElement;
+    expect(password.value).toBe('');
+    expect(document.activeElement).toBe(password);
+    expect(screen.queryByTestId(ids.totpCodeInput)).toBeNull();
+
+    typeCredentials();
+    fireEvent.change(await screen.findByTestId(ids.totpCodeInput), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByTestId(ids.totpSubmit));
+    await vi.waitFor(() => expect(onSignedIn).toHaveBeenCalledOnce());
+    expect(adapter.totp).toHaveBeenLastCalledWith(
+      { challenge: 'm2', code: '123456' },
       expect.any(AbortSignal),
     );
   });
