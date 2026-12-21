@@ -1,0 +1,194 @@
+/* ==========================================================================
+   MSN shared type and spacing scale
+   ==========================================================================
+   The size half of every product's UI, beside msn-shared.css (the colour
+   half). Until 2026-12-21 each product kept its own copy of these classes in
+   its index.css: seed, stem and niac-go carried the same 84 classes, copied
+   by hand, and had already drifted (stem's .heading-1 was extrabold where the
+   others were bold), while trellis defined ten of them and hand-rolled the
+   rest, with .heading-1 declared twice. The owner saw the result as
+   inconsistent font sizes and spacing within and across the products.
+
+   This file keeps the classes two or more products use. A class only one
+   product used is that product's to replace with the plain utility; a class
+   nobody used was dropped.
+
+   Import order in each repo's index.css:
+
+       @import "tailwindcss";
+       @import "@mustardseednetworks/ui-shared/theme.css";
+       @import "@mustardseednetworks/ui-shared/scale.css";  ← this file
+       @import "./theme/product-<name>.css";
+
+   The product deletes its own copy of every class below in the same change:
+   a later definition of the same class wins, so a leftover copy silently
+   keeps the drift.
+
+   Like every class in @layer components, these take no variants:
+   `sm:pad-lg` compiles to nothing. Responsive sizing lives inside the class
+   (the headings step up at sm), never at the call site.
+   ========================================================================== */
+
+@layer components {
+  /* ---- type scale ----------------------------------------------------
+     One page title per page (.heading-1). Section and dialog titles take
+     .heading-2, card titles .heading-3, form-section titles .heading-4. A
+     heading's size comes from one of these, never from a bare text-xl. */
+  .heading-1 {
+    @apply text-xl sm:text-2xl font-bold text-text-primary leading-tight tracking-tight;
+  }
+  .heading-2 {
+    @apply text-xl sm:text-2xl font-semibold text-text-primary leading-snug;
+  }
+  .heading-3 {
+    @apply text-lg sm:text-xl font-semibold text-text-primary leading-snug;
+  }
+  .heading-4 {
+    @apply text-base sm:text-lg font-medium text-text-primary leading-snug;
+  }
+  /* Small uppercase group label. .kicker (msn-shared.css) is the 10px panel
+     eyebrow; this is the 12px label over a group of fields or rows. */
+  .section-title {
+    @apply text-xs font-medium uppercase tracking-wider text-text-muted;
+  }
+  .body-large {
+    @apply text-lg text-text-primary leading-relaxed;
+  }
+  .body {
+    @apply text-base text-text-primary leading-relaxed;
+  }
+  .body-small {
+    @apply text-sm text-text-secondary leading-relaxed;
+  }
+  /* Metadata, timestamps. */
+  .caption {
+    @apply text-xs text-text-muted leading-normal;
+  }
+  /* Form field and data labels. */
+  .label {
+    @apply text-sm font-medium text-text-primary;
+  }
+  .code {
+    @apply font-mono text-sm bg-surface-hover px-1.5 py-0.5 rounded;
+  }
+
+  /* ---- vertical rhythm (4px grid) ----------------------------------- */
+  .stack-xs {
+    @apply space-y-1;
+  }
+  .stack-sm {
+    @apply space-y-2;
+  }
+  .stack {
+    @apply space-y-3;
+  }
+  .stack-lg {
+    @apply space-y-4;
+  }
+  .stack-xl {
+    @apply space-y-6;
+  }
+  /* Between the major sections of a page. */
+  .section-gap {
+    @apply space-y-6;
+  }
+
+  /* ---- flex and grid gaps ------------------------------------------- */
+  .gap-tight {
+    @apply gap-1;
+  }
+  .gap-compact {
+    @apply gap-2;
+  }
+  .gap-default {
+    @apply gap-3;
+  }
+  .gap-comfortable {
+    @apply gap-4;
+  }
+  .gap-spacious {
+    @apply gap-6;
+  }
+
+  /* ---- container padding -------------------------------------------- */
+  .pad-xs {
+    @apply p-2;
+  }
+  .pad-sm {
+    @apply p-3;
+  }
+  /* The default card padding. */
+  .pad {
+    @apply p-4;
+  }
+  /* Dialogs and drawers. */
+  .pad-lg {
+    @apply p-6;
+  }
+  .pad-xl {
+    @apply p-8;
+  }
+
+  /* ---- rows and cells ----------------------------------------------- */
+  .py-compact {
+    @apply py-1;
+  }
+  .py-compact-md {
+    @apply py-1.5;
+  }
+  .py-row {
+    @apply py-2;
+  }
+  .py-row-lg {
+    @apply py-3;
+  }
+  .px-cell {
+    @apply px-2;
+  }
+
+  /* ---- margins ------------------------------------------------------ */
+  .mb-section {
+    @apply mb-6;
+  }
+  .mb-heading {
+    @apply mb-3;
+  }
+  .mb-content {
+    @apply mb-4;
+  }
+  .mb-tight {
+    @apply mb-1;
+  }
+  .mt-content {
+    @apply mt-4;
+  }
+  .mt-heading {
+    @apply mt-3;
+  }
+  .mt-inline {
+    @apply mt-2;
+  }
+  .mt-tight {
+    @apply mt-1;
+  }
+  .pt-tight {
+    @apply pt-1;
+  }
+  .ml-tight {
+    @apply ml-1;
+  }
+  .ml-inline {
+    @apply ml-2;
+  }
+  .ml-spacious {
+    @apply ml-6;
+  }
+
+  /* ---- alignment ---------------------------------------------------- */
+  .flex-center {
+    @apply flex items-center justify-center;
+  }
+  .flex-between {
+    @apply flex items-center justify-between;
+  }
+}

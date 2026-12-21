@@ -41,9 +41,15 @@ worst pair.
 
 Colour tokens, including the status pill text tokens, plus the small
 component layer built on them (`.kicker`, `.figure`, `.panel`, `.target`).
-A product's own type scale is **not** here —
-`seed`, `stem` and `niac-go` define `.heading-1`, `.body-small` and the
-`.gap-*` helpers in their own `index.css`, and `trellis` should too.
+
+The type and spacing scale is `msn-scale.css`, exported as
+`@mustardseednetworks/ui-shared/scale.css` and imported right after
+`theme.css`. Until 2026-12-21 `seed`, `stem` and `niac-go` each kept the same
+84 classes in their own `index.css`, copied by hand and already drifting
+(stem's `.heading-1` was extrabold), and `trellis` defined ten of them. The
+shared file keeps the classes two or more products use; a product deletes its
+own copies when it imports it, because a later definition of the same class
+wins.
 
 ## Product hues (set C, owner 2026-09-15)
 

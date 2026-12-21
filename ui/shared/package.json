@@ -13,10 +13,12 @@
   "sideEffects": false,
   "files": [
     "dist",
-    "theme/msn-shared.css"
+    "theme/msn-shared.css",
+    "theme/msn-scale.css"
   ],
   "exports": {
     "./theme.css": "./theme/msn-shared.css",
+    "./scale.css": "./theme/msn-scale.css",
     "./*": {
       "types": "./dist/*.d.ts",
       "import": "./dist/*.js"
@@ -75,6 +77,7 @@
     "@babel/plugin-transform-react-jsx": "7.29.17",
     "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
+    "@tailwindcss/node": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/babel__core": "7.20.5",
@@ -91,6 +94,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-i18next": "18.0.3",
+    "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

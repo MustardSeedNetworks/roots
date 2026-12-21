@@ -35,6 +35,7 @@ classes the components use are generated:
 ```css
 @import "tailwindcss";
 @import "@mustardseednetworks/ui-shared/theme.css";
+@import "@mustardseednetworks/ui-shared/scale.css";
 @import "./theme/product-<name>.css";
 @source "../node_modules/@mustardseednetworks/ui-shared/dist";
 ```
@@ -47,6 +48,11 @@ they read a ref during render (DataTable, Modal, RightDrawer, Tooltip).
 `react`, `react-dom` and `lucide-react` are peer dependencies. The test helpers
 under `@mustardseednetworks/ui-shared/test/*` also need `vitest` and
 `@testing-library/react`, which a product has as dev dependencies.
+
+`scale.css` is the type and spacing scale (`.heading-1` to `.heading-4`,
+`.body`, `.caption`, `.label`, `.stack-*`, `.gap-*`, `.pad-*` and the row and
+margin helpers). A product deletes its own copy of those classes when it
+imports it.
 
 The theme is documented in [`theme/README.md`](theme/README.md);
 `scripts/check-theme-contrast.py` measures it and runs in roots CI.
