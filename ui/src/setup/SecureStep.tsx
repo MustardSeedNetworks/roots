@@ -21,6 +21,10 @@ interface SecureStepProps {
   passkey: PasskeyCapability | undefined;
   /** The product offers passkeys but this browser cannot create one. */
   passkeyUnsupported: boolean;
+  /** The claim password, for the factor's begin to trade for a step-up grant. */
+  password: string;
+  /** Drops the password: a factor was saved or the operator skipped. */
+  forgetPassword(): void;
   onNext(): void;
   copy: SetupCopy;
   ids: SetupTestIds;
@@ -42,6 +46,8 @@ export function SecureStep({
   totp,
   passkey,
   passkeyUnsupported,
+  password,
+  forgetPassword,
   onNext,
   copy,
   ids,
@@ -58,6 +64,18 @@ export function SecureStep({
     setFailure(error.hint === undefined ? { message } : { message, hint: error.hint });
   };
 
+  // A failed begin, a wrong code or a cancelled ceremony keeps the password,
+  // so the retry can begin again.
+  const finish = (message: string, passkey: boolean) => {
+    forgetPassword();
+    setPhase({ kind: 'done', message, passkey });
+  };
+
+  const skip = () => {
+    forgetPassword();
+    onNext();
+  };
+
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setFailure(undefined);
@@ -71,7 +89,7 @@ export function SecureStep({
   const startTotp = (capability: TotpCapability) =>
     run(async () => {
       try {
-        setPhase({ kind: 'totp', enrolment: await capability.begin(unmountSignal()) });
+        setPhase({ kind: 'totp', enrolment: await capability.begin(password, unmountSignal()) });
       } catch (err) {
         fail(toApiError(err));
       }
@@ -82,7 +100,7 @@ export function SecureStep({
     void run(async () => {
       try {
         await capability.confirm(code.trim(), unmountSignal());
-        setPhase({ kind: 'done', message: text.totpDone, passkey: false });
+        finish(text.totpDone, false);
       } catch (err) {
         fail(toApiError(err));
       }
@@ -92,10 +110,10 @@ export function SecureStep({
   const addPasskey = (capability: PasskeyCapability) =>
     run(async () => {
       try {
-        const options = await capability.begin(unmountSignal());
+        const options = await capability.begin(password, unmountSignal());
         const credential = await createPasskeyCredential(options, unmountSignal());
         await capability.finish(credential, unmountSignal());
-        setPhase({ kind: 'done', message: text.passkeyDone, passkey: true });
+        finish(text.passkeyDone, true);
       } catch (err) {
         // A cancelled and a timed-out ceremony both arrive as NotAllowedError;
         // the copy covers both rather than guessing which.
@@ -138,7 +156,7 @@ export function SecureStep({
                 {text.passkey}
               </Button>
             ) : null}
-            <Button variant="ghost" disabled={busy} onClick={onNext} data-testid={ids.secureSkip}>
+            <Button variant="ghost" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
               {text.skip}
             </Button>
           </div>
@@ -178,7 +196,7 @@ export function SecureStep({
             >
               {text.totpConfirm}
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={onNext} data-testid={ids.secureSkip}>
+            <Button variant="ghost" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
               {text.skip}
             </Button>
           </div>

@@ -2,6 +2,11 @@
 // capabilities, every string and every test ID. The wizard holds no product
 // copy and never sees a session or step-up token; adapters own HTTP, CSRF,
 // response validation and the session, and reject with an ApiError.
+//
+// A factor's begin receives the password the operator typed to claim the
+// install, so the adapter can trade it for a step-up grant without asking
+// again. The wizard keeps it in memory only until a factor is saved or the
+// operator skips, and never stores it.
 import type { ReactNode } from 'react';
 import type { SetupCompleteRequest, SetupStatus } from '../firstrun.js';
 import type { HostShell } from '../hoststep.js';
@@ -26,7 +31,7 @@ export interface TotpEnrolment {
 }
 
 export interface TotpCapability {
-  begin(signal: AbortSignal): Promise<TotpEnrolment>;
+  begin(password: string, signal: AbortSignal): Promise<TotpEnrolment>;
   /** Resolves once the first code verified and the factor is saved. */
   confirm(code: string, signal: AbortSignal): Promise<void>;
   /** The product's QR rendering of `uri`; without it only the secret shows. */
@@ -34,7 +39,7 @@ export interface TotpCapability {
 }
 
 export interface PasskeyCapability {
-  begin(signal: AbortSignal): Promise<PublicKeyCredentialCreationOptionsJSON>;
+  begin(password: string, signal: AbortSignal): Promise<PublicKeyCredentialCreationOptionsJSON>;
   /** Resolves once the credential is verified and saved. */
   finish(credential: RegistrationResponseJSON, signal: AbortSignal): Promise<void>;
 }

@@ -49,6 +49,9 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
     username: '',
     password: '',
   });
+  // The claim password, kept for the Secure step's factor begin and dropped
+  // once a factor is saved or the operator skips.
+  const [factorPassword, setFactorPassword] = useState('');
   const [codeFromLink, setCodeFromLink] = useState(Boolean(linkCode));
   const [updates, setUpdates] = useState<UpdatesChoice>('on');
   const [fieldErrors, setFieldErrors] = useState<AccountErrors>({});
@@ -116,10 +119,11 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
   };
 
   const passkey = offeredPasskey(adapter.passkey);
+  const secures = Boolean(adapter.totp || passkey);
   const steps: Step[] = [
     { kind: 'account', title: copy.account.title },
     { kind: 'updates', title: copy.updates.title },
-    ...(adapter.totp || passkey ? [{ kind: 'secure' as const, title: copy.secure.title }] : []),
+    ...(secures ? [{ kind: 'secure' as const, title: copy.secure.title }] : []),
     ...(adapter.readiness
       ? [{ kind: 'readiness' as const, title: copy.readiness.title, readiness: adapter.readiness }]
       : []),
@@ -148,7 +152,9 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
         { code: values.code.trim(), username: values.username, password: values.password, updates },
         unmountSignal(),
       );
-      // The password leaves memory with the claim; step-ups ask for it again.
+      // The password leaves the form with the claim; only the Secure step
+      // keeps it, for its factor begin.
+      if (outcome === 'signed-in' && secures) setFactorPassword(values.password);
       setValues((v) => ({ ...v, password: '' }));
       if (outcome === 'claimed' || steps.length === 2) adapter.onComplete(outcome);
       else goTo(2);
@@ -235,6 +241,8 @@ export function SetupWizard({ adapter, code: linkCode }: SetupWizardProps) {
             totp={adapter.totp}
             passkey={passkey}
             passkeyUnsupported={adapter.passkey !== undefined && passkey === undefined}
+            password={factorPassword}
+            forgetPassword={() => setFactorPassword('')}
             onNext={next}
             copy={copy}
             ids={ids}
