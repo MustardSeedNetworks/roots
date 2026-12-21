@@ -284,6 +284,8 @@ func HasService(method Method) bool {
 // from an earlier update is replaced.
 func replaceBinary(exe string, write func(io.Writer) error) error {
 	next := exe + ".new"
+	// #nosec G302 -- an installed executable: the service account and operators
+	// run it, and neither is the owner.
 	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, binaryMode)
 	if err != nil {
 		return err

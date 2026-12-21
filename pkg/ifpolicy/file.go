@@ -157,6 +157,8 @@ func (f File[E]) Change(from, to E) (Outcome, Approval[E], error) {
 // must be consistent, so a bad edit never replaces a good file.
 func (f File[E]) edit(change func(lines []string, entries []E) ([]string, Outcome, error)) (Outcome, error) {
 	dir := filepath.Dir(f.Path)
+	// #nosec G301 -- the product's service account reads the operator's policy
+	// file through this directory, and it is neither the owner nor the group.
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return "", fmt.Errorf("create %s: %w", dir, err)
 	}

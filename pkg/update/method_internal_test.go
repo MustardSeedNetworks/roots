@@ -39,7 +39,7 @@ func writeZip(t *testing.T, path string, files map[string]string) {
 func TestZipInstallReplacesTheBinary(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "widget.exe")
-	if err := os.WriteFile(exe, []byte("old"), binaryMode); err != nil {
+	if err := os.WriteFile(exe, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(dir, "widget.zip")
@@ -64,7 +64,7 @@ func TestZipInstallReplacesTheBinary(t *testing.T) {
 func TestZipWithoutTheBinaryLeavesTheInstallAlone(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "widget.exe")
-	if err := os.WriteFile(exe, []byte("old"), binaryMode); err != nil {
+	if err := os.WriteFile(exe, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(dir, "widget.zip")
