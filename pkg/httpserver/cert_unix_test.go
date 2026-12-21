@@ -201,3 +201,6 @@ func TestEnsureCertificateDoesNotLoadAHardLinkedKey(t *testing.T) {
 }
 
 func chmodMode(path string, perm os.FileMode) error { return os.Chmod(path, perm) }
+
+// restrictKey has nothing to add off Windows: the key is written 0600.
+func restrictKey(*testing.T, string) {}

@@ -69,10 +69,13 @@ type Options struct {
 	// effective user. Unix only; validated everywhere but unused on Windows.
 	ExtraTrustedUIDs []int
 
-	// ExcludeAdministrators leaves BUILTIN\Administrators out of the DACL of
+	// ExcludeAdministrators gives BUILTIN\Administrators read-control alone on
 	// files WriteFile and OpenFile create, so only SYSTEM and ExtraTrustedSIDs
-	// can read them: for a private key that the service account alone should
-	// hold. Windows only; directories are unaffected.
+	// can read their content: for a private key that the service account alone
+	// should hold. Read-control lets an elevated console read the file's owner
+	// and DACL, which Verify needs to walk the directory holding it. OpenFile
+	// refuses a file that grants Administrators anything more. Windows only;
+	// directories are unaffected.
 	ExcludeAdministrators bool
 
 	// Files are paths relative to the directory that Verify requires to exist.
@@ -315,4 +318,25 @@ func OpenFile(path string, flag int, opts Options) (*os.File, error) {
 		return nil, err
 	}
 	return openFile(filepath.Clean(path), flag, trust)
+}
+
+// NeedsAdminReadControl reports whether a file written with
+// ExcludeAdministrators lacks the Administrators read-control ACE that
+// WriteFile now gives it, so the caller can rewrite the same bytes with
+// WriteFile. On Windows it errors as [OpenFile] does when the file or its
+// directory is not trustworthy, including when the file grants Administrators
+// more than read-control. Without ExcludeAdministrators, and off Windows, it
+// reports false without opening the file. The path must be absolute.
+func NeedsAdminReadControl(path string, opts Options) (bool, error) {
+	trust, err := newTrustSet(opts)
+	if err != nil {
+		return false, err
+	}
+	if err := requireAbs(path); err != nil {
+		return false, err
+	}
+	if !trust.noAdmin {
+		return false, nil
+	}
+	return needsAdminReadControl(filepath.Clean(path), trust)
 }

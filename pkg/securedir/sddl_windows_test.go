@@ -26,6 +26,8 @@ func TestSDDLModelMatchesWindows(t *testing.T) {
 		"O:BAD:P(OA;;FW;bf967aba-0de6-11d0-a285-00aa003049f2;bf967aba-0de6-11d0-a285-00aa003049f3;BU)",
 		`O:BAD:P(XA;;FW;;;BU;(@User.Title=="PM"))`,
 		`O:BAD:P(ZA;;FW;bf967aba-0de6-11d0-a285-00aa003049f2;;BU;(@User.Title=="PM"))`,
+		"O:SYD:P(A;;FA;;;SY)(A;;RC;;;BA)",
+		"O:SYD:P(A;;FA;;;SY)(A;OICI;RC;;;BA)(A;;GR;;;BA)",
 		"O:BAD:P",
 		"O:BAD:NO_ACCESS_CONTROL",
 	} {

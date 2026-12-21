@@ -859,3 +859,159 @@ func TestEnsureOwnsWhatItCreatesAsAdministratorsWhenElevated(t *testing.T) {
 		t.Errorf("Verify: %v", err)
 	}
 }
+
+// setPrivilege enables or disables a privilege the process token holds.
+func setPrivilege(t *testing.T, name string, enabled bool) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatalf("open process token: %v", err)
+	}
+	defer token.Close()
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
+		t.Fatalf("lookup %s: %v", name, err)
+	}
+	var attributes uint32
+	if enabled {
+		attributes = windows.SE_PRIVILEGE_ENABLED
+	}
+	privileges := windows.Tokenprivileges{
+		PrivilegeCount: 1,
+		Privileges:     [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attributes}},
+	}
+	if err := windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
+		t.Fatalf("set %s to %v: %v", name, enabled, err)
+	}
+}
+
+// serviceOwned hands path to SYSTEM and sets its DACL, as a service running as
+// SYSTEM would have left it, then gives the restore privilege back so nothing
+// after this runs with more than an elevated administrator's rights.
+func serviceOwned(t *testing.T, path, dacl string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(dacl)
+	if err != nil {
+		t.Fatalf("parse %q: %v", dacl, err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	system, err := windows.StringToSid(sidSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPrivilege(t, "SeRestorePrivilege", true)
+	defer setPrivilege(t, "SeRestorePrivilege", false)
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		system, nil, acl, nil)
+	if err != nil {
+		t.Fatalf("hand %s to SYSTEM: %v", path, err)
+	}
+}
+
+// The service writes its private key with ExcludeAdministrators, and an
+// elevated console (`setup link`) then verifies the data directory holding it.
+// Read-control is all Administrators get: enough to read the key's owner and
+// DACL, which Verify needs, and not enough to read the key.
+func TestExcludedKeyIsVerifiableButNotReadableByAnElevatedAdministrator(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated administrator")
+	}
+	programData := os.Getenv("ProgramData")
+	if programData == "" {
+		t.Skip("ProgramData is not set")
+	}
+	root, err := os.OpenRoot(programData)
+	if err != nil {
+		t.Skipf("cannot open %s: %v", programData, err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	name := fmt.Sprintf("securedir-key-test-%d", os.Getpid())
+	dir := filepath.Join(programData, name)
+	t.Cleanup(func() { _ = root.RemoveAll(name) })
+	if err = Ensure(dir, Options{}); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+
+	keyOpts := Options{ExcludeAdministrators: true}
+	key := filepath.Join(dir, "server.key")
+	if err = WriteFile(key, []byte("private"), keyOpts); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	d, _ := readNamed(t, key)
+	if !hasAdminReadControl(d) {
+		t.Fatalf("WriteFile left %+v; want the Administrators read-control ACE", d.aces)
+	}
+	serviceOwned(t, key, "D:P(A;;FA;;;SY)(A;;RC;;;BA)")
+
+	if _, err = windows.GetNamedSecurityInfo(key, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err != nil {
+		t.Fatalf("an elevated administrator cannot read the key's descriptor: %v", err)
+	}
+	handle, err := windows.CreateFile(windows.StringToUTF16Ptr(key), windows.FILE_READ_DATA,
+		windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+	if err == nil {
+		_ = windows.CloseHandle(handle)
+		t.Fatal("an elevated administrator opened the key for FILE_READ_DATA")
+	}
+	expectErr(t, err, windows.ERROR_ACCESS_DENIED)
+	if err = Verify(dir, Options{Files: []string{"server.key"}}); err != nil {
+		t.Fatalf("Verify as an elevated administrator: %v", err)
+	}
+	if stale, staleErr := NeedsAdminReadControl(key, keyOpts); staleErr != nil || stale {
+		t.Fatalf("NeedsAdminReadControl = %v, %v; want false, nil", stale, staleErr)
+	}
+
+	// The key as WriteFile left it before: SYSTEM alone. This is the failure
+	// `trellisd setup link` hit.
+	serviceOwned(t, key, "D:P(A;;FA;;;SY)")
+	if err = Verify(dir, Options{}); err == nil {
+		t.Fatal("Verify judged a key it cannot read the descriptor of")
+	}
+}
+
+// OpenFile with ExcludeAdministrators refuses a key that grants Administrators
+// anything beyond read-control, and NeedsAdminReadControl tells a key written
+// before the ACE from a current one.
+func TestExcludedKeyGrants(t *testing.T) {
+	user := currentUserSID(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	opts := userOpts(t)
+	if err := Ensure(dir, opts); err != nil {
+		t.Fatal(err)
+	}
+	keyOpts := opts
+	keyOpts.ExcludeAdministrators = true
+	key := filepath.Join(dir, "server.key")
+	if err := WriteFile(key, []byte("private"), keyOpts); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		dacl  string
+		stale bool
+		want  error
+	}{
+		{name: "current", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;RC;;;BA)"},
+		{name: "written before read-control", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")", stale: true},
+		{name: "Administrators may read it", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;FR;;;BA)", want: ErrUnsafeAccess},
+		{name: "Administrators hold full control", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;FA;;;BA)", want: ErrUnsafeAccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setDACL(t, key, tc.dacl)
+			stale, err := NeedsAdminReadControl(key, keyOpts)
+			expectErr(t, err, tc.want)
+			if err == nil && stale != tc.stale {
+				t.Fatalf("NeedsAdminReadControl = %v; want %v", stale, tc.stale)
+			}
+			file, err := OpenFile(key, os.O_RDONLY, keyOpts)
+			if err == nil {
+				_ = file.Close()
+			}
+			expectErr(t, err, tc.want)
+		})
+	}
+}

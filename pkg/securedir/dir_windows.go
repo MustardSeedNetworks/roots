@@ -48,6 +48,23 @@ const (
 // followed, and nothing is resolved from a full path. The result is an NT
 // status turned into the errno callers can match with errors.Is.
 func ntOpen(parent windows.Handle, name string, access, share, disposition, options uint32, sd *windows.SECURITY_DESCRIPTOR) (windows.Handle, error) {
+	return ntCreate(parent, name, access|windows.SYNCHRONIZE, share, disposition, options|windows.FILE_SYNCHRONOUS_IO_NONALERT, sd)
+}
+
+// inspectAccess is what judging an entry needs: its owner and DACL, and its
+// attributes and link count. No SYNCHRONIZE, since no I/O goes through the
+// handle: a key kept from Administrators grants them read-control alone, and
+// read-attributes comes from the list right on the directory above it.
+const inspectAccess = windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES
+
+// ntInspect opens name relative to parent with inspectAccess only, for a
+// handle that is judged and used as a root for relative opens, never read.
+func ntInspect(parent windows.Handle, name string, share, options uint32) (windows.Handle, error) {
+	return ntCreate(parent, name, inspectAccess, share, windows.FILE_OPEN, options, nil)
+}
+
+// ntCreate is NtCreateFile relative to parent, never following a link.
+func ntCreate(parent windows.Handle, name string, access, share, disposition, options uint32, sd *windows.SECURITY_DESCRIPTOR) (windows.Handle, error) {
 	objectName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return 0, fmt.Errorf("securedir: name %q: %w", name, err)
@@ -64,9 +81,8 @@ func ntOpen(parent windows.Handle, name string, access, share, disposition, opti
 		handle windows.Handle
 		iosb   windows.IO_STATUS_BLOCK
 	)
-	status := windows.NtCreateFile(&handle, access|windows.SYNCHRONIZE, &attrs, &iosb, nil,
-		windows.FILE_ATTRIBUTE_NORMAL, share, disposition,
-		options|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	status := windows.NtCreateFile(&handle, access, &attrs, &iosb, nil,
+		windows.FILE_ATTRIBUTE_NORMAL, share, disposition, options|windows.FILE_OPEN_REPARSE_POINT, 0, 0)
 	runtime.KeepAlive(objectName)
 	runtime.KeepAlive(sd)
 	if status != nil {
@@ -341,7 +357,8 @@ func canonicalOnce(path string, trust trustSet) (resolved, link, rest string, er
 
 // sddl builds the protected descriptor: full control for SYSTEM,
 // Administrators and the extra principals, inherited by children when
-// container is set, and nothing else. With administratorOwner the owner is
+// container is set, and nothing else. A file kept from Administrators gives
+// them read-control alone, so an elevated Verify can still judge it. With administratorOwner the owner is
 // named as Administrators; otherwise it defaults to the creating principal and
 // is checked afterwards.
 func (s trustSet) sddl(container, administratorOwner bool) string {
@@ -360,6 +377,9 @@ func (s trustSet) sddl(container, administratorOwner bool) string {
 	}
 	for _, sid := range grantees {
 		fmt.Fprintf(&b, "(A;%s;FA;;;%s)", inherit, sid)
+	}
+	if s.noAdmin && !container {
+		b.WriteString("(A;;RC;;;BA)")
 	}
 	return b.String()
 }
@@ -517,7 +537,7 @@ func checkOne(path string, obj *object, wantDir bool, trust trustSet) error {
 func existsRelative(dir windows.Handle, rel string) error {
 	current := dir
 	for _, name := range strings.Split(filepath.ToSlash(rel), "/") {
-		handle, err := ntOpen(current, name, windows.READ_CONTROL, shareNoDelete|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, 0, nil)
+		handle, err := ntInspect(current, name, shareNoDelete|windows.FILE_SHARE_DELETE, 0)
 		if current != dir {
 			_ = windows.CloseHandle(current)
 		}
@@ -543,8 +563,11 @@ func walkTree(dir windows.Handle, path string, trust trustSet) error {
 	}
 	for _, entry := range entries {
 		child := filepath.Join(path, entry.Name())
-		handle, err := ntOpen(dir, entry.Name(), windows.READ_CONTROL|windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES,
-			shareNoDelete|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, 0, nil)
+		// Inspect access only: on a file the list right is FILE_READ_DATA,
+		// which an elevated console does not hold on a key kept from
+		// Administrators. Children are opened relative to this handle and
+		// listed by path, so a directory needs no more.
+		handle, err := ntInspect(dir, entry.Name(), shareNoDelete|windows.FILE_SHARE_DELETE, 0)
 		if err != nil {
 			return fmt.Errorf("securedir: open %s: %w", child, err)
 		}
@@ -720,6 +743,11 @@ func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	if err == nil {
 		err = checkOne(path, obj, false, trust)
 	}
+	if err == nil && trust.noAdmin {
+		if err = trust.checkPrivateFile(obj.desc); err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	if err != nil {
 		_ = windows.CloseHandle(handle)
 		return nil, err
@@ -732,6 +760,37 @@ func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 		}
 	}
 	return file, nil
+}
+
+func needsAdminReadControl(path string, trust trustSet) (bool, error) {
+	dir, base := filepath.Split(path)
+	if err := plainName(base); err != nil {
+		return false, err
+	}
+	c, err := pinDir(filepath.Clean(dir), trust)
+	if err != nil {
+		return false, err
+	}
+	defer c.close()
+	// Inspect access only: the caller may be an elevated console.
+	handle, err := ntInspect(c.leaf.handle, base, shareNoDelete, windows.FILE_NON_DIRECTORY_FILE)
+	if err != nil {
+		return false, notAFile(c.leaf.handle, base, path, err)
+	}
+	defer func() { _ = windows.CloseHandle(handle) }()
+	obj, err := describe(handle)
+	if err == nil {
+		err = checkOne(path, obj, false, trust)
+	}
+	if err == nil {
+		if err = trust.checkPrivateFile(obj.desc); err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	return !hasAdminReadControl(obj.desc), nil
 }
 
 // notAFile explains a failed open of a file name: opening a junction or a

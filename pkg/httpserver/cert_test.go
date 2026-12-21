@@ -208,7 +208,7 @@ func TestEnsureCertificateLogsEveryPairItWrites(t *testing.T) {
 			existing: func(t *testing.T, certPath, keyPath string) {
 				t.Helper()
 				writeFile(t, certPath, []byte("not a certificate"))
-				writeFile(t, keyPath, []byte("not a key"))
+				writeKey(t, keyPath, []byte("not a key"))
 			},
 			wantLevel:  "WARN",
 			wantReason: "unreadable",
@@ -288,6 +288,14 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
+// writeKey writes a private key the way EnsureCertificate leaves one, so the
+// only thing wrong with it is what the test plants.
+func writeKey(t *testing.T, path string, data []byte) {
+	t.Helper()
+	writeFile(t, path, data)
+	restrictKey(t, path)
+}
+
 // writeExpiredPair writes a valid pair covering names and loopback whose
 // certificate expired an hour ago, so expiry is the only thing wrong with it.
 func writeExpiredPair(t *testing.T, certPath, keyPath string, names []string) {
@@ -313,7 +321,7 @@ func writeExpiredPair(t *testing.T, certPath, keyPath string, names []string) {
 		t.Fatal(err)
 	}
 	writeFile(t, certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	writeFile(t, keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	writeKey(t, keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
 }
 
 func logRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {

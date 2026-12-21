@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // The decision logic lives here, away from any operating system, so the whole
@@ -141,6 +142,37 @@ func (s trustSet) checkObject(d descriptor) error {
 		return err
 	}
 	return s.checkDACL(d, maskModify, false)
+}
+
+// maskReadControl is READ_CONTROL: the right to read an object's owner and
+// DACL, and nothing of its content.
+const maskReadControl = 0x00020000
+
+// adminReadControl is the only ACE Administrators get on a file written with
+// ExcludeAdministrators: read-control, so an elevated console can check the
+// file's owner and DACL (Verify walks every entry) but cannot read its bytes.
+var adminReadControl = ace{typ: aceAccessAllowed, mask: maskReadControl, sid: sidAdministrators}
+
+// checkPrivateFile is the extra check for a file that must keep
+// Administrators out (ExcludeAdministrators): beside checkObject, every ACE
+// naming Administrators must be exactly adminReadControl. A broader grant,
+// even an unmapped generic one, would let them read the key.
+func (s trustSet) checkPrivateFile(d descriptor) error {
+	if err := s.checkObject(d); err != nil {
+		return err
+	}
+	for _, e := range d.aces {
+		if e.sid == sidAdministrators && classify(e.typ) == aceGrant && e != adminReadControl {
+			return fmt.Errorf("%w: %s holds access %#x on a file kept from Administrators", ErrUnsafeAccess, e.sid, e.mask)
+		}
+	}
+	return nil
+}
+
+// hasAdminReadControl reports whether the descriptor carries the
+// Administrators read-control ACE that WriteFile gives a private file.
+func hasAdminReadControl(d descriptor) bool {
+	return slices.Contains(d.aces, adminReadControl)
 }
 
 // checkParent is the check for the directory above the private one. Its owner
