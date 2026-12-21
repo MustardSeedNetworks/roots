@@ -9,25 +9,41 @@
  * tighter padding and no title. A card whose whole body is an error or a loading
  * state uses Card's own `error` and `loading`; use an Alert for a message that sits
  * beside content.
+ *
+ * `action` is one control after the message, a retry or a link to the page
+ * that fixes it, so a product does not hand-roll a banner to get one (stem's
+ * RoleGuard and DaemonUnreachableBanner did). Pass a `Button size="sm"` or a
+ * `ButtonLink`.
+ *
+ * `live="polite"` turns a warning or error into `role="status"`. Use it for a
+ * message that is part of the page as it loads (no permission here, the
+ * daemon was down when the page opened): `role="alert"` would interrupt the
+ * screen reader on every visit for something the user did not just do.
  */
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Button } from './Button.js';
 import { cx } from './cx.js';
 
 export type AlertTone = 'success' | 'warning' | 'error' | 'info';
 
-export interface AlertProps {
+interface AlertBaseProps {
   tone: AlertTone;
   title?: string;
   children: ReactNode;
   /** `sm` for inside a card. */
   size?: 'md' | 'sm';
-  onDismiss?: () => void;
-  /** Accessible name of the dismiss button; required with `onDismiss`. */
-  dismissLabel?: string;
+  /** One control after the message, e.g. a retry Button. */
+  action?: ReactNode;
+  /** `polite` announces a warning or error as a status instead of interrupting. */
+  live?: 'assertive' | 'polite';
   className?: string;
   'data-testid'?: string;
 }
+
+/** A dismissible Alert must name its dismiss button. */
+export type AlertProps = AlertBaseProps &
+  ({ onDismiss: () => void; dismissLabel: string } | { onDismiss?: never; dismissLabel?: never });
 
 const tones = {
   success: {
@@ -57,6 +73,8 @@ export function Alert({
   title,
   children,
   size = 'md',
+  action,
+  live,
   onDismiss,
   dismissLabel,
   className,
@@ -66,7 +84,11 @@ export function Alert({
   const compact = size === 'sm';
   return (
     <div
-      role={tone === 'error' || tone === 'warning' ? 'alert' : 'status'}
+      role={
+        (live ?? (tone === 'error' || tone === 'warning' ? 'assertive' : 'polite')) === 'assertive'
+          ? 'alert'
+          : 'status'
+      }
       data-tone={tone}
       data-testid={testId}
       className={cx(
@@ -81,15 +103,17 @@ export function Alert({
         {title ? <p className="font-semibold">{title}</p> : null}
         <div className="text-text-secondary">{children}</div>
       </div>
+      {action ? <div className="shrink-0 self-center">{action}</div> : null}
       {onDismiss ? (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          icon={<X className="h-4 w-4" />}
           onClick={onDismiss}
           aria-label={dismissLabel}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+          className="shrink-0"
+        />
       ) : null}
     </div>
   );

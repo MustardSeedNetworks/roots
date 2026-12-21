@@ -1,6 +1,6 @@
 {
   "name": "@mustardseednetworks/auth-ui",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "repository": {
     "type": "git",
@@ -29,6 +29,10 @@
     "./restart": {
       "types": "./dist/restart.d.ts",
       "import": "./dist/restart.js"
+    },
+    "./restart-progress": {
+      "types": "./dist/RestartProgress.d.ts",
+      "import": "./dist/RestartProgress.js"
     },
     "./hoststep": {
       "types": "./dist/hoststep.d.ts",
@@ -75,7 +79,7 @@
     "lint": "biome check . --error-on-warnings",
     "fmt-check": "biome format .",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.include=\"src/signin/**\" --coverage.include=\"src/HostStepCommand.tsx\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
+    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.include=\"src/signin/**\" --coverage.include=\"src/{HostStepCommand,RestartProgress}.tsx\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
     "test:package": "node scripts/test-package.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },

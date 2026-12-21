@@ -108,9 +108,7 @@ export function StatusRollup({
             />
             <span className={styles.kicker}>{stateLabels[state]}</span>
           </p>
-          <h2 className="mt-2 text-xl font-extrabold tracking-[-0.02em] text-text-primary">
-            {headline}
-          </h2>
+          <h2 className="mt-2 text-xl font-semibold leading-snug text-text-primary">{headline}</h2>
           {body ? <p className="mt-2 max-w-prose text-sm text-text-secondary">{body}</p> : null}
           {actions ? <div className="mt-4 flex flex-wrap gap-2">{actions}</div> : null}
         </div>

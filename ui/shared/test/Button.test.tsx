@@ -334,3 +334,29 @@ describe('Button disabledReason', () => {
     expect(button.getAttribute('aria-disabled')).toBe('true');
   });
 });
+
+describe('Button link', () => {
+  it('reads as text: brand colour, no box, no padding, underlined on hover', () => {
+    render(
+      <Button variant="link" size="sm">
+        Show details
+      </Button>,
+    );
+    const button = screen.getByRole('button', { name: 'Show details' });
+    expect(button.getAttribute('data-variant')).toBe('link');
+    const classes = button.className.split(/\s+/);
+    expect(classes).toContain('text-brand-primary-strong');
+    expect(classes).toContain('hover:underline');
+    expect(classes).toContain('bg-transparent');
+    expect(classes.some((name) => /^px-\d/.test(name))).toBe(false);
+  });
+
+  it('keeps its size height, so it stays a 24px-or-larger target', () => {
+    render(
+      <Button variant="link" size="xs">
+        Edit
+      </Button>,
+    );
+    expect(screen.getByRole('button', { name: 'Edit' }).className).toContain('min-h-6');
+  });
+});

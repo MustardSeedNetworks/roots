@@ -6,8 +6,9 @@
  */
 import { Search, X } from 'lucide-react';
 import type { Ref } from 'react';
+import { Button } from './Button.js';
 import { cx } from './cx.js';
-import { controlClass } from './Input.js';
+import { type ControlSize, controlClass } from './Input.js';
 
 export interface SearchInputProps {
   value: string;
@@ -17,6 +18,8 @@ export interface SearchInputProps {
   /** Accessible name of the clear button, e.g. "Clear search". */
   clearLabel: string;
   placeholder?: string;
+  /** Matches Input and Button: `sm` 32px, `md` 40px (default). */
+  size?: ControlSize;
   className?: string;
   ref?: Ref<HTMLInputElement>;
 }
@@ -27,13 +30,18 @@ export function SearchInput({
   label,
   clearLabel,
   placeholder,
+  size = 'md',
   className,
   ref,
 }: SearchInputProps) {
+  const small = size === 'sm';
   return (
     <div className={cx('relative w-full max-w-md', className)}>
       <Search
-        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
+        className={cx(
+          'pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted',
+          small ? 'left-2.5' : 'left-3',
+        )}
         aria-hidden="true"
       />
       <input
@@ -43,17 +51,22 @@ export function SearchInput({
         placeholder={placeholder}
         aria-label={label}
         onChange={(event) => onValueChange(event.target.value)}
-        className={cx(controlClass, 'pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none')}
+        className={cx(
+          controlClass(size),
+          small ? 'pl-8 pr-8' : 'pl-9 pr-9',
+          '[&::-webkit-search-cancel-button]:appearance-none',
+        )}
       />
       {value === '' ? null : (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size={small ? 'xs' : 'sm'}
+          iconOnly
+          icon={<X className="h-4 w-4" />}
           onClick={() => onValueChange('')}
           aria-label={clearLabel}
-          className="absolute right-1.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-text-muted hover:bg-surface-sunken hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+          className="absolute right-1 top-1/2 -translate-y-1/2"
+        />
       )}
     </div>
   );

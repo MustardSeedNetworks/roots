@@ -32,6 +32,8 @@ try {
     'README.md',
     'dist/HostStepCommand.d.ts',
     'dist/HostStepCommand.js',
+    'dist/RestartProgress.d.ts',
+    'dist/RestartProgress.js',
     ...['AccountSecurity', 'adapter', 'index'].flatMap((m) => [
       `dist/account/${m}.d.ts`,
       `dist/account/${m}.js`,
@@ -62,7 +64,7 @@ try {
       'StepFrame',
       'UpdatesStep',
     ].flatMap((m) => [`dist/setup/${m}.d.ts`, `dist/setup/${m}.js`]),
-    ...['adapter', 'index', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
+    ...['adapter', 'index', 'useHeadingFocus', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
       `dist/setup/${m}.d.ts`,
       `dist/setup/${m}.js`,
     ]),
@@ -120,6 +122,7 @@ import { isReadinessReport, type ReadinessReport } from '@mustardseednetworks/au
 import { type ReadinessCapability, ReadinessPanel } from '@mustardseednetworks/auth-ui/readiness-panel';
 import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui/stepup';
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
+import { RestartProgress, type RestartProgressCopy } from '@mustardseednetworks/auth-ui/restart-progress';
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
@@ -148,6 +151,8 @@ const grant: StepUpGrant = { token: 't', expiresAt: '2026-12-14T00:00:00Z' };
 if (grant.token !== 't' || isStepUpRequired(normalised, 'X-Step-Up')) throw new Error('Invalid stepup export');
 const waitOptions: Pick<WaitForRestartOptions, 'since'> = { since: 'x' };
 if (typeof waitForRestart !== 'function' || waitOptions.since !== 'x') throw new Error('Invalid restart export');
+const restartCopy: Pick<RestartProgressCopy, 'keepWaiting'> = { keepWaiting: 'k' };
+if (typeof RestartProgress !== 'function' || restartCopy.keepWaiting !== 'k') throw new Error('Invalid restart-progress export');
 const onComplete: SetupAdapter['onComplete'] = (outcome) => {
   if (outcome !== 'signed-in' && outcome !== 'claimed') throw new Error('Invalid setup outcome');
 };

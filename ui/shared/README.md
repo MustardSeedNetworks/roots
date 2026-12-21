@@ -87,7 +87,7 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `RadioGroup` | One choice from a few, as native radios in a labelled fieldset with a hint and a group error. | new, from stem's setup wizard and reflector profile |
 | `RailFooter` | The bottom of the left rail, identical in all four products: status, one product control, Help, Settings, theme, sign-out, version, mark, collapse. | niac's `SidebarFooter` (see below) |
 | `Select` | A choice from a short list, from an `options` array or JSX `<option>` children. Native, themed; `onValueChange(value)`. | seed `Select` |
-| `Button`, `ButtonLink` | `primary`, `secondary`, `ghost`, `destructive`; `xs`, `sm`, `md`; `loading`; `disabledReason` (disabled but focusable, with the reason in a tooltip); icon-only (needs an `aria-label`); the same control as an `<a>` or a router link. | niac `Button`, `IconButton`, `LinkButton`; trellis `LinkButton` |
+| `Button`, `ButtonLink` | `primary`, `secondary`, `ghost`, `destructive`, `link` (an action that reads as text: seed's caption-styled and stem's text-link buttons); `xs`, `sm`, `md`; `loading`; `disabledReason` (disabled but focusable, with the reason in a tooltip); icon-only (needs an `aria-label`); the same control as an `<a>` or a router link. | niac `Button`, `IconButton`, `LinkButton`; trellis `LinkButton` |
 | `StatusPill`, `StatusIndicator` | A verdict in the status colours (`StatusPill`, optional glyph); the label-less round badge for a card header (`StatusIndicator`, with `loading`). | niac `StatusBadge` (pill), seed and niac `StatusBadge` (indicator) |
 | `CategoryChip` | A neutral category label (device type, protocol, role). | new, from the audit |
 | `FormField`, `FormSection`, `HelpIcon` | A label (any node, with an inline help accessory), one control, hint and error, capped width (`group`: a fieldset and legend with one group error); a titled group of fields; the "?" with a tooltip. | niac `FormField`, stem `FormSection`, `HelpIcon`, `FieldError` |
@@ -95,12 +95,13 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `SearchInput` | A filter box for a list or table. | seed, stem, niac `SearchInput` |
 | `SegmentedControl` | One of two to five options that change a view in place. | niac and trellis `aria-pressed` groups |
 | `CollapsibleSection` | A foldable block: any title, count, status, read-only reason; uncontrolled or controlled. | seed, stem, niac `CollapsibleSection` |
-| `Alert` | An inline message in a status tone, `md` or in-card `sm`. | seed, stem, niac `Alert` |
+| `Alert` | An inline message in a status tone, `md` or in-card `sm`, with an optional `action` (a retry Button) and `live="polite"` for a warning that is part of the page as it loads. | seed, stem, niac `Alert`; stem's RoleGuard and DaemonUnreachableBanner |
 | `ActionError`, `useActionError` | Why a failed action failed, inline next to it: message, hint (backtick spans as code), always-visible request id with a Copy button, optional Retry; the hook keeps it until the action's inputs change. Takes a structural `{ message, hint?, requestId?, code? }`, so roots' `ApiError` fits as it is. | new (the wire contract is roots' `ApiError`) |
 | `TrustCertificate` | Trust this certificate: the product's certificate downloaded for the browser's own computer (macOS profile or `.crt`, its own form first) with the three OS steps. The product fetches the file (`{ blob, filename }`) and renders a failure. | seed, stem, niac, trellis `TrustCertificate` |
 | `Tooltip` | Short text on hover and focus; hoverable, persistent and dismissable (WCAG 1.4.13); optional text; element or render-prop child. Portalled to `document.body`, flips and follows scroll. | all four `Tooltip`s |
 | `Modal`, `ConfirmDialog`, `InputModal` | A blocking task of any size, the confirmation every destructive action gets, a one-field prompt. | seed, stem, niac `Modal`, `ConfirmModal`, `InputModal` |
 | `Skeleton` | A loading placeholder: line, paragraph, block or circle. | seed and niac `Skeleton` |
+| `Spinner` | The one busy indicator, `sm` 16px, `md` 24px, `lg` 32px; takes the text colour; announces `label` as a status when given. Button `loading` and PageLoader render it. | niac's five and stem's hand-rolled spinners |
 | `documentTitle` | The one `<title>` format, "Label · Product". | the four products' own formats |
 
 `Help` and `Settings` content stay in the products; only the frame and the tabs
@@ -414,6 +415,26 @@ code). The second is covered by a test that dispatches the events outside
 `act()`; that one passes on the old code in jsdom, whose scheduler is too eager
 to show the gap, so it is a guard, not a reproduction.
 
+## Control sizes (UI-C-ROOTS-2)
+
+Button, Input, Select and SearchInput share one height scale, so a toolbar
+or form row lines up: `sm` is 32px and `md` (the default) 40px, both at 14px
+type. Button also has `xs` (24px, 12px type) for dense table rows. Before
+this, Input, Select and SearchInput came only at 40px, so products
+hand-rolled 30-37px toolbar controls, and Button `sm` set 12px type, so
+switching a button's size changed its font too. The audit counted seven
+rendered button heights in one product.
+
+| Component | Change | Action |
+| --- | --- | --- |
+| `Input`, `Select`, `SearchInput` | `size?: 'sm' \| 'md'`. It replaces the native `size` attribute (character width, or visible rows on a select), which no product used. | Replace hand-rolled 30-37px toolbar controls with `size="sm"`. |
+| `Button` | `sm` is 14px type, not 12px. | None: check density and phone-width ratchets after the bump. |
+| `Modal`, `RightDrawer` | The close button is a ghost `Button` at `sm`, 32px instead of 36px. | None. |
+| `SearchInput` | The clear button is a ghost `Button`, one step under the box: 32px at `md`, 24px at `sm`. | None. |
+| `ErrorBoundary` | Its actions are `Button` and `ButtonLink` (40px, `rounded-lg`) instead of hand-rolled 44px buttons. | None. |
+| `CollapsibleSection` | The header row is 40px, not 36px. | None. |
+| `controlClass` | Now `controlClass(size)`. | Only the package used it. |
+
 ## Tests
 
 The component tests live in `test/` and run in roots CI. They import from
@@ -467,6 +488,8 @@ For a product's Vitest setup and theme tests. `axe-core` is an optional peer, ne
 | `test/a11y` | `expectNoAxeViolations(el, { disabledRules?, allowedIncomplete? })` fails on a violation and on any rule axe could not decide. region, color-contrast and label-content-name-mismatch are always off, because jsdom cannot evaluate them. `runAxe` returns the raw results. | A reason beside every extra disabled or allowed rule. |
 | `test/palette` | `loadPalette(mode, productCssPaths)` returns the `--color-*` hex tokens after the shared theme, then the product sheets, `:root` before `.dark`. Also exports `SURFACES`, `rgb`, `linear` and `contrast`. | The paths of its own stylesheets. |
 | `test/i18nMissingKeyGate` | `installMissingKeyGate(i18next, { ignore? })` fails the test that renders a key which does not resolve. A lookup with a `defaultValue` is treated as optional. `createMissingKeyGate` is the same without the hooks. | `ignore` entries, as `namespace:key`, each with a reason. |
+| `test/i18nParity` | `describeI18nParity({ reference, translations, namespaces, doNotTranslate? })` registers the locale parity suite: each translation ships the reference's namespace files and key paths, every loaded namespace is covered, and each do-not-translate term in a reference value appears in the translation (case-insensitive, whole word). Pass each locale as `import.meta.glob('<dir>/<lang>/*.json', { eager: true, import: 'default' })`. `keyDifferences` and `untranslatedTermViolations` are the checks without the suite. | Its locale globs, namespace list and do-not-translate terms. |
+| `test/uiConformance` | `findUiConformance({ root, dirs, allow?, rules? })` scans `.ts`, `.tsx` and `.css` (not tests, stories or `.d.ts`) for: a raw `<button>`, `<input>`, `<select>`, `<textarea>` or `<table>` (file, hidden, range and colour inputs pass); `text-[…]` type sizes; palette or literal colours in a utility; inline `fontSize`; an h1–h4 sized by bare `text-*`; and product CSS that redefines a class theme.css or scale.css ships (`.dark` excepted). `assertUiConformance(findings, baseline)` fails when a file and rule count rises above the baseline, and when it falls below it, so the baseline only goes down. `formatBaseline(conformanceCounts(findings))` writes the baseline, one file per line. (UI-C-GATE-1) | The folders to scan, its baseline JSON, and `allow` entries (`file`, `rule`, `reason`) for permanent exceptions. |
 
 ## Playwright helpers (roots-ui-sweep, F-70)
 
@@ -475,6 +498,7 @@ For a product's Vitest setup and theme tests. `axe-core` is an optional peer, ne
 | Module | Use | Product keeps |
 | --- | --- | --- |
 | `e2e/density` | `findHorizontalOverflow(page, { tolerancePx? })` lists elements wider than their box, skipping `[data-phone-width-exempt]`, `<select>`, `[data-touch-target-overflow]`, ellipsis cells and visually-hidden boxes. `measureHeaderFootprint(page, { trailSelector?, trailGapPx? })` returns the page header's rounded height, less the trail when one is named, or -1 when there is no header. | Its routes and ceilings. |
+| `e2e/controlScale` | `findOffScaleControls(page, { heights?, tolerancePx? })` lists visible buttons, selects and text-like inputs whose height is not 24, 32, 40 or 44 px, skipping native inputs, `[data-control-scale-exempt]` and `[data-touch-target-overflow]`. `findOffScaleTitles(page)` lists visible h1s whose size or weight differ from `.heading-1` at the current viewport, and throws when scale.css is not loaded. (UI-C-GATE-1) | Its routes or stories and ceilings. |
 | `e2e/languageLayout` | `setLanguage(page, storageKey, lang)`, `expectNoHorizontalScroll(page)` and `expectNoClippedText(page, selector)`. | Its storage key and routes. |
 | `e2e/phoneWidth` | `runPhoneWidthSetup(signIn)` checks `BASE_URL`, `STORAGE_STATE` and `NODE_PATH`, launches the gate's own Playwright from `NODE_PATH`, calls `signIn(context)`, saves the session and always closes the browser. | A `phone-width-sign-in.ts` that passes its sign-in. |
 | `e2e/auth` | `AUTH_STORAGE_STATE`, `disableAnimations(page)`, `skipSetupWizard(page)` and `loginViaApi(request, credentials)`, which throws with the status and body on a refusal. | Its credentials and UI sign-in flow. |

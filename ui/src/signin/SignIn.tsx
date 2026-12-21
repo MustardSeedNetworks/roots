@@ -5,7 +5,7 @@ import { Button } from '@mustardseednetworks/ui-shared/Button';
 import { Card } from '@mustardseednetworks/ui-shared/Card';
 import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
 import { getPasskeyCredential, supportsPasskeys } from '../webauthn.js';
@@ -36,8 +36,10 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
   const passkey = adapter.passkey !== undefined && supportsPasskeys() ? adapter.passkey : undefined;
 
   // A phase change moves focus to the heading, so it is announced, or to the
-  // password field when that is what the operator must fill in next.
-  useEffect(() => {
+  // password field when that is what the operator must fill in next. A layout
+  // effect, as in useHeadingFocus: the phase changes after a request resolves,
+  // outside any event, and a passive effect would leave focus on body a task.
+  useLayoutEffect(() => {
     if (focusRequest === undefined) return;
     (focusRequest.target === 'password' ? passwordInput : heading).current?.focus();
   }, [focusRequest]);
