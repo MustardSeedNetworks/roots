@@ -20,6 +20,9 @@
 // newer release is ever installed, except by that request, and never while
 // the product's run lock is held.
 //
-// Product policy stays in each product: its Product (names and paths), what
-// holds the run lock, and how its health is read.
+// [CLI] is the privileged verb itself: flag checks, the privilege check, the
+// mode change, the scheduled run and the manual install. Product policy stays
+// in each product: its Product (names and paths), its flag parsing and exit
+// codes, what holds the run lock, how its health is read, and the words of its
+// output ([Messages]).
 package update
