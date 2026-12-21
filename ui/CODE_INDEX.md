@@ -41,6 +41,13 @@ validators stay React-free in `src/readiness.ts`.
 (`src/webauthn.ts`), finish to a grant, the new password, complete. It reuses
 the wizard's `errorText` and `useUnmountSignal`.
 
+## Account security
+
+`src/account/AccountSecurity.tsx` is the signed-in security page over
+`AccountAdapter` (`src/account/adapter.ts`): password change, optional passkeys
+and authenticator-app capabilities, and sign-out. Each factor change takes the
+current password for the product's step-up.
+
 ## Package verification
 
 `scripts/test-package.ts` installs the actual packed artifact into an isolated
