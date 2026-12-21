@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.67.0](https://github.com/MustardSeedNetworks/roots/compare/v0.66.0...v0.67.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **license:** NewManagerWithDir takes a fourth securedir.Options argument and requires an absolute configDir. State in a directory that is group- or world-writable, owned by an untrusted account, or reached through an untrusted link now loads as StatusUnreadable. NewManager returns an error instead of using /tmp when the home directory cannot be found.
+* **httpserver:** Listen returns *httpserver.Listener instead of net.Listener, and FingerprintCache is removed: its premise (no rotation under a running listener) no longer holds. Use Listener.Fingerprint for /__version.
+
+### Features
+
+* **authlog:** log second-factor changes and password changes (F-100) ([#606](https://github.com/MustardSeedNetworks/roots/issues/606)) ([28fd782](https://github.com/MustardSeedNetworks/roots/commit/28fd782244924525403e4cd96c68355c893ac819))
+* **fleet:** add Launch for the products' open verbs ([#603](https://github.com/MustardSeedNetworks/roots/issues/603)) ([565bb1a](https://github.com/MustardSeedNetworks/roots/commit/565bb1aec3aa5006040920ab3fccfa82a241ee3d))
+* **httpserver:** pin a daemon by its leaf certificate fingerprint (F-99) ([#595](https://github.com/MustardSeedNetworks/roots/issues/595)) ([6d08cd6](https://github.com/MustardSeedNetworks/roots/commit/6d08cd6eac6091affacd3d4721e064442d03d59b))
+* **httpserver:** reload the TLS certificate without a restart ([#590](https://github.com/MustardSeedNetworks/roots/issues/590)) ([353b038](https://github.com/MustardSeedNetworks/roots/commit/353b03816c7e6de4a13fd20a0cffd57f8ff0d190))
+* **redact:** add Redactor.JSON for support bundles ([#605](https://github.com/MustardSeedNetworks/roots/issues/605)) ([7c86a45](https://github.com/MustardSeedNetworks/roots/commit/7c86a457ce8eab4a04a7392d590a83cec2a3abb9))
+* **update:** share the update verb as update.CLI ([#600](https://github.com/MustardSeedNetworks/roots/issues/600)) ([94a04b7](https://github.com/MustardSeedNetworks/roots/commit/94a04b71e119eb26756d2c2c47f3667c4cb9b54b))
+
+
+### Bug Fixes
+
+* **license:** keep activation state in a securedir-checked directory ([#597](https://github.com/MustardSeedNetworks/roots/issues/597)) ([b0f9d59](https://github.com/MustardSeedNetworks/roots/commit/b0f9d59fc525a4d4c93f6b13b7b2f25e23c76a8a))
+* **ui:** move focus to a step heading in the commit that shows it ([#594](https://github.com/MustardSeedNetworks/roots/issues/594)) ([731786e](https://github.com/MustardSeedNetworks/roots/commit/731786ec0158c9fc21fef5aa8628cc5babb2b68f))
+
+
+### Continuous Integration
+
+* golangci-lint v2.16.0 ([#616](https://github.com/MustardSeedNetworks/roots/issues/616)) ([dfd54c2](https://github.com/MustardSeedNetworks/roots/commit/dfd54c2c2c267e944b7326f668b334cb1a24cc13))
+* lint the darwin and Windows trees and stop stale release PRs (G-68, G-69) ([#596](https://github.com/MustardSeedNetworks/roots/issues/596)) ([c2c5384](https://github.com/MustardSeedNetworks/roots/commit/c2c5384ec16e0469a2e0e8097a30e9b763a2ab34))
+
+
+### Miscellaneous
+
+* release main ([#591](https://github.com/MustardSeedNetworks/roots/issues/591)) ([622764c](https://github.com/MustardSeedNetworks/roots/commit/622764c72bcc1e4dd7b47b8ed8cabdee7203359d))
+
 ## [0.66.0](https://github.com/MustardSeedNetworks/roots/compare/v0.65.3...v0.66.0) (2026-12-21)
 
 
