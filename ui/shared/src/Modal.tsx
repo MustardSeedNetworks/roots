@@ -105,7 +105,7 @@ export function Modal({
     closeOnEscape ? close : () => {},
     returnFocusRef ? { returnFocusRef } : {},
   );
-  const body = useScrollable<HTMLDivElement>({ trackTabbables: true });
+  const [bodyRef, body] = useScrollable<HTMLDivElement>({ trackTabbables: true });
   const bodyAttributes = body.needsFocus
     ? { tabIndex: 0, role: 'group', 'aria-label': title ?? ariaLabel }
     : {};
@@ -161,7 +161,7 @@ export function Modal({
           </div>
         ) : null}
         <div
-          ref={body.ref}
+          ref={bodyRef}
           {...bodyAttributes}
           className="min-h-0 flex-1 overflow-y-auto p-4 text-sm text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
         >

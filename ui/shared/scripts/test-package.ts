@@ -13,11 +13,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const NAME = '@mustardseednetworks/ui-shared';
-// The React Compiler skips these, in the package as in a product compiling
-// them in-tree, because each reads a ref during render.
-const COMPILER_BAILOUTS = ['DataTable.js', 'Modal.js', 'RightDrawer.js', 'Tooltip.js'];
-// Error boundaries must be classes, which the compiler leaves alone by design.
-const CLASS_COMPONENTS = ['ErrorBoundary.js'];
 const consumer = mkdtempSync(join(tmpdir(), 'roots-ui-shared-consumer-'));
 const npmCli = process.env.npm_execpath;
 assert(npmCli, 'Run this check with npm run test:package');
@@ -207,10 +202,9 @@ if (!sharedClasses().has('heading-1') || !sharedClasses().has('panel')) throw ne
     const code = readFileSync(join(installed, file), 'utf8');
     return /from "react(?:\/jsx-runtime)?"/.test(code) && !code.includes('react/compiler-runtime');
   });
-  assert.deepEqual(
-    uncompiled.sort((a: string, b: string) => a.localeCompare(b)),
-    [...COMPILER_BAILOUTS, ...CLASS_COMPONENTS].sort((a, b) => a.localeCompare(b)),
-  );
+  // ErrorBoundary's class is left alone by design, but its fallback component
+  // compiles, so the file ships compiled too.
+  assert.deepEqual(uncompiled, []);
   execFileSync(
     process.execPath,
     [

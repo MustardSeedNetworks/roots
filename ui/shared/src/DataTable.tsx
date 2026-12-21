@@ -114,7 +114,7 @@ export function DataTable<T>({
     expandable?.defaultExpandedKeys ?? new Set(),
   );
   const selectAllRef = useRef<HTMLInputElement>(null);
-  const frame = useScrollable<HTMLDivElement>();
+  const [frameRef, frame] = useScrollable<HTMLDivElement>();
   const model = useTableModel({
     rows,
     columns,
@@ -190,7 +190,7 @@ export function DataTable<T>({
         search.noResults
       ) : (
         <div
-          ref={frame.ref}
+          ref={frameRef}
           {...frameAttributes}
           className={cx(
             'relative overflow-x-auto',

@@ -61,7 +61,7 @@ interface State {
 // element, which aria-labelledby still reads.
 function ErrorDetails({ message, label }: { message: string; label: ReactNode }): ReactNode {
   const labelId = useId();
-  const block = useScrollable<HTMLPreElement>();
+  const [blockRef, block] = useScrollable<HTMLPreElement>();
   const focusable = block.scrolls ? { tabIndex: 0, role: 'group', 'aria-labelledby': labelId } : {};
   return (
     <>
@@ -69,7 +69,7 @@ function ErrorDetails({ message, label }: { message: string; label: ReactNode })
         {label}
       </span>
       <pre
-        ref={block.ref}
+        ref={blockRef}
         data-testid="error-boundary-details"
         {...focusable}
         className="mt-3 overflow-x-auto rounded text-left text-text-muted text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-primary focus-visible:outline-offset-2"
