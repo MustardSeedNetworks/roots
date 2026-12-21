@@ -5,7 +5,9 @@
 import type { ReactNode } from 'react';
 import type { SetupCompleteRequest, SetupStatus } from '../firstrun.js';
 import type { HostShell } from '../hoststep.js';
-import type { ApproveTarget, ReadinessReport, ReadinessState } from '../readiness.js';
+import type { ReadinessCapability, ReadinessPanelCopy } from '../readiness-panel/adapter.js';
+
+export type { ReadinessCapability };
 
 /**
  * What a successful claim left behind. `signed-in`: the browser holds the new
@@ -35,17 +37,6 @@ export interface PasskeyCapability {
   begin(signal: AbortSignal): Promise<PublicKeyCredentialCreationOptionsJSON>;
   /** Resolves once the credential is verified and saved. */
   finish(credential: RegistrationResponseJSON, signal: AbortSignal): Promise<void>;
-}
-
-export interface ReadinessCapability {
-  load(signal: AbortSignal): Promise<ReadinessReport>;
-  /**
-   * Trades the password for a step-up grant and calls the item's route or
-   * procedure with it; the product decides how. Never retried: a retry counts
-   * toward the lock and replays a spent grant. A wrong password rejects as
-   * `isStepUpPasswordWrong`.
-   */
-  approve(target: ApproveTarget, password: string, signal: AbortSignal): Promise<void>;
 }
 
 /** A product's own step, after the shared ones. */
@@ -119,22 +110,12 @@ export interface SetupCopy {
     /** The browser ceremony ended without a credential (cancelled or timed out). */
     passkeyCancelled: string;
   };
-  readiness: {
+  /** The readiness step; the panel's loading, retry and rate-limit copy come from above. */
+  readiness: Omit<ReadinessPanelCopy, 'loading' | 'retry' | 'rateLimited'> & {
     title: string;
     intro: string;
-    allReady: string;
     /** Continuing with items open; they stay in Settings. */
     pending: string;
-    state: Record<ReadinessState, string>;
-    /** Labels the installer's remedy on a missing item. */
-    installer: string;
-    approve: string;
-    approvePassword: string;
-    approveSubmit: string;
-    /** Names the host OS a consent applies to (Go runtime.GOOS). */
-    consentOn(os: string): string;
-    openSettings: string;
-    recheck: string;
   };
 }
 
