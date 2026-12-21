@@ -105,6 +105,18 @@ have done), `approve` (the product's step-up-guarded REST `route` or Connect
 the browser runs on the daemon's host). `isReadinessReport` validates a
 response, each action against its state. Items and copy are product policy.
 
+`@mustardseednetworks/auth-ui/readiness-panel` exports `ReadinessPanel`, the
+one rendering of a report: the setup wizard's readiness step and a product's
+Settings both mount it. It takes a `ReadinessCapability` (`load`, and `approve`
+which performs the product's step-up and the call), `ReadinessPanelCopy` and
+`ReadinessPanelTestIds`, and needs the same optional peers as the wizard. It
+loads on mount, shows a failed load with Retry, and keeps the report on screen
+while it reloads. `approve` items ask for the password and call `approve` with
+the item's target (`{ route }` or `{ procedure }`); a wrong password stays on
+the field and nothing is retried. `consent` items list the host OS's steps, the
+settings deep link when the report carries one, and a re-check. The pure
+`readiness` entry stays free of React.
+
 ## Setup wizard
 
 `@mustardseednetworks/auth-ui/setup` exports `SetupWizard`, the one first-run
@@ -131,11 +143,8 @@ Steps, in order:
    supports passkeys. A cancelled or timed-out ceremony, an unsupported browser
    and a server failure each say so.
 4. **Host readiness** (when the adapter offers `readiness`): the product's
-   report. `approve` items ask for the password and call `readiness.approve`
-   with the item's target (`{ route }` or `{ procedure }`), which performs the
-   product's step-up and the call; a wrong password stays on the field and
-   nothing is retried. `consent` items list the host OS's steps, the settings
-   deep link when the report carries one, and "Check again".
+   report in `ReadinessPanel` (see Host readiness), then Continue, whether or
+   not items are still open.
 5. **Product steps**: `productSteps`, each a title and a body that calls `next`.
 
 A failed `setup/status` (the 503 `setupcode.Unavailable` included) shows the
@@ -154,7 +163,7 @@ would unmount it after the claim.
 roots has no Storybook, so the readiness step's visual fixtures are one report
 per state in `test/setup/fixtures.ts` (ready, missing, approve, consent, consent
 with a deep link), each rendered and checked with axe in
-`test/setup/ReadinessStep.test.tsx`.
+`test/setup/ReadinessStep.test.tsx` and `test/readiness-panel/ReadinessPanel.test.tsx`.
 
 ## Passkey recovery
 
