@@ -61,6 +61,15 @@ until `startedAt` differs, and resolves with the new value. A refused connection
 or error status mid-restart is retried, never shown. Every session ends with the
 restart, so the product then sends the operator to sign in.
 
+`@mustardseednetworks/auth-ui/restart-progress` exports `RestartProgress`, the
+screen a product shows for that wait: `{ since, probe, onBack, copy }`. It says
+the daemon is restarting, calls `onBack` when `waitForRestart` resolves, and
+after two minutes says what to check (`copy.slowMessage`, `copy.slowHint`) with
+a Keep waiting button that starts the wait again. Its test ids are fixed:
+`restart-progress`, `restart-progress-status`, `restart-progress-slow` and
+`restart-progress-keep-waiting`. It needs the optional peers `react` and
+`@mustardseednetworks/ui-shared`.
+
 ## Host steps
 
 `@mustardseednetworks/auth-ui/hoststep` is the shape of the two steps that stay
