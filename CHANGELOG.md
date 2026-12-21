@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.65.0](https://github.com/MustardSeedNetworks/roots/compare/v0.64.1...v0.65.0) (2026-12-21)
+
+
+### Features
+
+* **auth-ui:** passkey recovery page, setup-code copy, readiness procedures (F-84, F-86-F-88) ([#555](https://github.com/MustardSeedNetworks/roots/issues/555)) ([38707f2](https://github.com/MustardSeedNetworks/roots/commit/38707f2e10368fa2edc1f2c5e64bbf5f3a726818))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.21.0 ([#553](https://github.com/MustardSeedNetworks/roots/issues/553)) ([7d0ce39](https://github.com/MustardSeedNetworks/roots/commit/7d0ce391a391b86f82d3fbfb823f72206a6bb02e))
+* release main ([#551](https://github.com/MustardSeedNetworks/roots/issues/551)) ([adef368](https://github.com/MustardSeedNetworks/roots/commit/adef36884bacdb0da5e492ea4e9d176d43d98efb))
+
 ## [0.64.1](https://github.com/MustardSeedNetworks/roots/compare/v0.64.0...v0.64.1) (2026-12-20)
 
 
