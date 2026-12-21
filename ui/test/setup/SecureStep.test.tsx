@@ -31,19 +31,24 @@ function passkey(overrides: Partial<PasskeyCapability> = {}): PasskeyCapability 
   };
 }
 
+const password = 'correct horse';
+
 function renderStep(t?: TotpCapability, p?: PasskeyCapability, passkeyUnsupported = false) {
   const onNext = vi.fn();
+  const forgetPassword = vi.fn();
   const view = render(
     <SecureStep
       totp={t}
       passkey={p}
       passkeyUnsupported={passkeyUnsupported}
+      password={password}
+      forgetPassword={forgetPassword}
       onNext={onNext}
       copy={copy}
       ids={ids}
     />,
   );
-  return { ...view, onNext };
+  return { ...view, onNext, forgetPassword };
 }
 
 beforeEach(() => {
@@ -179,5 +184,77 @@ describe('SecureStep', () => {
     );
     fireEvent.click(screen.getByTestId(ids.passkeyStart));
     expect((await screen.findByTestId(ids.stepError)).textContent).toBe('Not saved.');
+  });
+
+  describe('the claim password', () => {
+    test('goes to the authenticator app begin and is forgotten once the code verifies', async () => {
+      const t = totp();
+      const { forgetPassword } = renderStep(t);
+      fireEvent.click(screen.getByTestId(ids.totpStart));
+      fireEvent.change(await screen.findByTestId(ids.totpCodeInput), {
+        target: { value: '123456' },
+      });
+      expect(t.begin).toHaveBeenCalledWith(password, expect.any(AbortSignal));
+      expect(forgetPassword).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId(ids.totpConfirm));
+      await screen.findByText(copy.secure.totpDone);
+      expect(forgetPassword).toHaveBeenCalledOnce();
+    });
+
+    test('goes to the passkey begin and is forgotten once the passkey is saved', async () => {
+      const p = passkey();
+      const { forgetPassword } = renderStep(undefined, p);
+      fireEvent.click(screen.getByTestId(ids.passkeyStart));
+      await screen.findByText(copy.secure.passkeyDone);
+      expect(p.begin).toHaveBeenCalledWith(password, expect.any(AbortSignal));
+      expect(forgetPassword).toHaveBeenCalledOnce();
+    });
+
+    test('is forgotten on Skip, before and during an enrolment', async () => {
+      const first = renderStep(totp());
+      fireEvent.click(screen.getByTestId(ids.secureSkip));
+      expect(first.forgetPassword).toHaveBeenCalledOnce();
+      expect(first.onNext).toHaveBeenCalledOnce();
+      cleanup();
+      const second = renderStep(totp());
+      fireEvent.click(screen.getByTestId(ids.totpStart));
+      await screen.findByTestId(ids.totpCodeInput);
+      fireEvent.click(screen.getByTestId(ids.secureSkip));
+      expect(second.forgetPassword).toHaveBeenCalledOnce();
+    });
+
+    test('is kept for a retry after a failed begin, a wrong code or a cancelled ceremony', async () => {
+      const begin = vi
+        .fn<TotpCapability['begin']>()
+        .mockRejectedValueOnce(apiError({ code: 'internal', message: 'Try again.' }))
+        .mockResolvedValue({ secret: 'JBSWY3DP', uri: 'otpauth://totp/p:admin' });
+      const confirm = vi.fn(() => Promise.reject(apiError({ code: 'invalid_input' })));
+      const t = totp({ begin, confirm });
+      const { forgetPassword } = renderStep(t);
+      fireEvent.click(screen.getByTestId(ids.totpStart));
+      await screen.findByTestId(ids.stepError);
+      fireEvent.click(screen.getByTestId(ids.totpStart));
+      fireEvent.change(await screen.findByTestId(ids.totpCodeInput), {
+        target: { value: '000000' },
+      });
+      fireEvent.click(screen.getByTestId(ids.totpConfirm));
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      await screen.findByTestId(ids.stepError);
+      expect(begin.mock.calls.map(([sent]) => sent)).toEqual([password, password]);
+      cleanup();
+
+      vi.mocked(createPasskeyCredential).mockRejectedValueOnce(
+        new DOMException('x', 'NotAllowedError'),
+      );
+      const p = passkey();
+      const view = renderStep(undefined, p);
+      fireEvent.click(screen.getByTestId(ids.passkeyStart));
+      await screen.findByText(copy.secure.passkeyCancelled);
+      fireEvent.click(screen.getByTestId(ids.passkeyStart));
+      await screen.findByText(copy.secure.passkeyDone);
+      expect(vi.mocked(p.begin).mock.calls.map(([sent]) => sent)).toEqual([password, password]);
+      expect(forgetPassword).not.toHaveBeenCalled();
+      expect(view.forgetPassword).toHaveBeenCalledOnce();
+    });
   });
 });

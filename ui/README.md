@@ -141,7 +141,13 @@ Steps, in order:
    Skip. A passkey added here also says it can reset the password
    (`secure.passkeyRecovers`). Shown only when the adapter offers `totp`, or `passkey` and the browser
    supports passkeys. A cancelled or timed-out ceremony, an unsupported browser
-   and a server failure each say so.
+   and a server failure each say so. Each factor's `begin(password, signal)`
+   receives the password the operator typed to claim the install, the same
+   shape as `./account`, so the adapter can trade it for a step-up grant
+   without asking again. The wizard holds it in component state only, never in
+   storage, the URL or a log, and drops it once a factor is saved, on Skip and
+   on unmount; a failed begin, a wrong code or a cancelled ceremony keeps it for
+   the retry. A claim that leaves no session keeps nothing.
 4. **Host readiness** (when the adapter offers `readiness`): the product's
    report in `ReadinessPanel` (see Host readiness), then Continue, whether or
    not items are still open.

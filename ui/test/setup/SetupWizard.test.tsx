@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { SetupStatus } from '../../src/firstrun.js';
-import type { SetupAdapter } from '../../src/setup/adapter.js';
+import type { SetupAdapter, TotpCapability } from '../../src/setup/adapter.js';
 import { SetupWizard } from '../../src/setup/SetupWizard.js';
 import { supportsPasskeys } from '../../src/webauthn.js';
 import { apiError, copy, ids, makeAdapter, pending, readinessFixtures } from './fixtures.js';
@@ -204,6 +204,47 @@ describe('SetupWizard flow', () => {
     expect(first.status).toHaveBeenCalledOnce();
     expect(rebuilt.status).not.toHaveBeenCalled();
     expect(rebuilt.onAlreadySetUp).not.toHaveBeenCalled();
+  });
+
+  test('hands the claim password to the factor begin and never stores or shows it', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const pushState = vi.spyOn(window.history, 'pushState');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+    const href = window.location.href;
+    const begin = vi.fn<TotpCapability['begin']>(() =>
+      Promise.resolve({ secret: 'JBSWY3DP', uri: 'otpauth://totp/p:admin' }),
+    );
+    const { container, unmount } = render(
+      <SetupWizard adapter={fullAdapter({ totp: { begin, confirm: vi.fn() } })} />,
+    );
+    await fillAccount('claim secret 1');
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    fireEvent.click(await screen.findByTestId(ids.totpStart));
+    await screen.findByTestId(ids.totpCodeInput);
+    expect(begin).toHaveBeenCalledWith('claim secret 1', expect.any(AbortSignal));
+    const inputs = [...container.querySelectorAll('input')].map((input) => input.value);
+    expect(inputs).not.toContain('claim secret 1');
+    expect(container.innerHTML).not.toContain('claim secret 1');
+    unmount();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(pushState).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(href);
+    expect(document.cookie).not.toContain('claim secret 1');
+    for (const spy of [setItem, pushState, replaceState]) spy.mockRestore();
+  });
+
+  test('keeps no password when the claim leaves no session', async () => {
+    const begin = vi.fn<TotpCapability['begin']>();
+    const adapter = fullAdapter({
+      complete: vi.fn(() => Promise.resolve('claimed' as const)),
+      totp: { begin, confirm: vi.fn() },
+    });
+    render(<SetupWizard adapter={adapter} />);
+    await fillAccount();
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    await vi.waitFor(() => expect(adapter.onComplete).toHaveBeenCalledWith('claimed'));
+    expect(begin).not.toHaveBeenCalled();
   });
 
   test('says passkeys are unavailable only when the product offers them', async () => {
