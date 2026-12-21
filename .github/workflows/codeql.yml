@@ -48,13 +48,13 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
 
       # Analysis still runs and still fails the job. The upload does not, on
       # merge_group: the queue ref can be deleted before code scanning
@@ -62,7 +62,7 @@ jobs:
       # 'never' is truthy, so the &&/|| pair selects it on that event and
       # 'always' otherwise.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: "/language:go"
           upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}
