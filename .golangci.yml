@@ -47,6 +47,17 @@ linters:
         linters:
           - gosec
         text: G204|G702
+      # G204 flags exec.CommandContext whose program is not a constant. The
+      # Windows trust store runs powershell.exe and certutil.exe by absolute
+      # path through systemTool: GetSystemDirectory() (the kernel's answer,
+      # not the caller's environment) joined with constant names, never a
+      # PATH lookup. Every argument is a constant or a validated certificate
+      # path, and no shell parses them. Scoped to that one file, so a variable
+      # program anywhere else is still a finding.
+      - path: pkg/truststore/truststore_windows\.go
+        linters:
+          - gosec
+        text: G204
       # G401 and G505 flag SHA-1. The Pwned Passwords range API is keyed by
       # SHA-1 and nothing else: the digest only picks the 5-character range
       # prefix the request sends, and is never stored or compared for
