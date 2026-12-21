@@ -14,8 +14,14 @@
 ## [0.65.3](https://github.com/MustardSeedNetworks/roots/compare/v0.65.2...v0.65.3) (2026-12-21)
 
 
+### Features
+
+* **passwordchange:** add a shared password change (F-96) ([#583](https://github.com/MustardSeedNetworks/roots/issues/583)) ([747468e](https://github.com/MustardSeedNetworks/roots/commit/747468e154ae635b775a0f85db59e465dc9bfc2d))
+
+
 ### Bug Fixes
 
+* **deps:** update frontend dependencies ([#573](https://github.com/MustardSeedNetworks/roots/issues/573)) ([156391e](https://github.com/MustardSeedNetworks/roots/commit/156391e5bdc6ad355979ea075a74354d0f7883b7))
 * **securedir:** let an elevated console verify a key kept from admins ([#567](https://github.com/MustardSeedNetworks/roots/issues/567)) ([61709e7](https://github.com/MustardSeedNetworks/roots/commit/61709e736d5feebaca6473ffadb87319bdbb1442))
 
 
