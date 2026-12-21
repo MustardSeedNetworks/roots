@@ -96,26 +96,6 @@ jobs:
               - 'ui/biome.json'
               - '.gitleaks.toml'
 
-  ui-focus-loop:
-    name: TEMP F-103 macOS loop
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
-    runs-on: macos-latest
-    needs: [changes]
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@2065bae10967839c456f58d2ff9d47dc84fbf885 # v1.23.2
-      - run: npm ci
-      - run: npm run test:coverage
-
   ui-package:
     name: Authentication UI Package
     strategy:
