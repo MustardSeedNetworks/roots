@@ -64,7 +64,7 @@ func TestValidateReportsTheReason(t *testing.T) {
 func TestActivateCarriesTheReason(t *testing.T) {
 	t.Parallel()
 	pub, priv := testKeyPair(t)
-	m, err := license.NewManagerWithDir(license.NewVerifier(pub, testPolicy()), testPolicy(), t.TempDir())
+	m, err := license.NewManagerWithDir(license.NewVerifier(pub, testPolicy()), testPolicy(), t.TempDir(), testTrust(t))
 	if err != nil {
 		t.Fatal(err)
 	}

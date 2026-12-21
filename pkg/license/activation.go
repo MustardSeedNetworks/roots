@@ -12,11 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // OfflineMaxDays is the number of days allowed offline after activation.
@@ -119,6 +122,7 @@ type Manager struct {
 	state       *ActivationState
 	fingerprint *DeviceFingerprint
 	configDir   string
+	trust       securedir.Options
 	verifier    *Verifier
 	policy      ProductPolicy
 	loadStatus  LoadStatus
@@ -126,21 +130,34 @@ type Manager struct {
 }
 
 // NewManager creates a new license manager rooted at the default
-// per-user config directory (~/.config/<policy.ConfigSubdir>/).
+// per-user config directory (~/.config/<policy.ConfigSubdir>/), trusting
+// the account running the process.
 func NewManager(v *Verifier, policy ProductPolicy) (*Manager, error) {
 	homeDir, homeErr := os.UserHomeDir()
 	if homeErr != nil {
-		homeDir = "/tmp"
+		return nil, fmt.Errorf("locate the per-user config directory: %w", homeErr)
 	}
-	return NewManagerWithDir(v, policy, filepath.Join(homeDir, ".config", policy.ConfigSubdir))
+	trust, trustErr := currentUserTrust()
+	if trustErr != nil {
+		return nil, trustErr
+	}
+	return NewManagerWithDir(v, policy, filepath.Join(homeDir, ".config", policy.ConfigSubdir), trust)
 }
 
 // NewManagerWithDir creates a license manager that persists state in
-// the given directory. Exposed so tests can use a tmpdir without
-// poking at the user's real config.
-func NewManagerWithDir(v *Verifier, policy ProductPolicy, configDir string) (*Manager, error) {
+// configDir, an absolute path, through [securedir]: the directory and its
+// ancestors must be private to the trusted set, and the state file is read
+// and replaced without following a link. A directory that fails that check
+// loads as StatusUnreadable, like any other state that cannot be read.
+//
+// trust names the service account for a machine-wide directory; see the
+// package documentation.
+func NewManagerWithDir(v *Verifier, policy ProductPolicy, configDir string, trust securedir.Options) (*Manager, error) {
 	if v == nil {
 		return nil, errors.New("a verifier is required to re-check persisted activation state")
+	}
+	if !filepath.IsAbs(configDir) {
+		return nil, fmt.Errorf("license config directory %q is not absolute", configDir)
 	}
 
 	fp, fpErr := GenerateFingerprint()
@@ -151,11 +168,18 @@ func NewManagerWithDir(v *Verifier, policy ProductPolicy, configDir string) (*Ma
 	m := &Manager{
 		state:       nil,
 		fingerprint: fp,
-		configDir:   configDir,
+		configDir:   filepath.Clean(configDir),
+		trust:       trust,
 		verifier:    v,
 		policy:      policy,
 	}
 
+	dir, dirErr := securedir.Canonical(m.configDir, trust)
+	if dirErr != nil {
+		m.loadStatus, m.loadErr = StatusUnreadable, fmt.Errorf("license config directory: %w", dirErr)
+		return m, nil
+	}
+	m.configDir = dir
 	m.loadStatus, m.loadErr = m.loadState()
 	return m, nil
 }
@@ -472,9 +496,9 @@ func (m *Manager) NeedsCheckIn() bool {
 func (m *Manager) loadState() (LoadStatus, error) {
 	licensePath := filepath.Clean(filepath.Join(m.configDir, m.policy.LicenseFileName))
 
-	f, openErr := os.Open(licensePath)
+	f, openErr := securedir.OpenFile(licensePath, os.O_RDONLY, m.trust)
 	if openErr != nil {
-		if os.IsNotExist(openErr) {
+		if errors.Is(openErr, fs.ErrNotExist) {
 			return StatusMissing, nil
 		}
 		return StatusUnreadable, fmt.Errorf("open license file: %w", openErr)
@@ -552,9 +576,14 @@ func stripGrant(state *ActivationState, reason error) (LoadStatus, error) {
 	return StatusUnverified, fmt.Errorf("license state is not backed by a valid license: %w", reason)
 }
 
+// saveState replaces the state file atomically. Ensure runs only to create a
+// missing directory: an existing one is never re-owned or re-ACLed here, and
+// WriteFile refuses it unless it is still private to the trusted set.
 func (m *Manager) saveState(state *ActivationState) error {
-	if mkdirErr := os.MkdirAll(m.configDir, 0o700); mkdirErr != nil {
-		return fmt.Errorf("failed to create config directory: %w", mkdirErr)
+	if _, statErr := os.Lstat(m.configDir); errors.Is(statErr, fs.ErrNotExist) {
+		if ensureErr := securedir.Ensure(m.configDir, m.trust); ensureErr != nil {
+			return fmt.Errorf("failed to create config directory: %w", ensureErr)
+		}
 	}
 
 	data, marshalErr := json.Marshal(state)
@@ -568,7 +597,7 @@ func (m *Manager) saveState(state *ActivationState) error {
 	}
 
 	licensePath := filepath.Join(m.configDir, m.policy.LicenseFileName)
-	if writeErr := os.WriteFile(licensePath, encrypted, 0o600); writeErr != nil {
+	if writeErr := securedir.WriteFile(licensePath, encrypted, m.trust); writeErr != nil {
 		return fmt.Errorf("failed to write license file: %w", writeErr)
 	}
 	return nil

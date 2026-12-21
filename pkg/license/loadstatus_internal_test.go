@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // internalTestPolicy mirrors license_test.testPolicy for the in-package tests
@@ -76,7 +78,7 @@ func internalTestKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 func writeState(t *testing.T, dir string, state *ActivationState) {
 	t.Helper()
 	pub, _ := internalTestKeyPair(t)
-	m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir)
+	m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir, mustCurrentUserTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -182,7 +184,7 @@ func TestLoadStatusFailsClosed(t *testing.T) {
 			pub, priv := internalTestKeyPair(t)
 			tc.fixture(t, dir, priv)
 
-			m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir)
+			m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir, mustCurrentUserTrust(t))
 			if err != nil {
 				t.Fatalf("NewManagerWithDir: %v", err)
 			}
@@ -267,7 +269,7 @@ func TestFailedSaveGrantsNothing(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "config")
 			pub, priv := internalTestKeyPair(t)
-			m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir)
+			m, err := NewManagerWithDir(NewVerifier(pub, internalTestPolicy()), internalTestPolicy(), dir, mustCurrentUserTrust(t))
 			if err != nil {
 				t.Fatalf("NewManagerWithDir: %v", err)
 			}
@@ -322,4 +324,13 @@ func TestLoadStatusString(t *testing.T) {
 			t.Errorf("LoadStatus(%d).String() = %q, want %q", int(status), got, name)
 		}
 	}
+}
+
+func mustCurrentUserTrust(t *testing.T) securedir.Options {
+	t.Helper()
+	trust, err := currentUserTrust()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return trust
 }

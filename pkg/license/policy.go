@@ -10,6 +10,15 @@
 // token must carry, which wire tiers are recognized and what they grant, the
 // on-disk state location, and the trial terms — is supplied by the caller as
 // a [ProductPolicy].
+//
+// Activation state is read and written only through
+// [github.com/MustardSeedNetworks/roots/pkg/securedir]. A machine-wide state
+// directory belongs to the product's service account, and root never writes
+// into a service-owned directory: activation goes through the service, so the
+// service's own account covers every write. Products pass that account
+// (securedir.Options ExtraTrustedUIDs on unix, ExtraTrustedSIDs on Windows) to
+// [NewManagerWithDir] only so a privileged CLI can READ the status there;
+// without it the directory's owner is untrusted and the load fails closed.
 package license
 
 // ProductPolicy supplies the product-specific configuration the generic
