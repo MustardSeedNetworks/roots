@@ -1,7 +1,8 @@
 import { Card } from '@mustardseednetworks/ui-shared/Card';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import type { ApiError } from '../errors.js';
 import type { SetupCopy } from './adapter.js';
+import { useHeadingFocus } from './useHeadingFocus.js';
 
 interface StepFrameProps {
   title: string;
@@ -20,13 +21,7 @@ export function StepFrame({
   headingTestId,
   children,
 }: StepFrameProps) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  // A layout effect, so focus moves in the commit that shows the step. A step
-  // change after the claim resolves outside any event, and a passive effect
-  // would run a task later: in between, focus sits on body.
-  useLayoutEffect(() => {
-    if (focusHeading) heading.current?.focus();
-  }, [focusHeading]);
+  const heading = useHeadingFocus(focusHeading);
   return (
     <Card padding="lg">
       <section aria-labelledby={`${headingTestId}-title`} className="flex flex-col gap-4">
