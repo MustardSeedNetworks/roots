@@ -211,7 +211,7 @@ func TestForgedStateGrantsNothing(t *testing.T) {
 			dir := t.TempDir()
 			forgeState(t, dir, policy, tc.state)
 
-			mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir)
+			mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir, testTrust(t))
 			if err != nil {
 				t.Fatalf("NewManagerWithDir: %v", err)
 			}
@@ -258,7 +258,7 @@ func TestGenuineActivationSurvivesReload(t *testing.T) {
 	v := license.NewVerifier(pub, policy)
 	dir := t.TempDir()
 
-	mgr, err := license.NewManagerWithDir(v, policy, dir)
+	mgr, err := license.NewManagerWithDir(v, policy, dir, testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestGenuineActivationSurvivesReload(t *testing.T) {
 		t.Fatalf("Activate: %+v", res)
 	}
 
-	reloaded, err := license.NewManagerWithDir(v, policy, dir)
+	reloaded, err := license.NewManagerWithDir(v, policy, dir, testTrust(t))
 	if err != nil {
 		t.Fatalf("reload NewManagerWithDir: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestCheckInRefusesAnUnbackedState(t *testing.T) {
 		Features:    []string{"feat_a"},
 	})
 
-	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir)
+	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir, testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestActivateRepairsAnUnverifiedState(t *testing.T) {
 		Features:    []string{"feat_a"},
 	})
 
-	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir)
+	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, dir, testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}

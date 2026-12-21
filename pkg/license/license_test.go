@@ -264,7 +264,7 @@ func TestActivationLifecycle(t *testing.T) {
 	token := signToken(t, priv, "testprod", "9001", "SERIAL1", 2, 0)
 
 	tmp := t.TempDir()
-	mgr, err := license.NewManagerWithDir(v, policy, tmp)
+	mgr, err := license.NewManagerWithDir(v, policy, tmp, testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestActivationLifecycle(t *testing.T) {
 		t.Error("expected non-trial state after Activate")
 	}
 
-	mgr2, err := license.NewManagerWithDir(v, policy, tmp)
+	mgr2, err := license.NewManagerWithDir(v, policy, tmp, testTrust(t))
 	if err != nil {
 		t.Fatalf("reload NewManagerWithDir: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestManagerFingerprintIsCopySafe(t *testing.T) {
 
 	pub, _ := testKeyPair(t)
 	policy := testPolicy()
-	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, t.TempDir())
+	mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, policy), policy, t.TempDir(), testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestManagerConcurrentReadsAndWrites(t *testing.T) {
 	token := signToken(t, priv, "testprod", "9001", "SERIAL1", 2, 0)
 
 	tmp := t.TempDir()
-	mgr, err := license.NewManagerWithDir(v, policy, tmp)
+	mgr, err := license.NewManagerWithDir(v, policy, tmp, testTrust(t))
 	if err != nil {
 		t.Fatalf("NewManagerWithDir: %v", err)
 	}
@@ -409,7 +409,7 @@ func TestActivatePersistsTokenExpiry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			token := signToken(t, priv, "testprod", "9001", "SERIAL-EXP", 2, tc.exp)
-			mgr, err := license.NewManagerWithDir(v, policy, t.TempDir())
+			mgr, err := license.NewManagerWithDir(v, policy, t.TempDir(), testTrust(t))
 			if err != nil {
 				t.Fatalf("NewManagerWithDir: %v", err)
 			}
