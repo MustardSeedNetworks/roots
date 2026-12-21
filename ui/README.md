@@ -196,6 +196,21 @@ only after the server accepted it, and the lists are re-read from the server.
 Recovery codes are not part of design B: recovery is the host file trigger and,
 with a passkey, `./recovery`.
 
+The screen's shape relies on these server rules. Every product must
+implement them the same way:
+
+- **Registration is bound to its begin.** Passkey `finish` and TOTP `confirm`
+  carry no password. The server binds each to the single-use, short-lived
+  ceremony that the step-up-gated `begin` created, for the same account and
+  session, and refuses a `finish` or `confirm` that has no matching `begin`.
+- **Rename and remove go by id, scoped to the signed-in account.** Another
+  account's id is a 404, not a 403.
+- **Passkey sign-in requires user verification.** It requests
+  `userVerification: "required"`, which is why a passkey sign-in satisfies the
+  TOTP requirement.
+- **The password always remains a way in.** Removing the last passkey is
+  allowed.
+
 ## Validation
 
 Use the repository's pinned Node/npm versions, then run from this directory:
