@@ -13,6 +13,7 @@
  */
 
 import { NODE_WIDTH } from './layout.js';
+import type { TopologyLink } from './model.js';
 import type { TopologyCanvasNode } from './types.js';
 
 /**
@@ -105,11 +106,18 @@ class BoxIndex {
 }
 
 /**
- * The order names claim space in: core devices (rank 0), then groups, then
- * every other device from the top rank down. Position breaks ties, so the
- * result never depends on the order the nodes came in.
+ * The order names claim space in: core devices, then groups, then every other
+ * device from the top rank down, then devices with no link at all. Position
+ * breaks ties, so the result never depends on the order the nodes came in.
+ *
+ * The core is rank 0 of the linked graph. A device with no link (a wireless
+ * client, a scanner) also lands in rank 0, often dozens of them, and ranking
+ * those as core let them take the space a core router's name needed.
  */
-function priority(node: TopologyCanvasNode): number {
+function priority(node: TopologyCanvasNode, linked: ReadonlySet<string>): number {
+  if (!linked.has(node.id)) {
+    return Number.POSITIVE_INFINITY;
+  }
   if (node.data.rank === 0) {
     return 0;
   }
@@ -119,21 +127,27 @@ function priority(node: TopologyCanvasNode): number {
 /**
  * visibleNames returns the ids of the nodes whose names fit at this zoom.
  *
- * `nameOf` is the text the canvas draws for a node: the device's name, or the
- * product's group label. A node with no text claims no space.
+ * `links` are the layout's links (`TopologyLayout.links`), which tell the core
+ * from devices with no link. `nameOf` is the text the canvas draws for a node:
+ * the device's name, or the product's group label. A node with no text claims
+ * no space.
  */
 export function visibleNames(
   nodes: readonly TopologyCanvasNode[],
+  links: readonly Pick<TopologyLink, 'source' | 'target'>[],
   zoom: number,
   nameOf: (node: TopologyCanvasNode) => string,
 ): Set<string> {
+  const linked = new Set(links.flatMap((link) => [link.source, link.target]));
   const symbols = new BoxIndex();
   for (const node of nodes) {
     symbols.add(symbolBox(node, zoom));
   }
   const ordered = [...nodes].sort(
     (a, b) =>
-      priority(a) - priority(b) || a.position.y - b.position.y || a.position.x - b.position.x,
+      priority(a, linked) - priority(b, linked) ||
+      a.position.y - b.position.y ||
+      a.position.x - b.position.x,
   );
   const names = new BoxIndex();
   const visible = new Set<string>();

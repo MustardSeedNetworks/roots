@@ -50,7 +50,7 @@ product's tooltip can wrap it. The product also owns:
 - the zoom the names follow. Device and group names are drawn at a fixed size
   on screen, so the product sets `ZOOM_VARIABLE` (`--topology-zoom`) on the
   canvas to the current zoom, and passes each node `nameVisible` from
-  `visibleNames(nodes, nameZoom(zoom), nameOf)`, recomputed when `nameZoom`
+  `visibleNames(nodes, layout.links, nameZoom(zoom), nameOf)`, recomputed when `nameZoom`
   changes. Names that would overlap another name or a symbol are hidden; core
   and group names claim their space first.
 
