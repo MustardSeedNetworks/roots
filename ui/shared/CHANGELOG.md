@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.5.0...ui-shared-v0.5.1) (2026-12-21)
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#578](https://github.com/MustardSeedNetworks/roots/issues/578)) ([38a9244](https://github.com/MustardSeedNetworks/roots/commit/38a9244ab448e21a3b938a4fc34e5fc348826d4c))
+
 ## [0.5.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.4.1...ui-shared-v0.5.0) (2026-12-20)
 
 

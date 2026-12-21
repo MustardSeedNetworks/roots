@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.16.0...auth-ui-v0.16.1) (2026-12-21)
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#578](https://github.com/MustardSeedNetworks/roots/issues/578)) ([38a9244](https://github.com/MustardSeedNetworks/roots/commit/38a9244ab448e21a3b938a4fc34e5fc348826d4c))
+
 ## [0.16.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.15.0...auth-ui-v0.16.0) (2026-12-21)
 
 

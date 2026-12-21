@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.65.3](https://github.com/MustardSeedNetworks/roots/compare/v0.65.2...v0.65.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **securedir:** let an elevated console verify a key kept from admins ([#567](https://github.com/MustardSeedNetworks/roots/issues/567)) ([61709e7](https://github.com/MustardSeedNetworks/roots/commit/61709e736d5feebaca6473ffadb87319bdbb1442))
+
+
+### Miscellaneous
+
+* **deps:** update dependency zizmor to v1.33.1 ([#576](https://github.com/MustardSeedNetworks/roots/issues/576)) ([dc1a9ba](https://github.com/MustardSeedNetworks/roots/commit/dc1a9baabab2aa11832a90c3d94c3cd3c279c1d0))
+
 ## [0.65.2](https://github.com/MustardSeedNetworks/roots/compare/v0.65.1...v0.65.2) (2026-12-21)
 
 
