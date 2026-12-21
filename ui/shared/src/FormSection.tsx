@@ -25,10 +25,7 @@ export function FormSection({ title, help, description, children, className }: F
     <section aria-labelledby={titleId} className={cx('space-y-3', className)}>
       <div>
         <div className="flex items-center gap-1.5">
-          <h3
-            id={titleId}
-            className="text-xs font-semibold uppercase tracking-wide text-text-muted"
-          >
+          <h3 id={titleId} className="text-xs font-medium uppercase tracking-wider text-text-muted">
             {title}
           </h3>
           {help}
