@@ -38,6 +38,10 @@ try {
     'dist/firstrun.js',
     'dist/hoststep.d.ts',
     'dist/hoststep.js',
+    ...['ReadinessPanel', 'adapter', 'index'].flatMap((m) => [
+      `dist/readiness-panel/${m}.d.ts`,
+      `dist/readiness-panel/${m}.js`,
+    ]),
     'dist/readiness.d.ts',
     'dist/readiness.js',
     ...['PasskeyRecovery', 'adapter', 'index'].flatMap((m) => [
@@ -106,6 +110,7 @@ import { type ApiError, toApiError } from '@mustardseednetworks/auth-ui/errors';
 import { isSetupStatus, type SetupCompleteRequest } from '@mustardseednetworks/auth-ui/firstrun';
 import { type HostStep, isHostStep } from '@mustardseednetworks/auth-ui/hoststep';
 import { isReadinessReport, type ReadinessReport } from '@mustardseednetworks/auth-ui/readiness';
+import { type ReadinessCapability, ReadinessPanel } from '@mustardseednetworks/auth-ui/readiness-panel';
 import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui/stepup';
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
@@ -123,6 +128,8 @@ const claim: SetupCompleteRequest = { code: 'c', username: 'admin', password: 'p
 if (claim.code !== 'c' || !isSetupStatus({ needsSetup: false })) throw new Error('Invalid firstrun export');
 const report: ReadinessReport = { ready: true, items: [] };
 if (!isReadinessReport(report)) throw new Error('Invalid readiness export');
+const capability: Pick<ReadinessCapability, 'load'> = { load: () => Promise.resolve(report) };
+if (typeof ReadinessPanel !== 'function' || typeof capability.load !== 'function') throw new Error('Invalid readiness-panel export');
 const grant: StepUpGrant = { token: 't', expiresAt: '2026-12-14T00:00:00Z' };
 if (grant.token !== 't' || isStepUpRequired(normalised, 'X-Step-Up')) throw new Error('Invalid stepup export');
 const waitOptions: Pick<WaitForRestartOptions, 'since'> = { since: 'x' };
