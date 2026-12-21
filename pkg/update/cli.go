@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/release"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+)
+
+// ErrNotPrivileged is the update verb run without root or an elevated token.
+// Each product maps it to its own exit code.
+var ErrNotPrivileged = errors.New(
+	"run this as root (an elevated Administrator prompt on Windows): " +
+		"an update replaces the installed package and restarts the service")
+
+// Args are the update verb's flags: --mode, --source and --scheduled. Set
+// reports a flag given on the command line, so an empty value is still
+// checked.
+type Args struct {
+	Mode      Mode
+	ModeSet   bool
+	Source    string
+	SourceSet bool
+	Scheduled bool
+}
+
+// Messages are the product's own words in the verb's output.
+type Messages struct {
+	// RunActive answers a manual install while a run holds the run lock: what
+	// the run is and how to stop it.
+	RunActive string
+	// ReplaceSettings says how to replace an update settings file the verb
+	// cannot use.
+	ReplaceSettings string
+	// Describe is the line printed once a mode is saved.
+	Describe func(Settings) string
+}
+
+// CLI is one product's update verb. The product parses its flags into Args,
+// supplies where its data lives and how its health is read, and maps
+// [ErrNotPrivileged] to its exit code; everything else is shared.
+type CLI struct {
+	Product Product
+	// Running is this binary's version.
+	Running string
+	// DataDir is the service's state directory, an absolute path.
+	DataDir string
+	// DataDirTrust names the service account that owns DataDir's parent, so a
+	// missing DataDir can be created under it. A directory that exists is
+	// never re-permissioned.
+	DataDirTrust securedir.Options
+	// SetupComplete reports the install claimed. It is read on every call, so
+	// a claim the service makes after the verb starts opens the update gate.
+	SetupComplete func() (bool, error)
+	// DaemonHealth asks the restarted service for its build; [CheckBuild]
+	// judges the answer. A Windows install with no service runs the installed
+	// binary's `version --json` instead.
+	DaemonHealth func(ctx context.Context, want string) error
+	Log          *slog.Logger
+	Out          io.Writer
+	Messages     Messages
+
+	// privileged replaces [Privileged] in tests.
+	privileged func() bool
+}
+
+// Run checks the flags, then the privilege, creates a missing data directory,
+// and then saves the mode (--mode), runs what the update timer runs
+// (--scheduled), or installs the newest release now. A manual install is an
+// administrator's Install: it overrides a rollback hold, and says so.
+func (c CLI) Run(ctx context.Context, args Args) error {
+	if err := c.validate(args); err != nil {
+		return err
+	}
+	privileged := Privileged
+	if c.privileged != nil {
+		privileged = c.privileged
+	}
+	if !privileged() {
+		return ErrNotPrivileged
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
+	}
+	if err := c.ensureDataDir(); err != nil {
+		return err
+	}
+	switch {
+	case args.ModeSet:
+		return c.configure(args)
+	case args.Scheduled:
+		return c.scheduled(ctx)
+	default:
+		return c.manual(ctx, args)
+	}
+}
+
+// validate checks the flags without touching the system.
+func (c CLI) validate(args Args) error {
+	if args.Scheduled && (args.ModeSet || args.SourceSet) {
+		return errors.New("--scheduled takes no other flag: it installs from the saved source")
+	}
+	if args.ModeSet {
+		if err := (Settings{Mode: args.Mode}).Validate(); err != nil {
+			return fmt.Errorf("--mode: %w", err)
+		}
+	}
+	if args.SourceSet {
+		if _, err := release.ParseSource(args.Source, c.Product.Repository, http.DefaultClient); err != nil {
+			return fmt.Errorf("--source: %w", err)
+		}
+	}
+	return nil
+}
+
+// ensureDataDir creates a data directory the service has not created yet, as
+// an install script can run the verb before the first start, and gives it the
+// owner of its parent so the service can still write it.
+func (c CLI) ensureDataDir() error {
+	if _, err := os.Lstat(c.DataDir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dir, err := securedir.Canonical(c.DataDir, c.DataDirTrust)
+	if err != nil {
+		return fmt.Errorf("create the data directory %s: %w", c.DataDir, err)
+	}
+	if err = securedir.Ensure(dir, c.DataDirTrust); err != nil {
+		return fmt.Errorf("create the data directory %s: %w", c.DataDir, err)
+	}
+	return ShareWithDataDir(dir, filepath.Dir(dir))
+}
+
+// settings reads the update choice, saying how to replace a file that cannot
+// be used.
+func (c CLI) settings() (Settings, error) {
+	settings, err := LoadSettings(c.DataDir)
+	if err != nil {
+		return Settings{}, c.unusable(err)
+	}
+	return settings, nil
+}
+
+func (c CLI) unusable(err error) error {
+	return fmt.Errorf("%w\nTo replace it, %s", err, c.Messages.ReplaceSettings)
+}
+
+// configure saves the mode and, when given, the source. A settings file that
+// does not load is replaced: this is how an administrator repairs one.
+func (c CLI) configure(args Args) error {
+	settings, err := LoadSettings(c.DataDir)
+	if err != nil {
+		c.Log.Warn("replacing update settings that could not be read",
+			"event", "update.settings_replaced", "error", err)
+		settings = DefaultSettings()
+	}
+	previous := settings.Mode
+	settings.Mode = args.Mode
+	if args.SourceSet {
+		settings.Source = args.Source
+	}
+	if err = SaveSettings(c.DataDir, settings); err != nil {
+		return err
+	}
+	c.Log.Info("update settings changed", "event", "update.settings_changed", "user", "cli",
+		"mode", string(settings.Mode), "previous_mode", string(previous), "source", settings.SourceSpec())
+	_, err = fmt.Fprintln(c.Out, c.Messages.Describe(settings))
+	return err
+}
+
+// scheduled is what the update timer and the Install trigger run. It decides
+// from the data directory alone, before any network call, whether anything is
+// due, and whether a run holds the lock: a request made during a run is left
+// in place, and the service raises it again when the run ends. Nothing it
+// finds is an error except a failed install.
+func (c CLI) scheduled(ctx context.Context) error {
+	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
+	if dropped {
+		c.Log.InfoContext(ctx, "an install request was dropped: updates are off or setup is not complete",
+			"event", "update.skipped", "reason", "request_dropped")
+	}
+	if err != nil {
+		if _, loadErr := LoadSettings(c.DataDir); loadErr != nil {
+			return c.unusable(loadErr)
+		}
+		return err
+	}
+	if trigger == TriggerNone {
+		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
+		return nil
+	}
+	active, err := runLockHeld(c.DataDir)
+	if err != nil {
+		return err
+	}
+	if active {
+		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
+			"event", "update.skipped", "reason", "run_active")
+		return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", ErrRunActive))
+	}
+	c.Log.InfoContext(ctx, "update due", "event", "update.due", "trigger", string(trigger))
+	installed, err := c.install(ctx, settings.SourceSpec())
+	switch {
+	case errors.Is(err, ErrNotNewer):
+		return c.upToDate(err)
+	case errors.Is(err, ErrHeld):
+		c.Log.InfoContext(ctx, "the newest release was rolled back; it installs again only on request",
+			"event", "update.skipped", "reason", "held")
+		return nil
+	case errors.Is(err, ErrRunActive):
+		c.Log.InfoContext(ctx, "a run started; the update waits for it to end",
+			"event", "update.skipped", "reason", "run_active")
+		return nil
+	case err != nil:
+		return err
+	}
+	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, ""))
+	return err
+}
+
+// manual installs the newest release now, from --source or the saved source.
+// The saved settings gate every callout, so a file that cannot be used stops
+// it here with the way to fix it.
+func (c CLI) manual(ctx context.Context, args Args) error {
+	settings, err := c.settings()
+	if err != nil {
+		return err
+	}
+	source := settings.SourceSpec()
+	if args.SourceSet {
+		source = args.Source
+	}
+	held := heldRelease(c.Product, c.DataDir)
+	if err = SaveRequest(c.DataDir, Request{Action: ActionInstall, RequestedAt: time.Now().UTC(), By: "cli"}); err != nil {
+		return err
+	}
+	installed, err := c.install(ctx, source)
+	switch {
+	case errors.Is(err, ErrNotNewer):
+		return c.upToDate(err)
+	case errors.Is(err, ErrRunActive):
+		return runActiveError{message: c.Messages.RunActive}
+	case err != nil:
+		return err
+	}
+	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, held))
+	return err
+}
+
+func (c CLI) upToDate(err error) error {
+	_, err = fmt.Fprintf(c.Out, "Already up to date: %v\n", err)
+	return err
+}
+
+// runActiveError is a manual install refused by a run, in the product's
+// words.
+type runActiveError struct{ message string }
+
+func (e runActiveError) Error() string { return e.message }
+func (runActiveError) Unwrap() error   { return ErrRunActive }
+
+// outcomeLine is the line an install prints. held is the release an earlier
+// rollback held back, which an administrator's install overrides.
+func outcomeLine(running, installed, held string) string {
+	switch {
+	case Newer(running, installed):
+		return fmt.Sprintf("Rolled back to %s.", installed)
+	case held != "" && held == installed:
+		return fmt.Sprintf("Updated to %s, overriding the rollback hold on it.", installed)
+	default:
+		return fmt.Sprintf("Updated to %s.", installed)
+	}
+}
+
+// install runs one verified in-place update from source, records its outcome
+// for the Settings notice, and logs it.
+func (c CLI) install(ctx context.Context, source string) (string, error) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	installed, err := c.runUpdater(ctx, source)
+	if saveErr := SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, installed, err)); saveErr != nil {
+		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
+	}
+	switch {
+	case err != nil:
+	case Newer(c.Running, installed):
+		c.Log.InfoContext(ctx, c.Product.Name+" rolled back", "event", "update.reverted", "to", installed, "user", "cli")
+	default:
+		c.Log.InfoContext(ctx, c.Product.Name+" updated", "event", "update.installed", "to", installed, "user", "cli")
+	}
+	return installed, err
+}
+
+// runUpdater runs the updater, which takes the request once it holds the run
+// lock. A failure before that point takes the request too, so a request still
+// causes at most one attempt.
+func (c CLI) runUpdater(ctx context.Context, source string) (string, error) {
+	updater, err := c.newUpdater(ctx, source)
+	if err != nil {
+		_, _, takeErr := TakeRequest(c.DataDir)
+		return "", errors.Join(err, takeErr)
+	}
+	return updater.Run(ctx)
+}
+
+// newUpdater makes no network request, so a rollback never needs the saved
+// source to be reachable.
+func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("locate this binary: %w", err)
+	}
+	method, err := Detect(ctx, ExecRunner, c.Product, runtime.GOOS, exe)
+	if err != nil {
+		return nil, err
+	}
+	gate, err := CalloutGate(c.DataDir, c.SetupComplete)
+	if err != nil {
+		return nil, err
+	}
+	src, err := release.ParseSource(source, c.Product.Repository, &http.Client{Transport: gate.Transport(nil)})
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := release.NewVerifier(c.Product.Policy())
+	if err != nil {
+		return nil, err
+	}
+	health := c.DaemonHealth
+	if runtime.GOOS == "windows" && !HasService(method) {
+		health = binaryHealth(exe)
+	}
+	return &Updater{
+		Product:  c.Product,
+		Verifier: verifier,
+		Source:   src,
+		Method:   method,
+		DataDir:  c.DataDir,
+		Running:  c.Running,
+		GOARCH:   runtime.GOARCH,
+		Health:   health,
+		Log:      c.Log,
+	}, nil
+}
+
+// CheckBuild judges a build's answer to "what are you": it must be version
+// want, with or without the leading v, and have its web UI embedded.
+func CheckBuild(want, version, uiBuildHash string) error {
+	switch {
+	case strings.TrimPrefix(version, "v") != strings.TrimPrefix(want, "v"):
+		return fmt.Errorf("the build reports version %q, not %q", version, want)
+	case uiBuildHash == "":
+		return errors.New("the build reports no uiBuildHash: its web UI is not embedded")
+	}
+	return nil
+}
+
+// binaryHealth reads the installed binary's own `version --json`: a Windows
+// install with no service has no daemon to ask.
+func binaryHealth(exe string) func(context.Context, string) error {
+	return func(ctx context.Context, want string) error {
+		out, err := ExecRunner(ctx, exe, "version", "--json")
+		if err != nil {
+			return err
+		}
+		var build struct {
+			Version     string `json:"version"`
+			UIBuildHash string `json:"uiBuildHash"`
+		}
+		if err = json.Unmarshal(out, &build); err != nil {
+			return fmt.Errorf("read the installed binary's version: %w", err)
+		}
+		return CheckBuild(want, build.Version, build.UIBuildHash)
+	}
+}
+
+// runLockHeld reports whether a run holds the run lock, without waiting and
+// without keeping it.
+func runLockHeld(dataDir string) (bool, error) {
+	release, err := NewRunGuard(dataDir).Acquire()
+	if errors.Is(err, ErrRunLockHeld) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	release()
+	return false, nil
+}
+
+// heldRelease is the release an administrator rolled back, if any.
+func heldRelease(product Product, dataDir string) string {
+	return (&Updater{Product: product, DataDir: dataDir}).held()
+}
