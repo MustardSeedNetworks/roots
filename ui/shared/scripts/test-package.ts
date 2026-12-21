@@ -111,6 +111,7 @@ try {
     'test/a11y',
     'test/browserStubs',
     'test/i18nMissingKeyGate',
+    'test/i18nParity',
     'test/palette',
     'test/renderWithToasts',
     'test/tooltipTestUtils',
