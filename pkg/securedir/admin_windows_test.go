@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -39,8 +40,7 @@ func TestVerifyNeverAsksToReadAFile(t *testing.T) {
 	setDACL(t, file, "D:P(D;;0x100001;;;"+user+")(A;;FA;;;SY)(A;;FA;;;"+user+")")
 	// Go opens with FILE_FLAG_BACKUP_SEMANTICS, so an enabled backup
 	// privilege (an elevated ssh session has it) would read past the deny.
-	setPrivilege(t, "SeBackupPrivilege", false)
-	t.Cleanup(func() { setPrivilege(t, "SeBackupPrivilege", true) })
+	t.Cleanup(setPrivilege(t, "SeBackupPrivilege", false))
 	if _, err := os.ReadFile(file); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("reading the file = %v, want permission denied: the deny ACE does not bite", err)
 	}
@@ -73,14 +73,10 @@ func TestEnsureOwnsWhatItCreatesAsAdministratorsWhenElevated(t *testing.T) {
 	}
 }
 
-// setPrivilege enables or disables a privilege the process token holds.
-func setPrivilege(t *testing.T, name string, enabled bool) {
+// setPrivilege enables or disables a privilege the process token holds and
+// returns a func that puts back exactly the state it found.
+func setPrivilege(t *testing.T, name string, enabled bool) (restore func()) {
 	t.Helper()
-	var token windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
-		t.Fatalf("open process token: %v", err)
-	}
-	defer token.Close()
 	var luid windows.LUID
 	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
 		t.Fatalf("lookup %s: %v", name, err)
@@ -89,13 +85,35 @@ func setPrivilege(t *testing.T, name string, enabled bool) {
 	if enabled {
 		attributes = windows.SE_PRIVILEGE_ENABLED
 	}
-	privileges := windows.Tokenprivileges{
+	previous := adjustPrivileges(t, &windows.Tokenprivileges{
 		PrivilegeCount: 1,
 		Privileges:     [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attributes}},
+	})
+	return func() {
+		t.Helper()
+		// PreviousState lists only the privileges the call changed: an
+		// empty one means the privilege was already as asked.
+		if previous.PrivilegeCount > 0 {
+			adjustPrivileges(t, &previous)
+		}
 	}
-	if err := windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
-		t.Fatalf("set %s to %v: %v", name, enabled, err)
+}
+
+// adjustPrivileges applies privileges to the process token and returns the
+// prior state of each one it changed.
+func adjustPrivileges(t *testing.T, privileges *windows.Tokenprivileges) windows.Tokenprivileges {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatalf("open process token: %v", err)
 	}
+	defer token.Close()
+	var previous windows.Tokenprivileges
+	var size uint32
+	if err := windows.AdjustTokenPrivileges(token, false, privileges, uint32(unsafe.Sizeof(previous)), &previous, &size); err != nil {
+		t.Fatalf("adjust token privileges: %v", err)
+	}
+	return previous
 }
 
 // serviceOwned hands path to SYSTEM and sets its DACL, as a service running as
@@ -115,8 +133,7 @@ func serviceOwned(t *testing.T, path, dacl string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPrivilege(t, "SeRestorePrivilege", true)
-	defer setPrivilege(t, "SeRestorePrivilege", false)
+	defer setPrivilege(t, "SeRestorePrivilege", true)()
 	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		system, nil, acl, nil)
