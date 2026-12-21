@@ -11,6 +11,10 @@
 // the caller, so the operator who changed the password stays signed in and
 // nobody else does.
 //
+// [ErrSignInAgain] is not a failure: the password changed. A product answers
+// it as a success that clears the caller's session cookies and sends them to
+// sign-in, never as a server error.
+//
 // Mechanism only. The route, CSRF, rate limit, error shape, copy and audit
 // records stay in the product.
 package passwordchange
