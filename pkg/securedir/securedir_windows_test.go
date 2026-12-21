@@ -354,6 +354,39 @@ func TestVerifyFilesMustExist(t *testing.T) {
 	expectErr(t, Verify(dir, opts), fs.ErrNotExist)
 }
 
+// The walk and the Files check judge a file from its descriptor alone, so they
+// must open it without FILE_READ_DATA (or SYNCHRONIZE, which an RC-only grant
+// lacks): an elevated console verifying a key kept from Administrators holds
+// neither. A deny ACE for the caller makes any such request fail.
+func TestVerifyNeverAsksToReadAFile(t *testing.T) {
+	user := currentUserSID(t)
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := Ensure(dir, userOpts(t)); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "sub", "server.key")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("k"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, file, "D:P(D;;0x100001;;;"+user+")(A;;FA;;;SY)(A;;FA;;;"+user+")")
+	// Go opens with FILE_FLAG_BACKUP_SEMANTICS, so an enabled backup
+	// privilege (an elevated ssh session has it) would read past the deny.
+	setPrivilege(t, "SeBackupPrivilege", false)
+	t.Cleanup(func() { setPrivilege(t, "SeBackupPrivilege", true) })
+	if _, err := os.ReadFile(file); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("reading the file = %v, want permission denied: the deny ACE does not bite", err)
+	}
+
+	opts := userOpts(t)
+	opts.Files = []string{filepath.Join("sub", "server.key")}
+	if err := Verify(dir, opts); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+}
+
 func TestVerifyParentWithDeleteChildFails(t *testing.T) {
 	user := currentUserSID(t)
 	parent := filepath.Join(t.TempDir(), "parent")
