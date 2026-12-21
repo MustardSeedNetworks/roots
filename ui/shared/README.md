@@ -42,8 +42,7 @@ classes the components use are generated:
 
 `dist` ships already run through the React Compiler, because a product's
 compiler skips `node_modules`. `npm run test:package` fails if a module that
-uses React ships uncompiled, apart from the four the compiler bails on because
-they read a ref during render (DataTable, Modal, RightDrawer, Tooltip).
+uses React ships uncompiled.
 
 `react`, `react-dom` and `lucide-react` are peer dependencies. The test helpers
 under `@mustardseednetworks/ui-shared/test/*` also need `vitest` and
