@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Alert, type AlertTone } from '../src/Alert.js';
+import { Button } from '../src/Button.js';
 
 afterEach(cleanup);
 
@@ -73,5 +74,68 @@ describe('Alert, in-card use', () => {
       </Alert>,
     );
     expect(screen.getByTestId('card-alert').getAttribute('role')).toBe('alert');
+  });
+});
+
+describe('Alert action and live region', () => {
+  it('renders one action after the message', () => {
+    const retry = vi.fn();
+    render(
+      <Alert
+        tone="error"
+        action={
+          <Button size="sm" onClick={retry}>
+            Retry
+          </Button>
+        }
+      >
+        The daemon is not answering.
+      </Alert>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it('announces a warning politely when asked, so a page-load message does not interrupt', () => {
+    render(
+      <Alert tone="warning" live="polite">
+        You need the operator role.
+      </Alert>,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('operator role');
+  });
+
+  it('can make an info message assertive', () => {
+    render(
+      <Alert tone="info" live="assertive">
+        Restarting now.
+      </Alert>,
+    );
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('dismisses with a 24px ghost button named by its label', () => {
+    const dismiss = vi.fn();
+    render(
+      <Alert tone="info" onDismiss={dismiss} dismissLabel="Dismiss">
+        Saved.
+      </Alert>,
+    );
+    const button = screen.getByRole('button', { name: 'Dismiss' });
+    expect(button.getAttribute('data-variant')).toBe('ghost');
+    expect(button.className).toContain('h-6');
+    fireEvent.click(button);
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('cannot be dismissible without a dismiss label', () => {
+    const missing = (
+      // @ts-expect-error onDismiss requires dismissLabel
+      <Alert tone="info" onDismiss={() => undefined}>
+        Saved.
+      </Alert>
+    );
+    expect(missing).toBeTruthy();
   });
 });

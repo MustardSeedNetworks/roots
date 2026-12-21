@@ -81,6 +81,7 @@ try {
     'Select',
     'SettingsTabs',
     'Skeleton',
+    'Spinner',
     'StatusPill',
     'StatusRollup',
     'Textarea',

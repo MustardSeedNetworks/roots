@@ -1,5 +1,5 @@
 /**
- * Button: four variants, a loading state, an icon-only form and one disabled
+ * Button: five variants, a loading state, an icon-only form and one disabled
  * look.
  *
  * - primary: the page's one most-likely action. At most one per page; a page
@@ -10,6 +10,11 @@
  * - destructive: anything that deletes or cannot be undone. Filled, never an
  *   outlined or text-only red: a destructive action is styled one way across
  *   the fleet. Pair it with a ConfirmDialog.
+ * - link: an action that reads as text, in a sentence, a card footer or a
+ *   table cell ("Show details", "Use a different account"). Brand text, no
+ *   box, no horizontal padding, underlined on hover; it keeps its size's
+ *   height so it stays a 24px-or-larger target. Not for navigation (that is
+ *   an `<a>` or ButtonLink) and never red: a delete is `destructive`.
  *
  * `loading` shows a spinner, disables the button and sets `aria-busy`, so a
  * slow action cannot be double-submitted. Keep the label: it names the action.
@@ -47,7 +52,6 @@
  * There is no permission hook. A product decides whether to render or disable
  * a button at the call site, where the permission is known.
  */
-import { LoaderCircle } from 'lucide-react';
 import type {
   AnchorHTMLAttributes,
   ButtonHTMLAttributes,
@@ -57,9 +61,10 @@ import type {
   Ref,
 } from 'react';
 import { cx } from './cx.js';
+import { Spinner } from './Spinner.js';
 import { Tooltip } from './Tooltip.js';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'link';
 export type ButtonSize = 'xs' | 'sm' | 'md';
 
 type NativeProps = Omit<
@@ -108,12 +113,20 @@ const variants: Record<ButtonVariant, string> = {
     'border-transparent bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:hover:bg-surface-sunken aria-disabled:hover:bg-surface-sunken',
   destructive:
     'border-transparent bg-status-error text-on-danger hover:bg-status-error/90 disabled:hover:bg-surface-sunken aria-disabled:hover:bg-surface-sunken',
+  link: 'border-transparent bg-transparent text-brand-primary-strong underline-offset-2 hover:underline disabled:hover:no-underline aria-disabled:hover:no-underline',
 };
 
-const sizes: Record<ButtonSize, string> = {
-  xs: 'min-h-6 px-2 text-xs',
-  sm: 'min-h-8 px-3 text-sm',
-  md: 'min-h-10 px-4 text-sm',
+const heights: Record<ButtonSize, string> = {
+  xs: 'min-h-6 text-xs',
+  sm: 'min-h-8 text-sm',
+  md: 'min-h-10 text-sm',
+};
+
+/** A link has no box, so it takes its size's height and type but no padding. */
+const paddings: Record<ButtonSize, string> = {
+  xs: 'px-2',
+  sm: 'px-3',
+  md: 'px-4',
 };
 
 const iconOnlySizes: Record<ButtonSize, string> = {
@@ -129,7 +142,10 @@ export function buttonClass(
   iconOnly: boolean,
   className?: string,
 ): string {
-  return cx(base, variants[variant], iconOnly ? iconOnlySizes[size] : sizes[size], className);
+  const box = iconOnly
+    ? iconOnlySizes[size]
+    : cx(heights[size], variant !== 'link' && paddings[size]);
+  return cx(base, variants[variant], box, className);
 }
 
 export function Button(props: ButtonProps) {
@@ -161,11 +177,7 @@ export function Button(props: ButtonProps) {
       onClick={explained ? (event) => event.preventDefault() : onClick}
       {...rest}
     >
-      {loading ? (
-        <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
-      ) : icon === undefined ? null : (
-        <span aria-hidden="true">{icon}</span>
-      )}
+      {loading ? <Spinner /> : icon === undefined ? null : <span aria-hidden="true">{icon}</span>}
       {props.iconOnly ? undefined : props.children}
     </button>
   );
