@@ -25,8 +25,11 @@ const certPollInterval = 2 * time.Second
 //
 // The file poll compares each file's modification time and size, and reloads
 // once two polls in a row agree, so a renewal that writes the certificate and
-// the key separately is read after both have landed. It stops when the
-// listener is closed.
+// the key separately is read after both have landed. After a failed load it
+// keeps trying on every poll, logging again only when the files or the error
+// change. It stops when the listener is closed. On Windows a renewal that
+// replaces a file by rename can be denied for the moment a load has it open,
+// and should retry.
 //
 // A reload only loads and checks the files; it never writes them. A pair that
 // fails to load, or that a restart would not accept, is logged and the
@@ -70,9 +73,17 @@ type certSource struct {
 	current atomic.Pointer[tls.Certificate]
 
 	mu sync.Mutex
-	// attempted is the state of the files at the last load, successful or
-	// not: the poll does not retry a pair that already failed.
-	attempted fileState
+	// served is the state of the files when the pair being served was loaded.
+	served fileState
+	// failed is the last load that failed, until one succeeds. While it is
+	// set the poll keeps trying: a fix that changes only ownership or
+	// permissions moves neither the time nor the size.
+	failed *loadFailure
+}
+
+type loadFailure struct {
+	state fileState
+	err   string
 }
 
 // fileState is what the poll compares: a missing or unreadable file is a
@@ -104,17 +115,24 @@ func (s *certSource) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, err
 func (s *certSource) reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reloadLocked(s.state())
+	return s.reloadLocked(s.state(), false)
 }
 
-func (s *certSource) reloadLocked(state fileState) error {
-	s.attempted = state
+// reloadLocked loads the pair and serves it if it checks out. A poll passes
+// quiet, so a failure it has already logged for these files is not logged
+// again on every poll.
+func (s *certSource) reloadLocked(state fileState, quiet bool) error {
 	cert, err := s.load()
 	if err != nil {
 		err = fmt.Errorf("reload certificate %s: %w", s.certPath, err)
-		s.logger.Error("TLS certificate reload failed; still serving the previous certificate", "error", err)
+		failure := loadFailure{state: state, err: err.Error()}
+		if !quiet || s.failed == nil || *s.failed != failure {
+			s.logger.Error("TLS certificate reload failed; still serving the previous certificate", "error", err)
+		}
+		s.failed = &failure
 		return err
 	}
+	s.served, s.failed = state, nil
 	s.current.Store(&cert)
 	s.logger.Info("reloaded TLS certificate",
 		"cert_file", s.certPath,
@@ -123,13 +141,14 @@ func (s *certSource) reloadLocked(state fileState) error {
 	return nil
 }
 
-// watch polls the files until stop closes, reloading once a change settles.
+// watch polls the files until stop closes, reloading once a change settles
+// and retrying while the last load failed.
 func (s *certSource) watch(stop <-chan struct{}, stopped chan<- struct{}, interval time.Duration) {
 	defer close(stopped)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	s.mu.Lock()
-	pending := s.attempted
+	pending := s.served
 	s.mu.Unlock()
 	for {
 		select {
@@ -143,8 +162,8 @@ func (s *certSource) watch(stop <-chan struct{}, stopped chan<- struct{}, interv
 			continue
 		}
 		s.mu.Lock()
-		if now != s.attempted {
-			_ = s.reloadLocked(now)
+		if now != s.served || s.failed != nil {
+			_ = s.reloadLocked(now, true)
 		}
 		s.mu.Unlock()
 	}

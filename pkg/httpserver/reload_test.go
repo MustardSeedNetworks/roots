@@ -12,7 +12,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -264,8 +266,32 @@ func TestListenerReloadKeepsThePairWhenTheNewOneIsBad(t *testing.T) {
 	}
 }
 
-// The poll serves a changed pair without a Reload call, and tries a bad pair
-// once rather than on every poll.
+// replaceFile swaps data in at path in one rename, with modification time mod,
+// so the poll never sees a half-written file. On Windows the rename is denied
+// while the poll has the file open (Go opens without FILE_SHARE_DELETE), so it
+// is retried, as a renewer replacing the files there has to.
+func replaceFile(t *testing.T, path string, data []byte, mod time.Time) {
+	t.Helper()
+	tmp := path + ".new"
+	writeFile(t, tmp, data)
+	if err := os.Chtimes(tmp, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, fs.ErrPermission) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The poll serves a changed pair without a Reload call, and logs a bad pair
+// once however many polls retry it.
 func TestListenerPollReloadsChangedFiles(t *testing.T) {
 	first, second := validPair(t), validPair(t)
 	logs := &syncBuffer{}
@@ -277,18 +303,41 @@ func TestListenerPollReloadsChangedFiles(t *testing.T) {
 		return bytes.Equal(servedDER(t, addr, first, second), second.der)
 	})
 
-	writeFile(t, certPath, []byte("not a certificate"))
-	stampNext(t, certPath, 2)
-	waitFor(t, "the poll to try the bad pair", func() bool {
-		return logs.count("TLS certificate reload failed") > 0
-	})
-	time.Sleep(100 * time.Millisecond) // ten more polls of unchanged files
-	if got := logs.count("TLS certificate reload failed"); got != 1 {
-		t.Errorf("logged the bad pair %d times, want once", got)
+	const failed = "TLS certificate reload failed"
+	before := logs.count(failed)
+	replaceFile(t, certPath, []byte("not a certificate"), time.Now().Add(2*time.Minute))
+	waitFor(t, "the poll to try the bad pair", func() bool { return logs.count(failed) > before })
+	logged := logs.count(failed)
+	time.Sleep(100 * time.Millisecond) // about ten more polls of the same bad pair
+	if got := logs.count(failed); got != logged {
+		t.Errorf("the same bad pair was logged %d more times", got-logged)
 	}
 	if got := servedDER(t, addr, first, second); !bytes.Equal(got, second.der) {
 		t.Error("a bad pair replaced the one being served")
 	}
+}
+
+// A failed pair is retried even when the fix changes neither the files' time
+// nor their size, as a chown or chmod after a renewal does not.
+func TestListenerPollRetriesAFailedPairWithTheSameStamp(t *testing.T) {
+	first, second := validPair(t), validPair(t)
+	logs := &syncBuffer{}
+	ln, certPath, keyPath := operatorListener(t, first, 10*time.Millisecond, logs)
+	addr := ln.Addr().String()
+
+	// Same length as the good certificate, but with no CERTIFICATE block.
+	broken := bytes.Replace(second.cert, []byte("BEGIN CERTIFICATE"), []byte("BEGIN CERTIFICATX"), 1)
+	mod := time.Now().Add(time.Minute)
+	replaceFile(t, keyPath, second.key, mod)
+	replaceFile(t, certPath, broken, mod)
+	waitFor(t, "the poll to try the broken pair", func() bool {
+		return logs.count("TLS certificate reload failed") > 0
+	})
+
+	replaceFile(t, certPath, second.cert, mod)
+	waitFor(t, "the poll to retry and serve the fixed pair", func() bool {
+		return bytes.Equal(servedDER(t, addr, first, second), second.der)
+	})
 }
 
 // Handshakes racing reloads each get a whole pair, old or new (run with -race).

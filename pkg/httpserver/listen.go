@@ -136,7 +136,7 @@ func (cfg Config) certSource() (*certSource, error) {
 		}
 		// The files are stamped before they are read, so a change that lands
 		// in between is seen by the first poll rather than missed.
-		certs.attempted = certs.state()
+		certs.served = certs.state()
 		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("load certificate %s: %w", cfg.CertFile, err)
@@ -160,7 +160,7 @@ func (cfg Config) certSource() (*certSource, error) {
 		return nil, err
 	}
 	certs := &certSource{logger: logger, certPath: pair.certPath, keyPath: pair.keyPath, load: pair.reload}
-	certs.attempted = certs.state()
+	certs.served = certs.state()
 	certs.current.Store(&cert)
 	return certs, nil
 }
