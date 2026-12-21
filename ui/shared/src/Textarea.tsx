@@ -9,6 +9,11 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
 
 export function Textarea({ className, rows = 4, ref, ...rest }: TextareaProps) {
   return (
-    <textarea ref={ref} rows={rows} className={cx(controlClass, 'resize-y', className)} {...rest} />
+    <textarea
+      ref={ref}
+      rows={rows}
+      className={cx(controlClass('md'), 'resize-y', className)}
+      {...rest}
+    />
   );
 }

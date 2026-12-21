@@ -15,6 +15,7 @@
  */
 import { CircleAlert, RefreshCw } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useId } from 'react';
+import { Button, ButtonLink } from './Button.js';
 import { useScrollable } from './useScrollable.js';
 
 export interface ErrorBoundaryLabels {
@@ -126,23 +127,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
           <p className="mt-2 text-sm text-text-secondary">{labels.description}</p>
           {this.details(error)}
           <div className="mt-6 flex justify-center gap-3">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              icon={<RefreshCw className="h-4 w-4" />}
               onClick={this.reload}
               data-testid="error-boundary-reload"
-              className="inline-flex min-h-11 items-center gap-2 rounded bg-brand-primary px-4 py-2 font-medium text-on-brand text-sm hover:bg-brand-accent"
             >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
               {labels.reload}
-            </button>
+            </Button>
             {homeHref && labels.home ? (
-              <a
-                href={homeHref}
-                data-testid="error-boundary-home"
-                className="inline-flex min-h-11 items-center rounded border border-hairline px-4 py-2 text-sm text-text-primary hover:bg-surface-raised"
-              >
+              <ButtonLink href={homeHref} data-testid="error-boundary-home">
                 {labels.home}
-              </a>
+              </ButtonLink>
             ) : null}
           </div>
         </div>
@@ -164,24 +160,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
             <h2 className="font-medium text-sm text-text-primary">{labels.title}</h2>
             <p className="mt-1 text-sm text-text-secondary">{labels.description}</p>
             {this.details(error)}
-            <div className="mt-3 flex gap-4">
+            <div className="mt-3 flex gap-2">
               {labels.retry ? (
-                <button
-                  type="button"
-                  onClick={this.retry}
-                  data-testid="page-error-boundary-retry"
-                  className="min-h-11 font-medium text-sm text-text-primary hover:underline"
-                >
+                <Button size="sm" onClick={this.retry} data-testid="page-error-boundary-retry">
                   {labels.retry}
-                </button>
+                </Button>
               ) : null}
-              <button
-                type="button"
-                onClick={this.reload}
-                className="min-h-11 font-medium text-sm text-text-primary hover:underline"
-              >
+              <Button size="sm" variant="ghost" onClick={this.reload}>
                 {labels.reload}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

@@ -27,6 +27,7 @@
  */
 import { X } from 'lucide-react';
 import { type ReactNode, type RefObject, useId } from 'react';
+import { Button } from './Button.js';
 import { cx } from './cx.js';
 import { useDialog } from './useDialog.js';
 import { useScrollable } from './useScrollable.js';
@@ -145,16 +146,17 @@ export function Modal({
             )}
             {header}
             {showCloseButton ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                icon={<X className="h-4 w-4" />}
                 onClick={close}
                 disabled={busy}
                 aria-label={closeLabel}
                 data-testid={`${testId}-close`}
-                className="ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:text-text-disabled"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
+                className="ml-auto shrink-0"
+              />
             ) : null}
           </div>
         ) : null}
