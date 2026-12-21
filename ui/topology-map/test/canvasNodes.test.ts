@@ -16,7 +16,7 @@ describe('placeNodes', () => {
   it('tells React Flow each node size and handles, so it need not mount them all to measure', () => {
     const [first] = placeNodes(laidOut, fresh);
 
-    expect(first?.measured).toEqual({ width: 112, height: 96 });
+    expect(first?.measured).toEqual({ width: 112, height: 72 });
     expect(first?.handles?.map((h) => h.type)).toEqual(['target', 'source']);
   });
 

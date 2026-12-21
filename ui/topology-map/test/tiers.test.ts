@@ -91,4 +91,26 @@ describe('deriveTiers', () => {
     expect(core.y).toBeLessThanOrEqual(40);
     expect(core.height).toBeGreaterThan(0);
   });
+
+  // The hierarchical layout leaves devices with no link unranked and puts them
+  // in a block below the graph. They belong to no tier, and must not turn the
+  // bottom band into "Access" or stretch it down over the block.
+  it('leaves unranked devices out of every band when the layout ranked the rest', () => {
+    const ranked = (id: string, y: number, rank: number): DeviceNode => ({
+      ...node(id, y),
+      data: { label: id, type: 'switch', rank },
+    });
+    const tiers = deriveTiers([
+      ranked('core-1', 40, 0),
+      ranked('dist-1', 460, 1),
+      ranked('acc-1', 880, 2),
+      node('client-1', 1300),
+      node('client-2', 1300),
+    ]);
+
+    expect(tiers.map((t) => t.label)).toEqual(['Core', 'Distribution', 'Access']);
+    expect(tiers.map((t) => t.deviceCount)).toEqual([1, 1, 1]);
+    const access = required(tiers[2], 'the access band');
+    expect(access.y + access.height).toBeLessThan(1300);
+  });
 });

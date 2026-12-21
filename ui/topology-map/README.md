@@ -14,16 +14,21 @@ Go module and of `@mustardseednetworks/auth-ui`.
   import from a Web Worker:
   - the input model: `TopologyNode`, `TopologyLink`, `TopologyNeighbor`;
   - the pipeline: `mergeLinks`, `filterGraph`, `neighbourhood`, `sitesOf`;
+  - the grouped overview: `collapseLeaves`, `groupId`, `MIN_GROUP_SIZE`,
+    `DeviceGroup`;
   - the layout: `buildLayout`, `layoutNodes`, `createEdges`, leaf packing,
-    rank wrapping and chain folding;
+    rank wrapping, chain folding, and the block below the graph that holds
+    devices with no link (wireless clients, scanners), which carry no rank
+    and sit in no tier band;
   - label placement: `placeLabels`, `decorateEdges`;
+  - names: `visibleNames`, `nameZoom`, `ZOOM_VARIABLE` and the name metrics;
   - the tier bands: `deriveTiers`;
   - the worker messages: `LayoutRequest`, `LayoutReply`;
   - the vocabulary: `AUTHORED_DEVICE_TYPES`, `normalizeDeviceType` and the
     device colours.
 - `@mustardseednetworks/topology-map/react` holds what needs React or React
   Flow at runtime: the device symbols and `deviceTypeIcons`, `DeviceSymbolNode`,
-  `placeNodes` and `useTierBands`.
+  `GroupSymbolNode`, `placeNodes` and `useTierBands`.
 
 `react` and `@xyflow/react` are peer dependencies.
 
@@ -38,7 +43,18 @@ product's tooltip can wrap it. The product also owns:
   `buildLayout`. Bundlers resolve `new Worker(new URL(...))` reliably only
   inside the product's own source;
 - the names of the layout modes in `LAYOUT_MODES` and of the tier bands
-  (`Tier.label` is a key, not copy).
+  (`Tier.label` is a key, not copy);
+- the grouped overview's state. `buildLayout` collapses each device's leaves
+  into one `deviceGroup` node, except the group ids in the `expanded` set it is
+  given. The product keeps that set, remembers it per pack, and renders
+  `GroupSymbolNode` with its own label and accessible name, adding the id to
+  the set from `onExpand`;
+- the zoom the names follow. Device and group names are drawn at a fixed size
+  on screen, so the product sets `ZOOM_VARIABLE` (`--topology-zoom`) on the
+  canvas to the current zoom, and passes each node `nameVisible` from
+  `visibleNames(nodes, nameZoom(zoom), nameOf)`, recomputed when `nameZoom`
+  changes. Names that would overlap another name or a symbol are hidden; core
+  and group names claim their space first.
 
 The input model is NIAC's API shape, so NIAC passes its responses straight
 in. A product whose device and link records differ maps them onto

@@ -30,16 +30,17 @@ export const DEFAULT_LAYOUT_MODE: LayoutMode = 'hierarchical';
  */
 export const LAYOUT_MODES: readonly LayoutMode[] = ['hierarchical', 'grid'];
 
-// The node's own footprint: DeviceNode is a 64 px symbol plate over a label
-// allowed two lines, inside a fixed 112 px width, so every node occupies this
-// box whatever its name is.
+// The node's own footprint: a 64 px symbol plate inside a fixed 112 px width,
+// with room below it. The name is not in the box: it is drawn at a fixed size
+// on screen (see names.ts), so its size in canvas units depends on the zoom
+// and the layout cannot reserve it.
 /** One key per unordered device pair, so A-B and B-A name the same edge. */
 export function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
 export const NODE_WIDTH = 112;
-export const NODE_HEIGHT = 96;
+export const NODE_HEIGHT = 72;
 
 // Separation is sized by the edge labels, not by the nodes — "Gi0/1 ↔ Gi0/1 ·
 // VLANs 1-30" is the widest thing between two nodes and did not shrink when
@@ -50,15 +51,26 @@ const NODE_GAP_X = 160;
 const NODE_GAP_Y = 100;
 
 /** Space between leaves packed under one device. Tighter than a rank: these
- * are siblings on the same switch, and the block reads as one group. */
+ * are siblings on the same switch, and the block reads as one group. A leaf
+ * block is collapsed to one group node on open, so its row sits just under
+ * its switch; the switch's own name is the one that gives way. */
 const LEAF_GAP_X = 28;
-const LEAF_GAP_Y = 34;
+const LEAF_GAP_Y = 8;
 
-/** Horizontal room between two nodes on the same rank, for a trunk label. */
-const NODE_SEPARATION = 180;
-
-/** Vertical room between ranks, for the per-endpoint interface labels. */
-const RANK_SEPARATION = 160;
+/**
+ * Horizontal and vertical room between nodes, sized so a pack's names fit at
+ * the zoom that frames it.
+ *
+ * Names are a fixed size on screen while the layout scales with the zoom, so
+ * the spacing that matters is the spacing at the opening zoom. A deep pack is
+ * framed by its height, which sets the zoom; the rank gap times that zoom is
+ * the room a name has above the next rank, and the node separation times it
+ * is the room between two names in a row. Measured on niac's 250-device
+ * packs at a 982x688 canvas: 340 and 130 clear every group and core name with
+ * 4 px to spare, where 300 and 110 do not.
+ */
+const NODE_SEPARATION = 340;
+const RANK_SEPARATION = 130;
 
 // Left margin so the legend Panel (rendered as a top-left overlay,
 // ~260 px wide) doesn't obscure the first column of nodes.
@@ -129,7 +141,10 @@ function gridLayout(devices: TopologyNode[]): DeviceNode[] {
  * A device with no links at all is not a leaf: it has no parent to sit under,
  * and dagre still has to place it.
  */
-function leavesByParent(devices: TopologyNode[], links: TopologyLink[]): Map<string, string[]> {
+export function leavesByParent(
+  devices: TopologyNode[],
+  links: TopologyLink[],
+): Map<string, string[]> {
   const present = new Set(devices.map((device) => device.name));
   const neighbours = new Map<string, Set<string>>();
   for (const link of links) {
@@ -197,15 +212,9 @@ function packedSize(leafCount: number): { width: number; height: number } {
  */
 function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): DeviceNode[] {
   const g = new dagre.graphlib.Graph();
-  // Spacing tuned by trial against the kitchen-sink scenario, and sized by the
-  // edge labels rather than by the nodes:
-  //  - NODE_SEPARATION so siblings on the same rank don't crowd each other;
-  //    the trunk-edge floating labels ("Gi0/1 ↔ Gi0/1 · VLANs 1-30") sit
-  //    comfortably between them.
-  //  - RANK_SEPARATION so the per-side interface labels at each edge endpoint
-  //    clear the nodes above and below.
-  //  - edgesep so dagre doesn't collapse parallel edges between two ranks
-  //    into a visual stack.
+  // NODE_SEPARATION and RANK_SEPARATION are sized by the names (see their
+  // declaration); edgesep keeps dagre from collapsing parallel edges between
+  // two ranks into a visual stack.
   g.setGraph({
     rankdir: 'TB',
     nodesep: NODE_SEPARATION,
@@ -221,9 +230,11 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
   // block with whatever it ranks next.
   const leaves = leavesByParent(devices, links);
   const packed = new Set([...leaves.values()].flat());
+  const unlinked = unlinkedDevices(devices, links);
+  const placedBelow = new Set(unlinked);
 
   for (const device of devices) {
-    if (packed.has(device.name)) {
+    if (packed.has(device.name) || placedBelow.has(device.name)) {
       continue;
     }
     g.setNode(device.name, packedSize(leaves.get(device.name)?.length ?? 0));
@@ -236,6 +247,7 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
   const skeleton = new Map<string, string[]>();
   for (const link of links) {
     if (packed.has(link.source) || packed.has(link.target)) continue;
+    if (placedBelow.has(link.source) || placedBelow.has(link.target)) continue;
     const key = pairKey(link.source, link.target);
     if (seenEdgePairs.has(key)) continue;
     seenEdgePairs.add(key);
@@ -310,12 +322,50 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
     cursorY += tallest + RANK_SEPARATION;
   });
 
-  return devices.map((device) => ({
-    id: device.name,
-    type: 'device' as const,
-    position: positions.get(device.name) ?? { x: LAYOUT_LEFT_OFFSET, y: LAYOUT_TOP_OFFSET },
-    data: { ...makeData(device), rank: rankOf.get(device.name) ?? 0 },
-  }));
+  // Devices with no link have no rank: dagre would put every one of them in
+  // rank 0 beside the core, often dozens of wireless clients above the router
+  // they reach the network through. They sit in a block below the graph and
+  // stay out of the tiers. The block fills the graph's width, or is square
+  // when that is wider: capped at the graph's width, sixty clients under a
+  // small graph became a tower two columns wide and thirty rows tall.
+  if (unlinked.length > 0) {
+    const fit = Math.floor((widest + LEAF_GAP_X) / (NODE_WIDTH + LEAF_GAP_X));
+    const columns = Math.min(unlinked.length, Math.max(leafGrid(unlinked.length).columns, fit));
+    const blockWidth = columns * NODE_WIDTH + (columns - 1) * LEAF_GAP_X;
+    const blockLeft = LAYOUT_LEFT_OFFSET + (widest - blockWidth) / 2;
+    unlinked.forEach((name, index) => {
+      positions.set(name, {
+        x: blockLeft + (index % columns) * (NODE_WIDTH + LEAF_GAP_X),
+        y: cursorY + Math.floor(index / columns) * (NODE_HEIGHT + LEAF_GAP_Y),
+      });
+    });
+  }
+
+  return devices.map((device) => {
+    const rank = rankOf.get(device.name);
+    return {
+      id: device.name,
+      type: 'device' as const,
+      position: positions.get(device.name) ?? { x: LAYOUT_LEFT_OFFSET, y: LAYOUT_TOP_OFFSET },
+      data: { ...makeData(device), ...(rank === undefined ? {} : { rank }) },
+    };
+  });
+}
+
+/**
+ * Devices with no link to any other device present, in input order. A link to
+ * a device that is not in the set does not count, as in `leavesByParent`.
+ */
+function unlinkedDevices(devices: TopologyNode[], links: TopologyLink[]): string[] {
+  const present = new Set(devices.map((device) => device.name));
+  const linked = new Set<string>();
+  for (const link of links) {
+    if (present.has(link.source) && present.has(link.target)) {
+      linked.add(link.source);
+      linked.add(link.target);
+    }
+  }
+  return devices.map((device) => device.name).filter((name) => !linked.has(name));
 }
 
 /**

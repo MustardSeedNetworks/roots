@@ -2,6 +2,7 @@
 // need React or React Flow at runtime.
 export { placeNodes } from './canvasNodes.js';
 export { DeviceSymbolNode, type DeviceSymbolNodeProps } from './DeviceNode.js';
+export { GroupSymbolNode, type GroupSymbolNodeProps } from './GroupNode.js';
 export {
   AccessPointSymbol,
   type DeviceIcon,

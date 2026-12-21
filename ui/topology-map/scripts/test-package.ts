@@ -38,16 +38,20 @@ try {
   });
   const modules = [
     'DeviceNode',
+    'GroupNode',
+    'NodeName',
     'buildLayout',
     'canvasNodes',
     'chains',
     'graph',
+    'group',
     'icons',
     'index',
     'labelPlacement',
     'layout',
     'layoutMessages',
     'model',
+    'names',
     'react',
     'tierBands',
     'tiers',
@@ -97,24 +101,40 @@ try {
 import {
   buildLayout,
   filterGraph,
+  groupId,
   type LayoutRequest,
   mergeLinks,
   normalizeDeviceType,
   type TopologyLink,
   type TopologyNode,
 } from '@mustardseednetworks/topology-map';
-import { DeviceSymbolNode, getTopologyDeviceIcon, useTierBands } from '@mustardseednetworks/topology-map/react';
+import {
+  DeviceSymbolNode,
+  GroupSymbolNode,
+  getTopologyDeviceIcon,
+  useTierBands,
+} from '@mustardseednetworks/topology-map/react';
 const nodes: TopologyNode[] = [
   { name: 'core', type: 'router', ips: [], protocols: [] },
   { name: 'ap-1', type: 'access_point', ips: [], protocols: [] },
 ];
 const links: TopologyLink[] = mergeLinks([], [{ protocol: 'LLDP', localDevice: 'core', remoteDevice: 'ap-1' }]);
 const shown = filterGraph(nodes, links, { hidden: new Set(), types: new Set(), search: '', site: null });
-const request: LayoutRequest = { id: 1, nodes: shown.nodes, links: shown.links, mode: 'hierarchical' };
-const layout = buildLayout(request.nodes, request.links, request.mode);
+const request: LayoutRequest = {
+  id: 1,
+  nodes: shown.nodes,
+  links: shown.links,
+  mode: 'hierarchical',
+  expanded: new Set([groupId('core')]),
+};
+const layout = buildLayout(request.nodes, request.links, request.mode, request.expanded);
 if (layout.nodes.length !== 2 || layout.edges.length !== 1) throw new Error('Invalid layout export');
 if (normalizeDeviceType('ap') !== 'access-point') throw new Error('Invalid vocabulary export');
-if (typeof DeviceSymbolNode !== 'object' || typeof getTopologyDeviceIcon('router') !== 'function') {
+if (
+  typeof DeviceSymbolNode !== 'object' ||
+  typeof GroupSymbolNode !== 'object' ||
+  typeof getTopologyDeviceIcon('router') !== 'function'
+) {
   throw new Error('Invalid react export');
 }
 if (typeof useTierBands !== 'function') throw new Error('Missing hook export');

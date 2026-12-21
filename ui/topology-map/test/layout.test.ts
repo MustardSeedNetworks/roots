@@ -14,10 +14,14 @@ import {
   getLinkType,
   getVlan,
   layoutNodes,
+  NODE_HEIGHT,
+  NODE_WIDTH,
   UTILIZATION_CRITICAL_COLOR,
   UTILIZATION_HIGH_COLOR,
 } from '../src/layout.js';
 import type { TopologyLink, TopologyNode } from '../src/model.js';
+import { deriveTiers } from '../src/tiers.js';
+import { required } from './required.js';
 
 const device = (name: string): TopologyNode => ({ name }) as TopologyNode;
 
@@ -155,6 +159,85 @@ describe('layoutNodes', () => {
     const a = nodes.find((n) => n.id === 'a');
     const b = nodes.find((n) => n.id === 'b');
     expect(b?.position.y).toBeGreaterThan(a?.position.y ?? 0);
+  });
+});
+
+describe('layoutNodes with devices that have no link', () => {
+  // core links two switches; sw-1 carries three leaves packed beneath it, so
+  // the lowest thing in the graph is a leaf block, not a ranked row.
+  const linked = ['core', 'sw-1', 'sw-2', 'ap-1', 'ap-2', 'ap-3'].map((name) => device(name));
+  const links = [
+    link({ source: 'core', target: 'sw-1' }),
+    link({ source: 'core', target: 'sw-2' }),
+    link({ source: 'sw-1', target: 'ap-1' }),
+    link({ source: 'sw-1', target: 'ap-2' }),
+    link({ source: 'sw-1', target: 'ap-3' }),
+    // A link to a device that is not in the set does not link client-1.
+    link({ source: 'client-1', target: 'gone' }),
+  ];
+  const clients = Array.from({ length: 12 }, (_, i) => device(`client-${i + 1}`));
+  const nodes = layoutNodes([...linked, ...clients], links, 'hierarchical');
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const isClient = (id: string): boolean => id.startsWith('client-');
+  const graph = nodes.filter((n) => !isClient(n.id));
+  const block = nodes.filter((n) => isClient(n.id));
+
+  it('lays them out below the whole graph, leaf blocks included', () => {
+    const lowest = Math.max(...graph.map((n) => n.position.y + NODE_HEIGHT));
+    for (const client of block) {
+      expect(client.position.y).toBeGreaterThan(lowest);
+    }
+  });
+
+  it('keeps the core at the top', () => {
+    const core = required(byId.get('core'), 'core');
+    expect(core.data.rank).toBe(0);
+    expect(Math.min(...nodes.map((n) => n.position.y))).toBe(core.position.y);
+  });
+
+  it('gives them no rank, so they sit in no tier', () => {
+    expect(block.map((n) => n.data.rank)).toEqual(block.map(() => undefined));
+    expect(graph.every((n) => typeof n.data.rank === 'number')).toBe(true);
+  });
+
+  it('packs the block without overlap, centred under the graph', () => {
+    const boxes = block.map((n) => n.position);
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const apart = Math.abs(a.x - b.x) >= NODE_WIDTH || Math.abs(a.y - b.y) >= NODE_HEIGHT;
+        expect(apart).toBe(true);
+      }
+    }
+    const centre = (list: typeof nodes): number => {
+      const xs = list.map((n) => n.position.x);
+      return (Math.min(...xs) + Math.max(...xs) + NODE_WIDTH) / 2;
+    };
+    expect(centre(block)).toBeCloseTo(centre(graph), 0);
+  });
+
+  // Capped at a small graph's width, sixty clients became a tower two columns
+  // wide; the block is square when that is wider than the graph.
+  it('lays a large block out square rather than as a tower', () => {
+    const many = Array.from({ length: 60 }, (_, i) => device(`client-${i + 1}`));
+    const laid = layoutNodes([device('a'), device('b'), ...many], [link()], 'hierarchical');
+    const clientRows = new Set(laid.filter((n) => isClient(n.id)).map((n) => n.position.y));
+    const clientColumns = new Set(laid.filter((n) => isClient(n.id)).map((n) => n.position.x));
+    expect(clientColumns.size).toBe(8);
+    expect(clientRows.size).toBe(8);
+  });
+
+  it('leaves the tier bands as they are without the block', () => {
+    const bands = deriveTiers(nodes);
+    const without = deriveTiers(layoutNodes(linked, links, 'hierarchical'));
+    expect(bands).toEqual(without);
+    expect(bands.map((band) => band.label)).toEqual(['Core', 'Distribution', 'Access']);
+  });
+
+  it('does not move the linked devices', () => {
+    const alone = layoutNodes(linked, links, 'hierarchical');
+    expect(alone.map((n) => [n.id, n.position, n.data.rank])).toEqual(
+      graph.map((n) => [n.id, n.position, n.data.rank]),
+    );
   });
 });
 
