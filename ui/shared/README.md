@@ -87,7 +87,7 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `RadioGroup` | One choice from a few, as native radios in a labelled fieldset with a hint and a group error. | new, from stem's setup wizard and reflector profile |
 | `RailFooter` | The bottom of the left rail, identical in all four products: status, one product control, Help, Settings, theme, sign-out, version, mark, collapse. | niac's `SidebarFooter` (see below) |
 | `Select` | A choice from a short list, from an `options` array or JSX `<option>` children. Native, themed; `onValueChange(value)`. | seed `Select` |
-| `Button`, `ButtonLink` | `primary`, `secondary`, `ghost`, `destructive`; `xs`, `sm`, `md`; `loading`; `disabledReason` (disabled but focusable, with the reason in a tooltip); icon-only (needs an `aria-label`); the same control as an `<a>` or a router link. | niac `Button`, `IconButton`, `LinkButton`; trellis `LinkButton` |
+| `Button`, `ButtonLink` | `primary`, `secondary`, `ghost`, `destructive`, `link` (an action that reads as text: seed's caption-styled and stem's text-link buttons); `xs`, `sm`, `md`; `loading`; `disabledReason` (disabled but focusable, with the reason in a tooltip); icon-only (needs an `aria-label`); the same control as an `<a>` or a router link. | niac `Button`, `IconButton`, `LinkButton`; trellis `LinkButton` |
 | `StatusPill`, `StatusIndicator` | A verdict in the status colours (`StatusPill`, optional glyph); the label-less round badge for a card header (`StatusIndicator`, with `loading`). | niac `StatusBadge` (pill), seed and niac `StatusBadge` (indicator) |
 | `CategoryChip` | A neutral category label (device type, protocol, role). | new, from the audit |
 | `FormField`, `FormSection`, `HelpIcon` | A label (any node, with an inline help accessory), one control, hint and error, capped width (`group`: a fieldset and legend with one group error); a titled group of fields; the "?" with a tooltip. | niac `FormField`, stem `FormSection`, `HelpIcon`, `FieldError` |
@@ -95,12 +95,13 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `SearchInput` | A filter box for a list or table. | seed, stem, niac `SearchInput` |
 | `SegmentedControl` | One of two to five options that change a view in place. | niac and trellis `aria-pressed` groups |
 | `CollapsibleSection` | A foldable block: any title, count, status, read-only reason; uncontrolled or controlled. | seed, stem, niac `CollapsibleSection` |
-| `Alert` | An inline message in a status tone, `md` or in-card `sm`. | seed, stem, niac `Alert` |
+| `Alert` | An inline message in a status tone, `md` or in-card `sm`, with an optional `action` (a retry Button) and `live="polite"` for a warning that is part of the page as it loads. | seed, stem, niac `Alert`; stem's RoleGuard and DaemonUnreachableBanner |
 | `ActionError`, `useActionError` | Why a failed action failed, inline next to it: message, hint (backtick spans as code), always-visible request id with a Copy button, optional Retry; the hook keeps it until the action's inputs change. Takes a structural `{ message, hint?, requestId?, code? }`, so roots' `ApiError` fits as it is. | new (the wire contract is roots' `ApiError`) |
 | `TrustCertificate` | Trust this certificate: the product's certificate downloaded for the browser's own computer (macOS profile or `.crt`, its own form first) with the three OS steps. The product fetches the file (`{ blob, filename }`) and renders a failure. | seed, stem, niac, trellis `TrustCertificate` |
 | `Tooltip` | Short text on hover and focus; hoverable, persistent and dismissable (WCAG 1.4.13); optional text; element or render-prop child. Portalled to `document.body`, flips and follows scroll. | all four `Tooltip`s |
 | `Modal`, `ConfirmDialog`, `InputModal` | A blocking task of any size, the confirmation every destructive action gets, a one-field prompt. | seed, stem, niac `Modal`, `ConfirmModal`, `InputModal` |
 | `Skeleton` | A loading placeholder: line, paragraph, block or circle. | seed and niac `Skeleton` |
+| `Spinner` | The one busy indicator, `sm` 16px, `md` 24px, `lg` 32px; takes the text colour; announces `label` as a status when given. Button `loading` and PageLoader render it. | niac's five and stem's hand-rolled spinners |
 | `documentTitle` | The one `<title>` format, "Label · Product". | the four products' own formats |
 
 `Help` and `Settings` content stay in the products; only the frame and the tabs
