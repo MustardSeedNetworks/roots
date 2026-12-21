@@ -9,15 +9,46 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+
+	"golang.org/x/sys/windows"
 )
 
 const windowsStore = "Windows Certificate Store (LocalMachine\\Root)"
+
+// systemTool is the absolute path of a program under the system directory.
+// Tools run by absolute path, never a PATH lookup: the trust store is changed
+// elevated, and PATH is the caller's. The directory is the kernel's answer
+// (GetSystemDirectory), not %SystemRoot%, which the caller's environment sets.
+func systemTool(elem ...string) (string, error) {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", fmt.Errorf("locate the system directory: %w", err)
+	}
+	return filepath.Join(append([]string{dir}, elem...)...), nil
+}
+
+// powershellCommand runs script under Windows PowerShell 5.1 with env added to
+// the caller's environment minus PSModulePath (see [powershellEnv]).
+func powershellCommand(ctx context.Context, args, env []string) (*exec.Cmd, error) {
+	powershell, err := systemTool("WindowsPowerShell", "v1.0", "powershell.exe")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, powershell, args...)
+	cmd.Env = powershellEnv(os.Environ(), env...)
+	return cmd, nil
+}
 
 // installPlatform installs the cert into the LocalMachine ROOT store using
 // the built-in certutil.exe. Requires an elevated shell.
 func installPlatform(ctx context.Context, _ string, cd certData) (Result, error) {
 	err := withTempCert(cd.pem, func(path string) error {
-		cmd := exec.CommandContext(ctx, "certutil.exe", "-addstore", "Root", path)
+		certutil, err := systemTool("certutil.exe")
+		if err != nil {
+			return err
+		}
+		cmd := exec.CommandContext(ctx, certutil, "-addstore", "Root", path)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("certutil -addstore Root: %s: %w", trimError(out), err)
@@ -36,8 +67,10 @@ func installPlatform(ctx context.Context, _ string, cd certData) (Result, error)
 // byte comparison is done by the OS against what the store holds.
 func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, error) {
 	args, env := powershellRemoveCmd(cd.cert)
-	cmd := exec.CommandContext(ctx, "powershell.exe", args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd, err := powershellCommand(ctx, args, env)
+	if err != nil {
+		return Result{}, err
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return Result{}, fmt.Errorf("remove from LocalMachine\\Root: %s: %w", trimError(out), err)
@@ -56,8 +89,10 @@ func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, erro
 // name is commonName.
 func trustedPlatform(ctx context.Context, _, commonName string) ([]certData, error) {
 	args, env := powershellListCmd(commonName)
-	cmd := exec.CommandContext(ctx, "powershell.exe", args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd, err := powershellCommand(ctx, args, env)
+	if err != nil {
+		return nil, err
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("list LocalMachine\\Root: %s: %w", trimError(out), err)

@@ -93,6 +93,23 @@ func powershellListCmd(commonName string) (args, env []string) {
 		[]string{listedEnv + "=" + commonName}
 }
 
+// powershellEnv is the environment for a powershell.exe child: parent without
+// PSModulePath, then extra. Started from PowerShell 7, the parent's
+// PSModulePath points Windows PowerShell 5.1 at 7's modules, so
+// Microsoft.PowerShell.Security fails to load and there is no Cert: drive.
+// Without the variable 5.1 builds its own default. Windows environment names
+// are case-insensitive.
+func powershellEnv(parent []string, extra ...string) []string {
+	env := make([]string, 0, len(parent)+len(extra))
+	for _, kv := range parent {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.EqualFold(name, "PSModulePath") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, extra...)
+}
+
 // parseListed reads [listScript]'s output, keeping certificates that parse and
 // carry exactly commonName.
 func parseListed(out []byte, commonName string) []certData {
