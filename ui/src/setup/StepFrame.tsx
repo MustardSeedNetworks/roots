@@ -1,5 +1,5 @@
 import { Card } from '@mustardseednetworks/ui-shared/Card';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import type { ApiError } from '../errors.js';
 import type { SetupCopy } from './adapter.js';
 
@@ -21,7 +21,10 @@ export function StepFrame({
   children,
 }: StepFrameProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
+  // A layout effect, so focus moves in the commit that shows the step. A step
+  // change after the claim resolves outside any event, and a passive effect
+  // would run a task later: in between, focus sits on body.
+  useLayoutEffect(() => {
     if (focusHeading) heading.current?.focus();
   }, [focusHeading]);
   return (

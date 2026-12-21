@@ -191,6 +191,27 @@ describe('SetupWizard flow', () => {
     expect(adapter.onComplete).toHaveBeenCalledWith('signed-in');
   });
 
+  // The claim resolves outside any React event, so the step change is a
+  // default-priority render whose passive effects run in a later task. Focus
+  // must move in the commit that shows the step: an observer of that commit
+  // (a screen reader, findBy) must never see focus on body.
+  test('focus is on the new heading in the commit that shows a step after the claim', async () => {
+    const { container } = render(<SetupWizard adapter={fullAdapter()} />);
+    await fillAccount();
+    let focusedWhenShown: Element | null | undefined;
+    const observer = new MutationObserver(() => {
+      const shown = container.querySelector(`[data-testid="${ids.stepHeading}"]`);
+      if (focusedWhenShown === undefined && shown?.textContent === copy.secure.title) {
+        focusedWhenShown = document.activeElement;
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    fireEvent.click(screen.getByTestId(ids.updatesSubmit));
+    await screen.findByTestId(ids.totpStart);
+    observer.disconnect();
+    expect(focusedWhenShown).toBe(heading());
+  });
+
   test('a product that rebuilds its adapter after the claim keeps the wizard going', async () => {
     const first = fullAdapter();
     const { rerender } = render(<SetupWizard adapter={first} />);

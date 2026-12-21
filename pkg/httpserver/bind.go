@@ -13,6 +13,12 @@
 // the walk must step over those ports; seed, stem and trellis never learned
 // it and still fail the start. This package carries the superset, so adopting
 // it fixes that for the other three rather than preserving it.
+//
+// The certificate is reloaded without a restart: [Listener.Reload], which a
+// product wires to its own SIGHUP, and a poll of the certificate files. On
+// Windows a renewal that replaces those files by rename is denied for the
+// moment a load has them open (Go opens files without FILE_SHARE_DELETE), so a
+// renewer there must retry the rename.
 package httpserver
 
 import (
