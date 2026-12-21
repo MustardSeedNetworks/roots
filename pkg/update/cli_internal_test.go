@@ -23,12 +23,14 @@ var cliProduct = Product{
 }
 
 // testCLI is a privileged verb over dataDir whose output and log are kept.
-func testCLI(dataDir string) (CLI, *bytes.Buffer, *bytes.Buffer) {
+func testCLI(t *testing.T, dataDir string) (CLI, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
 	var out, logged bytes.Buffer
 	return CLI{
 		Product:       cliProduct,
 		Running:       "1.2.0",
 		DataDir:       dataDir,
+		DataDirTrust:  testDataDirTrust(t),
 		SetupComplete: func() (bool, error) { return true, nil },
 		DaemonHealth:  func(context.Context, string) error { return nil },
 		Log:           slog.New(slog.NewTextHandler(&logged, nil)),
@@ -70,7 +72,7 @@ func TestCLIValidatesFlagsBeforePrivilege(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dataDir := filepath.Join(t.TempDir(), "data")
-			c, _, _ := testCLI(dataDir)
+			c, _, _ := testCLI(t, dataDir)
 			c.privileged = func() bool { return false }
 			err := c.Run(t.Context(), tc.args)
 			if err == nil || errors.Is(err, ErrNotPrivileged) || !strings.Contains(err.Error(), tc.want) {
@@ -85,7 +87,7 @@ func TestCLIValidatesFlagsBeforePrivilege(t *testing.T) {
 
 func TestCLIRefusesWithoutPrivilege(t *testing.T) {
 	t.Parallel()
-	c, _, _ := testCLI(filepath.Join(t.TempDir(), "data"))
+	c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
 	c.privileged = func() bool { return false }
 	if err := c.Run(t.Context(), Args{ModeSet: true, Mode: ModeOff}); !errors.Is(err, ErrNotPrivileged) {
 		t.Fatalf("Run = %v, want ErrNotPrivileged", err)
@@ -95,7 +97,7 @@ func TestCLIRefusesWithoutPrivilege(t *testing.T) {
 func TestCLIConfigureCreatesTheDataDirAndSaves(t *testing.T) {
 	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "var", "data")
-	c, out, logged := testCLI(dataDir)
+	c, out, logged := testCLI(t, dataDir)
 	source := filepath.Join(t.TempDir(), "releases")
 	if err := c.Run(t.Context(), Args{ModeSet: true, Mode: ModeAutomatic, SourceSet: true, Source: source}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -129,7 +131,7 @@ func TestCLILeavesAnExistingDataDirAlone(t *testing.T) {
 	if err := os.Mkdir(dataDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	c, _, _ := testCLI(dataDir)
+	c, _, _ := testCLI(t, dataDir)
 	if err := c.Run(t.Context(), Args{ModeSet: true, Mode: ModeOff}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -146,7 +148,7 @@ func TestCLIConfigureReplacesUnreadableSettings(t *testing.T) {
 	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	writeSettingsFile(t, dataDir, `{"mode":"sometimes"}`)
-	c, _, logged := testCLI(dataDir)
+	c, _, logged := testCLI(t, dataDir)
 	if err := c.Run(t.Context(), Args{ModeSet: true, Mode: ModeCheck}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -162,7 +164,7 @@ func TestCLIManualRefusesUnusableSettings(t *testing.T) {
 	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	writeSettingsFile(t, dataDir, `{"mode":"sometimes"}`)
-	c, _, _ := testCLI(dataDir)
+	c, _, _ := testCLI(t, dataDir)
 	err := c.Run(t.Context(), Args{})
 	if err == nil || !strings.Contains(err.Error(), c.Messages.ReplaceSettings) {
 		t.Fatalf("Run = %v, want the way to replace the settings", err)
@@ -178,7 +180,7 @@ func TestCLIManualRefusesUnusableSettings(t *testing.T) {
 func TestCLIManualTakesTheRequestWhenTheUpdaterCannotBeBuilt(t *testing.T) {
 	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "data")
-	c, _, _ := testCLI(dataDir)
+	c, _, _ := testCLI(t, dataDir)
 	if err := c.Run(t.Context(), Args{}); err == nil {
 		t.Fatal("Run succeeded from a test binary")
 	}
@@ -193,7 +195,7 @@ func TestCLIManualTakesTheRequestWhenTheUpdaterCannotBeBuilt(t *testing.T) {
 
 func TestCLIScheduledWithNothingDue(t *testing.T) {
 	t.Parallel()
-	c, out, logged := testCLI(filepath.Join(t.TempDir(), "data"))
+	c, out, logged := testCLI(t, filepath.Join(t.TempDir(), "data"))
 	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -222,7 +224,7 @@ func TestCLIScheduledWaitsForARun(t *testing.T) {
 	}
 	defer release()
 
-	c, _, logged := testCLI(dataDir)
+	c, _, logged := testCLI(t, dataDir)
 	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
