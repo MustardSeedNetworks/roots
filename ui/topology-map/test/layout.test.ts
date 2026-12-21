@@ -14,10 +14,13 @@ import {
   getLinkType,
   getVlan,
   layoutNodes,
+  NODE_HEIGHT,
+  NODE_WIDTH,
   UTILIZATION_CRITICAL_COLOR,
   UTILIZATION_HIGH_COLOR,
 } from '../src/layout.js';
 import type { TopologyLink, TopologyNode } from '../src/model.js';
+import { required } from './required.js';
 
 const device = (name: string): TopologyNode => ({ name }) as TopologyNode;
 
@@ -155,6 +158,67 @@ describe('layoutNodes', () => {
     const a = nodes.find((n) => n.id === 'a');
     const b = nodes.find((n) => n.id === 'b');
     expect(b?.position.y).toBeGreaterThan(a?.position.y ?? 0);
+  });
+});
+
+describe('layoutNodes with devices that have no link', () => {
+  // core links two switches; sw-1 carries three leaves packed beneath it, so
+  // the lowest thing in the graph is a leaf block, not a ranked row.
+  const linked = ['core', 'sw-1', 'sw-2', 'ap-1', 'ap-2', 'ap-3'].map((name) => device(name));
+  const links = [
+    link({ source: 'core', target: 'sw-1' }),
+    link({ source: 'core', target: 'sw-2' }),
+    link({ source: 'sw-1', target: 'ap-1' }),
+    link({ source: 'sw-1', target: 'ap-2' }),
+    link({ source: 'sw-1', target: 'ap-3' }),
+    // A link to a device that is not in the set does not link client-1.
+    link({ source: 'client-1', target: 'gone' }),
+  ];
+  const clients = Array.from({ length: 12 }, (_, i) => device(`client-${i + 1}`));
+  const nodes = layoutNodes([...linked, ...clients], links, 'hierarchical');
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const isClient = (id: string): boolean => id.startsWith('client-');
+  const graph = nodes.filter((n) => !isClient(n.id));
+  const block = nodes.filter((n) => isClient(n.id));
+
+  it('lays them out below the whole graph, leaf blocks included', () => {
+    const lowest = Math.max(...graph.map((n) => n.position.y + NODE_HEIGHT));
+    for (const client of block) {
+      expect(client.position.y).toBeGreaterThan(lowest);
+    }
+  });
+
+  it('keeps the core at the top', () => {
+    const core = required(byId.get('core'), 'core');
+    expect(core.data.rank).toBe(0);
+    expect(Math.min(...nodes.map((n) => n.position.y))).toBe(core.position.y);
+  });
+
+  it('gives them no rank, so they sit in no tier', () => {
+    expect(block.map((n) => n.data.rank)).toEqual(block.map(() => undefined));
+    expect(graph.every((n) => typeof n.data.rank === 'number')).toBe(true);
+  });
+
+  it('packs the block without overlap and no wider than the graph', () => {
+    const boxes = block.map((n) => n.position);
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const apart = Math.abs(a.x - b.x) >= NODE_WIDTH || Math.abs(a.y - b.y) >= NODE_HEIGHT;
+        expect(apart).toBe(true);
+      }
+    }
+    const left = (list: typeof nodes): number => Math.min(...list.map((n) => n.position.x));
+    const right = (list: typeof nodes): number =>
+      Math.max(...list.map((n) => n.position.x + NODE_WIDTH));
+    expect(left(block)).toBeGreaterThanOrEqual(left(graph));
+    expect(right(block)).toBeLessThanOrEqual(right(graph));
+  });
+
+  it('does not move the linked devices', () => {
+    const alone = layoutNodes(linked, links, 'hierarchical');
+    expect(alone.map((n) => [n.id, n.position, n.data.rank])).toEqual(
+      graph.map((n) => [n.id, n.position, n.data.rank]),
+    );
   });
 });
 

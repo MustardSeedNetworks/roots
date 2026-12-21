@@ -78,19 +78,22 @@ export function deriveTiers(nodes: TopologyCanvasNode[]): Tier[] {
  *
  * The layout records the rank it assigned, which is the honest source: a rank
  * too wide for a screen is wrapped onto several rows, so its members no longer
- * share a y. Bucketing by y is kept for the layouts that assign no rank.
+ * share a y. A device the hierarchical layout left unranked has no link and
+ * sits in a block below the graph, in no tier. Bucketing by y is kept for the
+ * layouts that assign no rank at all.
  */
 function groupByRank(nodes: TopologyCanvasNode[]): number[][] {
-  const ranked = nodes.filter((node) => typeof node.data.rank === 'number');
-  if (ranked.length === nodes.length && nodes.length > 0) {
-    const byRank = new Map<number, number[]>();
-    for (const node of nodes) {
-      const rank = node.data.rank as number;
+  const byRank = new Map<number, number[]>();
+  for (const node of nodes) {
+    const { rank } = node.data;
+    if (rank !== undefined) {
       byRank.set(rank, [...(byRank.get(rank) ?? []), node.position.y]);
     }
-    return [...byRank.entries()].sort(([a], [b]) => a - b).map(([, ys]) => ys);
   }
-  return groupByPosition(nodes);
+  if (byRank.size === 0) {
+    return groupByPosition(nodes);
+  }
+  return [...byRank.entries()].sort(([a], [b]) => a - b).map(([, ys]) => ys);
 }
 
 /** groupByPosition buckets node y positions into ascending ranks. */

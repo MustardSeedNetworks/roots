@@ -17,7 +17,9 @@ Go module and of `@mustardseednetworks/auth-ui`.
   - the grouped overview: `collapseLeaves`, `groupId`, `MIN_GROUP_SIZE`,
     `DeviceGroup`;
   - the layout: `buildLayout`, `layoutNodes`, `createEdges`, leaf packing,
-    rank wrapping and chain folding;
+    rank wrapping, chain folding, and the block below the graph that holds
+    devices with no link (wireless clients, scanners), which carry no rank
+    and sit in no tier band;
   - label placement: `placeLabels`, `decorateEdges`;
   - names: `visibleNames`, `nameZoom`, `ZOOM_VARIABLE` and the name metrics;
   - the tier bands: `deriveTiers`;

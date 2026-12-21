@@ -230,9 +230,11 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
   // block with whatever it ranks next.
   const leaves = leavesByParent(devices, links);
   const packed = new Set([...leaves.values()].flat());
+  const unlinked = unlinkedDevices(devices, links);
+  const placedBelow = new Set(unlinked);
 
   for (const device of devices) {
-    if (packed.has(device.name)) {
+    if (packed.has(device.name) || placedBelow.has(device.name)) {
       continue;
     }
     g.setNode(device.name, packedSize(leaves.get(device.name)?.length ?? 0));
@@ -245,6 +247,7 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
   const skeleton = new Map<string, string[]>();
   for (const link of links) {
     if (packed.has(link.source) || packed.has(link.target)) continue;
+    if (placedBelow.has(link.source) || placedBelow.has(link.target)) continue;
     const key = pairKey(link.source, link.target);
     if (seenEdgePairs.has(key)) continue;
     seenEdgePairs.add(key);
@@ -319,12 +322,48 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
     cursorY += tallest + RANK_SEPARATION;
   });
 
-  return devices.map((device) => ({
-    id: device.name,
-    type: 'device' as const,
-    position: positions.get(device.name) ?? { x: LAYOUT_LEFT_OFFSET, y: LAYOUT_TOP_OFFSET },
-    data: { ...makeData(device), rank: rankOf.get(device.name) ?? 0 },
-  }));
+  // Devices with no link have no rank: dagre would put every one of them in
+  // rank 0 beside the core, often dozens of wireless clients above the router
+  // they reach the network through. They sit in a block below the graph, no
+  // wider than it, and stay out of the tiers.
+  if (unlinked.length > 0) {
+    const fit = Math.floor((widest + LEAF_GAP_X) / (NODE_WIDTH + LEAF_GAP_X));
+    const columns = Math.max(1, Math.min(leafGrid(unlinked.length).columns, fit));
+    const blockWidth = columns * NODE_WIDTH + (columns - 1) * LEAF_GAP_X;
+    const blockLeft = LAYOUT_LEFT_OFFSET + (widest - blockWidth) / 2;
+    unlinked.forEach((name, index) => {
+      positions.set(name, {
+        x: blockLeft + (index % columns) * (NODE_WIDTH + LEAF_GAP_X),
+        y: cursorY + Math.floor(index / columns) * (NODE_HEIGHT + LEAF_GAP_Y),
+      });
+    });
+  }
+
+  return devices.map((device) => {
+    const rank = rankOf.get(device.name);
+    return {
+      id: device.name,
+      type: 'device' as const,
+      position: positions.get(device.name) ?? { x: LAYOUT_LEFT_OFFSET, y: LAYOUT_TOP_OFFSET },
+      data: { ...makeData(device), ...(rank === undefined ? {} : { rank }) },
+    };
+  });
+}
+
+/**
+ * Devices with no link to any other device present, in input order. A link to
+ * a device that is not in the set does not count, as in `leavesByParent`.
+ */
+function unlinkedDevices(devices: TopologyNode[], links: TopologyLink[]): string[] {
+  const present = new Set(devices.map((device) => device.name));
+  const linked = new Set<string>();
+  for (const link of links) {
+    if (present.has(link.source) && present.has(link.target)) {
+      linked.add(link.source);
+      linked.add(link.target);
+    }
+  }
+  return devices.map((device) => device.name).filter((name) => !linked.has(name));
 }
 
 /**
