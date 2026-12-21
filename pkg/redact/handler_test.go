@@ -203,11 +203,10 @@ func TestHandlerFailsClosedOnOtherValues(t *testing.T) {
 		"fn", make(chan int),
 		"pin", 1234,
 	)
-	out := buf.String()
-	for _, leak := range []string{removed, "1234"} {
-		if strings.Contains(out, leak) {
-			t.Errorf("record leaks %q: %s", leak, out)
-		}
+	// The pin is checked on its decoded field below: a substring scan for
+	// its digits also matches the record's nanosecond timestamp.
+	if out := buf.String(); strings.Contains(out, removed) {
+		t.Errorf("record leaks %q: %s", removed, out)
 	}
 	record := decode(t, &buf)
 	if acctOut := record["account"].(map[string]any); acctOut["Name"] != "bob" {
