@@ -111,12 +111,17 @@ export function Tooltip({ text, side = 'top', children }: TooltipProps) {
   const [, markInactive] = useReducer((count: number) => count + 1, 0);
   const present = hasContent(text);
   const open = present && (hovered || focused) && !dismissed;
-  const dismiss = () => {
-    dismissedRef.current = true;
-    setDismissed(true);
-  };
+  const dismiss = () => setDismissed(true);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
+
+  // A click dismisses through state, not the ref: `dismiss` reaches the
+  // render-prop call and cloned handlers, and a ref written there makes the React
+  // Compiler skip the component. A click commits before the next keydown, so the
+  // ref is current when the Escape listener reads it.
+  useLayoutEffect(() => {
+    dismissedRef.current = dismissed;
+  }, [dismissed]);
 
   // Runs in the commit that follows the pointer and focus leaving, so the bubble
   // is already hidden when the Escape listener goes. `markInactive` makes that

@@ -19,8 +19,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { tabbables } from './useDialog.js';
 
-export interface Scrollable<T extends HTMLElement> {
-  ref: RefObject<T | null>;
+export interface ScrollState {
   scrolls: boolean;
   needsFocus: boolean;
 }
@@ -29,9 +28,9 @@ export function useScrollable<T extends HTMLElement>({
   trackTabbables = false,
 }: {
   trackTabbables?: boolean;
-} = {}): Scrollable<T> {
+} = {}): [RefObject<T | null>, ScrollState] {
   const ref = useRef<T>(null);
-  const [state, setState] = useState({ scrolls: false, needsFocus: false });
+  const [state, setState] = useState<ScrollState>({ scrolls: false, needsFocus: false });
 
   useEffect(() => {
     const { current: element } = ref;
@@ -70,5 +69,7 @@ export function useScrollable<T extends HTMLElement>({
     };
   }, [trackTabbables]);
 
-  return { ref, ...state };
+  // The ref and the render state stay apart: in one object, the React Compiler
+  // treats every field as a ref and bails out of the component reading them.
+  return [ref, state];
 }

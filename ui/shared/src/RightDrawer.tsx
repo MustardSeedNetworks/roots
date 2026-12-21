@@ -57,7 +57,7 @@ export function RightDrawer({
     onClose,
     returnFocusRef ? { returnFocusRef } : {},
   );
-  const body = useScrollable<HTMLDivElement>({ trackTabbables: true });
+  const [bodyRef, body] = useScrollable<HTMLDivElement>({ trackTabbables: true });
   const bodyAttributes = body.needsFocus ? { tabIndex: 0, role: 'group', 'aria-label': title } : {};
 
   if (!open) {
@@ -101,7 +101,7 @@ export function RightDrawer({
           />
         </div>
         <div
-          ref={body.ref}
+          ref={bodyRef}
           {...bodyAttributes}
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
         >
