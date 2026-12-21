@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.17.0...auth-ui-v0.18.0) (2026-12-21)
+
+
+### Features
+
+* **ui:** share the restart wait screen in auth-ui (F-58) ([#623](https://github.com/MustardSeedNetworks/roots/issues/623)) ([4c23834](https://github.com/MustardSeedNetworks/roots/commit/4c2383449b62f3b5e96d46254c6f990e3f989b2a))
+
+
+### Bug Fixes
+
+* **ui:** focus auth-ui headings in the commit that shows them (F-103) ([#612](https://github.com/MustardSeedNetworks/roots/issues/612)) ([43cdae6](https://github.com/MustardSeedNetworks/roots/commit/43cdae63f1076fd69818eed832ea7fe1072d36bf))
+* **ui:** move focus to a step heading in the commit that shows it ([#594](https://github.com/MustardSeedNetworks/roots/issues/594)) ([731786e](https://github.com/MustardSeedNetworks/roots/commit/731786ec0158c9fc21fef5aa8628cc5babb2b68f))
+
 ## [0.17.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.16.1...auth-ui-v0.17.0) (2026-12-21)
 
 

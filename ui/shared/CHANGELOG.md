@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.5.1...ui-shared-v0.6.0) (2026-12-21)
+
+
+### Features
+
+* **ui-shared:** a shared Spinner, an Alert action slot and a link button (UI-C-ROOTS-4) ([#614](https://github.com/MustardSeedNetworks/roots/issues/614)) ([db0b487](https://github.com/MustardSeedNetworks/roots/commit/db0b4875710fedcd5625615ed5168e7c6334b4aa))
+* **ui-shared:** one control height scale for buttons and text controls (UI-C-ROOTS-2) ([#609](https://github.com/MustardSeedNetworks/roots/issues/609)) ([e62d262](https://github.com/MustardSeedNetworks/roots/commit/e62d2620eda98d5886c48c4e64df54ccaa09d0dd))
+* **ui-shared:** share the i18n parity suite as test/i18nParity (F-66) ([#620](https://github.com/MustardSeedNetworks/roots/issues/620)) ([2d1a666](https://github.com/MustardSeedNetworks/roots/commit/2d1a66633232c393cad83fc1e32d049f56d5266e))
+* **ui-shared:** ship a UI conformance checker and control-scale checks (UI-C-GATE-1) ([#621](https://github.com/MustardSeedNetworks/roots/issues/621)) ([694ec0c](https://github.com/MustardSeedNetworks/roots/commit/694ec0cab763880df761719f601dd108180e65ca))
+* **ui-shared:** ship one type and spacing scale for the four products (UI-C-ROOTS-1) ([#607](https://github.com/MustardSeedNetworks/roots/issues/607)) ([fe15d50](https://github.com/MustardSeedNetworks/roots/commit/fe15d50fab972eed01bc5e081d3b5c60305faf24))
+
+
+### Bug Fixes
+
+* **ui-shared:** shared component titles follow the type scale (UI-C-ROOTS-3) ([#617](https://github.com/MustardSeedNetworks/roots/issues/617)) ([bb2f8be](https://github.com/MustardSeedNetworks/roots/commit/bb2f8be766670c0d2e05a9c349212afa7db4f375))
+
 ## [0.5.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.5.0...ui-shared-v0.5.1) (2026-12-21)
 
 
