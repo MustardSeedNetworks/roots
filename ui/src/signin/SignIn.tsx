@@ -5,8 +5,9 @@ import { Button } from '@mustardseednetworks/ui-shared/Button';
 import { Card } from '@mustardseednetworks/ui-shared/Card';
 import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
+import { useHeadingFocus } from '../setup/useHeadingFocus.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
 import { getPasskeyCredential, supportsPasskeys } from '../webauthn.js';
 import type { SignInCopy, SignInProps } from './adapter.js';
@@ -30,14 +31,11 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
   const [missing, setMissing] = useState<Partial<Record<Field, string | undefined>>>({});
   const [failure, setFailure] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
+  // A phase change moves focus to the heading, so it is announced.
   const [focusRequests, setFocusRequests] = useState(0);
+  const heading = useHeadingFocus(focusRequests);
   const passkey = adapter.passkey !== undefined && supportsPasskeys() ? adapter.passkey : undefined;
 
-  // A phase change moves focus to the heading, so it is announced.
-  useEffect(() => {
-    if (focusRequests > 0) heading.current?.focus();
-  }, [focusRequests]);
   const goTo = (next: Phase) => {
     setPhase(next);
     setFocusRequests((n) => n + 1);

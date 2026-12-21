@@ -7,10 +7,11 @@ import { Button } from '@mustardseednetworks/ui-shared/Button';
 import { Card } from '@mustardseednetworks/ui-shared/Card';
 import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { toApiError } from '../errors.js';
 import type { RecoveryStatus } from '../firstrun.js';
 import { HostStepCommand } from '../HostStepCommand.js';
+import { useHeadingFocus } from '../setup/useHeadingFocus.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
 import type { FileRecoveryProps } from './adapter.js';
 
@@ -30,7 +31,7 @@ export function FileRecovery({ adapter, onSignIn, onUsePasskey }: FileRecoveryPr
   const [errors, setErrors] = useState<Partial<Record<Field, string | undefined>>>({});
   const [failure, setFailure] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useHeadingFocus(done);
   const active = status?.active === true;
 
   // Read the status now, then keep reading it until a token is outstanding.
@@ -54,10 +55,6 @@ export function FileRecovery({ adapter, onSignIn, onUsePasskey }: FileRecoveryPr
       clearTimeout(timer);
     };
   }, [adapter, active, done]);
-
-  useEffect(() => {
-    if (done) heading.current?.focus();
-  }, [done]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
