@@ -37,7 +37,7 @@ func installPlatform(ctx context.Context, _ string, cd certData) (Result, error)
 func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, error) {
 	args, env := powershellRemoveCmd(cd.cert)
 	cmd := exec.CommandContext(ctx, "powershell.exe", args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = powershellEnv(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return Result{}, fmt.Errorf("remove from LocalMachine\\Root: %s: %w", trimError(out), err)
@@ -57,7 +57,7 @@ func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, erro
 func trustedPlatform(ctx context.Context, _, commonName string) ([]certData, error) {
 	args, env := powershellListCmd(commonName)
 	cmd := exec.CommandContext(ctx, "powershell.exe", args...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = powershellEnv(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("list LocalMachine\\Root: %s: %w", trimError(out), err)
