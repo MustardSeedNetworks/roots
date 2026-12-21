@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.65.2](https://github.com/MustardSeedNetworks/roots/compare/v0.65.1...v0.65.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update go dependencies ([#577](https://github.com/MustardSeedNetworks/roots/issues/577)) ([0ec267a](https://github.com/MustardSeedNetworks/roots/commit/0ec267a9a376bd6b68364f28d40a10c8b34c9506))
+* **truststore:** run system tools by absolute path, without pwsh 7's PSModulePath (F-94) ([#566](https://github.com/MustardSeedNetworks/roots/issues/566)) ([fe77353](https://github.com/MustardSeedNetworks/roots/commit/fe77353ec3dea7c0e1b7462166fc341641b850cf))
+
 ## [0.65.1](https://github.com/MustardSeedNetworks/roots/compare/v0.65.0...v0.65.1) (2026-12-21)
 
 
