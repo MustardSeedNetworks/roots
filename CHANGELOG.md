@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.68.0](https://github.com/MustardSeedNetworks/roots/compare/v0.67.0...v0.68.0) (2026-12-21)
+
+
+### Features
+
+* **passkey:** add passkeytest, a soft WebAuthn authenticator (F-104) ([#632](https://github.com/MustardSeedNetworks/roots/issues/632)) ([2aec2fe](https://github.com/MustardSeedNetworks/roots/commit/2aec2fec4846da574302a85ff0e5cf2bc03c75dd))
+
+
+### Miscellaneous
+
+* release main ([#625](https://github.com/MustardSeedNetworks/roots/issues/625)) ([bc4e7e4](https://github.com/MustardSeedNetworks/roots/commit/bc4e7e4018c65768a2d159306e9ac47e8fdf167f))
+
 ## [0.67.0](https://github.com/MustardSeedNetworks/roots/compare/v0.66.0...v0.67.0) (2026-12-21)
 
 

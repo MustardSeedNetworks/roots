@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.6.0...ui-shared-v0.7.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** useScrollable returns [ref, { scrolls, needsFocus }] instead of { ref, scrolls, needsFocus }. No product imports it.
+
+### Bug Fixes
+
+* **ui-shared:** let the React Compiler compile every component (F-71) ([#628](https://github.com/MustardSeedNetworks/roots/issues/628)) ([5c1146b](https://github.com/MustardSeedNetworks/roots/commit/5c1146b612ca04edd8528ed3090f0576c9aad02b)), closes [#627](https://github.com/MustardSeedNetworks/roots/issues/627)
+
+
+### Documentation
+
+* **ui-shared:** every module ships compiled now (F-71) ([#630](https://github.com/MustardSeedNetworks/roots/issues/630)) ([2391b65](https://github.com/MustardSeedNetworks/roots/commit/2391b659adba155a6a76b58d26aab963668f00e5))
+
 ## [0.6.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.5.1...ui-shared-v0.6.0) (2026-12-21)
 
 
