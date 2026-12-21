@@ -198,6 +198,26 @@ describe('SignIn', () => {
     );
   });
 
+  test('a rate limit or outage on the code step keeps the code step', async () => {
+    const adapter = makeAdapter({
+      password: vi.fn(() => Promise.resolve({ status: 'totp-required' as const, challenge: 'm1' })),
+      totp: vi
+        .fn()
+        .mockRejectedValueOnce(apiError({ code: 'rate_limited', retryAfter: 30 }))
+        .mockRejectedValueOnce(apiError({ code: 'unavailable', message: 'Daemon down.' })),
+    });
+    render(<SignIn adapter={adapter} onSignedIn={vi.fn()} />);
+    typeCredentials();
+    fireEvent.change(await screen.findByTestId(ids.totpCodeInput), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId(ids.totpSubmit));
+    expect((await screen.findByTestId(ids.error)).textContent).toBe('Wait 30s.');
+    fireEvent.change(screen.getByTestId(ids.totpCodeInput), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId(ids.totpSubmit));
+    await vi.waitFor(() => expect(screen.getByTestId(ids.error).textContent).toBe('Daemon down.'));
+    expect(screen.getByTestId(ids.totpCodeInput)).toBeTruthy();
+    expect(adapter.password).toHaveBeenCalledOnce();
+  });
+
   test('an expired challenge goes back to the password form; Back does too', async () => {
     const adapter = makeAdapter({
       password: vi.fn(() => Promise.resolve({ status: 'totp-required' as const, challenge: 'm' })),
