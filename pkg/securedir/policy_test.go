@@ -74,6 +74,45 @@ func TestCheckObject(t *testing.T) {
 	})
 }
 
+// A file kept from Administrators (ExcludeAdministrators): read-control is the
+// one thing they may hold, exactly, so an elevated Verify can judge the file
+// and nothing lets them read it.
+func TestCheckPrivateFile(t *testing.T) {
+	written := "O:SYD:P(A;;FA;;;SY)(A;;RC;;;BA)"
+	runCases(t, trustSet.checkPrivateFile, []policyCase{
+		{name: "as WriteFile leaves it", sddl: written},
+		{name: "as WriteFile left it before read-control", sddl: "O:SYD:P(A;;FA;;;SY)"},
+		{name: "extra account beside it", sddl: "O:SYD:P(A;;FA;;;SY)(A;;FA;;;" + serviceAccount + ")(A;;RC;;;BA)", extras: []string{serviceAccount}},
+		{name: "a deny for Administrators", sddl: written + "(D;;FA;;;BA)"},
+		{name: "FILE_READ_DATA", sddl: "O:SYD:P(A;;FA;;;SY)(A;;0x1;;;BA)", want: ErrUnsafeAccess},
+		{name: "read-control plus FILE_READ_DATA", sddl: "O:SYD:P(A;;FA;;;SY)(A;;0x20001;;;BA)", want: ErrUnsafeAccess},
+		{name: "file read", sddl: "O:SYD:P(A;;FA;;;SY)(A;;FR;;;BA)", want: ErrUnsafeAccess},
+		{name: "full control", sddl: "O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)", want: ErrUnsafeAccess},
+		{name: "WRITE_DAC", sddl: "O:SYD:P(A;;FA;;;SY)(A;;WD;;;BA)", want: ErrUnsafeAccess},
+		{name: "unmapped generic read", sddl: "O:SYD:P(A;;FA;;;SY)(A;;GR;;;BA)", want: ErrUnsafeAccess},
+		{name: "unmapped generic all", sddl: "O:SYD:P(A;;FA;;;SY)(A;;GA;;;BA)", want: ErrUnsafeAccess},
+		{name: "MAXIMUM_ALLOWED", sddl: "O:SYD:P(A;;FA;;;SY)(A;;0x2000000;;;BA)", want: ErrUnsafeAccess},
+		{name: "read-control with inheritance flags", sddl: "O:SYD:P(A;;FA;;;SY)(A;OICI;RC;;;BA)", want: ErrUnsafeAccess},
+		{name: "read-control twice, one broader", sddl: written + "(A;;FR;;;BA)", want: ErrUnsafeAccess},
+		{name: "object ACE for Administrators", sddl: "O:SYD:P(A;;FA;;;SY)(OA;;RC;bf967aba-0de6-11d0-a285-00aa003049f2;;BA)", want: ErrUnsafeAccess},
+		{name: "still an untrusted owner", sddl: "O:BUD:P(A;;FA;;;SY)(A;;RC;;;BA)", want: ErrUntrustedOwner},
+		{name: "still an untrusted writer", sddl: written + "(A;;FW;;;BU)", want: ErrUnsafeAccess},
+	})
+}
+
+func TestHasAdminReadControl(t *testing.T) {
+	for sddl, want := range map[string]bool{
+		"O:SYD:P(A;;FA;;;SY)(A;;RC;;;BA)":   true,
+		"O:SYD:P(A;;FA;;;SY)":               false,
+		"O:SYD:P(A;;FA;;;SY)(A;OI;RC;;;BA)": false,
+		"O:SYD:P(A;;FA;;;SY)(A;;RC;;;BU)":   false,
+	} {
+		if got := hasAdminReadControl(parseSDDL(t, sddl)); got != want {
+			t.Errorf("hasAdminReadControl(%s) = %v; want %v", sddl, got, want)
+		}
+	}
+}
+
 // ACE types the checker does not understand are an error, never skipped.
 func TestCheckObjectRejectsUnknownACETypes(t *testing.T) {
 	for _, typ := range []byte{0x02, 0x03, 0x04, 0x07, 0x08, 0x0d, 0x11, 0x42, 0xff} {

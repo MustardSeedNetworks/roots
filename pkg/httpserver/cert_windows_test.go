@@ -6,9 +6,13 @@ package httpserver_test
 
 import (
 	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -46,16 +50,95 @@ func TestEnsureCertificateWritesAnOwnerOnlyKey(t *testing.T) {
 		t.Error("key DACL is not protected; the directory's permissions are still inherited")
 	}
 
-	got := grantedTrustees(t, descriptor)
-	want := []string{"S-1-5-18", currentUserSID(t)} // SYSTEM and the account that wrote the key
+	// SYSTEM and the account that wrote the key hold it; Administrators may
+	// read its permissions and nothing else, so an elevated console can verify
+	// the directory without being able to read the key.
+	got := grantedACEs(t, descriptor)
+	want := []string{
+		"S-1-5-18 0x1f01ff",
+		currentUserSID(t) + " 0x1f01ff",
+		"S-1-5-32-544 0x20000",
+	}
 	sort.Strings(want)
-	if len(got) != len(want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("key DACL grants %v; want exactly %v", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("key DACL grants %v; want exactly %v", got, want)
+}
+
+// grantedACEs returns each allow ACE as "SID mask", sorted, with any other
+// ACE type reported as-is so it fails the comparison.
+func grantedACEs(t *testing.T, descriptor *windows.SECURITY_DESCRIPTOR) []string {
+	t.Helper()
+	dacl, _, err := descriptor.DACL()
+	if err != nil || dacl == nil {
+		t.Fatalf("read key DACL: %v (nil: %v)", err, dacl == nil)
+	}
+	var aces []string
+	for index := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, index, &ace); err != nil {
+			t.Fatalf("read ACE %d: %v", index, err)
 		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		entry := fmt.Sprintf("%s %#x", sid, ace.Mask)
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 {
+			entry = fmt.Sprintf("type %d flags %#x for %s", ace.Header.AceType, ace.Header.AceFlags, entry)
+		}
+		aces = append(aces, entry)
+	}
+	sort.Strings(aces)
+	return aces
+}
+
+// A key written before the read-control ACE is rewritten once, with the same
+// bytes: the certificate, and so its fingerprint, do not change, and the next
+// start has nothing to do.
+func TestEnsureCertificateAddsReadControlToAnOlderKey(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
+	first, err := httpserver.EnsureCertificate(nil, certPath, keyPath, httpserver.CertOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + currentUserSID(t) + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := older.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = windows.SetNamedSecurityInfo(keyPath, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for start, wantLog := range []bool{true, false} {
+		var buf bytes.Buffer
+		got, err := httpserver.EnsureCertificate(slog.New(slog.NewJSONHandler(&buf, nil)), certPath, keyPath, httpserver.CertOptions{})
+		if err != nil {
+			t.Fatalf("start %d: %v", start, err)
+		}
+		if !bytes.Equal(got.Certificate[0], first.Certificate[0]) {
+			t.Fatalf("start %d replaced the certificate", start)
+		}
+		if after, readErr := os.ReadFile(keyPath); readErr != nil || !bytes.Equal(after, before) {
+			t.Fatalf("start %d changed the key bytes (%v)", start, readErr)
+		}
+		if logged := strings.Contains(buf.String(), "private key descriptor updated"); logged != wantLog {
+			t.Fatalf("start %d logged the rewrite: %v; want %v\n%s", start, logged, wantLog, buf.String())
+		}
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(keyPath, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := grantedACEs(t, descriptor); !slices.Contains(got, "S-1-5-32-544 0x20000") {
+		t.Fatalf("rewritten key grants %v; want Administrators read-control", got)
 	}
 }
 
@@ -154,5 +237,23 @@ func TestEnsureCertificateDoesNotLoadAPairFromAnUnverifiedDirectory(t *testing.T
 	}
 	if bytes.Equal(got.Certificate[0], planted.Certificate[0]) {
 		t.Fatal("the planted certificate was loaded as the server's identity")
+	}
+}
+
+// restrictKey gives a planted key the DACL EnsureCertificate writes: SYSTEM and
+// the writing account hold it, Administrators may read its permissions only.
+func restrictKey(t *testing.T, path string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + currentUserSID(t) + ")(A;;RC;;;BA)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -118,14 +118,17 @@ func EnsureCertificate(logger *slog.Logger, certPath, keyPath string, opts CertO
 		return tls.Certificate{}, resolveErr
 	}
 
-	existing, reason := loadTrustedPair(certReal, keyReal, dirOpts)
+	existing, keyPEM, reason := loadTrustedPair(certReal, keyReal, dirOpts, keyOpts)
 	if reason == "" {
 		if reason = certificateProblem(existing, opts, ips); reason == "" {
+			if refreshErr := refreshKeyDescriptor(logger, keyReal, keyPEM, keyOpts); refreshErr != nil {
+				return tls.Certificate{}, refreshErr
+			}
 			return existing, nil
 		}
 	}
 
-	certPEM, keyPEM, genErr := selfSignedPEM(opts)
+	certPEM, newKeyPEM, genErr := selfSignedPEM(opts)
 	if genErr != nil {
 		return tls.Certificate{}, genErr
 	}
@@ -137,11 +140,11 @@ func EnsureCertificate(logger *slog.Logger, certPath, keyPath string, opts CertO
 	if writeErr := securedir.WriteFile(certReal, certPEM, dirOpts); writeErr != nil {
 		return tls.Certificate{}, fmt.Errorf("write certificate %s: %w", certPath, writeErr)
 	}
-	if writeErr := securedir.WriteFile(keyReal, keyPEM, keyOpts); writeErr != nil {
+	if writeErr := securedir.WriteFile(keyReal, newKeyPEM, keyOpts); writeErr != nil {
 		return tls.Certificate{}, fmt.Errorf("write private key %s: %w", keyPath, writeErr)
 	}
 
-	cert, pairErr := tls.X509KeyPair(certPEM, keyPEM)
+	cert, pairErr := tls.X509KeyPair(certPEM, newKeyPEM)
 	if pairErr != nil {
 		return tls.Certificate{}, pairErr
 	}
@@ -160,14 +163,34 @@ func resolvePath(path string, opts securedir.Options) (string, error) {
 	return filepath.Join(dir, filepath.Base(path)), nil
 }
 
+// refreshKeyDescriptor rewrites a loaded key whose descriptor predates the
+// Administrators read-control ACE (Windows), with the same bytes, so the
+// certificate and its fingerprint do not change. Without it an elevated
+// console cannot verify the directory that holds the key. It logs once: the
+// rewrite leaves nothing to do on the next start.
+func refreshKeyDescriptor(logger *slog.Logger, keyPath string, keyPEM []byte, keyOpts securedir.Options) error {
+	stale, err := securedir.NeedsAdminReadControl(keyPath, keyOpts)
+	if err != nil || !stale {
+		return err
+	}
+	if err = securedir.WriteFile(keyPath, keyPEM, keyOpts); err != nil {
+		return fmt.Errorf("rewrite private key %s: %w", keyPath, err)
+	}
+	if logger != nil {
+		logger.Info("private key descriptor updated: Administrators may read its permissions, not its content", "path", keyPath)
+	}
+	return nil
+}
+
 // loadTrustedPair loads an existing pair only from directories and files that
 // pass securedir.Verify, reading both through securedir.OpenFile so a link is
-// never followed, and parsing the bytes it read. A pair that is missing,
-// unreadable or fails verification is not trusted: the reason is returned and
-// the caller regenerates (securedir.Ensure then refuses a directory it cannot
-// take over, which is an error rather than a pair to load). An empty reason
-// means cert is the loaded pair.
-func loadTrustedPair(certPath, keyPath string, opts securedir.Options) (cert tls.Certificate, reason string) {
+// never followed, and parsing the bytes it read. The key is read with keyOpts,
+// so one that grants Administrators more than read-control is not trusted. A
+// pair that is missing, unreadable or fails verification is not trusted: the
+// reason is returned and the caller regenerates (securedir.Ensure then refuses
+// a directory it cannot take over, which is an error rather than a pair to
+// load). An empty reason means cert is the loaded pair and keyPEM its key.
+func loadTrustedPair(certPath, keyPath string, opts, keyOpts securedir.Options) (cert tls.Certificate, keyPEM []byte, reason string) {
 	for _, dir := range uniqueDirs(certPath, keyPath) {
 		verify := opts
 		for _, path := range []string{certPath, keyPath} {
@@ -176,22 +199,22 @@ func loadTrustedPair(certPath, keyPath string, opts securedir.Options) (cert tls
 			}
 		}
 		if err := securedir.Verify(dir, verify); err != nil {
-			return tls.Certificate{}, untrustedReason(err)
+			return tls.Certificate{}, nil, untrustedReason(err)
 		}
 	}
 	certPEM, err := readTrusted(certPath, opts)
 	if err != nil {
-		return tls.Certificate{}, untrustedReason(err)
+		return tls.Certificate{}, nil, untrustedReason(err)
 	}
-	keyPEM, err := readTrusted(keyPath, opts)
+	keyPEM, err = readTrusted(keyPath, keyOpts)
 	if err != nil {
-		return tls.Certificate{}, untrustedReason(err)
+		return tls.Certificate{}, nil, untrustedReason(err)
 	}
 	cert, err = tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return tls.Certificate{}, "unreadable: " + err.Error()
+		return tls.Certificate{}, nil, "unreadable: " + err.Error()
 	}
-	return cert, ""
+	return cert, keyPEM, ""
 }
 
 func untrustedReason(err error) string {
