@@ -46,6 +46,10 @@
       "types": "./dist/readiness.d.ts",
       "import": "./dist/readiness.js"
     },
+    "./readiness-panel": {
+      "types": "./dist/readiness-panel/index.d.ts",
+      "import": "./dist/readiness-panel/index.js"
+    },
     "./webauthn": {
       "types": "./dist/webauthn.d.ts",
       "import": "./dist/webauthn.js"
@@ -71,7 +75,7 @@
     "lint": "biome check . --error-on-warnings",
     "fmt-check": "biome format .",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
+    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
     "test:package": "node scripts/test-package.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },

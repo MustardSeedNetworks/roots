@@ -27,6 +27,13 @@ capabilities, product steps, copy and test IDs. Each step is its own component
 (`AccountStep`, `UpdatesStep`, `SecureStep`, `ReadinessStep`). No HTTP, CSRF,
 token or product copy belongs here.
 
+## Host readiness panel
+
+`src/readiness-panel/ReadinessPanel.tsx` renders a readiness report over
+`ReadinessCapability` (`src/readiness-panel/adapter.ts`); the wizard's
+`ReadinessStep` and product Settings both mount it. The report types and
+validators stay React-free in `src/readiness.ts`.
+
 ## Passkey recovery
 
 `src/recovery/PasskeyRecovery.tsx` is the "Forgot password" page over
