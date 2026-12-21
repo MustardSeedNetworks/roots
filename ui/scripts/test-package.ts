@@ -62,7 +62,7 @@ try {
       'StepFrame',
       'UpdatesStep',
     ].flatMap((m) => [`dist/setup/${m}.d.ts`, `dist/setup/${m}.js`]),
-    ...['adapter', 'index', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
+    ...['adapter', 'index', 'useHeadingFocus', 'useLatest', 'useUnmountSignal'].flatMap((m) => [
       `dist/setup/${m}.d.ts`,
       `dist/setup/${m}.js`,
     ]),
