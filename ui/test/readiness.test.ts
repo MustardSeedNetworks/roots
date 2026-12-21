@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isReadinessItem, isReadinessReport } from '../src/readiness.js';
+import { approveTarget, isReadinessItem, isReadinessReport } from '../src/readiness.js';
 
 const consent = {
   id: 'location',
@@ -17,6 +17,12 @@ test.each([
   { id: 'capture', state: 'ready', title: 'Packet capture' },
   { id: 'npcap', state: 'missing', title: 'Npcap', action: { installer: 'Install Npcap.' } },
   { id: 'eth1', state: 'approve', title: 'eth1', action: { route: '/api/v1/interfaces/approve' } },
+  {
+    id: 'adapter',
+    state: 'approve',
+    title: 'Capture adapter',
+    action: { procedure: '/trellis.daemon.v1.DaemonService/ApproveCaptureAdapter' },
+  },
   consent,
   { ...consent, action: { os: 'windows', steps: ['Open Settings.'] } },
   { ...consent, action: { os: 'windows', steps: ['x'], deepLink: 'ms-settings:privacy-location' } },
@@ -34,6 +40,13 @@ test.each([
   { id: 'x', state: 'missing', title: 'T' },
   { id: 'x', state: 'missing', title: 'T', action: null },
   { id: 'x', state: 'approve', title: 'T', action: { route: 'https://example.com/approve' } },
+  { id: 'x', state: 'approve', title: 'T', action: {} },
+  { id: 'x', state: 'approve', title: 'T', action: { route: '/api/v1/x', procedure: '/a.v1.S/M' } },
+  { id: 'x', state: 'approve', title: 'T', action: { procedure: '/DaemonService/Approve' } },
+  { id: 'x', state: 'approve', title: 'T', action: { procedure: '/api/v1/interfaces/approve' } },
+  { id: 'x', state: 'approve', title: 'T', action: { procedure: '/a.v1.S/' } },
+  { id: 'x', state: 'approve', title: 'T', action: { procedure: '/a.v1.S/M/N' } },
+  { id: 'x', state: 'approve', title: 'T', action: { procedure: 'https://example.com/a.v1.S/M' } },
   { ...consent, action: { os: 'darwin', steps: [] } },
   { ...consent, action: { steps: ['x'] } },
   { ...consent, action: { os: 'darwin', steps: [''] } },
@@ -50,4 +63,13 @@ test('validates a report', () => {
   expect(isReadinessReport({ ready: true })).toBe(false);
   expect(isReadinessReport({ ready: true, items: [{}] })).toBe(false);
   expect(isReadinessReport(null)).toBe(false);
+});
+
+test.each([
+  [undefined, undefined],
+  [{}, undefined],
+  [{ route: '/api/v1/x' }, { route: '/api/v1/x' }],
+  [{ procedure: '/a.v1.S/M' }, { procedure: '/a.v1.S/M' }],
+])('approveTarget(%j) is %j', (action, want) => {
+  expect(approveTarget(action)).toEqual(want);
 });

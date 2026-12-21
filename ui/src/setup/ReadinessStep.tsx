@@ -5,7 +5,13 @@ import { Input } from '@mustardseednetworks/ui-shared/Input';
 import { StatusIndicator, type StatusTone } from '@mustardseednetworks/ui-shared/StatusPill';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
-import type { ReadinessItem, ReadinessReport, ReadinessState } from '../readiness.js';
+import {
+  type ApproveTarget,
+  approveTarget,
+  type ReadinessItem,
+  type ReadinessReport,
+  type ReadinessState,
+} from '../readiness.js';
 import { isStepUpPasswordWrong } from '../stepup.js';
 import type { ReadinessCapability, SetupCopy, SetupTestIds } from './adapter.js';
 import { errorText } from './StepFrame.js';
@@ -117,6 +123,7 @@ interface ReadinessRowProps {
 export function ReadinessRow({ item, readiness, onChanged, copy, ids }: ReadinessRowProps) {
   const text = copy.readiness;
   const { action } = item;
+  const target = approveTarget(action);
   const row = useRef<HTMLLIElement>(null);
   // The control that was pressed may vanish with the new state (an approved
   // item has no form), so the row keeps focus across the reload.
@@ -145,9 +152,9 @@ export function ReadinessRow({ item, readiness, onChanged, copy, ids }: Readines
             <span className="font-medium">{text.installer}</span> {action.installer}
           </p>
         ) : null}
-        {item.state === 'approve' && action?.route ? (
+        {item.state === 'approve' && target ? (
           <ApproveForm
-            route={action.route}
+            target={target}
             title={item.title}
             readiness={readiness}
             onApproved={changed}
@@ -186,7 +193,7 @@ export function ReadinessRow({ item, readiness, onChanged, copy, ids }: Readines
 }
 
 interface ApproveFormProps {
-  route: string;
+  target: ApproveTarget;
   title: string;
   readiness: ReadinessCapability;
   onApproved(): void;
@@ -194,7 +201,7 @@ interface ApproveFormProps {
   ids: SetupTestIds;
 }
 
-function ApproveForm({ route, title, readiness, onApproved, copy, ids }: ApproveFormProps) {
+function ApproveForm({ target, title, readiness, onApproved, copy, ids }: ApproveFormProps) {
   const text = copy.readiness;
   const unmountSignal = useUnmountSignal();
   const [open, setOpen] = useState(false);
@@ -225,7 +232,7 @@ function ApproveForm({ route, title, readiness, onApproved, copy, ids }: Approve
     setPasswordError(undefined);
     setFailure(undefined);
     try {
-      await readiness.approve(route, password, unmountSignal());
+      await readiness.approve(target, password, unmountSignal());
       onApproved();
     } catch (err) {
       const error = toApiError(err);

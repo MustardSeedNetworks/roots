@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import type { SetupCompleteRequest, SetupStatus } from '../firstrun.js';
 import type { HostShell } from '../hoststep.js';
-import type { ReadinessReport, ReadinessState } from '../readiness.js';
+import type { ApproveTarget, ReadinessReport, ReadinessState } from '../readiness.js';
 
 /**
  * What a successful claim left behind. `signed-in`: the browser holds the new
@@ -40,11 +40,12 @@ export interface PasskeyCapability {
 export interface ReadinessCapability {
   load(signal: AbortSignal): Promise<ReadinessReport>;
   /**
-   * Trades the password for a step-up grant and posts the item's route with
-   * it. Never retried: a retry counts toward the lock and replays a spent
-   * grant. A wrong password rejects as `isStepUpPasswordWrong`.
+   * Trades the password for a step-up grant and calls the item's route or
+   * procedure with it; the product decides how. Never retried: a retry counts
+   * toward the lock and replays a spent grant. A wrong password rejects as
+   * `isStepUpPasswordWrong`.
    */
-  approve(route: string, password: string, signal: AbortSignal): Promise<void>;
+  approve(target: ApproveTarget, password: string, signal: AbortSignal): Promise<void>;
 }
 
 /** A product's own step, after the shared ones. */
