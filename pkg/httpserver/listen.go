@@ -7,8 +7,8 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
-	"net"
 	"path/filepath"
+	"time"
 )
 
 // DefaultCertFileName and DefaultKeyFileName are the names [Listen] uses
@@ -61,12 +61,17 @@ type Config struct {
 // [net/http.Server.Serve] rather than ServeTLS, and reads the port it actually
 // got from Addr — the fallback windows of the four products overlap, so the
 // bound port is the only honest source for a log line or a /__version answer.
+// The certificate it serves follows its files on disk; see [Listener].
 //
 // A product that deliberately serves plaintext (trellis on loopback, until an
 // operator credential exists) calls [Bind] instead and wraps it itself. This
 // call is the TLS one; it does not take a "no TLS" mode.
-func Listen(ctx context.Context, cfg Config) (net.Listener, error) {
-	tlsConfig, tlsErr := cfg.tlsConfig()
+func Listen(ctx context.Context, cfg Config) (*Listener, error) {
+	return listen(ctx, cfg, certPollInterval)
+}
+
+func listen(ctx context.Context, cfg Config, pollInterval time.Duration) (*Listener, error) {
+	tlsConfig, certs, tlsErr := cfg.tlsConfig()
 	if tlsErr != nil {
 		return nil, tlsErr
 	}
@@ -84,38 +89,60 @@ func Listen(ctx context.Context, cfg Config) (net.Listener, error) {
 		Host:   raw.Addr().String(),
 		Logger: cfg.Logger,
 	})
-	return tls.NewListener(redirecting, tlsConfig), nil
+	ln := &Listener{
+		Listener: tls.NewListener(redirecting, tlsConfig),
+		certs:    certs,
+		stop:     make(chan struct{}),
+		stopped:  make(chan struct{}),
+	}
+	go certs.watch(ln.stop, ln.stopped, pollInterval)
+	return ln, nil
 }
 
-func (cfg Config) tlsConfig() (*tls.Config, error) {
+func (cfg Config) tlsConfig() (*tls.Config, *certSource, error) {
 	minVersion := cfg.MinVersion
 	if minVersion == 0 {
 		minVersion = tls.VersionTLS13
 	}
 	if minVersion < tls.VersionTLS12 {
-		return nil, fmt.Errorf("minimum TLS version %#04x is below the fleet floor of TLS 1.2", minVersion)
+		return nil, nil, fmt.Errorf("minimum TLS version %#04x is below the fleet floor of TLS 1.2", minVersion)
 	}
 
-	cert, certErr := cfg.certificate()
+	certs, certErr := cfg.certSource()
 	if certErr != nil {
-		return nil, certErr
+		return nil, nil, certErr
 	}
-	// ServeTLS would add these itself; Serve on this pre-wrapped listener
+	// ServeTLS would add NextProtos itself; Serve on this pre-wrapped listener
 	// cannot, so without them every client falls back to HTTP/1.1.
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   minVersion,
-		NextProtos:   []string{"h2", "http/1.1"},
-	}, nil
+		GetCertificate: certs.getCertificate,
+		MinVersion:     minVersion,
+		NextProtos:     []string{"h2", "http/1.1"},
+	}, certs, nil
 }
 
-func (cfg Config) certificate() (tls.Certificate, error) {
+// certSource loads the pair the listener starts with and says how to reload it.
+func (cfg Config) certSource() (*certSource, error) {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	if cfg.CertFile != "" && cfg.KeyFile != "" {
+		certs := &certSource{
+			logger:   logger,
+			certPath: cfg.CertFile,
+			keyPath:  cfg.KeyFile,
+			load:     func() (tls.Certificate, error) { return loadOperatorPair(cfg.CertFile, cfg.KeyFile) },
+		}
+		// The files are stamped before they are read, so a change that lands
+		// in between is seen by the first poll rather than missed.
+		certs.attempted = certs.state()
 		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 		if err != nil {
-			return tls.Certificate{}, fmt.Errorf("load certificate %s: %w", cfg.CertFile, err)
+			return nil, fmt.Errorf("load certificate %s: %w", cfg.CertFile, err)
 		}
-		return cert, nil
+		certs.current.Store(&cert)
+		return certs, nil
 	}
 
 	dir := cfg.CertDir
@@ -124,7 +151,16 @@ func (cfg Config) certificate() (tls.Certificate, error) {
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("resolve certificate directory %s: %w", cfg.CertDir, err)
+		return nil, fmt.Errorf("resolve certificate directory %s: %w", cfg.CertDir, err)
 	}
-	return EnsureCertificate(cfg.Logger, filepath.Join(dir, DefaultCertFileName), filepath.Join(dir, DefaultKeyFileName), cfg.Cert)
+	// EnsureCertificate may write the pair; it is stamped afterwards so that
+	// write is not taken for a change.
+	cert, pair, err := ensureCertificate(cfg.Logger, filepath.Join(dir, DefaultCertFileName), filepath.Join(dir, DefaultKeyFileName), cfg.Cert)
+	if err != nil {
+		return nil, err
+	}
+	certs := &certSource{logger: logger, certPath: pair.certPath, keyPath: pair.keyPath, load: pair.reload}
+	certs.attempted = certs.state()
+	certs.current.Store(&cert)
+	return certs, nil
 }
