@@ -324,11 +324,13 @@ function hierarchicalLayout(devices: TopologyNode[], links: TopologyLink[]): Dev
 
   // Devices with no link have no rank: dagre would put every one of them in
   // rank 0 beside the core, often dozens of wireless clients above the router
-  // they reach the network through. They sit in a block below the graph, no
-  // wider than it, and stay out of the tiers.
+  // they reach the network through. They sit in a block below the graph and
+  // stay out of the tiers. The block fills the graph's width, or is square
+  // when that is wider: capped at the graph's width, sixty clients under a
+  // small graph became a tower two columns wide and thirty rows tall.
   if (unlinked.length > 0) {
     const fit = Math.floor((widest + LEAF_GAP_X) / (NODE_WIDTH + LEAF_GAP_X));
-    const columns = Math.max(1, Math.min(leafGrid(unlinked.length).columns, fit));
+    const columns = Math.min(unlinked.length, Math.max(leafGrid(unlinked.length).columns, fit));
     const blockWidth = columns * NODE_WIDTH + (columns - 1) * LEAF_GAP_X;
     const blockLeft = LAYOUT_LEFT_OFFSET + (widest - blockWidth) / 2;
     unlinked.forEach((name, index) => {

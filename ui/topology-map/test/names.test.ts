@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { NODE_WIDTH } from '../src/layout.js';
+import { layoutNodes, NODE_WIDTH } from '../src/layout.js';
+import type { TopologyLink, TopologyNode } from '../src/model.js';
 import {
   NAME_MAX_WIDTH_PX,
   nameWidthPx,
@@ -29,10 +30,6 @@ const group = (id: string, x: number, y: number, rank: number): GroupNode => ({
   data: { rank, type: 'host', parent: id, members: ['a', 'b', 'c'] },
 });
 
-/** Links every node to an uplink off the canvas: all of them linked. */
-const linkedTo = (nodes: readonly TopologyCanvasNode[]) =>
-  nodes.map((node) => ({ source: node.id, target: 'uplink' }));
-
 const nameOf = (node: TopologyCanvasNode) =>
   node.type === 'deviceGroup' ? '3 clients' : node.data.label;
 
@@ -43,9 +40,7 @@ describe('visibleNames', () => {
       device('dist-1', 0, 400, 1),
       device('dist-2', 600, 400, 1),
     ];
-    expect(visibleNames(nodes, linkedTo(nodes), 1, nameOf)).toEqual(
-      new Set(['core', 'dist-1', 'dist-2']),
-    );
+    expect(visibleNames(nodes, 1, nameOf)).toEqual(new Set(['core', 'dist-1', 'dist-2']));
   });
 
   it('gives a contested spot to the core name, then to the group', () => {
@@ -56,25 +51,50 @@ describe('visibleNames', () => {
       group('clients', 240, 0, 3),
       device('core-rtr', 0, 0, 0),
     ];
-    const shown = visibleNames(nodes, linkedTo(nodes), 0.5, nameOf);
+    const shown = visibleNames(nodes, 0.5, nameOf);
     expect(shown.has('core-rtr')).toBe(true);
     expect(shown.has('clients')).toBe(true);
     expect(shown.has('access-sw')).toBe(false);
   });
 
-  it('gives a contested spot to the core over a device with no link', () => {
-    // A wireless client is laid out in rank 0 beside the core, and comes first
-    // in reading order; the core router still claims the spot.
-    const client = device('scanner-01', 0, 0, 0);
+  it('gives a contested spot to the core over a device with no rank', () => {
+    // The layout leaves a device with no link unranked; even first in reading
+    // order, it gives way to the core router.
+    const client = device('scanner-01', 0, 0);
     const core = device('core-rtr', 120, 0, 0);
-    const shown = visibleNames([client, core], linkedTo([core]), 0.5, nameOf);
-    expect(shown).toEqual(new Set(['core-rtr']));
+    expect(visibleNames([client, core], 0.5, nameOf)).toEqual(new Set(['core-rtr']));
+  });
+
+  // The warehouse pack: dozens of wireless clients with no link took the space
+  // WAN-R1's name needed while they sat in rank 0 beside it.
+  it('shows the core name at the zoom that frames a graph with an unlinked block', () => {
+    const pairs = [
+      ['WAN-R1', 'dist-1'],
+      ['WAN-R1', 'dist-2'],
+      ['dist-1', 'acc-1'],
+      ['dist-1', 'acc-2'],
+      ['dist-2', 'acc-3'],
+      ['dist-2', 'acc-4'],
+    ] as const;
+    const linked = [...new Set(pairs.flat())];
+    const clients = Array.from({ length: 60 }, (_, i) => `handheld-${i + 1}`);
+    const nodes = layoutNodes(
+      [...linked, ...clients].map((name) => ({ name }) as TopologyNode),
+      pairs.map(([source, target]) => ({ source, target }) as TopologyLink),
+    );
+    const xs = nodes.map((node) => node.position.x);
+    const ys = nodes.map((node) => node.position.y);
+    const width = Math.max(...xs) + NODE_WIDTH - Math.min(...xs);
+    const height = Math.max(...ys) + SYMBOL_SIZE - Math.min(...ys);
+    const zoom = Math.min(982 / width, 688 / height);
+
+    expect(visibleNames(nodes, zoom, (node) => node.id).has('WAN-R1')).toBe(true);
   });
 
   it('hides a name that would land on the symbol below it', () => {
     // The second node sits just under the first: the name hangs into its symbol.
     const nodes = [device('upper', 0, 0, 1), device('lower', 0, SYMBOL_SIZE + 4, 2)];
-    const shown = visibleNames(nodes, linkedTo(nodes), 0.25, nameOf);
+    const shown = visibleNames(nodes, 0.25, nameOf);
     expect(shown.has('upper')).toBe(false);
     expect(shown.has('lower')).toBe(true);
   });
@@ -83,10 +103,8 @@ describe('visibleNames', () => {
     const nodes = Array.from({ length: 30 }, (_, i) =>
       device(`sw-${i}`, (i % 6) * 150, Math.floor(i / 6) * 90, i % 3),
     );
-    const forward = visibleNames(nodes, linkedTo(nodes), 0.3, nameOf);
-    expect(visibleNames([...nodes].reverse(), linkedTo([...nodes].reverse()), 0.3, nameOf)).toEqual(
-      forward,
-    );
+    const forward = visibleNames(nodes, 0.3, nameOf);
+    expect(visibleNames([...nodes].reverse(), 0.3, nameOf)).toEqual(forward);
     expect(forward.size).toBeGreaterThan(0);
     expect(forward.size).toBeLessThan(nodes.length);
   });
@@ -97,9 +115,7 @@ describe('visibleNames', () => {
     );
     let previous = 0;
     for (const zoom of [0.1, 0.2, 0.4, 0.8, 1.6]) {
-      const shown = nodes.filter((node) =>
-        visibleNames(nodes, linkedTo(nodes), zoom, nameOf).has(node.id),
-      );
+      const shown = nodes.filter((node) => visibleNames(nodes, zoom, nameOf).has(node.id));
       const boxes = shown.map((node) => {
         const centre = (node.position.x + NODE_WIDTH / 2) * zoom;
         const half = nameWidthPx(node.data.label) / 2;
@@ -119,9 +135,9 @@ describe('visibleNames', () => {
 
   it('claims no space for a node with no text', () => {
     const nodes = [device('a', 0, 0, 1), device('b', 40, 0, 1)];
-    expect(
-      visibleNames(nodes, linkedTo(nodes), 1, (node) => (node.id === 'a' ? '' : node.id)),
-    ).toEqual(new Set(['b']));
+    expect(visibleNames(nodes, 1, (node) => (node.id === 'a' ? '' : node.id))).toEqual(
+      new Set(['b']),
+    );
   });
 });
 

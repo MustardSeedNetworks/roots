@@ -20,6 +20,7 @@ import {
   UTILIZATION_HIGH_COLOR,
 } from '../src/layout.js';
 import type { TopologyLink, TopologyNode } from '../src/model.js';
+import { deriveTiers } from '../src/tiers.js';
 import { required } from './required.js';
 
 const device = (name: string): TopologyNode => ({ name }) as TopologyNode;
@@ -199,7 +200,7 @@ describe('layoutNodes with devices that have no link', () => {
     expect(graph.every((n) => typeof n.data.rank === 'number')).toBe(true);
   });
 
-  it('packs the block without overlap and no wider than the graph', () => {
+  it('packs the block without overlap, centred under the graph', () => {
     const boxes = block.map((n) => n.position);
     for (const [i, a] of boxes.entries()) {
       for (const b of boxes.slice(i + 1)) {
@@ -207,11 +208,29 @@ describe('layoutNodes with devices that have no link', () => {
         expect(apart).toBe(true);
       }
     }
-    const left = (list: typeof nodes): number => Math.min(...list.map((n) => n.position.x));
-    const right = (list: typeof nodes): number =>
-      Math.max(...list.map((n) => n.position.x + NODE_WIDTH));
-    expect(left(block)).toBeGreaterThanOrEqual(left(graph));
-    expect(right(block)).toBeLessThanOrEqual(right(graph));
+    const centre = (list: typeof nodes): number => {
+      const xs = list.map((n) => n.position.x);
+      return (Math.min(...xs) + Math.max(...xs) + NODE_WIDTH) / 2;
+    };
+    expect(centre(block)).toBeCloseTo(centre(graph), 0);
+  });
+
+  // Capped at a small graph's width, sixty clients became a tower two columns
+  // wide; the block is square when that is wider than the graph.
+  it('lays a large block out square rather than as a tower', () => {
+    const many = Array.from({ length: 60 }, (_, i) => device(`client-${i + 1}`));
+    const laid = layoutNodes([device('a'), device('b'), ...many], [link()], 'hierarchical');
+    const clientRows = new Set(laid.filter((n) => isClient(n.id)).map((n) => n.position.y));
+    const clientColumns = new Set(laid.filter((n) => isClient(n.id)).map((n) => n.position.x));
+    expect(clientColumns.size).toBe(8);
+    expect(clientRows.size).toBe(8);
+  });
+
+  it('leaves the tier bands as they are without the block', () => {
+    const bands = deriveTiers(nodes);
+    const without = deriveTiers(layoutNodes(linked, links, 'hierarchical'));
+    expect(bands).toEqual(without);
+    expect(bands.map((band) => band.label)).toEqual(['Core', 'Distribution', 'Access']);
   });
 
   it('does not move the linked devices', () => {
