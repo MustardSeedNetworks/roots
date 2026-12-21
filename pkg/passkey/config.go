@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package passkey defines the shared passwordless WebAuthn policy. Products own
-// account persistence, ceremony storage, HTTP authorization and browser sessions.
+// Package passkey defines the shared passwordless WebAuthn policy, the
+// process-local ceremony store and its browser cookies. Products own the
+// routes, their authorization and browser sessions; pkg/credstore keeps a
+// single-account product's credentials.
 package passkey
 
 import (
@@ -22,6 +24,30 @@ type Config struct {
 	Origin      string
 	DisplayName string
 }
+
+// ConfigFor is an installation's relying party: publicOrigin, the HTTPS
+// origin operators browse to (the host its certificate names), when the
+// operator configured one, else https://localhost on the port the daemon
+// bound. The RP ID is the origin's host. A configured origin is used as given:
+// [New] refuses one that is not a canonical HTTPS origin, or whose host is an
+// IP address, and the product disables passkeys rather than fall back.
+func ConfigFor(publicOrigin string, port int, displayName string) Config {
+	origin := publicOrigin
+	if origin == "" {
+		host := "localhost"
+		if port != standardHTTPSPort {
+			host = net.JoinHostPort(host, strconv.Itoa(port))
+		}
+		origin = (&url.URL{Scheme: "https", Host: host}).String()
+	}
+	var rpID string
+	if parsed, err := url.Parse(origin); err == nil {
+		rpID = parsed.Hostname()
+	}
+	return Config{RPID: rpID, Origin: origin, DisplayName: displayName}
+}
+
+const standardHTTPSPort = 443
 
 // New refuses ambiguous origins and does not fall back to localhost.
 func New(cfg Config) (*Service, error) {
