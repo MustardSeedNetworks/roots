@@ -105,6 +105,7 @@ try {
     'useTableLabels',
     'useVirtualWindow',
     'e2e/auth',
+    'e2e/controlScale',
     'e2e/density',
     'e2e/languageLayout',
     'e2e/phoneWidth',
@@ -115,6 +116,7 @@ try {
     'test/palette',
     'test/renderWithToasts',
     'test/tooltipTestUtils',
+    'test/uiConformance',
   ];
   assert.deepEqual(
     files.sort((a: string, b: string) => a.localeCompare(b)),
@@ -165,6 +167,8 @@ import { cx } from '@mustardseednetworks/ui-shared/cx';
 import { AUTH_STORAGE_STATE } from '@mustardseednetworks/ui-shared/e2e/auth';
 import { findHorizontalOverflow } from '@mustardseednetworks/ui-shared/e2e/density';
 import { runPhoneWidthSetup } from '@mustardseednetworks/ui-shared/e2e/phoneWidth';
+import { findOffScaleControls } from '@mustardseednetworks/ui-shared/e2e/controlScale';
+import { sharedClasses } from '@mustardseednetworks/ui-shared/test/uiConformance';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 type Row = { id: string };
@@ -174,13 +178,15 @@ if (typeof Button !== 'function' || typeof DataTable !== 'function' || typeof Pa
 }
 if (cx('a', false, 'b') !== 'a b' || columns.length !== 0) throw new Error('Invalid cx export');
 // The e2e helpers import Playwright for types only, so they load without it.
-if (typeof findHorizontalOverflow !== 'function' || typeof runPhoneWidthSetup !== 'function' || !AUTH_STORAGE_STATE) {
+if (typeof findHorizontalOverflow !== 'function' || typeof runPhoneWidthSetup !== 'function' || typeof findOffScaleControls !== 'function' || !AUTH_STORAGE_STATE) {
   throw new Error('Invalid e2e export');
 }
 const theme = readFileSync(createRequire(import.meta.url).resolve('@mustardseednetworks/ui-shared/theme.css'), 'utf8');
 if (!theme.includes('--color-surface-base')) throw new Error('Invalid theme export');
 const scale = readFileSync(createRequire(import.meta.url).resolve('@mustardseednetworks/ui-shared/scale.css'), 'utf8');
 if (!scale.includes('.heading-1')) throw new Error('Invalid scale export');
+// The checker finds the shipped stylesheets from dist/test, not from the source tree.
+if (!sharedClasses().has('heading-1') || !sharedClasses().has('panel')) throw new Error('Invalid uiConformance theme path');
 `,
   );
   assert.deepEqual(
