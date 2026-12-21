@@ -343,38 +343,6 @@ jobs:
         with:
           checks: banned-vocabulary output-escaping
 
-  # Always runs. A secret can land in any file, including docs, and gitleaks
-  # scans history rather than the diff the path filter sees.
-  security:
-    name: Security Scanning
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # gitleaks scans history, not just the working tree.
-          fetch-depth: 0
-
-      # gitleaks-action requires a paid licence for organization repos and
-      # fails red without ever scanning. Use the MIT-licensed CLI directly --
-      # same engine, same config. Matches seed's security job.
-      - name: Run gitleaks
-        env:
-          GITLEAKS_VERSION: "8.30.0"
-          # SHA-256 of gitleaks_8.30.0_linux_x64.tar.gz from the upstream
-          # checksums.txt. Rotate together with GITLEAKS_VERSION on upgrade.
-          GITLEAKS_SHA256: "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e"
-        run: |
-          set -euo pipefail
-          gitleaks_dir=$(mktemp -d)
-          trap 'rm -rf "$gitleaks_dir"' EXIT
-          curl -sSfL -o "$gitleaks_dir/gitleaks.tar.gz" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${GITLEAKS_SHA256}  $gitleaks_dir/gitleaks.tar.gz" | sha256sum -c -
-          tar -xzf "$gitleaks_dir/gitleaks.tar.gz" -C "$gitleaks_dir" gitleaks
-          "$gitleaks_dir/gitleaks" git . --config .gitleaks.toml --redact --no-banner --exit-code 1
-
   # Fleet-shared license gate: the allow-list lives in the reusable workflow, the
   # single edit point for every repo. roots is imported by all four
   # products, so a copyleft dependency here would reach every shipped binary.
@@ -444,6 +412,15 @@ jobs:
       contents: read
       id-token: write
 
+  # The fleet's secret scan (.github gitleaks.yml, G-66). It scans only the
+  # commits this run tests, so one unmerged branch with a finding cannot fail
+  # every other PR. Always runs: a secret can land in any file.
+  gitleaks:
+    name: Gitleaks
+    permissions:
+      contents: read
+    uses: MustardSeedNetworks/.github/.github/workflows/gitleaks.yml@7249cc2aa15449e03df9b5ec203d1d63d5afdc5c # v1.22.0
+
   # phone-width is a product-shell check at 390x844. ui/ here is a
   # style-less TypeScript library (contracts and webauthn): no routes, no
   # page header, no index.html. The gate does not apply.
@@ -466,7 +443,7 @@ jobs:
       - build-test-windows
       - govulncheck
       - lint
-      - security
+      - gitleaks
       - license-check
       - dependency-review
       - codeql-alert-gate
