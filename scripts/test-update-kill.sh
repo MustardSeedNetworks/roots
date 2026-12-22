@@ -8,7 +8,10 @@
 #
 # The host is a container running systemd. `kill` sends it SIGKILL, which stops
 # every process at once, dpkg or rpm included, and starting it again boots it.
-# What this cannot show is data the kernel had not written to the disk yet.
+#
+# HOST=vm uses a virtual machine from the distribution's cloud image instead,
+# and kills QEMU. The guest then also loses what it had not written to its disk
+# yet, as in a power cut, which a container never does. It needs KVM.
 #
 # Needs podman and Go. ENGINE="sudo podman" runs the containers as root.
 set -euo pipefail
@@ -26,7 +29,12 @@ esac
 image=widget-kill-$kind
 host=widget-kill-$kind-$$
 work=$(mktemp -d)
-trap '$engine rm -f -t 0 "$host" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+cleanup() {
+	$engine rm -f -t 0 "$host" >/dev/null 2>&1 || true
+	[[ ! -s $work/qemu.pid ]] || kill -KILL "$(cat "$work/qemu.pid")" 2>/dev/null || true
+	rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
@@ -82,7 +90,62 @@ BUILD
 printf 'FROM %s\nRUN %s\nCMD ["/sbin/init"]\n' "$base" "$setup" | $engine build -q -t "$image" - >/dev/null
 $engine run --rm -v "$work:/work:Z" "$image" bash /work/build.sh
 
-run() { $engine exec "$host" "$@"; }
+# --- the host -----------------------------------------------------------------
+if [[ ${HOST:-container} == vm ]]; then
+	case $kind in
+	deb)
+		images=https://cloud-images.ubuntu.com/releases/26.04/release
+		disk=ubuntu-26.04-server-cloudimg-amd64.img sums=SHA256SUMS
+		;;
+	rpm)
+		images=https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images
+		disk=$(curl -fsSL "$images/" | grep -o 'Fedora-Cloud-Base-Generic-44-[0-9.]*\.x86_64\.qcow2' | head -1)
+		sums=$(curl -fsSL "$images/" | grep -o 'Fedora-Cloud-44-[0-9.]*-x86_64-CHECKSUM' | head -1)
+		;;
+	esac
+	curl -fsSL -o "$work/$disk" "$images/$disk"
+	want=$(curl -fsSL "$images/$sums" | grep -F "$disk" | grep -oE '[0-9a-f]{64}' | head -1)
+	[[ -n $want ]] && echo "$want  $work/$disk" | sha256sum -c --quiet
+	ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+	printf '#cloud-config\ndisable_root: false\nssh_pwauth: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' \
+		"$(cat "$work/key.pub")" >"$work/user-data"
+	printf 'instance-id: widget\nlocal-hostname: widget\n' >"$work/meta-data"
+	cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
+	qemu-img resize -q "$work/$disk" 8G
+
+	run() {
+		ssh -q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+			-o ConnectTimeout=3 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 root@127.0.0.1 "$(printf '%q ' "$@")"
+	}
+	host_start() {
+		qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 2048 -display none -daemonize -pidfile "$work/qemu.pid" \
+			-drive "file=$work/run.qcow2,if=virtio" -drive "file=$work/seed.img,if=virtio,format=raw" \
+			-nic user,model=virtio,hostfwd=tcp:127.0.0.1:2222-:22
+	}
+	host_cut() {
+		kill -KILL "$(cat "$work/qemu.pid")"
+		while kill -0 "$(cat "$work/qemu.pid")" 2>/dev/null; do sleep 0.1; done
+	}
+	host_fresh() {
+		[[ ! -s $work/qemu.pid ]] || host_cut 2>/dev/null || true
+		qemu-img create -q -f qcow2 -F qcow2 -b "$work/$disk" "$work/run.qcow2"
+		host_start
+		wait_up || return 1
+		tar -C "$work" -cf - releases | run tar -C /opt -xf -
+	}
+	latest() { run bash -c "echo $1 >/opt/releases/latest"; }
+else
+	run() { $engine exec "$host" "$@"; }
+	host_start() { $engine start "$host" >/dev/null; }
+	host_cut() { $engine kill -s KILL "$host" >/dev/null; }
+	host_fresh() {
+		$engine rm -f -t 0 "$host" >/dev/null 2>&1 || true
+		$engine run -d --name "$host" --systemd=always --privileged -v "$work/releases:/opt/releases:Z" "$image" >/dev/null
+		wait_up
+	}
+	latest() { echo "$1" >"$work/releases/latest"; }
+fi
+
 fail() {
 	echo "FAIL ($kind, target $target, killed after ${delay}s): $*" >&2
 	run journalctl --no-pager -n 40 >&2 || true
@@ -90,7 +153,7 @@ fail() {
 	exit 1
 }
 wait_up() {
-	for _ in $(seq 60); do
+	for _ in $(seq 180); do
 		# "degraded" exits non-zero, and is up all the same.
 		state=$(run systemctl is-system-running 2>/dev/null || true)
 		[[ $state == running || $state == degraded ]] && return 0
@@ -101,24 +164,23 @@ wait_up() {
 
 # start_host boots a fresh host with 1.0.0 installed on its own state.
 start_host() {
-	$engine rm -f -t 0 "$host" >/dev/null 2>&1 || true
-	$engine run -d --name "$host" --systemd=always --privileged -v "$work/releases:/opt/releases:Z" "$image" >/dev/null
-	wait_up || fail "the container did not boot"
+	host_fresh || fail "the host did not boot"
 	run bash -c 'for i in $(seq 40); do mkdir -p /var/lib/widget/part$i; echo 1 >/var/lib/widget/part$i/schema; done'
 	run bash -c "$([[ $kind == deb ]] && echo 'dpkg -i /opt/releases/v1.0.0/*.deb' || echo 'rpm -U /opt/releases/v1.0.0/*.rpm') >/dev/null 2>&1"
 	[[ $(serving) == 1.0.0 ]] || fail "1.0.0 did not come up"
+	run sync
 }
 
 # cut_update starts the update to $target and cuts the host off after $delay.
 cut_update() {
-	echo "v$target" >"$work/releases/latest"
+	latest "v$target"
 	run systemd-run -q --unit widget-update /usr/bin/widget update
 	sleep "$delay"
-	$engine kill -s KILL "$host" >/dev/null
-	$engine start "$host" >/dev/null
-	wait_up || fail "the container did not boot again"
+	host_cut
+	host_start
+	wait_up || fail "the host did not boot again"
 	# Nothing newer is on offer when the update is settled.
-	echo v1.0.0 >"$work/releases/latest"
+	latest v1.0.0
 }
 
 serving() { run curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:9123/; }
@@ -154,7 +216,7 @@ for ((n = 0; n < kills; n++)); do
 	[[ $version == 1.0.0 ]] && ended_old=$((ended_old + 1)) || ended_new=$((ended_new + 1))
 	echo "ok: to $target, killed after ${delay}s, settled on $version"
 done
-echo "$kind: $kills kills, $ended_old settled on the old release and $ended_new on the new one"
+echo "$kind on a ${HOST:-container}: $kills kills, $ended_old settled on the old release and $ended_new on the new one"
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
 target=4.0.0 delay=6
