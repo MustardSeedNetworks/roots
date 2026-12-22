@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.73.0](https://github.com/MustardSeedNetworks/roots/compare/v0.72.1...v0.73.0) (2026-12-22)
+
+
+### Features
+
+* **securedir:** replace a file with a private one ([#684](https://github.com/MustardSeedNetworks/roots/issues/684)) ([3654240](https://github.com/MustardSeedNetworks/roots/commit/3654240c2dc6ceabaab8525c5ac67e5ae373d7ff))
+
 ## [0.72.1](https://github.com/MustardSeedNetworks/roots/compare/v0.72.0...v0.72.1) (2026-12-22)
 
 
