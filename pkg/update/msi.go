@@ -88,7 +88,7 @@ func (m msiMethod) install(ctx context.Context, path string, replaced []string) 
 	}
 	err = m.msiexec(ctx, msiexec, path, firewall, replaced)
 	if _, statErr := os.Lstat(m.exe); errors.Is(statErr, os.ErrNotExist) {
-		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), os.Rename(aside, m.exe))
+		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), rename(aside, m.exe))
 	}
 	return err
 }
