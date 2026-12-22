@@ -13,6 +13,12 @@ Its exports are `supportsPasskeys`, `createPasskeyCredential` and
 `pkg/apierr` body and the older seed and stem bodies into one `ApiError`. No
 rendering or transport belongs here.
 
+## Session refresh
+
+`src/refresh.ts` exports `createSessionRefresh`: one shared refresh per page,
+sent so it outlives the page, and one more try after a refused one. No CSRF
+token, session state or sign-out belongs here.
+
 ## Product boundary
 
 Each screen takes a product adapter: transport, copy and test IDs. Adapters
