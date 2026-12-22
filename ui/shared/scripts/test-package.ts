@@ -99,6 +99,7 @@ try {
     'useScrollable',
     'useTableLabels',
     'useVirtualWindow',
+    'e2e/a11y',
     'e2e/auth',
     'e2e/controlScale',
     'e2e/density',
