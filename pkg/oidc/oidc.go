@@ -11,7 +11,8 @@
 //
 // A [Provider] makes no network call until the first [Provider.Begin], so a
 // configured but unused provider never contacts its issuer. Discovery must
-// report exactly the configured issuer, and every endpoint must be HTTPS.
+// report exactly the configured issuer, and every endpoint must be HTTPS. The
+// code exchange follows no redirect.
 //
 // A ceremony's state, nonce and PKCE verifier are random, live
 // [CeremonyTTL], and are spent by the first [Provider.Complete] that names
@@ -384,11 +385,18 @@ func (p *Provider) exchange(ctx context.Context, meta *metadata, code, verifier 
 		// RFC 6749 §2.3.1: form-encode both halves before Basic encoding.
 		req.SetBasicAuth(url.QueryEscape(p.cfg.ClientID), url.QueryEscape(p.cfg.ClientSecret))
 	}
-	resp, err := p.client.Do(req)
+	// A 307 or 308 would resend the code, the verifier and a client secret
+	// posted in the form to wherever it points.
+	client := *p.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrExchange, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", fmt.Errorf("%w: status %d: the token endpoint redirected", ErrExchange, resp.StatusCode)
+	}
 
 	var body struct {
 		IDToken string `json:"id_token"`
