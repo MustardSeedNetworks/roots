@@ -195,6 +195,7 @@ describe('a refresh that cannot say whether the session is over', () => {
   };
 
   test.each([
+    [409, 'conflict'],
     [429, 'rate_limited'],
     [503, 'unavailable'],
     [500, 'internal'],

@@ -16,7 +16,7 @@ export type RefreshResult =
   | { outcome: 'refreshed'; answer: Response }
   /** A 401: this refresh token is no good. Another tab may have spent it for a new session. */
   | { outcome: 'refused' }
-  /** A 429, a 5xx or no answer at all: the session may still be good. */
+  /** A 409 (another tab just redeemed the token), a 429, a 5xx or no answer: it may still be good. */
   | { outcome: 'undecided'; error: SessionUndecidedError };
 
 /**
@@ -57,10 +57,10 @@ export interface SessionRefresh {
   /**
    * Sends a request, and when it was refused for want of a session, refreshes
    * once and sends it again. `send` runs twice at most, so it must build its
-   * headers itself. A refusal that comes back means the session is over, and
-   * only then may the caller sign out or have the cookies dropped: a tab that
-   * dropped them on the refresh's own 401 would delete the ones another tab
-   * just got. When the refresh was undecided and the request is refused again,
+   * headers itself. A refusal that comes back means the session is over: show
+   * sign-in, but send no sign-out, which could end the session another tab was
+   * just given. The daemon clears a dead session's cookies itself.
+   * When the refresh was undecided and the request is refused again,
    * it throws SessionUndecidedError.
    */
   (send: () => Promise<Response>): Promise<Response>;
