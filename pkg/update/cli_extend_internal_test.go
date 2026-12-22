@@ -96,3 +96,63 @@ func TestCLIExtendFollowsTheUpdate(t *testing.T) {
 		})
 	}
 }
+
+// A saved request starts the service's trigger, a second updater that could win
+// the run lock from the command that saved it. The command would then blame a
+// run that is not there while the trigger installed.
+func TestCLIManualNeverSavesItsRequest(t *testing.T) {
+	for name, running := range map[string]bool{"installs": false, "is refused during a run": true} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+			c, _, _ := testCLI(t, dataDir)
+			c.updater = func(context.Context, string) (*Updater, error) {
+				return &Updater{
+					Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"},
+					Method: plainInstall{}, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
+					Health: c.DaemonHealth,
+				}, nil
+			}
+			c.Extend = func(context.Context, *Updater) func() error {
+				wantNoRequest(t, dataDir)
+				return func() error { return nil }
+			}
+			if running {
+				release, err := NewRunGuard(dataDir).Acquire()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+			if err := c.Run(t.Context(), Args{}); errors.Is(err, ErrRunActive) != running {
+				t.Fatalf("Run = %v, want ErrRunActive: %v", err, running)
+			}
+			// Refused means refused: nothing is left to install when the run ends.
+			wantNoRequest(t, dataDir)
+		})
+	}
+}
+
+// The command still overrides a rollback hold, and answers a kept request.
+func TestCLIManualInstallsAHeldRelease(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"automatic"}`)
+	c, out, _ := testCLI(t, dataDir)
+	holdRelease(t, c, "1.3.0")
+	if err := SaveRequest(dataDir, Request{Action: ActionInstall, Trigger: TriggerAutomatic, By: "widget (scheduled)"}); err != nil {
+		t.Fatal(err)
+	}
+	c.updater = func(context.Context, string) (*Updater, error) {
+		return &Updater{
+			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"}, Method: plainInstall{},
+			DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+		}, nil
+	}
+	if err := c.Run(t.Context(), Args{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "overriding the rollback hold") {
+		t.Errorf("output = %q", out)
+	}
+	wantNoRequest(t, dataDir)
+}

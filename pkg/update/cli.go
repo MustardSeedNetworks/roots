@@ -227,7 +227,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 		}
 	}
 	c.Log.InfoContext(ctx, "update due", "event", "update.due", "trigger", string(trigger))
-	installed, err := c.install(ctx, settings.SourceSpec())
+	installed, err := c.install(ctx, settings.SourceSpec(), nil)
 	switch {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
@@ -290,10 +290,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	}
 	held := (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).held()
 	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "cli"}
-	if err = SaveRequest(c.DataDir, req); err != nil {
-		return err
-	}
-	installed, err := c.install(ctx, source)
+	installed, err := c.install(ctx, source, &req)
 	switch {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
@@ -332,11 +329,12 @@ func outcomeLine(running, installed, held string) string {
 }
 
 // install runs one verified in-place update from source, records its outcome
-// for the Settings notice, and logs it.
-func (c CLI) install(ctx context.Context, source string) (string, error) {
+// for the Settings notice, and logs it. req is an install asked for on this
+// command line; without one the updater answers the saved request.
+func (c CLI) install(ctx context.Context, source string, req *Request) (string, error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	installed, extensionErr, err := c.runUpdater(ctx, source)
+	installed, extensionErr, err := c.runUpdater(ctx, source, req)
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
@@ -360,7 +358,9 @@ func (c CLI) install(ctx context.Context, source string) (string, error) {
 // runUpdater runs the updater, which takes the request once it holds the run
 // lock. A failure before that point takes the request too, so a request still
 // causes at most one attempt. extensionErr is what [CLI.Extend] reported.
-func (c CLI) runUpdater(ctx context.Context, source string) (installed string, extensionErr, err error) {
+func (c CLI) runUpdater(
+	ctx context.Context, source string, req *Request,
+) (installed string, extensionErr, err error) {
 	build := c.newUpdater
 	if c.updater != nil {
 		build = c.updater
@@ -370,6 +370,7 @@ func (c CLI) runUpdater(ctx context.Context, source string) (installed string, e
 		_, _, takeErr := TakeRequest(c.DataDir)
 		return "", nil, errors.Join(err, takeErr)
 	}
+	updater.request = req
 	finish := func() error { return nil }
 	if c.Extend != nil {
 		finish = c.Extend(ctx, updater)
