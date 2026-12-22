@@ -189,6 +189,34 @@ describe('one tab', () => {
   });
 });
 
+describe('the first request of a page load, with only the refresh cookie left', () => {
+  test('is renewed rather than taken for signed out', async () => {
+    browser.access = null;
+    expect(await status(openTab().get())).toBe(200);
+    expect(browser.refreshes).toEqual(['renewed']);
+  });
+
+  test('also when the session check says so in its body and not with a 401', async () => {
+    browser.access = null;
+    const page = browser.page();
+    vi.stubGlobal('fetch', page.fetch);
+    const withSession = createSessionRefresh({ onSessionChanged: changed });
+    const session = await withSession(
+      async () => ((await page.request()).ok ? 'authenticated' : 'anonymous'),
+      (outcome) => outcome.status === 'fulfilled' && outcome.value === 'anonymous',
+    );
+    expect(session).toBe('authenticated');
+  });
+
+  test('a visitor with no session costs one refresh, and is signed out', async () => {
+    browser.access = null;
+    browser.refresh = '';
+    const tab = openTab();
+    expect(await status(tab.get())).toBe(401);
+    expect(browser.refreshes).toEqual(['refused']);
+  });
+});
+
 describe('a page that goes away while it refreshes', () => {
   test('the next page is still signed in', async () => {
     browser.access = null;

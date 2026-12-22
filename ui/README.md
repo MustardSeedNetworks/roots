@@ -59,10 +59,16 @@ that carries the next token; never give it a signal that aborts with the page.
 And a refused refresh still sends the request once more, because another tab may
 have refreshed first and left a live session in the shared cookies.
 
+Send every request that needs a session through the same function, the check on
+page load included: by then the access cookie may have expired with only the
+refresh cookie left. It also knows which refusals are late. A request refused
+after a refresh it was sent before is sent again without a second refresh.
+
 CSRF tokens stay in the product. `onSessionChanged` runs after every refresh,
 refused ones included, before anything is sent again: drop the token kept for
 the old session there. A transport that throws its refusals (Connect) passes a
-second argument that recognises one.
+second argument that recognises one, as does a session check that answers 200
+and says "anonymous" in its body.
 
 ## Step-up
 
