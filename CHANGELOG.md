@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.75.0](https://github.com/MustardSeedNetworks/roots/compare/v0.74.0...v0.75.0) (2026-12-22)
+
+
+### Features
+
+* **update:** keep named files across a rollback, and finish one cut short ([#709](https://github.com/MustardSeedNetworks/roots/issues/709)) ([c31b5a7](https://github.com/MustardSeedNetworks/roots/commit/c31b5a7bebe60e229ead3d4cd49a69c030dc8160)), closes [#707](https://github.com/MustardSeedNetworks/roots/issues/707)
+
+
+### Bug Fixes
+
+* **deps:** update pkcs7 past two published advisories ([#714](https://github.com/MustardSeedNetworks/roots/issues/714)) ([4fec015](https://github.com/MustardSeedNetworks/roots/commit/4fec0159506ab37e4eed9a0eca1532654d77416c))
+* **session:** keep both tabs signed in when one loses the refresh race ([#711](https://github.com/MustardSeedNetworks/roots/issues/711)) ([2d4ffe3](https://github.com/MustardSeedNetworks/roots/commit/2d4ffe37362f21432210ef466a19ff46474bca79))
+* **truststore:** trust a packaged service's own certificate ([#710](https://github.com/MustardSeedNetworks/roots/issues/710)) ([4c6c1c7](https://github.com/MustardSeedNetworks/roots/commit/4c6c1c7719f28cd5d260af91c750d99d454ab260))
+
 ## [0.74.0](https://github.com/MustardSeedNetworks/roots/compare/v0.73.0...v0.74.0) (2026-12-22)
 
 

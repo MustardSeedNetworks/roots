@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.24.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.23.0...auth-ui-v0.24.0) (2026-12-22)
+
+
+### Features
+
+* **account:** offer to revoke API tokens with a password change ([#720](https://github.com/MustardSeedNetworks/roots/issues/720)) ([29936f2](https://github.com/MustardSeedNetworks/roots/commit/29936f253f5166628484c2efa3a09f7c3acfd31c))
+
+
+### Bug Fixes
+
+* **session:** keep both tabs signed in when one loses the refresh race ([#711](https://github.com/MustardSeedNetworks/roots/issues/711)) ([2d4ffe3](https://github.com/MustardSeedNetworks/roots/commit/2d4ffe37362f21432210ef466a19ff46474bca79))
+
 ## [0.23.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.22.0...auth-ui-v0.23.0) (2026-12-22)
 
 
