@@ -4,13 +4,16 @@ package updatetest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -41,14 +44,15 @@ type MSI struct {
 // back, as the update verb does: with the installed executable in use, and
 // from the scheduled task that the package registers again. After each step
 // the executable, the service and the task are the package's, the task that
-// was running still runs, and a firewall rule the operator declined is still
-// absent. It uninstalls the product when the test ends.
+// was running still runs, a firewall rule the operator declined is still
+// absent, and the service keeps the environment the operator gave it. It uninstalls the product when the test ends.
 func (m MSI) Run(t *testing.T) {
 	t.Helper()
 	h := host{T: t, msi: m, exe: filepath.Join(
 		os.Getenv("ProgramFiles"), m.Product.WindowsPackage.InstallDir, m.Product.Name+".exe")}
 	h.run("msiexec.exe", "/i", m.Older, "/qn", "/norestart", "FIREWALL=0", "TRUSTCERT=0")
 	t.Cleanup(h.uninstall)
+	h.setEnvironment()
 	h.assertInstalled(m.OlderVersion)
 
 	h.run("schtasks.exe", "/Create", "/F", "/TN", m.Task, "/SC", "DAILY", "/ST", "03:00", "/RU", "SYSTEM", "/TR", standIn)
@@ -116,9 +120,48 @@ func (h host) assertInstalled(version string) {
 	if out := h.run("sc.exe", "query", h.msi.Product.WindowsService); !strings.Contains(out, "RUNNING") {
 		h.Fatalf("the service is not running:\n%s", out)
 	}
+	if env := h.environment(); !slices.Equal(env, operatorEnvironment()) {
+		h.Fatalf("the service's environment is %q, want the operator's %q", env, operatorEnvironment())
+	}
 	if out := h.run("schtasks.exe", "/Query", "/TN", h.msi.Task, "/XML"); !strings.Contains(out, "update --scheduled") {
 		h.Fatalf("the update task is not the package's:\n%s", out)
 	}
+}
+
+// operatorEnvironment is what an operator sets on the service. No product reads
+// these names.
+func operatorEnvironment() []string {
+	return []string{"UPDATETEST_ADDR=127.0.0.1:1", `UPDATETEST_DIR=D:\a [b] {c}`}
+}
+
+func (h host) setEnvironment() {
+	h.Helper()
+	key := h.serviceKey(registry.SET_VALUE)
+	defer key.Close()
+	if err := key.SetStringsValue("Environment", operatorEnvironment()); err != nil {
+		h.Fatal(err)
+	}
+}
+
+func (h host) environment() []string {
+	h.Helper()
+	key := h.serviceKey(registry.QUERY_VALUE)
+	defer key.Close()
+	env, _, err := key.GetStringsValue("Environment")
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		h.Fatal(err)
+	}
+	return env
+}
+
+func (h host) serviceKey(access uint32) registry.Key {
+	h.Helper()
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
+		`SYSTEM\CurrentControlSet\Services\`+h.msi.Product.WindowsService, access)
+	if err != nil {
+		h.Fatal(err)
+	}
+	return key
 }
 
 func (h host) taskRunning() bool {
