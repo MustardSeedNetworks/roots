@@ -99,6 +99,13 @@ func judgeTrust(mode fs.FileMode, uid, owner uint32) error {
 	return nil
 }
 
+// The product's service account reads the policy, and it is neither the owner
+// nor the group of the file or its directory.
+const (
+	filePerm = 0o644
+	dirPerm  = 0o755
+)
+
 // createReadableTemp makes the temporary file and sets its mode explicitly,
 // so a restrictive umask cannot leave the service account unable to read
 // what root wrote.
@@ -112,4 +119,33 @@ func createReadableTemp(root *os.Root, _, name string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// createReadableDir makes dir and any missing parents, and sets the mode of
+// each one it makes, for the reason createReadableTemp does. A directory that
+// exists keeps its mode.
+func createReadableDir(dir string) error {
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	if err := createReadableDir(parent); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err = root.Mkdir(name, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil
+		}
+		return err
+	}
+	made, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(made.Chmod(dirPerm), made.Close())
 }

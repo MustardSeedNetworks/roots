@@ -23,7 +23,9 @@ import (
 // one run from a build tree.
 var ErrUnsupportedInstall = errors.New("this binary was not installed by a release package")
 
-const binaryMode = 0o755
+// maxMemberBytes bounds each file unpacked from a release zip, like the limit
+// pkg/release puts on a download, so an archive cannot fill the disk.
+const maxMemberBytes = 1 << 30
 
 // maxOldBinaries bounds the replaced executables that can still be running.
 const maxOldBinaries = 8
@@ -319,12 +321,11 @@ func HasService(method Method) bool {
 }
 
 // replaceBinary writes the new executable beside exe and renames it into
-// place, so exe is never half-written.
+// place, so exe is never half-written. Only the Windows install uses it, where
+// a file's access comes from its directory and not from the mode.
 func replaceBinary(exe string, write func(io.Writer) error) error {
 	next := exe + ".new"
-	// #nosec G302 -- an installed executable: the service account and operators
-	// run it, and neither is the owner.
-	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, binaryMode)
+	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -376,14 +377,22 @@ func extractZip(archive, member string, w io.Writer) error {
 		if f.Name != member {
 			continue
 		}
-		rc, openErr := f.Open()
-		if openErr != nil {
-			return openErr
-		}
-		_, copyErr := io.Copy(w, rc) // #nosec G110 -- the archive is verified against the release signature
-		return errors.Join(copyErr, rc.Close())
+		return copyMember(w, f, maxMemberBytes)
 	}
 	return fmt.Errorf("%s holds no %s", filepath.Base(archive), member)
+}
+
+// copyMember unpacks member to w and fails once it passes limit bytes.
+func copyMember(w io.Writer, member *zip.File, limit int64) error {
+	body, err := member.Open()
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(w, io.LimitReader(body, limit+1))
+	if err == nil && n > limit {
+		err = fmt.Errorf("%s unpacks to more than %d bytes", member.Name, limit)
+	}
+	return errors.Join(err, body.Close())
 }
 
 // extractSideFiles writes every file in archive but binary under dir, each
@@ -415,18 +424,12 @@ func extractMember(root *os.Root, member *zip.File) error {
 	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
 		return err
 	}
-	body, err := member.Open()
-	if err != nil {
-		return err
-	}
-	defer body.Close()
 	next := name + ".new"
 	file, err := root.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(file, body) // #nosec G110 -- the archive is verified against the release signature
-	if err = errors.Join(err, file.Close()); err == nil {
+	if err = errors.Join(copyMember(file, member, maxMemberBytes), file.Close()); err == nil {
 		err = root.Rename(next, name)
 	}
 	if err != nil {

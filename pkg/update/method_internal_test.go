@@ -4,9 +4,9 @@ package update
 
 import (
 	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -68,10 +68,24 @@ func TestZipInstallReplacesTheBinary(t *testing.T) {
 			t.Fatalf("%s = %q, %v; want %q", filepath.Base(path), got, err, want)
 		}
 	}
-	// Windows has no execute bit; elsewhere the binary must stay runnable.
-	info, err := os.Stat(exe)
-	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0) {
-		t.Fatalf("installed binary mode = %v, %v; want executable", info.Mode(), err)
+}
+
+func TestCopyMemberStopsAtItsLimit(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "widget.zip")
+	writeZip(t, archive, map[string]string{"widget.exe": "12345678"})
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+
+	var out bytes.Buffer
+	if err = copyMember(&out, zr.File[0], 8); err != nil || out.String() != "12345678" {
+		t.Fatalf("a file of exactly the limit: %q, %v", out.String(), err)
+	}
+	out.Reset()
+	if err = copyMember(&out, zr.File[0], 7); err == nil || out.Len() > 8 {
+		t.Fatalf("a file over the limit: wrote %d bytes, %v; want an error", out.Len(), err)
 	}
 }
 

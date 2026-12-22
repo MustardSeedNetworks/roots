@@ -92,3 +92,7 @@ func createReadableTemp(_ *os.Root, dir, name string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(handle), name), nil
 }
+
+// createReadableDir makes dir and any missing parents. Their access is
+// inherited from the directory above; Windows ignores the mode.
+func createReadableDir(dir string) error { return os.MkdirAll(dir, 0o700) }
