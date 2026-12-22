@@ -74,6 +74,12 @@ type CLI struct {
 	Log          *slog.Logger
 	Out          io.Writer
 	Messages     Messages
+	// Extend adds the product's own work to an update, such as a second package
+	// that follows the binary's: it wraps the Verifier and Method of the
+	// Updater built for this run. What it returns is called when the run ends
+	// and reports what the addition could not do. That never fails the update;
+	// it is logged and saved as the outcome's detail.
+	Extend func(ctx context.Context, u *Updater) func() error
 
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
@@ -330,8 +336,15 @@ func outcomeLine(running, installed, held string) string {
 func (c CLI) install(ctx context.Context, source string) (string, error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	installed, err := c.runUpdater(ctx, source)
-	if saveErr := SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, installed, err)); saveErr != nil {
+	installed, extensionErr, err := c.runUpdater(ctx, source)
+	status := StatusFor(time.Now(), c.Running, installed, err)
+	if extensionErr != nil {
+		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
+		if err == nil {
+			status.Error = extensionErr.Error()
+		}
+	}
+	if saveErr := SaveStatus(c.DataDir, status); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
 	}
 	switch {
@@ -346,8 +359,8 @@ func (c CLI) install(ctx context.Context, source string) (string, error) {
 
 // runUpdater runs the updater, which takes the request once it holds the run
 // lock. A failure before that point takes the request too, so a request still
-// causes at most one attempt.
-func (c CLI) runUpdater(ctx context.Context, source string) (string, error) {
+// causes at most one attempt. extensionErr is what [CLI.Extend] reported.
+func (c CLI) runUpdater(ctx context.Context, source string) (installed string, extensionErr, err error) {
 	build := c.newUpdater
 	if c.updater != nil {
 		build = c.updater
@@ -355,9 +368,14 @@ func (c CLI) runUpdater(ctx context.Context, source string) (string, error) {
 	updater, err := build(ctx, source)
 	if err != nil {
 		_, _, takeErr := TakeRequest(c.DataDir)
-		return "", errors.Join(err, takeErr)
+		return "", nil, errors.Join(err, takeErr)
 	}
-	return updater.Run(ctx)
+	finish := func() error { return nil }
+	if c.Extend != nil {
+		finish = c.Extend(ctx, updater)
+	}
+	installed, err = updater.Run(ctx)
+	return installed, finish(), err
 }
 
 // newUpdater makes no network request, so a rollback never needs the saved
