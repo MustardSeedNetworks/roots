@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.21.0...auth-ui-v0.22.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** share the session refresh in auth-ui ([#686](https://github.com/MustardSeedNetworks/roots/issues/686)) ([5bc3909](https://github.com/MustardSeedNetworks/roots/commit/5bc3909b4426069d6347ae8344af8077581a7151))
+
 ## [0.21.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.20.0...auth-ui-v0.21.0) (2026-12-22)
 
 
