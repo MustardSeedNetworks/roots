@@ -77,6 +77,8 @@ type CLI struct {
 
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
+	// updater replaces newUpdater in tests, where no package owns the binary.
+	updater func(ctx context.Context, source string) (*Updater, error)
 }
 
 // Run checks the flags, then the privilege, creates a missing data directory,
@@ -184,15 +186,17 @@ func (c CLI) configure(args Args) error {
 
 // scheduled is what the update timer and the Install trigger run. It decides
 // from the data directory alone, before any network call, whether anything is
-// due, and whether a run holds the lock: a request made during a run is left
-// in place, and the service raises it again when the run ends. An automatic
-// install a run blocks is kept the same way, as a request ([CLI.keepAutomatic]),
-// so it does not wait a day for the next timer. Nothing it finds is an error
-// except a failed install.
+// due. An administrator's request made during a run is left in place, also
+// before any network call, and the service raises it again when the run ends.
+// An automatic install looks up the release first, and only one that has a
+// release to install is kept the same way ([CLI.keepAutomatic]), so it does
+// not wait a day for the next timer. Nothing it finds is an error except a
+// failed install.
 func (c CLI) scheduled(ctx context.Context) error {
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
-		c.Log.InfoContext(ctx, "an install request was dropped: updates are off or setup is not complete",
+		c.Log.InfoContext(ctx, "an install request was dropped: updates are off, "+
+			"setup is not complete, or automatic updates were turned off while it waited",
 			"event", "update.skipped", "reason", "request_dropped")
 	}
 	if err != nil {
@@ -205,15 +209,16 @@ func (c CLI) scheduled(ctx context.Context) error {
 		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
 		return nil
 	}
-	active, err := runLockHeld(c.DataDir)
-	if err != nil {
-		return err
-	}
-	if active {
-		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
-			"event", "update.skipped", "reason", "run_active")
-		return errors.Join(c.keepAutomatic(trigger),
-			SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", ErrRunActive)))
+	if trigger != TriggerAutomatic {
+		active, lockErr := runLockHeld(c.DataDir)
+		if lockErr != nil {
+			return lockErr
+		}
+		if active {
+			c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
+				"event", "update.skipped", "reason", "run_active")
+			return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", ErrRunActive))
+		}
 	}
 	c.Log.InfoContext(ctx, "update due", "event", "update.due", "trigger", string(trigger))
 	installed, err := c.install(ctx, settings.SourceSpec())
@@ -225,9 +230,12 @@ func (c CLI) scheduled(ctx context.Context) error {
 			"event", "update.skipped", "reason", "held")
 		return nil
 	case errors.Is(err, ErrRunActive):
-		c.Log.InfoContext(ctx, "a run started; the update waits for it to end",
+		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
-		return c.keepAutomatic(trigger)
+		if trigger == TriggerAutomatic {
+			return c.keepAutomatic(err)
+		}
+		return nil
 	case err != nil:
 		return err
 	}
@@ -235,20 +243,30 @@ func (c CLI) scheduled(ctx context.Context) error {
 	return err
 }
 
-// keepAutomatic turns an automatic install that a run blocked into an install
-// request, which the service raises again when the run's last hold is
-// released. Due reports the automatic trigger only while no request waits, so
-// this never replaces an administrator's request, and a later scheduled run
-// during the same run finds the request and writes nothing. A manual or UI
-// install replaces it with its own.
-func (c CLI) keepAutomatic(trigger Trigger) error {
-	if trigger != TriggerAutomatic {
+// keepAutomatic turns an automatic install that a run blocked into a request
+// naming the release it waits to install, which the service raises again when
+// the run's last hold is released. It stays an automatic install: the hold and
+// the mode are checked again when it is taken. It never replaces a request an
+// administrator made meanwhile, and it leaves a kept one that already names
+// the release alone, because writing the file starts the verb again.
+func (c CLI) keepAutomatic(blocked error) error {
+	active, ok := errors.AsType[runActiveError](blocked)
+	if !ok {
+		return nil // a rollback request arrived; it waits as it is
+	}
+	pending, found, err := PendingRequest(c.DataDir)
+	if err != nil {
+		return err
+	}
+	if found && (pending.Trigger != TriggerAutomatic || pending.Version == active.version) {
 		return nil
 	}
 	return SaveRequest(c.DataDir, Request{
 		Action:      ActionInstall,
+		Trigger:     TriggerAutomatic,
 		RequestedAt: time.Now().UTC(),
 		By:          c.Product.Name + " (scheduled)",
+		Version:     active.version,
 	})
 }
 
@@ -265,7 +283,8 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 		source = args.Source
 	}
 	held := heldRelease(c.Product, c.DataDir)
-	if err = SaveRequest(c.DataDir, Request{Action: ActionInstall, RequestedAt: time.Now().UTC(), By: "cli"}); err != nil {
+	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "cli"}
+	if err = SaveRequest(c.DataDir, req); err != nil {
 		return err
 	}
 	installed, err := c.install(ctx, source)
@@ -273,7 +292,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
 	case errors.Is(err, ErrRunActive):
-		return runActiveError{message: c.Messages.RunActive}
+		return manualBlockedError{message: c.Messages.RunActive}
 	case err != nil:
 		return err
 	}
@@ -286,12 +305,12 @@ func (c CLI) upToDate(err error) error {
 	return err
 }
 
-// runActiveError is a manual install refused by a run, in the product's
+// manualBlockedError is a manual install refused by a run, in the product's
 // words.
-type runActiveError struct{ message string }
+type manualBlockedError struct{ message string }
 
-func (e runActiveError) Error() string { return e.message }
-func (runActiveError) Unwrap() error   { return ErrRunActive }
+func (e manualBlockedError) Error() string { return e.message }
+func (manualBlockedError) Unwrap() error   { return ErrRunActive }
 
 // outcomeLine is the line an install prints. held is the release an earlier
 // rollback held back, which an administrator's install overrides.
@@ -329,7 +348,11 @@ func (c CLI) install(ctx context.Context, source string) (string, error) {
 // lock. A failure before that point takes the request too, so a request still
 // causes at most one attempt.
 func (c CLI) runUpdater(ctx context.Context, source string) (string, error) {
-	updater, err := c.newUpdater(ctx, source)
+	build := c.newUpdater
+	if c.updater != nil {
+		build = c.updater
+	}
+	updater, err := build(ctx, source)
 	if err != nil {
 		_, _, takeErr := TakeRequest(c.DataDir)
 		return "", errors.Join(err, takeErr)

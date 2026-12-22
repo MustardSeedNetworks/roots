@@ -392,7 +392,7 @@ func TestUpdateIgnoresCancellationOnceStarted(t *testing.T) {
 // attempt that got the lock answers the request, whatever its outcome.
 func TestUpdateTakesTheRequestUnderTheRunLock(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.29.0")
-	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -421,7 +421,7 @@ func TestUpdateTakesTheRequestUnderTheRunLock(t *testing.T) {
 // is answered rather than left to fail the same way again.
 func TestUpdateReportsUpToDateDuringARun(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.28.0")
-	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	release, err := update.NewRunGuard(f.dataDir).Acquire()

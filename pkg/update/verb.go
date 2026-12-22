@@ -18,7 +18,8 @@ const (
 	TriggerNone Trigger = ""
 	// TriggerRequest is an administrator's Install button.
 	TriggerRequest Trigger = "request"
-	// TriggerAutomatic is the automatic install mode.
+	// TriggerAutomatic is the automatic install mode, and an automatic install
+	// kept while a run was active.
 	TriggerAutomatic Trigger = "automatic"
 	// TriggerRollback is an administrator's rollback request. It makes no
 	// network request, so the callout gate does not hold it.
@@ -31,7 +32,8 @@ const (
 // run and runs on the next trigger after it. An install request is honoured
 // only while the [CalloutGate] is open: one left behind after updates were
 // turned off, or found before setup is complete, is dropped, and dropped
-// reports that. A rollback request calls out nowhere, so it is due whatever
+// reports that. A kept automatic install ([TriggerAutomatic]) is dropped too
+// unless the mode is still automatic. A rollback request calls out nowhere, so it is due whatever
 // the gate says. A request or settings file the verb cannot read drops the
 // request too, so a trigger that fires while the file exists cannot run the
 // verb in a loop. Nothing calls out before setup is complete; a missing setup
@@ -62,10 +64,11 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 		return TriggerNone, settings, requested, errors.Join(err, removeRequest(root))
 	}
 	open := err == nil
+	kept := requested && req.Trigger == TriggerAutomatic
 	switch {
-	case requested && !open:
+	case requested && !open, kept && !settings.Automatic():
 		return TriggerNone, settings, true, removeRequest(root)
-	case requested:
+	case requested && !kept:
 		return TriggerRequest, settings, false, nil
 	case !open:
 		return TriggerNone, settings, false, nil

@@ -30,6 +30,14 @@ var ErrNotNewer = errors.New("no newer release is available")
 // updates mid-run.
 var ErrRunActive = errors.New("a run is active; update after it finishes")
 
+// runActiveError is ErrRunActive for an install whose release is known.
+type runActiveError struct{ version string }
+
+func (e runActiveError) Error() string {
+	return fmt.Sprintf("%v (%s is waiting)", ErrRunActive, e.version)
+}
+func (runActiveError) Unwrap() error { return ErrRunActive }
+
 // ErrRolledBack reports an update that failed after the service stopped and
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
@@ -67,12 +75,13 @@ type Updater struct {
 // failure after the service stopped, it restores the state copy and the
 // previous version before returning the error. A rollback request restores
 // the kept rollback point instead and makes no network request. An automatic
-// run that finds only the release an administrator rolled back returns
-// ErrHeld.
+// run, or the request one left behind ([TriggerAutomatic]), that finds only
+// the release an administrator rolled back returns ErrHeld.
 //
-// The version check comes before the run lock, which only an install needs:
-// a product that is already current reports ErrNotNewer even while a run
-// holds the lock (stem's reflector holds it for its whole life).
+// The version and hold checks come before the run lock, which only an install
+// needs: a product with nothing to install reports ErrNotNewer or ErrHeld
+// even while a run holds the lock (stem's reflector holds it for its whole
+// life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
 	base := u.Log
 	if base == nil {
@@ -85,11 +94,14 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	resolved := peekErr == nil && (!waiting || pending.Action != ActionRollback)
 	if resolved {
 		var err error
-		if tgt, err = u.resolve(ctx); err != nil {
+		tgt, err = u.resolve(ctx)
+		if err == nil && (!waiting || pending.Trigger == TriggerAutomatic) {
+			err = u.checkHold(tgt.to)
+		}
+		if err != nil {
 			// This attempt answers the request, whatever its outcome.
 			if waiting {
-				_, _, takeErr := TakeRequest(u.DataDir)
-				err = errors.Join(err, takeErr)
+				err = errors.Join(err, dropRequest(u.DataDir, pending))
 			}
 			return "", err
 		}
@@ -97,6 +109,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
+		if resolved {
+			return "", runActiveError{version: tgt.to}
+		}
 		return "", ErrRunActive
 	}
 	if err != nil {
@@ -118,8 +133,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		}
 	}
 	from, to := tgt.from, tgt.to
-	if !requested && u.held() == to {
-		return "", fmt.Errorf("%w: %s", ErrHeld, to)
+	if !requested || req.Trigger == TriggerAutomatic {
+		if err = u.checkHold(to); err != nil {
+			return "", err
+		}
 	}
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
