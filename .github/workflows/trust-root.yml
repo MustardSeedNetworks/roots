@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0
       - run: go test -run TestEmbeddedTrustedRootIsCurrent -v ./pkg/release
         env:
           ROOTS_LIVE_TRUST_ROOT: "1"

@@ -28,4 +28,4 @@ jobs:
       id-token: write
       contents: read
       actions: read
-    uses: MustardSeedNetworks/.github/.github/workflows/scorecard.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/scorecard.yml@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0
