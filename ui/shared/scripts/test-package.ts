@@ -87,6 +87,7 @@ try {
     'accessibleName',
     'cx',
     'documentTitle',
+    'lazyPage',
     'railVersion',
     'storage',
     'themeStore',
