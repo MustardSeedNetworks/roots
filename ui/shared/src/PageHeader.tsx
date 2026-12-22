@@ -76,7 +76,9 @@ export function PageHeader({
         {...(renderBreadcrumbLink ? { renderLink: renderBreadcrumbLink } : {})}
       />
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <div className="min-w-0 flex-1">
+        {/* On a phone the title takes the whole row, so the actions wrap under it
+            instead of squeezing it: with a zero basis it never wraps. */}
+        <div className="min-w-0 grow basis-full sm:basis-0">
           <p className="kicker mb-1" data-testid="page-header-eyebrow">
             {kicker}
           </p>
