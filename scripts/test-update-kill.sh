@@ -86,6 +86,8 @@ for version in 1.0.0 2.0.0 3.0.0 4.0.0; do
 		dpkg-deb -b "$root" "$out/widget_${version}_amd64.deb" >/dev/null
 	fi
 done
+# The script writes beside the packages, and a rootful container made them.
+chmod -R a+rwX /work/releases
 BUILD
 printf 'FROM %s\nRUN %s\nCMD ["/sbin/init"]\n' "$base" "$setup" | $engine build -q -t "$image" - >/dev/null
 $engine run --rm -v "$work:/work:Z" "$image" bash /work/build.sh
