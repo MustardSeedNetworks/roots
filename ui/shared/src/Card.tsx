@@ -175,38 +175,45 @@ export function Card({
       {hasHeader ? (
         <div
           className={cx(
-            'flex flex-wrap items-center justify-between gap-2',
+            'flex items-start gap-2',
             inset ? 'border-b border-hairline px-4 py-3' : 'mb-3',
           )}
         >
-          <div className="flex min-w-0 items-center gap-2">
-            {icon ? (
-              <span className="shrink-0 text-text-muted [&>svg]:h-5 [&>svg]:w-5" aria-hidden="true">
-                {icon}
-              </span>
-            ) : null}
-            <div className="min-w-0">
-              {title === undefined ? null : (
-                <Heading
-                  id={titleId}
-                  className="text-base font-semibold leading-snug text-text-primary"
+          {/* Only the action wraps under a long title. The status is outside this
+              row, so it stays at the top right. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 max-w-full items-center gap-2">
+              {icon ? (
+                <span
+                  className="shrink-0 text-text-muted [&>svg]:h-5 [&>svg]:w-5"
+                  aria-hidden="true"
                 >
-                  {title}
-                </Heading>
-              )}
-              {subtitle ? (
-                <p className="text-xs leading-tight text-text-muted">{subtitle}</p>
+                  {icon}
+                </span>
               ) : null}
+              <div className="min-w-0 break-words">
+                {title === undefined ? null : (
+                  <Heading
+                    id={titleId}
+                    className="text-base font-semibold leading-snug text-text-primary"
+                  >
+                    {title}
+                  </Heading>
+                )}
+                {subtitle ? (
+                  <p className="text-xs leading-tight text-text-muted">{subtitle}</p>
+                ) : null}
+              </div>
             </div>
+            {headerAction ? (
+              <div className="relative z-10 flex max-w-full items-center gap-2">{headerAction}</div>
+            ) : null}
           </div>
-          {headerAction || status ? (
-            <div className="relative z-10 flex items-center gap-2">
-              {headerAction}
-              {status === undefined ? null : (
-                <StatusIndicator tone={status} label={statusLabel} size="md" />
-              )}
+          {status === undefined ? null : (
+            <div className="relative z-10 flex shrink-0">
+              <StatusIndicator tone={status} label={statusLabel} size="md" />
             </div>
-          ) : null}
+          )}
         </div>
       ) : null}
       {body}
@@ -236,8 +243,15 @@ export function CardRow({
 }: CardRowProps) {
   const text = typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
   return (
-    <div className={cx('flex justify-between gap-2 py-1', wrap ? 'items-start' : 'items-center')}>
-      <span className="shrink-0 text-sm text-text-muted">{label}</span>
+    // Both columns take what they need while they fit. When they do not, they share
+    // the width: the label wraps between words and the value truncates.
+    <div
+      className={cx(
+        'grid grid-cols-[minmax(min-content,auto)_minmax(0,auto)] justify-between gap-2 py-1',
+        wrap ? 'items-start' : 'items-center',
+      )}
+    >
+      <span className="text-sm text-text-muted">{label}</span>
       <span
         title={wrap ? undefined : text}
         data-testid="card-row-value"

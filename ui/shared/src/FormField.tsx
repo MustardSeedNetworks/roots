@@ -124,7 +124,7 @@ export function FormField({
       <fieldset
         id={id}
         aria-describedby={describedBy || undefined}
-        className={cx('m-0 w-full min-w-0 border-0 p-0', widths[size], className)}
+        className={cx('w-full min-w-0 border-0 p-0', widths[size], className)}
       >
         <legend className="mb-1.5 p-0 text-sm font-medium text-text-secondary">
           {label}

@@ -14,7 +14,7 @@
  * `load` is the product's own authenticated GET of {@link SIBLINGS_PATH}: the
  * route needs a session, and only the product knows how it sends one.
  */
-import { Activity, LayoutGrid, Network, Sprout, Wifi } from 'lucide-react';
+import { Activity, LayoutGrid, Network, Wifi } from 'lucide-react';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -44,8 +44,34 @@ export interface AppSwitcherProps {
   'data-testid'?: string;
 }
 
+/** Seed's mark, a hub with eight spokes, at the weight its favicon uses at 16px. */
+const seedMark = (
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 48 48"
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeWidth="3"
+  >
+    <path d="M24 10v8M24 30v8M10 24h8M30 24h8" />
+    <path d="M14.1 14.1l5 5M28.9 28.9l5 5M33.9 14.1l-5 5M14.1 33.9l5-5" />
+    <g fill="currentColor" stroke="none">
+      <circle cx="24" cy="24" r="5" />
+      <circle cx="24" cy="8" r="3.5" />
+      <circle cx="24" cy="40" r="3.5" />
+      <circle cx="8" cy="24" r="3.5" />
+      <circle cx="40" cy="24" r="3.5" />
+      <circle cx="12.3" cy="12.3" r="3" />
+      <circle cx="35.7" cy="35.7" r="3" />
+      <circle cx="35.7" cy="12.3" r="3" />
+      <circle cx="12.3" cy="35.7" r="3" />
+    </g>
+  </svg>
+);
+
 const icons: Record<string, ReactNode> = {
-  seed: <Sprout />,
+  seed: seedMark,
   stem: <Activity />,
   niac: <Network />,
   trellis: <Wifi />,

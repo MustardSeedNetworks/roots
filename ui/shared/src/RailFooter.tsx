@@ -180,7 +180,7 @@ export function RailFooter({
                 <StatusPill
                   tone={railStateTone[status.state]}
                   label={status.label}
-                  className="max-w-full truncate"
+                  className="max-w-full"
                 />
               )}
             </Tooltip>

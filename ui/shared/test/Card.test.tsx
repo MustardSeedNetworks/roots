@@ -148,7 +148,7 @@ describe('Card tone and padding', () => {
         x
       </Card>,
     );
-    const header = () => screen.getByRole('heading').closest('div[class*="flex-wrap"]');
+    const header = () => screen.getByRole('heading').closest('div[class*="items-start"]');
     expect(header()?.className).toContain('mb-3');
     expect(header()?.className).not.toContain('px-4');
     rerender(
@@ -287,7 +287,7 @@ describe('CardRow, CardValue and CardDivider', () => {
     const value = screen.getByTestId('card-row-value');
     expect(value.className).toContain('truncate');
     expect(value.getAttribute('title')).toBe('192.168.100.254');
-    expect(screen.getByText('Gateway').className).toContain('shrink-0');
+    expect(screen.getByText('Gateway').className).not.toContain('truncate');
   });
 
   it('wraps a long value on request, with no title', () => {

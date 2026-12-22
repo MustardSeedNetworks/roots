@@ -138,9 +138,17 @@ export function Modal({
         )}
       >
         {title !== undefined || header || showCloseButton ? (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 py-3">
+          <div
+            className={cx(
+              'flex shrink-0 justify-between gap-3 border-b border-hairline px-4 py-3',
+              title === undefined ? 'items-center' : 'items-start',
+            )}
+          >
             {title === undefined ? null : (
-              <h2 id={titleId} className="min-w-0 truncate text-lg font-semibold text-text-primary">
+              <h2
+                id={titleId}
+                className="min-w-0 break-words py-0.5 text-lg font-semibold text-text-primary"
+              >
                 {title}
               </h2>
             )}

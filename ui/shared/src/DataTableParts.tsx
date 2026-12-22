@@ -93,7 +93,7 @@ export function Toolbar<T>({ search, query, onQuery, toolbar }: ToolbarProps<T>)
           label={search.label}
           clearLabel={search.clearLabel}
           {...(search.placeholder === undefined ? {} : { placeholder: search.placeholder })}
-          className="min-w-0 flex-1"
+          className="min-w-0 grow basis-64"
         />
       ) : null}
       {toolbar}
