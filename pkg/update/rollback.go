@@ -50,6 +50,7 @@ const RollbackName = "update-rollback.json"
 const (
 	pointName    = "point.json"
 	holdName     = "hold.json"
+	askedName    = "asked.json"
 	previousName = "previous"
 	nextName     = "next"
 	stateName    = "state"
@@ -171,7 +172,7 @@ func (u *Updater) step() {
 	}
 }
 
-// revertCutShort reports a rollback that started to change the state and did
+// revertCutShort reports a rollback that was asked for, had started and did
 // not finish.
 func (u *Updater) revertCutShort() bool {
 	dir := u.rollbackDir()
@@ -179,7 +180,12 @@ func (u *Updater) revertCutShort() bool {
 	if readPrivate(dir, pointName, u.DataDirTrust, &point) != nil {
 		return false
 	}
-	return exists(filepath.Join(dir, stateName+begunSuffix)) || exists(filepath.Join(dir, forwardName))
+	for _, mark := range []string{askedName, stateName + begunSuffix, forwardName} {
+		if exists(filepath.Join(dir, mark)) {
+			return true
+		}
+	}
+	return false
 }
 
 func exists(path string) bool {
@@ -215,40 +221,14 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		}
 		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
 	}
-	if running == point.Version && u.revertCutShort() {
+	if running == point.Version && exists(filepath.Join(dir, stateName+begunSuffix)) {
 		return u.repairRevert(context.WithoutCancel(ctx), log, point)
 	}
-	prevParts, okPrev := parseVersion(point.Version)
-	runParts, okRun := parseVersion(running)
-	if !okPrev || !okRun || point.ReplacedBy != running || !isNewer(runParts, prevParts) {
-		return "", fmt.Errorf("%w: the kept point restores %s over %s, and %s is running",
-			ErrNoRollbackPoint, point.Version, point.ReplacedBy, running)
-	}
-	previous, err := u.verifyKept(filepath.Join(dir, previousName), point.Version)
+	previous, next, err := u.prepareRevert(ctx, log, point, running)
 	if err != nil {
-		return "", err
+		return "", errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
 	}
-	next, err := u.verifyKept(filepath.Join(dir, nextName), running)
-	if err != nil {
-		return "", err
-	}
-	if info, statErr := os.Lstat(filepath.Join(dir, stateName)); statErr != nil || !info.IsDir() {
-		return "", fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
-	}
-	// The operator's update choice survives the rollback, so it must be one
-	// the restored release can read.
-	if _, err = LoadSettings(u.DataDir); err != nil {
-		return "", err
-	}
-	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
-
 	ctx = context.WithoutCancel(ctx)
-	if err = u.Method.Stop(ctx); err != nil {
-		return "", fmt.Errorf("stop the service: %w", err)
-	}
-	if err = u.keepCurrentState(dir); err != nil {
-		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
-	}
 	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, u.adapt(ctx, filepath.Join(dir, currentName)))
 	if err == nil {
 		err = u.install(ctx, u.Method.Reapply, previous, point.Version)
@@ -323,6 +303,57 @@ func (u *Updater) goForward(
 	return errors.Join(fmt.Errorf("%s failed and %s was restored: %w", attempt, running, cause), u.dropPoint(dir, dir))
 }
 
+// prepareRevert does what comes before the state is replaced, and returns the
+// kept packages of the two releases. The request that asked for the rollback is
+// already gone, so a mark says that it still has to be done; it stays when this
+// is cut short, and the caller removes it on an error.
+func (u *Updater) prepareRevert(
+	ctx context.Context, log *slog.Logger, point RollbackPoint, running string,
+) (previous, next string, err error) {
+	dir := u.rollbackDir()
+	prevParts, okPrev := parseVersion(point.Version)
+	runParts, okRun := parseVersion(running)
+	if !okPrev || !okRun || point.ReplacedBy != running || !isNewer(runParts, prevParts) {
+		return "", "", fmt.Errorf("%w: the kept point restores %s over %s, and %s is running",
+			ErrNoRollbackPoint, point.Version, point.ReplacedBy, running)
+	}
+	if previous, err = u.verifyKept(filepath.Join(dir, previousName), point.Version); err != nil {
+		return "", "", err
+	}
+	if next, err = u.verifyKept(filepath.Join(dir, nextName), running); err != nil {
+		return "", "", err
+	}
+	if info, statErr := os.Lstat(filepath.Join(dir, stateName)); statErr != nil || !info.IsDir() {
+		return "", "", fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
+	}
+	// The operator's update choice survives the rollback, so it must be one
+	// the restored release can read.
+	if _, err = LoadSettings(u.DataDir); err != nil {
+		return "", "", err
+	}
+	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
+	if err = atomicfile.WriteFile(filepath.Join(dir, askedName), []byte("{}\n"), 0o600); err != nil {
+		return "", "", err
+	}
+	u.step()
+
+	ctx = context.WithoutCancel(ctx)
+	if err = u.Method.Stop(ctx); err != nil {
+		return "", "", fmt.Errorf("stop the service: %w", err)
+	}
+	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
+		// A copy left by an attempt that replaced nothing is out of date.
+		err = os.RemoveAll(filepath.Join(dir, currentName))
+	}
+	if err == nil {
+		err = u.keepCurrentState(dir)
+	}
+	if err != nil {
+		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
+	}
+	return previous, next, nil
+}
+
 // repairRevert ends a rollback that was cut short with the previous release on
 // its state and running. The package manager may not have been done with it, so
 // its package goes on again; failing that, the rollback failed.
@@ -365,7 +396,8 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	}
 	u.step()
 	err = u.dropPoint(dir, filepath.Join(dir, previousName), filepath.Join(dir, nextName),
-		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix), filepath.Join(dir, currentName))
+		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix),
+		filepath.Join(dir, currentName), filepath.Join(dir, askedName))
 	log.InfoContext(ctx, "rolled back", "event", "update.reverted")
 	return err
 }

@@ -304,9 +304,8 @@ func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy
 		}); err != nil {
 			t.Fatal(err)
 		}
-	} else {
-		requestRollback(t, f.dataDir)
 	}
+	// Otherwise nobody asks again: the first request has to be enough.
 	got, err := f.updater.Run(t.Context())
 	switch {
 	case unhealthy == "" && !install && started && (err != nil || got != "0.28.0"):
@@ -390,6 +389,39 @@ func (f *fixture) assertLive(t *testing.T, putBack bool) {
 	}
 	for _, name := range []string{"lists/list.json", "notes.txt"} {
 		f.read(t, filepath.FromSlash(name))
+	}
+}
+
+// TestRollbackCutShortEarlyReadsTheNewerStateAgain cuts a rollback off once the
+// newer state is copied and nothing is replaced. The service then goes on, so
+// that copy is not what the rollback has to carry over any more.
+func TestRollbackCutShortEarlyReadsTheNewerStateAgain(t *testing.T) {
+	f := keeping(t)
+	exists := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(rollbackDir(f), name))
+		return err == nil
+	}
+	requestRollback(t, f.dataDir)
+	cut := cutAt(t, f.updater, func() {
+		if exists("current") {
+			panic(powerCut{})
+		}
+	})
+	if !cut || exists("state.restoring") {
+		t.Fatal("the rollback was not cut off where this test needs it")
+	}
+	writeFile(t, filepath.Join(f.dataDir, "auth", "account"), "newest")
+	var carried []string
+	f.updater.AfterRestore = func(_ context.Context, newer, _ string) error {
+		b, err := os.ReadFile(filepath.Join(newer, "auth", "account"))
+		carried = append(carried, string(b))
+		return err
+	}
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+		t.Fatalf("second run = %q, %v; want 0.28.0", got, err)
+	}
+	if !slices.Equal(carried, []string{"newest"}) {
+		t.Errorf("the hook was given the accounts %v", carried)
 	}
 }
 
