@@ -118,23 +118,45 @@ func TestEnsureCertificateFollowsTheBindAddress(t *testing.T) {
 	}
 }
 
-// An operator installs this certificate in a trust store, so it has to be one:
-// a leaf that is not a CA cannot be an anchor and the warning never goes away.
-func TestSelfSignedCertificateIsInstallableAsATrustAnchor(t *testing.T) {
-	cert, err := httpserver.SelfSignedCertificate(httpserver.CertOptions{})
+// A person trusts the authority and the browser verifies the server certificate
+// against it. Firefox refuses a server certificate that is itself an authority.
+func TestSelfSignedCertificateIsAServerCertificateAndItsAuthority(t *testing.T) {
+	cert, err := httpserver.SelfSignedCertificate(httpserver.CertOptions{
+		CommonName: "seed", DNSNames: []string{"localhost", "seed.local"},
+	})
 	if err != nil {
 		t.Fatalf("SelfSignedCertificate: %v", err)
 	}
-	parsed := leaf(t, cert)
+	server, authority := chain(t, cert)
 
-	if !parsed.IsCA {
-		t.Error("certificate is not a CA; it cannot be installed as a trust anchor")
+	if server.IsCA || server.KeyUsage != x509.KeyUsageDigitalSignature ||
+		!slices.Equal(server.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}) {
+		t.Errorf("server certificate: CA %t, key usage %v, extended %v; want server authentication alone",
+			server.IsCA, server.KeyUsage, server.ExtKeyUsage)
 	}
-	if parsed.KeyUsage&x509.KeyUsageCertSign == 0 {
-		t.Error("certificate lacks KeyUsageCertSign")
+	if !authority.IsCA || authority.KeyUsage != x509.KeyUsageCertSign || len(authority.ExtKeyUsage) > 0 {
+		t.Errorf("authority: CA %t, key usage %v, extended %v; want signing certificates alone",
+			authority.IsCA, authority.KeyUsage, authority.ExtKeyUsage)
 	}
-	if parsed.PublicKeyAlgorithm != x509.ECDSA {
-		t.Errorf("public key algorithm = %v; want ECDSA", parsed.PublicKeyAlgorithm)
+	if server.PublicKeyAlgorithm != x509.ECDSA || authority.PublicKeyAlgorithm != x509.ECDSA {
+		t.Errorf("key algorithms = %v and %v, want ECDSA", server.PublicKeyAlgorithm, authority.PublicKeyAlgorithm)
+	}
+	if !server.NotAfter.Equal(authority.NotAfter) || server.NotAfter.Sub(server.NotBefore) > 825*24*time.Hour {
+		t.Errorf("valid until %v and %v, want the same time within Apple's 825 days", server.NotAfter, authority.NotAfter)
+	}
+	if key, ok := cert.PrivateKey.(*ecdsa.PrivateKey); !ok || !key.PublicKey.Equal(server.PublicKey) || key.PublicKey.Equal(authority.PublicKey) {
+		t.Error("the key returned is not the server certificate's alone")
+	}
+	if authority.Subject.CommonName != "seed" || bytes.Equal(server.RawSubject, server.RawIssuer) {
+		t.Errorf("authority %q issued %q, want seed and a different subject", authority.Subject, server.Subject)
+	}
+
+	roots := x509.NewCertPool()
+	roots.AddCert(authority)
+	for _, name := range []string{"localhost", "seed.local", "127.0.0.1", "::1"} {
+		if _, err = server.Verify(x509.VerifyOptions{DNSName: name, Roots: roots}); err != nil {
+			t.Errorf("%s does not verify against the trusted authority: %v", name, err)
+		}
 	}
 }
 
@@ -266,7 +288,8 @@ func TestEnsureCertificateLogsEveryPairItWrites(t *testing.T) {
 			if want := written.NotAfter.UTC().Format(time.RFC3339); got["valid_until"] != want {
 				t.Errorf("valid_until = %v, want %s", got["valid_until"], want)
 			}
-			if want := sha256Fingerprint(written.Raw); got["sha256"] != want {
+			if _, authority := chain(t, cert); got["sha256"] != sha256Fingerprint(authority.Raw) {
+				want := sha256Fingerprint(authority.Raw)
 				t.Errorf("sha256 = %v, want %s", got["sha256"], want)
 			}
 
@@ -349,88 +372,48 @@ func sha256Fingerprint(der []byte) string {
 	return strings.Join(pairs, ":")
 }
 
-// Once trusted, the certificate's key can vouch only for this service: its
-// name constraints are critical and permit exactly its own names and the
-// loopback addresses, and a zero path length stops it signing another CA.
-func TestSelfSignedCertificateIsConstrainedToItsOwnNames(t *testing.T) {
+// Once trusted, the authority can vouch only for this service: its name
+// constraints are critical and permit exactly the server certificate's names
+// and the loopback addresses, and a zero path length stops it signing another
+// authority.
+func TestAuthorityIsConstrainedToTheServersNames(t *testing.T) {
 	names := []string{"localhost", "seed.local"}
 	cert, err := httpserver.SelfSignedCertificate(httpserver.CertOptions{DNSNames: names})
 	if err != nil {
 		t.Fatalf("SelfSignedCertificate: %v", err)
 	}
-	root := leaf(t, cert)
-	if !root.PermittedDNSDomainsCritical || !slices.Equal(root.PermittedDNSDomains, names) {
-		t.Errorf("DNS constraints = %v (critical %t), want exactly %v, critical", root.PermittedDNSDomains,
-			root.PermittedDNSDomainsCritical, names)
+	_, authority := chain(t, cert)
+	if !authority.PermittedDNSDomainsCritical || !slices.Equal(authority.PermittedDNSDomains, names) {
+		t.Errorf("DNS constraints = %v (critical %t), want exactly %v, critical", authority.PermittedDNSDomains,
+			authority.PermittedDNSDomainsCritical, names)
 	}
 	var ranges []string
-	for _, r := range root.PermittedIPRanges {
+	for _, r := range authority.PermittedIPRanges {
 		ranges = append(ranges, r.String())
 	}
 	if !slices.Equal(ranges, []string{"127.0.0.1/32", "::1/128"}) {
 		t.Errorf("IP constraints = %v, want the two loopback hosts", ranges)
 	}
-	if !root.MaxPathLenZero || root.MaxPathLen != 0 {
-		t.Errorf("path length = %d (zero %t), want 0", root.MaxPathLen, root.MaxPathLenZero)
+	if !authority.MaxPathLenZero || authority.MaxPathLen != 0 {
+		t.Errorf("path length = %d (zero %t), want 0", authority.MaxPathLen, authority.MaxPathLenZero)
 	}
+}
 
-	roots := x509.NewCertPool()
-	roots.AddCert(root)
-	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
-	if !ok {
-		t.Fatalf("private key is %T, want ECDSA", cert.PrivateKey)
+// chain parses the server certificate and the authority of a generated pair.
+func chain(t *testing.T, cert tls.Certificate) (server, authority *x509.Certificate) {
+	t.Helper()
+	if len(cert.Certificate) != 2 {
+		t.Fatalf("the pair serves %d certificates, want the server's and its authority", len(cert.Certificate))
 	}
-	issue := func(dns string, ip net.IP) *x509.Certificate {
-		t.Helper()
-		childKey, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if keyErr != nil {
-			t.Fatal(keyErr)
-		}
-		tmpl := &x509.Certificate{
-			SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: dns},
-			NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
-			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
-			BasicConstraintsValid: true,
-		}
-		if dns != "" {
-			tmpl.DNSNames = []string{dns}
-		}
-		if ip != nil {
-			tmpl.IPAddresses = []net.IP{ip}
-		}
-		der, createErr := x509.CreateCertificate(rand.Reader, tmpl, root, &childKey.PublicKey, key)
-		if createErr != nil {
-			t.Fatal(createErr)
-		}
-		child, parseErr := x509.ParseCertificate(der)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
-		return child
+	server, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
 	}
-	verify := func(c *x509.Certificate, name string) error {
-		_, verifyErr := c.Verify(x509.VerifyOptions{
-			DNSName: name, Roots: roots,
-			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		})
-		return verifyErr
+	authority, err = x509.ParseCertificate(cert.Certificate[1])
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, tc := range []struct {
-		name string
-		cert *x509.Certificate
-		host string
-	}{
-		{"another domain", issue("bank.example", nil), "bank.example"},
-		{"another address", issue("", net.IPv4(10, 0, 0, 1)), "10.0.0.1"},
-	} {
-		if verify(tc.cert, tc.host) == nil {
-			t.Errorf("a certificate the trusted key issued for %s verified", tc.name)
-		}
-	}
-	if verify(issue("seed.local", nil), "seed.local") != nil {
-		t.Error("a certificate for the service's own name no longer verifies")
-	}
+	return server, authority
 }
 
 // A pair generated before name constraints is replaced on the next start:
@@ -470,8 +453,7 @@ func TestEnsureCertificateReplacesAnUnconstrainedCA(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureCertificate: %v", err)
 	}
-	replaced := leaf(t, got)
-	if replaced.SerialNumber.Cmp(big.NewInt(42)) == 0 || !replaced.PermittedDNSDomainsCritical {
-		t.Error("EnsureCertificate kept an unconstrained CA")
+	if _, authority := chain(t, got); !authority.PermittedDNSDomainsCritical {
+		t.Error("EnsureCertificate made an unconstrained authority")
 	}
 }

@@ -59,6 +59,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 // Result describes the outcome of an Install or Uninstall call. It is
@@ -80,6 +82,9 @@ var ErrUnsupportedPlatform = errors.New("trust store install is not supported on
 // PEM-encoded X.509 certificate that the standard library can parse.
 var ErrInvalidCertificate = errors.New("file is not a valid PEM-encoded X.509 certificate")
 
+var errExtraData = fmt.Errorf("%w: more than one certificate, or data after it, and not a certificate with the "+
+	"authority a product generated for it", ErrInvalidCertificate)
+
 // ErrInvalidName is returned when the product name cannot be used as part of
 // a file name.
 var ErrInvalidName = errors.New("product name must be a plain file-name component")
@@ -95,10 +100,10 @@ type certData struct {
 	pem  []byte
 }
 
-// ValidateCertFile reads the file at path and confirms it holds exactly one
-// CERTIFICATE PEM block, with nothing after it but whitespace, that
-// crypto/x509 can parse. It returns the parsed certificate so callers can
-// derive a fingerprint or display Subject and SAN information.
+// ValidateCertFile reads the file at path and returns the certificate in it to
+// trust: the only one, or the authority of the pair a product generated
+// ([httpserver.Anchor]). A file with any other PEM block or trailing data wraps
+// [ErrInvalidCertificate].
 func ValidateCertFile(path string) (*x509.Certificate, error) {
 	cd, err := loadCert(path)
 	if err != nil {
@@ -138,19 +143,28 @@ func readCertFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// parseCert accepts exactly one CERTIFICATE block and nothing but whitespace
-// after it.
+// parseCert accepts one CERTIFICATE block, or the server certificate and
+// authority [httpserver.SelfSignedCertificate] generates, of which it returns
+// the authority; and nothing but whitespace after them.
 func parseCert(data []byte) (certData, error) {
-	block, rest := pem.Decode(data)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return certData{}, ErrInvalidCertificate
+	var chain []*x509.Certificate
+	for len(chain) == 0 || len(bytes.TrimSpace(data)) != 0 {
+		block, rest := pem.Decode(data)
+		if block == nil || block.Type != "CERTIFICATE" {
+			if len(chain) > 0 {
+				return certData{}, errExtraData
+			}
+			return certData{}, ErrInvalidCertificate
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return certData{}, fmt.Errorf("%w: %w", ErrInvalidCertificate, err)
+		}
+		chain, data = append(chain, cert), rest
 	}
-	if len(bytes.TrimSpace(rest)) != 0 {
-		return certData{}, fmt.Errorf("%w: more than one PEM block, or data after the certificate", ErrInvalidCertificate)
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return certData{}, fmt.Errorf("%w: %w", ErrInvalidCertificate, err)
+	cert := httpserver.Anchor(chain)
+	if len(chain) > 2 || (len(chain) == 2 && cert == chain[0]) {
+		return certData{}, errExtraData
 	}
 	return certData{
 		cert: cert,

@@ -30,10 +30,11 @@ import (
 // outlives the machine is not a feature.
 const certValidity = 365 * 24 * time.Hour
 
-// CertOptions describes the self-signed certificate [EnsureCertificate]
+// CertOptions describes the certificate and authority [EnsureCertificate]
 // generates when no operator certificate is configured.
 type CertOptions struct {
-	// CommonName is the subject CN. Empty means "localhost".
+	// CommonName is the authority's subject CN, the name a trust store lists.
+	// Empty means "localhost".
 	CommonName string
 
 	// DNSNames are the names the certificate must cover, beyond the loopback
@@ -53,18 +54,24 @@ type CertOptions struct {
 	Dir securedir.Options
 }
 
-// SelfSignedCertificate generates an in-memory self-signed certificate.
+// SelfSignedCertificate generates, in memory, a server certificate and the
+// authority that signed it. The result's chain holds both, server certificate
+// first, so a handshake sends both and a person who trusts the authority gets
+// no warning.
 //
-// ECDSA P-256, not the RSA-4096 three of the four products generated: it is
-// the modern default, the handshake is materially cheaper, and the key
-// generation does not stall a first start on a small box. The certificate is
-// its own CA so an operator can install it in a trust store (what install-ca
-// does with it) rather than clicking through a warning; a leaf that is not a
-// CA cannot be a trust anchor. Because trusting it hands its key the power to
-// vouch for names, it is constrained to vouch only for its own: critical name
-// constraints permit exactly its DNS and IP SANs, and a path length of
-// zero forbids it from signing another CA. Should the key ever leak, it can
-// impersonate this service and nothing else.
+// They are two certificates because Firefox refuses a server certificate that
+// is itself an authority, even one the person imported (#716).
+//
+// The authority's key is never written or returned: it signs this one server
+// certificate and is gone, so a trusted authority can vouch for nothing else,
+// whoever gets the files. It is limited all the same: critical name
+// constraints permit exactly the DNS names and addresses the server
+// certificate covers, a path length of zero forbids it from signing another
+// authority, and its key may only sign certificates. The server certificate
+// is for server authentication alone, and both expire together.
+//
+// Keys are ECDSA P-256: the handshake is materially cheaper than RSA-4096 and
+// generating one does not stall a first start on a small box.
 func SelfSignedCertificate(opts CertOptions) (tls.Certificate, error) {
 	certPEM, keyPEM, err := selfSignedPEM(opts)
 	if err != nil {
@@ -302,7 +309,7 @@ func logGenerated(logger *slog.Logger, cert tls.Certificate, certPath, reason st
 		"cert_file", certPath,
 		"reason", reason,
 		"valid_until", leaf.NotAfter.UTC().Format(time.RFC3339),
-		"sha256", Fingerprint(leaf.Raw),
+		"sha256", FingerprintChain(cert.Certificate),
 	}
 	if reason == "missing" {
 		logger.Info("generated self-signed TLS certificate", attrs...)
@@ -389,59 +396,85 @@ func ipAddresses(opts CertOptions) ([]net.IP, error) {
 	return ips, nil
 }
 
+// selfSignedPEM is [SelfSignedCertificate] as files: certPEM is the server
+// certificate followed by its authority, keyPEM the server certificate's key.
 func selfSignedPEM(opts CertOptions) (certPEM, keyPEM []byte, err error) {
-	ips, ipErr := ipAddresses(opts)
-	if ipErr != nil {
-		return nil, nil, ipErr
+	ips, err := ipAddresses(opts)
+	if err != nil {
+		return nil, nil, err
 	}
-	key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if keyErr != nil {
-		return nil, nil, fmt.Errorf("generate key: %w", keyErr)
-	}
-
-	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
-	serial, serialErr := rand.Int(rand.Reader, serialLimit)
-	if serialErr != nil {
-		return nil, nil, fmt.Errorf("generate serial: %w", serialErr)
-	}
-
-	commonName := opts.CommonName
-	if commonName == "" {
-		commonName = "localhost"
-	}
-
 	now := time.Now()
-	template := x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(certValidity),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	notBefore, notAfter := now.Add(-time.Hour), now.Add(certValidity)
+
+	authorityKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate authority key: %w", err)
+	}
+	authority := &x509.Certificate{
+		Subject:               pkix.Name{CommonName: commonName(opts)},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 		MaxPathLenZero:        true,
-		DNSNames:              names(opts),
-		IPAddresses:           ips,
 
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         names(opts),
 		PermittedIPRanges:           hostRanges(ips),
 	}
-
-	der, createErr := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
-	if createErr != nil {
-		return nil, nil, fmt.Errorf("create certificate: %w", createErr)
-	}
-	keyDER, marshalErr := x509.MarshalECPrivateKey(key)
-	if marshalErr != nil {
-		return nil, nil, fmt.Errorf("marshal private key: %w", marshalErr)
+	authority, err = sign(authority, authority, &authorityKey.PublicKey, authorityKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create authority: %w", err)
 	}
 
-	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	if certPEM == nil || keyPEM == nil {
-		return nil, nil, errors.New("encode certificate PEM")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate key: %w", err)
 	}
-	return certPEM, keyPEM, nil
+	server, err := sign(&x509.Certificate{
+		// The organization keeps the subject apart from the authority's: a
+		// certificate whose subject is its issuer reads as self-signed.
+		Subject:               pkix.Name{Organization: []string{commonName(opts)}, CommonName: names(opts)[0]},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              names(opts),
+		IPAddresses:           ips,
+	}, authority, &key.PublicKey, authorityKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create certificate: %w", err)
+	}
+
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal private key: %w", err)
+	}
+	for _, cert := range []*x509.Certificate{server, authority} {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})...)
+	}
+	return certPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
+}
+
+// sign issues template from parent with a random serial number.
+func sign(template, parent *x509.Certificate, pub *ecdsa.PublicKey, parentKey *ecdsa.PrivateKey) (*x509.Certificate, error) {
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, fmt.Errorf("generate serial: %w", err)
+	}
+	template.SerialNumber = serial
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, pub, parentKey)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
+func commonName(opts CertOptions) string {
+	if opts.CommonName == "" {
+		return "localhost"
+	}
+	return opts.CommonName
 }

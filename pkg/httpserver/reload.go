@@ -50,10 +50,10 @@ type Listener struct {
 // the file poll.
 func (l *Listener) Reload() error { return l.certs.reload() }
 
-// Fingerprint is the SHA-256 fingerprint ([Fingerprint]) of the certificate
-// being served now, which after a reload is not what the process started with.
+// Fingerprint is the fingerprint ([FingerprintChain]) of the certificate being
+// served now, which after a reload is not what the process started with.
 func (l *Listener) Fingerprint() string {
-	return Fingerprint(l.certs.current.Load().Certificate[0])
+	return FingerprintChain(l.certs.current.Load().Certificate)
 }
 
 // Close stops the file poll and closes the listener.
@@ -137,7 +137,7 @@ func (s *certSource) reloadLocked(state fileState, quiet bool) error {
 	s.logger.Info("reloaded TLS certificate",
 		"cert_file", s.certPath,
 		"valid_until", cert.Leaf.NotAfter.UTC().Format(time.RFC3339),
-		"sha256", Fingerprint(cert.Leaf.Raw))
+		"sha256", FingerprintChain(cert.Certificate))
 	return nil
 }
 
