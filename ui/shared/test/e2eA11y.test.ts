@@ -28,6 +28,10 @@ beforeEach(() => {
   HTMLElement.prototype.checkVisibility = function visible(this: HTMLElement) {
     return !this.hidden;
   };
+  HTMLElement.prototype.getBoundingClientRect = function box(this: HTMLElement) {
+    const size = this.matches('.skip:not(:focus)') ? 1 : 24;
+    return new DOMRect(0, 0, size, size);
+  };
   vi.stubGlobal('axe', axe);
 });
 
@@ -48,7 +52,8 @@ describe('axeViolations', () => {
 });
 
 describe('keyboardReport', () => {
-  const style = '<style>.ring:focus, .wrap:has(:focus) { outline: 2px solid red }</style>';
+  const style = `<style>.ring:focus { outline: 2px solid red } .shadow:focus { box-shadow: 0 0 0 2px red }
+    .reset:focus { outline: none; outline-color: red } .lost { box-shadow: 0 0 0 1px red } .lost:focus { box-shadow: none; outline: none }</style>`;
 
   it('passes a page whose every control is reached with a ring', async () => {
     document.body.innerHTML = `${style}
@@ -63,6 +68,22 @@ describe('keyboardReport', () => {
       withoutRing: [],
       unreached: [],
     });
+  });
+
+  it('takes a shadow, or a skip link appearing, as the ring', async () => {
+    document.body.innerHTML = `${style}
+      <a id="skip" class="skip reset" href="#main">Skip</a>
+      <button id="shadow" class="shadow" style="outline: none">Shadow</button>`;
+    expect((await keyboardReport(keyboardPage(['skip', 'shadow']))).withoutRing).toEqual([]);
+  });
+
+  it('is not satisfied by a colour nothing draws, or a shadow taken away', async () => {
+    document.body.innerHTML = `${style}
+      <button id="reset" class="reset">Reset</button><i></i><button id="lost" class="lost">Lost</button>`;
+    expect((await keyboardReport(keyboardPage(['reset', 'lost']))).withoutRing).toEqual([
+      expect.stringContaining('id="reset"'),
+      expect.stringContaining('id="lost"'),
+    ]);
   });
 
   it('names a control with no ring and one Tab never reaches', async () => {
