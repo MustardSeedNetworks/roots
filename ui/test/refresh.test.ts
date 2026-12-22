@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createSessionRefresh, type Outcome, REFRESH_TIMEOUT_MS } from '../src/refresh.js';
+import { toApiError } from '../src/errors.js';
+import {
+  createSessionRefresh,
+  type Outcome,
+  REFRESH_TIMEOUT_MS,
+  type RefreshResult,
+  SessionUndecidedError,
+} from '../src/refresh.js';
 
 /**
  * A daemon with roots' session rules (each refresh token works once) and the
@@ -54,7 +61,7 @@ class Browser {
 }
 
 let browser: Browser;
-const changed = vi.fn<(answer: Response | null) => void>();
+const changed = vi.fn<(result: RefreshResult) => void>();
 
 /** One tab: its own helper over the shared browser. */
 function openTab() {
@@ -100,8 +107,10 @@ describe('one tab', () => {
     browser.access = null;
     expect(await status(openTab().get())).toBe(200);
     expect(browser.refreshes).toEqual(['renewed']);
-    expect(changed).toHaveBeenCalledOnce();
-    expect(changed.mock.calls[0]?.[0]?.ok).toBe(true);
+    expect(changed).toHaveBeenCalledExactlyOnceWith({
+      outcome: 'refreshed',
+      answer: expect.objectContaining({ status: 200 }),
+    });
   });
 
   test('requests refused together share one refresh', async () => {
@@ -132,6 +141,23 @@ describe('one tab', () => {
     expect(browser.refreshes).toEqual(['renewed']);
   });
 
+  test('a refusal that arrives after a refused refresh is left to the caller too', async () => {
+    browser.access = null;
+    browser.refresh = 'someone-elses';
+    const page = browser.page();
+    vi.stubGlobal('fetch', page.fetch);
+    const withSession = createSessionRefresh({ onSessionChanged: changed });
+    const late = gate();
+    const slow = withSession(async () => {
+      await late.opened;
+      return page.request();
+    });
+    expect(await status(withSession(page.request))).toBe(401);
+    late.open();
+    expect(await status(slow)).toBe(401);
+    expect(browser.refreshes).toEqual(['refused']);
+  });
+
   test('the caller waits for the product to take the new session', async () => {
     browser.access = null;
     const page = browser.page();
@@ -156,21 +182,53 @@ describe('one tab', () => {
     expect(await status(openTab().get())).toBe(401);
     expect(browser.refreshes).toEqual(['refused']);
     expect(browser.requests).toBe(2);
-    expect(changed).toHaveBeenCalledExactlyOnceWith(null);
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ outcome: 'refused' });
+  });
+});
+
+describe('a refresh that cannot say whether the session is over', () => {
+  const lapsed = () => Promise.resolve(new Response(null, { status: 401 }));
+  const undecided = { outcome: 'undecided', error: expect.any(SessionUndecidedError) };
+  const answers = (answer: () => Promise<Response>) => {
+    vi.stubGlobal('fetch', answer);
+    return createSessionRefresh({ onSessionChanged: changed });
+  };
+
+  test.each([
+    [429, 'rate_limited'],
+    [503, 'unavailable'],
+    [500, 'internal'],
+  ])('a %i is thrown with what the daemon said, not returned as a 401', async (code, name) => {
+    const withSession = answers(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ message: 'Try again later.', requestId: 'R1' }), {
+          status: code,
+          headers: { 'Retry-After': '30' },
+        }),
+      ),
+    );
+    const failure = await withSession(lapsed).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SessionUndecidedError);
+    expect(toApiError(failure)).toMatchObject({
+      code: name,
+      message: 'Try again later.',
+      requestId: 'R1',
+      retryAfter: 30,
+      status: code,
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(undecided);
   });
 
-  test('a daemon that cannot be reached is not a session that ended', async () => {
-    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
-    const withSession = createSessionRefresh({ onSessionChanged: changed });
-    const send = vi
-      .fn<() => Promise<Response>>()
-      .mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    await expect(withSession(send)).rejects.toThrow('Failed to fetch');
-    expect(changed).toHaveBeenCalledExactlyOnceWith(null);
+  test('so is a daemon that cannot be reached', async () => {
+    const withSession = answers(() => Promise.reject(new TypeError('Failed to fetch')));
+    await expect(withSession(lapsed)).rejects.toMatchObject({
+      name: 'SessionUndecidedError',
+      code: 'network',
+    });
+    expect(changed).toHaveBeenCalledExactlyOnceWith(undecided);
   });
 
-  test('a refresh that is never answered is given up', async () => {
+  test('and one that never answers', async () => {
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
     vi.stubGlobal(
@@ -181,11 +239,54 @@ describe('one tab', () => {
         }),
     );
     const withSession = createSessionRefresh({ onSessionChanged: changed });
-    const answer = withSession(() => Promise.resolve(new Response(null, { status: 401 })));
+    const answer = withSession(lapsed);
     await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(REFRESH_TIMEOUT_MS));
     deadline.abort();
-    expect(await status(answer)).toBe(401);
+    await expect(answer).rejects.toMatchObject({ code: 'network' });
     timeout.mockRestore();
+  });
+
+  test('the request still succeeds when another tab has renewed the session', async () => {
+    const withSession = answers(() => Promise.resolve(new Response(null, { status: 429 })));
+    const send = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    expect(await status(withSession(send))).toBe(200);
+  });
+
+  test('requests that shared it, or came back late, are told the same', async () => {
+    let refreshes = 0;
+    const withSession = answers(() => {
+      refreshes += 1;
+      return Promise.resolve(new Response(null, { status: 503 }));
+    });
+    const late = gate();
+    const slow = withSession(async () => {
+      await late.opened;
+      return lapsed();
+    });
+    const outcomes = await Promise.allSettled([withSession(lapsed), withSession(lapsed)]);
+    late.open();
+    outcomes.push(...(await Promise.allSettled([slow])));
+    const reasons = outcomes.map((outcome) => outcome.status === 'rejected' && outcome.reason);
+    expect(reasons[0]).toBeInstanceOf(SessionUndecidedError);
+    expect(new Set(reasons).size).toBe(1);
+    expect(refreshes).toBe(1);
+  });
+
+  test('the next request asks again', async () => {
+    let busy = true;
+    const withSession = answers(() =>
+      Promise.resolve(new Response(null, { status: busy ? 503 : 200 })),
+    );
+    await expect(withSession(lapsed)).rejects.toBeInstanceOf(SessionUndecidedError);
+    busy = false;
+    const send = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    expect(await status(withSession(send))).toBe(200);
   });
 });
 
@@ -260,7 +361,7 @@ describe('two tabs', () => {
     await vi.waitFor(() => expect(browser.refreshes).toEqual(['renewed', 'refused']));
     answered.open();
     expect(await Promise.all([status(first), status(second)])).toEqual([200, 200]);
-    expect(changed.mock.calls.map(([answer]) => answer?.ok ?? null)).toEqual([true, null]);
+    expect(changed.mock.calls.map(([result]) => result.outcome)).toEqual(['refreshed', 'refused']);
   });
 });
 

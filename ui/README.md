@@ -64,11 +64,21 @@ page load included: by then the access cookie may have expired with only the
 refresh cookie left. It also knows which refusals are late. A request refused
 after a refresh it was sent before is sent again without a second refresh.
 
+A refresh can also leave the question open: the daemon answered 429 or 5xx, or
+did not answer. The session may still be good, so the helper never hands the
+request's 401 back then. It throws `SessionUndecidedError`, an `ApiError` with
+what the daemon said: show it like any failure, and do not sign out. So a 401
+that does come back means the session is over, for every request alike. Only
+then drop the cookies (they are `HttpOnly`, so that takes a sign-out request):
+a tab that dropped them on the refresh's own 401 would delete the ones another
+tab had just been given.
+
 CSRF tokens stay in the product. `onSessionChanged` runs after every refresh,
-refused ones included, before anything is sent again: drop the token kept for
-the old session there. A transport that throws its refusals (Connect) passes a
-second argument that recognises one, as does a session check that answers 200
-and says "anonymous" in its body.
+before anything is sent again, with its result: `refreshed` and the daemon's
+answer, `refused`, or `undecided`. Drop the token kept for the old session
+there. A transport that throws its refusals (Connect) passes a second argument
+that recognises one, as does a session check that answers 200 and says
+"anonymous" in its body.
 
 ## Step-up
 

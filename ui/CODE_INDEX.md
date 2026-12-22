@@ -16,8 +16,9 @@ rendering or transport belongs here.
 ## Session refresh
 
 `src/refresh.ts` exports `createSessionRefresh`: one shared refresh per page,
-sent so it outlives the page, and one more try after a refused one. No CSRF
-token, session state or sign-out belongs here.
+sent so it outlives the page, and one more try after a refused one. A refresh
+that settled nothing throws `SessionUndecidedError`. No CSRF token, session
+state or sign-out belongs here.
 
 ## Product boundary
 
