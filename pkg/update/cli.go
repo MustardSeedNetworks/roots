@@ -374,8 +374,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
-		if err == nil {
-			status.Error = extensionErr.Error()
+		status.Error = extensionErr.Error()
+		if err != nil {
+			status.Error = err.Error() + "\n" + extensionErr.Error()
 		}
 	}
 	if saveErr := SaveStatus(c.DataDir, status); saveErr != nil {

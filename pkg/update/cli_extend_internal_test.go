@@ -55,7 +55,7 @@ func TestCLIExtendFollowsTheUpdate(t *testing.T) {
 	}{
 		"the addition works":          {outcome: OutcomeInstalled, followed: true},
 		"the addition fails":          {extension: errSecond, outcome: OutcomeInstalled, detail: errSecond.Error(), followed: true},
-		"the update fails with it":    {install: fs.ErrPermission, extension: errSecond, outcome: OutcomeRolledBack, detail: "permission"},
+		"the update fails with it":    {install: fs.ErrPermission, extension: errSecond, outcome: OutcomeRolledBack, detail: "permission denied\n" + errSecond.Error()},
 		"the update fails on its own": {install: fs.ErrPermission, outcome: OutcomeRolledBack, detail: "permission"},
 	} {
 		t.Run(name, func(t *testing.T) {
