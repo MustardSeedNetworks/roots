@@ -342,8 +342,8 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 	if err != nil {
 		return errors.Join(err, os.Remove(next))
 	}
-	if err = os.Rename(next, exe); err != nil {
-		return errors.Join(err, os.Rename(old, exe))
+	if err = rename(next, exe); err != nil {
+		return errors.Join(err, rename(old, exe))
 	}
 	return nil
 }
@@ -358,7 +358,7 @@ func moveAside(exe string) (string, error) {
 	for n := 1; ; n++ {
 		err := os.Remove(old)
 		if err == nil || errors.Is(err, os.ErrNotExist) {
-			return old, os.Rename(exe, old)
+			return old, rename(exe, old)
 		}
 		if n > maxOldBinaries {
 			return "", fmt.Errorf("move %s aside: %w", exe, err)

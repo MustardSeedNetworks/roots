@@ -117,8 +117,8 @@ func (u *Updater) rollbackDir() string {
 func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
 	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
 	err := errors.Join(
-		os.Rename(filepath.Join(work, from), filepath.Join(work, previousName)),
-		os.Rename(filepath.Join(work, to), filepath.Join(work, nextName)),
+		rename(filepath.Join(work, from), filepath.Join(work, previousName)),
+		rename(filepath.Join(work, to), filepath.Join(work, nextName)),
 	)
 	if err == nil {
 		err = writePrivate(filepath.Join(work, pointName), point)
@@ -127,7 +127,7 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work,
 		err = os.RemoveAll(u.rollbackDir())
 	}
 	if err == nil {
-		err = os.Rename(work, u.rollbackDir())
+		err = rename(work, u.rollbackDir())
 	}
 	if err == nil {
 		err = writeFile(u.DataDir, RollbackName, point)
@@ -286,7 +286,7 @@ func (u *Updater) forwardState(ctx context.Context, log *slog.Logger, current st
 		err = flushInstalled(u.DataDir)
 	}
 	if err == nil {
-		err = errors.Join(os.Rename(partial, forward), syncDirs(filepath.Dir(forward)))
+		err = errors.Join(rename(partial, forward), syncDirs(filepath.Dir(forward)))
 	}
 	if err != nil {
 		// The newer release has to come back, with these changes or without.
@@ -314,7 +314,7 @@ func (u *Updater) keepCurrentState(dir string) error {
 		return errors.Join(err, os.RemoveAll(partial))
 	}
 	u.step()
-	if err := os.Rename(partial, current); err != nil {
+	if err := rename(partial, current); err != nil {
 		return err
 	}
 	u.step()

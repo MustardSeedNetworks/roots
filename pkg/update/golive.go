@@ -278,7 +278,7 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 		if leftAlone(name) || u.stays(name) && !isLink(entry.Type()) {
 			continue
 		}
-		if os.Rename(filepath.Join(u.DataDir, name), filepath.Join(replaced, name)) != nil {
+		if rename(filepath.Join(u.DataDir, name), filepath.Join(replaced, name)) != nil {
 			// The data directory is a file system of its own.
 			if err = live.RemoveAll(name); err != nil {
 				return err
@@ -288,7 +288,7 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if os.Rename(filepath.Join(prepared, name), filepath.Join(u.DataDir, name)) != nil {
+		if rename(filepath.Join(prepared, name), filepath.Join(u.DataDir, name)) != nil {
 			err = copyEntries(ready, live, func(path string) bool {
 				return path != "." && path != name && !strings.HasPrefix(path, name+"/")
 			}, func() {})
