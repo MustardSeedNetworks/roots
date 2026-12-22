@@ -438,15 +438,17 @@ describe('RailFooter apps', () => {
     const buttons = [...row.querySelectorAll('button')];
     expect(buttons).toHaveLength(5);
     expect(row.className).toContain('gap-1');
-    const widths = buttons.map(({ className }) => Number(/min-w-(\d+)/.exec(className)?.[1]) * 4);
-    const needed = widths.reduce((sum, width) => sum + width, 0) + 4 * (buttons.length - 1);
+    // The flex items: the switcher's wrapper, then the four buttons.
+    const [apps, ...actions] = buttons;
+    const items = [apps?.parentElement?.closest('.grow'), ...actions];
+    const widths = items.map((item) => Number(/min-w-(\d+)/.exec(item?.className ?? '')?.[1]) * 4);
+    const needed = widths.reduce((sum, width) => sum + width, 0) + 4 * (items.length - 1);
     expect(needed).toBeLessThanOrEqual(199);
-    // One minimum width and one growth factor, so the spare width is shared equally.
+    // Every item has one minimum and one growth factor. A minimum on the switcher's
+    // button instead would raise its wrapper's starting size and take the spare width.
     expect(new Set(widths).size).toBe(1);
-    for (const button of buttons) {
-      const item = button.dataset.testid === 'rail-apps' ? row.firstElementChild : button;
-      expect([...(item?.classList ?? [])], button.dataset.testid).toContain('grow');
-    }
+    for (const item of items) expect([...(item?.classList ?? [])]).toContain('grow');
+    expect(apps?.className).not.toMatch(/min-w-/);
   });
 
   it('leads the actions with the app switcher when siblings run', async () => {
