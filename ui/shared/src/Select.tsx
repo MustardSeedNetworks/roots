@@ -59,6 +59,7 @@ export function Select({
       <select
         ref={ref}
         className={cx(
+          'pointer-coarse:min-h-11',
           size === 'sm' ? 'min-h-8 py-1 pl-2.5 pr-8' : 'min-h-10 py-2 pl-3 pr-9',
           'w-full min-w-0 appearance-none truncate rounded-lg border border-surface-border bg-surface-raised text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-text-disabled aria-[invalid=true]:border-status-error',
           className,

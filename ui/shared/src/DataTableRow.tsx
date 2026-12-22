@@ -9,6 +9,7 @@ import type {
   DataTableRowProps,
   DataTableSelection,
 } from './DataTableTypes.js';
+import { touchTarget } from './touchTarget.js';
 
 interface RowProps<T> {
   row: T;
@@ -89,6 +90,7 @@ export function TableRow<T>({
               }}
               className={cx(
                 'inline-flex h-6 w-6 items-center justify-center rounded text-text-muted hover:text-text-primary',
+                touchTarget,
                 focusRing,
               )}
             >

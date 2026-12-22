@@ -64,6 +64,7 @@ import type {
 import { cx } from './cx.js';
 import { Spinner } from './Spinner.js';
 import { Tooltip } from './Tooltip.js';
+import { touchTarget } from './touchTarget.js';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'link';
 export type ButtonSize = 'xs' | 'sm' | 'md';
@@ -122,9 +123,9 @@ const variants: Record<ButtonVariant, string> = {
 };
 
 const heights: Record<ButtonSize, string> = {
-  xs: 'min-h-6 text-xs',
-  sm: 'min-h-8 text-sm',
-  md: 'min-h-10 text-sm',
+  xs: `min-h-6 text-xs ${touchTarget}`,
+  sm: 'min-h-8 text-sm pointer-coarse:min-h-11',
+  md: 'min-h-10 text-sm pointer-coarse:min-h-11',
 };
 
 /** A link has no box, so it takes its size's height and type but no padding. */
@@ -148,7 +149,7 @@ export function buttonClass(
   className?: string,
 ): string {
   const box = iconOnly
-    ? iconOnlySizes[size]
+    ? cx(iconOnlySizes[size], touchTarget)
     : cx(heights[size], variant !== 'link' && paddings[size]);
   return cx(base, variants[variant], variant !== 'link' && disabledFace, box, className);
 }

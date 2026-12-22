@@ -9,6 +9,7 @@ import type {
   SortDirection,
   SortState,
 } from './DataTableTypes.js';
+import { touchTarget } from './touchTarget.js';
 
 function SortIcon({ direction }: { direction: SortDirection | null }) {
   const Icon = { asc: ChevronUp, desc: ChevronDown, none: ChevronsUpDown }[direction ?? 'none'];
@@ -63,7 +64,7 @@ export function TableHead<T>({
         sticky && 'sticky top-0 z-10',
       )}
     >
-      <tr className="h-10">
+      <tr className="h-10 pointer-coarse:h-11">
         {expandableLabel === undefined ? null : (
           <th scope="col" className={cx(cellPad, 'relative w-10')}>
             <span className="sr-only">{expandableLabel}</span>
@@ -101,6 +102,7 @@ export function TableHead<T>({
                   onClick={() => onSort(column.key)}
                   className={cx(
                     '-mx-1 inline-flex min-h-6 min-w-6 items-center gap-1 rounded px-1 uppercase tracking-wide hover:text-text-primary',
+                    touchTarget,
                     focusRing,
                     direction && 'text-text-primary',
                   )}

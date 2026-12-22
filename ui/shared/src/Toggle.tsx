@@ -18,6 +18,7 @@
  */
 import { type ButtonHTMLAttributes, type ReactNode, useId } from 'react';
 import { cx } from './cx.js';
+import { touchTarget } from './touchTarget.js';
 
 type NativeProps = Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -88,7 +89,8 @@ export function Toggle({
         }}
         data-state={checked ? 'on' : 'off'}
         className={cx(
-          'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-60',
+          touchTarget,
+          'inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-60',
           checked
             ? 'border-brand-primary bg-brand-primary'
             : 'border-surface-border bg-surface-sunken',
