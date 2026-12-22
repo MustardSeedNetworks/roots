@@ -64,6 +64,24 @@ callout gate says. The release it replaced is then held: an automatic run
 skips it (`ErrHeld`) and only an administrator's install request reinstalls
 it.
 
+**What a rollback keeps, and one that is cut short (2026-12-22).** A product
+names top-level entries of its data directory in `Product.KeepOnRollback` that
+must not go back in time. The copy taken before an update leaves them out, and
+a rollback, or the undoing of a failed update, leaves them as they are. The
+restored release has to cope with a newer version of them. For what a whole
+file is too coarse for, `Updater.AfterRestore` runs on the restored state, with
+a copy of the newer one, before the older release is installed on it.
+
+A rollback can lose power after any change it makes. It first copies the state
+it replaces, whole, into the rollback directory, and the state it restores is
+copied back, not moved, so both stay whole until the end. The next run, whatever
+it was asked for, starts the restore over before anything else. It must not pick
+up where the last one stopped: the host may have started the newer release
+meanwhile, on data that was half back. A rollback that failed and is
+putting the running release back is marked, so a second run continues in that
+direction. The undoing of a failed update has no such second run: its state copy
+stays beside the data directory for an administrator.
+
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
 verb run by a root-owned timer, as in stem. The daemon does two unprivileged

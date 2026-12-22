@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -26,7 +27,8 @@ import (
 // rollback request restores that release together with that state: the old
 // binary only ever runs on the state it last ran on, so anything saved since
 // the update is discarded (the UI says so, using RollbackPoint.At), except
-// the update choice, which keeps its current value. After a
+// the update choice and what Product.KeepOnRollback names, which keep their
+// current value. After a
 // rollback the release it replaced is held: a scheduled automatic run does
 // not reinstall it, and only an explicit install request does.
 //
@@ -51,6 +53,8 @@ const (
 	previousName = "previous"
 	nextName     = "next"
 	stateName    = "state"
+	currentName  = "current"
+	forwardName  = "forward.json"
 )
 
 // ErrNoRollbackPoint reports a rollback asked for when no update this verb
@@ -81,6 +85,10 @@ func LoadRollbackPoint(dataDir string) (point RollbackPoint, found bool, err err
 	}
 	return point, true, nil
 }
+
+// errCutShort is the cause given for a failed rollback whose own cause went
+// with the run that was cut short.
+var errCutShort = errors.New("it failed earlier, and putting the running release back was cut short")
 
 type hold struct {
 	Version string `json:"version"`
@@ -156,8 +164,36 @@ func (u *Updater) checkHold(to string) error {
 	return nil
 }
 
+// step reports a change made by a rollback.
+func (u *Updater) step() {
+	if u.afterStep != nil {
+		u.afterStep()
+	}
+}
+
+// revertCutShort reports a rollback that started to change the state and did
+// not finish.
+func (u *Updater) revertCutShort() bool {
+	dir := u.rollbackDir()
+	var point RollbackPoint
+	if readPrivate(dir, pointName, u.DataDirTrust, &point) != nil {
+		return false
+	}
+	return exists(filepath.Join(dir, stateName+begunSuffix)) || exists(filepath.Join(dir, forwardName))
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 // revert restores the rollback point: the previous release and the state it
 // last ran on. It runs under the run lock, after the request was taken.
+//
+// It can be cut short after any change and run again: the state as it was
+// before the rollback and the state it restores both stay whole in the rollback
+// directory until the end, so a second run starts over, and a rollback that
+// failed and was going forward again keeps going forward.
 func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) {
 	running := strings.TrimPrefix(u.Running, "v")
 	dir := u.rollbackDir()
@@ -167,6 +203,19 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 			return "", ErrNoRollbackPoint
 		}
 		return "", fmt.Errorf("read the rollback point: %w", err)
+	}
+	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
+	if exists(filepath.Join(dir, forwardName)) {
+		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
+		if err != nil {
+			return "", err
+		}
+		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
+	}
+	if running == point.Version && u.revertCutShort() {
+		// The previous release is installed on its state; only the tidying
+		// was cut short.
+		return point.Version, u.finishRevert(ctx, log, point)
 	}
 	prevParts, okPrev := parseVersion(point.Version)
 	runParts, okRun := parseVersion(running)
@@ -185,57 +234,114 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	if info, statErr := os.Lstat(filepath.Join(dir, stateName)); statErr != nil || !info.IsDir() {
 		return "", fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
 	}
-	// The operator's current update choice survives the rollback: restoring
-	// the old state must not turn updates back on.
-	settings, err := LoadSettings(u.DataDir)
-	if err != nil {
+	// The operator's update choice survives the rollback, so it must be one
+	// the restored release can read.
+	if _, err = LoadSettings(u.DataDir); err != nil {
 		return "", err
 	}
-	log = log.With("from", running, "to", point.Version, "method", u.Method.Name())
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
 
 	ctx = context.WithoutCancel(ctx)
-	work, err := u.stagingDir()
-	if err != nil {
-		return "", err
-	}
 	if err = u.Method.Stop(ctx); err != nil {
-		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
+		return "", fmt.Errorf("stop the service: %w", err)
 	}
-	current := filepath.Join(work, stateName)
-	if err = CopyState(u.DataDir, current); err != nil {
-		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
+	if err = u.keepCurrentState(dir); err != nil {
+		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
 	}
-	err = restoreState(u.DataDir, filepath.Join(dir, stateName))
-	if err == nil {
-		err = SaveSettings(u.DataDir, settings)
+	err = restoreState(u.DataDir, filepath.Join(dir, stateName), u.Product.KeepOnRollback, u.step)
+	if err == nil && u.AfterRestore != nil {
+		err = u.AfterRestore(ctx, filepath.Join(dir, currentName), u.DataDir)
+		u.step()
 	}
 	if err == nil {
 		err = u.install(ctx, u.Method.Reapply, previous, point.Version)
 	}
 	if err != nil {
 		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
-		restored, fwdErr := u.restore(ctx, u.Method.Apply, next, current, running)
-		if fwdErr != nil {
-			return "", restoreFailure(log, "the rollback to "+point.Version, running, err, fwdErr, restored, current)
-		}
-		u.forgetRollbackPoint()
-		return "", errors.Join(
-			fmt.Errorf("the rollback to %s failed and %s was restored: %w", point.Version, running, err),
-			os.RemoveAll(work), os.RemoveAll(dir))
+		return "", u.goForward(ctx, log, point, next, err)
 	}
-	// The restored state is from before the update, and may hold an older
-	// copy of the daemon's rollback file.
+	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// keepCurrentState copies the state the rollback replaces into the rollback
+// directory. A copy already there is from before a rollback that was cut
+// short, and is the only whole one.
+func (u *Updater) keepCurrentState(dir string) error {
+	current := filepath.Join(dir, currentName)
+	if exists(current) {
+		return nil
+	}
+	partial := current + ".partial"
+	if err := os.RemoveAll(partial); err != nil {
+		return err
+	}
+	if err := CopyState(u.DataDir, partial, u.Product.KeepOnRollback...); err != nil {
+		return errors.Join(err, os.RemoveAll(partial))
+	}
+	u.step()
+	if err := os.Rename(partial, current); err != nil {
+		return err
+	}
+	u.step()
+	return nil
+}
+
+// goForward undoes a rollback that failed with cause: it puts back the state
+// the rollback replaced and the release that was running. The marker sends a
+// second run straight here: the previous release has just failed.
+func (u *Updater) goForward(
+	ctx context.Context, log *slog.Logger, point RollbackPoint, next string, cause error,
+) error {
+	dir, running := u.rollbackDir(), point.ReplacedBy
+	attempt, current := "the rollback to "+point.Version, filepath.Join(dir, currentName)
+	if marker := filepath.Join(dir, forwardName); !exists(marker) {
+		if err := atomicfile.WriteFile(marker, []byte("{}\n"), 0o600); err != nil {
+			return restoreFailure(log, attempt, running, cause, err, false, current)
+		}
+		u.step()
+	}
+	if restored, err := u.restore(ctx, u.Method.Apply, next, current, running); err != nil {
+		return restoreFailure(log, attempt, running, cause, err, restored, current)
+	}
 	u.forgetRollbackPoint()
-	err = errors.Join(
-		os.RemoveAll(filepath.Join(dir, previousName)),
-		os.RemoveAll(filepath.Join(dir, nextName)),
-		os.Remove(filepath.Join(dir, pointName)),
-		writePrivate(filepath.Join(dir, holdName), hold{Version: running}),
-		os.RemoveAll(work),
-	)
+	u.step()
+	return errors.Join(fmt.Errorf("%s failed and %s was restored: %w", attempt, running, cause), u.dropPoint(dir, dir))
+}
+
+// finishRevert ends a rollback that worked: the release it replaced is held
+// from automatic runs, and the point is used up.
+func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) error {
+	dir := u.rollbackDir()
+	// The restored state may hold an older offer than the one being used.
+	u.forgetRollbackPoint()
+	u.step()
+	held, err := json.Marshal(hold{Version: point.ReplacedBy})
+	if err == nil {
+		err = atomicfile.WriteFile(filepath.Join(dir, holdName), append(held, '\n'), 0o600)
+	}
+	if err != nil {
+		return err
+	}
+	u.step()
+	err = u.dropPoint(dir, filepath.Join(dir, previousName), filepath.Join(dir, nextName),
+		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix), filepath.Join(dir, currentName))
 	log.InfoContext(ctx, "rolled back", "event", "update.reverted")
-	return point.Version, err
+	return err
+}
+
+// dropPoint removes the rollback point in dir and then the rest: without the
+// point nothing left behind can be mistaken for a rollback to run or finish.
+func (u *Updater) dropPoint(dir string, rest ...string) error {
+	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {
+		return err
+	}
+	u.step()
+	var problems []error
+	for _, path := range rest {
+		problems = append(problems, os.RemoveAll(path))
+		u.step()
+	}
+	return errors.Join(problems...)
 }
 
 // verifyKept verifies the kept artifact of version in dir again, offline, and
@@ -252,8 +358,7 @@ func (u *Updater) verifyKept(dir, version string) (string, error) {
 }
 
 // restore puts a state copy back and installs version's artifact with apply.
-// stateRestored reports whether the copy was put back, after which it no
-// longer exists.
+// stateRestored reports whether the copy was put back.
 func (u *Updater) restore(
 	ctx context.Context,
 	apply func(context.Context, string) error,
@@ -262,7 +367,7 @@ func (u *Updater) restore(
 	if err = u.Method.Stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
-	if err = restoreState(u.DataDir, state); err != nil {
+	if err = restoreState(u.DataDir, state, u.Product.KeepOnRollback, u.step); err != nil {
 		return false, fmt.Errorf("restore the state copy: %w", err)
 	}
 	return true, u.install(ctx, apply, artifact, version)

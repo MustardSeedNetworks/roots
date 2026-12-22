@@ -4,19 +4,20 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
+	"slices"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // The state copy makes a database migration by the new version undoable
 // along with the binary (niac-go#2092). It is taken with the service stopped
-// and lives beside the data directory, so restoring it is a rename on the
-// same filesystem. The instance lock is left out of the copy, because a daemon
+// and lives beside the data directory. The instance lock is left out of the copy, because a daemon
 // holds it (a held lock cannot be read on Windows). The run lock is left out both ways: the update holds it
 // on the open file, and swapping the file underneath would let the restarted
 // daemon lock a different inode. Every path is resolved through an os.Root,
@@ -24,8 +25,10 @@ import (
 // out of it.
 
 // CopyState copies the data directory src to dst, which must not exist,
-// keeping modes, ownership, access control and symlinks.
-func CopyState(src, dst string) error {
+// keeping modes, ownership, access control and symlinks. The entries of src
+// named in leaveOut are not copied ([Product.KeepOnRollback]); one that is a
+// link is refused.
+func CopyState(src, dst string, leaveOut ...string) error {
 	srcRoot, err := OpenDataDir(src)
 	if err != nil {
 		return err
@@ -35,6 +38,11 @@ func CopyState(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	for _, name := range leaveOut {
+		if entry, statErr := srcRoot.Lstat(name); statErr == nil && isLink(entry.Mode()) {
+			return fmt.Errorf("%s in the data directory is a link, not the product's own file", name)
+		}
+	}
 	if err = makeStateDir(srcRoot, dst, info.Mode().Perm()); err != nil {
 		return err
 	}
@@ -43,11 +51,22 @@ func CopyState(src, dst string) error {
 		return err
 	}
 	defer dstRoot.Close()
-	return fs.WalkDir(srcRoot.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	return copyEntries(srcRoot, dstRoot, func(name string) bool {
+		return name == RunLockName || slices.Contains(leaveOut, name)
+	}, func() {})
+}
+
+// copyEntries copies everything in src into dst except the top-level entries
+// skip names and the instance lock. step is called after each entry.
+func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) error {
+	return fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if name == RunLockName || name == instance.LockFileName {
+		if name == instance.LockFileName || skip(name) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		entry, infoErr := d.Info()
@@ -58,21 +77,24 @@ func CopyState(src, dst string) error {
 		switch mode := entry.Mode(); {
 		case name == ".":
 		case mode.IsDir():
-			copyErr = dstRoot.Mkdir(name, mode.Perm())
+			copyErr = dst.Mkdir(name, mode.Perm())
 		case mode&fs.ModeSymlink != 0:
 			var link string
-			if link, copyErr = srcRoot.Readlink(name); copyErr == nil {
-				copyErr = dstRoot.Symlink(link, name)
+			if link, copyErr = src.Readlink(name); copyErr == nil {
+				copyErr = dst.Symlink(link, name)
 			}
 		case mode.IsRegular():
-			copyErr = copyFile(srcRoot, dstRoot, name, mode.Perm())
+			copyErr = copyFile(src, dst, name, mode.Perm())
 		default:
 			return nil // sockets and FIFOs belong to a running daemon, which is stopped
 		}
-		if copyErr != nil {
-			return copyErr
+		if copyErr == nil {
+			copyErr = copyAccess(src, dst, name, entry)
 		}
-		return copyAccess(srcRoot, dstRoot, name, entry)
+		if copyErr == nil {
+			step()
+		}
+		return copyErr
 	})
 }
 
@@ -92,39 +114,59 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	return out.Close()
 }
 
-// restoreState puts the copy taken by CopyState back in dataDir and removes
-// it. The copy must sit under dataDir's parent.
-func restoreState(dataDir, copied string) error {
-	parent, err := os.OpenRoot(filepath.Dir(dataDir))
+// begunSuffix marks, beside a copy, that putting it back has begun.
+const begunSuffix = ".restoring"
+
+// leftAlone reports whether a restore never touches name: the update's own
+// lock and choice, and the offer to roll back, which a rollback that was cut
+// short still needs.
+func leftAlone(name string) bool {
+	return name == RunLockName || name == SettingsName || name == RollbackName
+}
+
+// restoreState puts the copy taken by CopyState back in dataDir, except for
+// the names in keep, which stay as they are. step is called after every
+// change.
+//
+// The copy is copied back, not moved, and stays whole for the caller to
+// remove. A restore that was cut short, by a power failure say, is then run
+// again from the start. It must not pick up where it stopped: the service may
+// have started meanwhile and changed what was already back.
+func restoreState(dataDir, copied string, keep []string, step func()) error {
+	saved, err := os.OpenRoot(copied)
 	if err != nil {
 		return err
 	}
-	defer parent.Close()
-	data := filepath.Base(dataDir)
-	saved, err := filepath.Rel(parent.Name(), copied)
+	defer saved.Close()
+	data, err := OpenDataDir(dataDir)
 	if err != nil {
 		return err
 	}
-	current, err := fs.ReadDir(parent.FS(), data)
+	defer data.Close()
+	if err = atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
+		return err
+	}
+	step()
+	current, err := fs.ReadDir(data.FS(), ".")
 	if err != nil {
 		return err
 	}
 	for _, entry := range current {
-		if entry.Name() == RunLockName {
+		name := entry.Name()
+		// A link where a kept entry belongs is not that entry.
+		if leftAlone(name) || slices.Contains(keep, name) && !isLink(entry.Type()) {
 			continue
 		}
-		if err = parent.RemoveAll(filepath.Join(data, entry.Name())); err != nil {
+		if err = data.RemoveAll(name); err != nil {
 			return err
 		}
+		step()
 	}
-	entries, err := fs.ReadDir(parent.FS(), filepath.ToSlash(saved))
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err = parent.Rename(filepath.Join(saved, entry.Name()), filepath.Join(data, entry.Name())); err != nil {
-			return err
-		}
-	}
-	return parent.Remove(saved)
+	// A copy an older version took may still hold a kept entry.
+	return copyEntries(saved, data, func(name string) bool {
+		return leftAlone(name) || slices.Contains(keep, name)
+	}, step)
 }
+
+// isLink reports a symbolic link or, on Windows, any other reparse point.
+func isLink(mode fs.FileMode) bool { return mode&(fs.ModeSymlink|fs.ModeIrregular) != 0 }
