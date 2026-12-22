@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.11.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.10.0...ui-shared-v0.11.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** CommandPaletteNavGroup.id is required.
+
+### Features
+
+* **ui-shared:** add lazyPage so a missing page file reloads once ([#691](https://github.com/MustardSeedNetworks/roots/issues/691)) ([10e352a](https://github.com/MustardSeedNetworks/roots/commit/10e352a39b9e9d38c69cc63e91742d9c988af078)), closes [#690](https://github.com/MustardSeedNetworks/roots/issues/690)
+* **ui-shared:** flag dates and numbers that ignore the chosen language ([#708](https://github.com/MustardSeedNetworks/roots/issues/708)) ([634d0c6](https://github.com/MustardSeedNetworks/roots/commit/634d0c62ab5c16e24bb911cfbd18f75698c22e7f))
+
+
+### Bug Fixes
+
+* **ui-shared:** 44px touch targets, readable segmented labels and palette group ids ([#703](https://github.com/MustardSeedNetworks/roots/issues/703)) ([663cf2a](https://github.com/MustardSeedNetworks/roots/commit/663cf2acd1a22d4da13b2aeaec4fc25a0723ba75))
+* **ui-shared:** keep long text on screen and draw Seed's own mark ([#693](https://github.com/MustardSeedNetworks/roots/issues/693)) ([b73b5b7](https://github.com/MustardSeedNetworks/roots/commit/b73b5b7baa81ef4f25601e0a3b481c354d76ecdb))
+
 ## [0.10.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.9.1...ui-shared-v0.10.0) (2026-12-22)
 
 
