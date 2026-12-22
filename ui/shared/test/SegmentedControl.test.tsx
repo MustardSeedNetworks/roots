@@ -39,4 +39,44 @@ describe('SegmentedControl', () => {
     expect(screen.getByText('My configs').className).toContain('truncate');
     expect(screen.getByRole('group').className).toContain('max-w-full');
   });
+
+  it('puts an option test id on its label, the click target, and clicks select it', () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedControl
+        options={[
+          { value: 'mine', label: 'My configs', 'data-testid': 'source-mine' },
+          { value: 'upload', label: 'Upload', 'data-testid': 'source-upload' },
+        ]}
+        value="mine"
+        onChange={onChange}
+        label="Source"
+      />,
+    );
+    const upload = screen.getByTestId('source-upload');
+    expect(upload.tagName).toBe('LABEL');
+    fireEvent.click(upload);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('upload');
+  });
+
+  it('disables a single option: no change, and it reads as unavailable', () => {
+    const onChange = vi.fn();
+    render(
+      <SegmentedControl
+        options={[
+          { value: 'yaml', label: 'YAML' },
+          { value: 'visual', label: 'Visual', disabled: true, 'data-testid': 'view-visual' },
+        ]}
+        value="yaml"
+        onChange={onChange}
+        label="View"
+      />,
+    );
+    const visual = screen.getByRole('radio', { name: 'Visual' }) as HTMLInputElement;
+    expect(visual.disabled).toBe(true);
+    expect((screen.getByRole('radio', { name: 'YAML' }) as HTMLInputElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId('view-visual'));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('view-visual').className).toContain('cursor-not-allowed');
+  });
 });
