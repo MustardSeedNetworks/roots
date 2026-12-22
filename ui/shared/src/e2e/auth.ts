@@ -6,27 +6,16 @@ export const AUTH_STORAGE_STATE = 'playwright/.auth/user.json';
 
 /**
  * Turns off transitions, animations and smooth scrolling before any page
- * script runs, so a screenshot or a click never lands mid-motion. The init
- * script can run before <html> exists, so it waits for it.
+ * script runs, so a screenshot or a click never lands mid-motion. The sheet is
+ * adopted, not a <style> element, which the products' CSP refuses.
  */
 export async function disableAnimations(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const install = (): void => {
-      const style = document.createElement('style');
-      style.textContent =
-        '*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}';
-      (document.head ?? document.documentElement).appendChild(style);
-    };
-    if (document.documentElement) {
-      install();
-      return;
-    }
-    new MutationObserver((_records, observer) => {
-      if (document.documentElement) {
-        observer.disconnect();
-        install();
-      }
-    }).observe(document, { childList: true });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(
+      '*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}',
+    );
+    document.adoptedStyleSheets.push(sheet);
   });
 }
 

@@ -17,23 +17,22 @@ describe('e2e auth helpers', () => {
     expect(AUTH_STORAGE_STATE).toBe('playwright/.auth/user.json');
   });
 
-  it('turns motion off in the page', async () => {
-    await disableAnimations(fakePage().page);
-    expect(document.head.querySelector('style')?.textContent).toContain('animation:none!important');
-  });
-
-  it('waits for <html> when the init script runs before it exists', async () => {
-    const doc = document.implementation.createDocument(null, null);
-    const original = globalThis.document;
-    vi.stubGlobal('document', doc);
+  // jsdom has no constructable stylesheets.
+  it('turns motion off with an adopted sheet, which no CSP refuses', async () => {
+    const replaceSync = vi.fn();
+    class Sheet {
+      replaceSync = replaceSync;
+    }
+    vi.stubGlobal('CSSStyleSheet', Sheet);
+    const adopted: unknown[] = [];
+    Object.defineProperty(document, 'adoptedStyleSheets', { value: adopted, configurable: true });
     try {
       await disableAnimations(fakePage().page);
-      expect(doc.querySelector('style')).toBeNull();
-      doc.append(doc.createElement('html'));
-      await new Promise((resolve) => setTimeout(resolve));
-      expect(doc.documentElement?.querySelector('style')?.textContent).toContain('transition:none');
+      expect(adopted).toEqual([expect.any(Sheet)]);
+      expect(replaceSync).toHaveBeenCalledWith(expect.stringContaining('animation:none!important'));
+      expect(document.querySelector('style')).toBeNull();
     } finally {
-      vi.stubGlobal('document', original);
+      Reflect.deleteProperty(document, 'adoptedStyleSheets');
       vi.unstubAllGlobals();
     }
   });

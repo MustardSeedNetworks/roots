@@ -63,9 +63,18 @@ export async function keyboardReport(
 ): Promise<KeyboardReport> {
   await page.evaluate(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    // What marks the element, or '' when it draws nothing: a reset that leaves
+    // the outline's colour behind has no ring. A skip link has no ring either,
+    // but shows where focus is by appearing.
     const ring = (element: Element): string => {
       const { outlineStyle, outlineWidth, outlineColor, boxShadow } = getComputedStyle(element);
-      return [outlineStyle, outlineWidth, outlineColor, boxShadow].join(' ');
+      const outline =
+        outlineStyle === 'none' || Number.parseFloat(outlineWidth) === 0
+          ? ''
+          : `${outlineStyle} ${outlineWidth} ${outlineColor}`;
+      const shadow = /[1-9]\d*(?:\.\d+)?px/.test(boxShadow) ? boxShadow : '';
+      const { width, height } = element.getBoundingClientRect();
+      return `${outline}${shadow}${width > 1 && height > 1 ? '' : 'hidden'}`;
     };
     const unfocused = new Map<Element, string>();
     for (const element of document.querySelectorAll('*')) {
@@ -91,12 +100,13 @@ export async function keyboardReport(
       if (!focused || focused === document.body || walk.reached.has(focused)) return false;
       walk.reached.add(focused);
       // An element focus itself added, such as a tooltip, is not a ring.
-      const shown = [focused, focused.parentElement, focused.nextElementSibling].some(
-        (element) =>
-          element !== null &&
-          walk.unfocused.has(element) &&
-          walk.ring(element) !== walk.unfocused.get(element),
-      );
+      const shown = [focused, focused.parentElement, focused.nextElementSibling].some((element) => {
+        const before = element ? walk.unfocused.get(element) : undefined;
+        if (!element || before === undefined) return false;
+        const now = walk.ring(element);
+        const appeared = before.endsWith('hidden') && !now.endsWith('hidden');
+        return appeared || (now !== '' && !now.endsWith('hidden') && now !== before);
+      });
       if (!shown) walk.withoutRing.push(focused.outerHTML.slice(0, 160));
       return true;
     });
