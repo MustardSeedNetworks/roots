@@ -16,4 +16,4 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: MustardSeedNetworks/.github/.github/workflows/label-sync.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
+    uses: MustardSeedNetworks/.github/.github/workflows/label-sync.yml@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0

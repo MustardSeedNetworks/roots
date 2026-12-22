@@ -30,7 +30,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: MustardSeedNetworks/.github/.github/actions/pr-lint@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
+      - uses: MustardSeedNetworks/.github/.github/actions/pr-lint@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0
         with:
           rule: title
 
@@ -41,7 +41,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: MustardSeedNetworks/.github/.github/actions/pr-lint@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
+      - uses: MustardSeedNetworks/.github/.github/actions/pr-lint@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0
         with:
           rule: body
 
@@ -52,6 +52,6 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: MustardSeedNetworks/.github/.github/workflows/pr-hygiene.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
+    uses: MustardSeedNetworks/.github/.github/workflows/pr-hygiene.yml@394db4f83dd0dc42abb7bd4e307a6e2a175167e7 # v1.31.0
     with:
       labeler-config: ""
