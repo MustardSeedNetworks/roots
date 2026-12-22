@@ -7,9 +7,12 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -456,5 +459,37 @@ func TestClientSecretPost(t *testing.T) {
 	idp.discovery["token_endpoint_auth_methods_supported"] = []string{"client_secret_post"}
 	if _, err := login(t, newProvider(t, idp), idp); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A redirect that keeps the method would resend the exchange to its target,
+// so the exchange fails without following it.
+func TestExchangeRefusesRedirects(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		for _, method := range []string{"client_secret_basic", "client_secret_post"} {
+			t.Run(fmt.Sprintf("%d %s", status, method), func(t *testing.T) {
+				t.Parallel()
+				var followed atomic.Bool
+				target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					followed.Store(true)
+				}))
+				t.Cleanup(target.Close)
+				idp := newTestIdP(t)
+				redirect := httptest.NewUnstartedServer(http.RedirectHandler(target.URL, status))
+				redirect.TLS = idp.srv.TLS.Clone()
+				redirect.StartTLS()
+				t.Cleanup(redirect.Close)
+				idp.discovery["token_endpoint"] = redirect.URL
+				idp.discovery["token_endpoint_auth_methods_supported"] = []string{method}
+
+				if _, err := login(t, newProvider(t, idp), idp); !errors.Is(err, oidc.ErrExchange) {
+					t.Errorf("err = %v, want ErrExchange", err)
+				}
+				if followed.Load() {
+					t.Error("the exchange followed the redirect")
+				}
+			})
+		}
 	}
 }
