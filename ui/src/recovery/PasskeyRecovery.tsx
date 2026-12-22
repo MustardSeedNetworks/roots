@@ -12,7 +12,7 @@ import { type ApiError, toApiError } from '../errors.js';
 import type { PasskeyRecoveryGrant } from '../firstrun.js';
 import { errorText } from '../setup/StepFrame.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
-import { getPasskeyCredential, supportsPasskeys } from '../webauthn.js';
+import { getPasskeyCredential, isWrongPasskeyHost, supportsPasskeys } from '../webauthn.js';
 import type { PasskeyRecoveryAdapter } from './adapter.js';
 
 export interface PasskeyRecoveryProps {
@@ -72,6 +72,8 @@ export function PasskeyRecovery({ adapter }: PasskeyRecoveryProps) {
       // this site all arrive as NotAllowedError; the copy covers all three.
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
         setFailure({ message: copy.cancelled });
+      } else if (isWrongPasskeyHost(err)) {
+        setFailure({ message: copy.needsHostName });
       } else if (err instanceof DOMException && err.name === 'NotSupportedError') {
         setFailure({ message: copy.unsupported });
       } else {

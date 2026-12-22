@@ -12,7 +12,8 @@ import type {
 import { PasskeyRecovery } from '../../src/recovery/PasskeyRecovery.js';
 import { getPasskeyCredential, supportsPasskeys } from '../../src/webauthn.js';
 
-vi.mock('../../src/webauthn.js', () => ({
+vi.mock('../../src/webauthn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/webauthn.js')>()),
   getPasskeyCredential: vi.fn(),
   supportsPasskeys: vi.fn(() => true),
 }));
@@ -31,6 +32,7 @@ const copy: PasskeyRecoveryCopy = {
   noPasskey: 'No account here holds that passkey. Ask an administrator, or use the recovery file.',
   cancelled:
     'The passkey prompt closed. No passkey? Ask an administrator, or use the recovery file.',
+  needsHostName: 'Passkeys need a host name. Open the product at its public address or localhost.',
   unsupported: 'This browser cannot use passkeys. Ask an administrator, or use the recovery file.',
   grantExpired: 'The passkey proof expired. Use your passkey again.',
   rateLimited: (seconds) =>
@@ -129,11 +131,14 @@ describe('PasskeyRecovery', () => {
     expect(screen.queryByTestId(ids.error)).toBeNull();
   });
 
-  test('a browser that refuses the ceremony as unsupported says so', async () => {
-    vi.mocked(getPasskeyCredential).mockRejectedValue(new DOMException('no', 'NotSupportedError'));
+  test.each([
+    ['NotSupportedError', copy.unsupported],
+    ['SecurityError', copy.needsHostName],
+  ])('a browser that refuses the ceremony with %s says why', async (name, message) => {
+    vi.mocked(getPasskeyCredential).mockRejectedValue(new DOMException('no', name));
     render(<PasskeyRecovery adapter={makeAdapter()} />);
     fireEvent.click(screen.getByTestId(ids.start));
-    expect((await screen.findByTestId(ids.error)).textContent).toBe(copy.unsupported);
+    expect((await screen.findByTestId(ids.error)).textContent).toBe(message);
   });
 
   test('a browser without passkeys offers only the fallback and the way back', () => {

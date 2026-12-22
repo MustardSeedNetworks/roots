@@ -56,6 +56,8 @@ export const copy: SetupCopy = {
     passkeyRecovers: 'This passkey can also reset your password if you forget it.',
     passkeyUnsupported: 'This browser cannot create passkeys.',
     passkeyCancelled: 'The passkey prompt closed without a passkey.',
+    passkeyNeedsHostName:
+      'Passkeys need a host name. Open the product at its public address or localhost.',
   },
   readiness: {
     title: 'Host readiness',

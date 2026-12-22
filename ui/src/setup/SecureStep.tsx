@@ -4,7 +4,7 @@ import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
 import { type FormEvent, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
-import { createPasskeyCredential, supportsPasskeys } from '../webauthn.js';
+import { createPasskeyCredential, isWrongPasskeyHost, supportsPasskeys } from '../webauthn.js';
 import type {
   PasskeyCapability,
   SetupCopy,
@@ -119,6 +119,8 @@ export function SecureStep({
         // the copy covers both rather than guessing which.
         if (err instanceof DOMException && err.name === 'NotAllowedError') {
           setFailure({ message: text.passkeyCancelled });
+        } else if (isWrongPasskeyHost(err)) {
+          setFailure({ message: text.passkeyNeedsHostName });
         } else if (err instanceof DOMException && err.name === 'NotSupportedError') {
           setFailure({ message: text.passkeyUnsupported });
         } else {

@@ -8,7 +8,7 @@ import { Input } from '@mustardseednetworks/ui-shared/Input';
 import { type FormEvent, useLayoutEffect, useRef, useState } from 'react';
 import { type ApiError, toApiError } from '../errors.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
-import { getPasskeyCredential, supportsPasskeys } from '../webauthn.js';
+import { getPasskeyCredential, isWrongPasskeyHost, supportsPasskeys } from '../webauthn.js';
 import type { SignInCopy, SignInProps } from './adapter.js';
 
 type Phase = { kind: 'password' } | { kind: 'totp'; challenge: string };
@@ -127,6 +127,10 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
         // Cancelled, timed out and "no passkey for this site" all arrive as NotAllowedError.
         if (err instanceof DOMException && err.name === 'NotAllowedError') {
           setFailure(copy.passkeyCancelled);
+          return;
+        }
+        if (isWrongPasskeyHost(err)) {
+          setFailure(copy.passkeyNeedsHostName);
           return;
         }
         const error = toApiError(err);

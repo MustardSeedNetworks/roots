@@ -76,6 +76,8 @@ export interface AccountCopy {
     renamed: string;
     removed: string;
     cancelled: string;
+    /** The page's address is not the product's passkey host name, for example an IP address. Name the product's public address setting, or localhost. */
+    needsHostName: string;
     unsupported: string;
   };
   totp: {

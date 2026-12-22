@@ -14,7 +14,8 @@ import type {
 import type { ApiError } from '../../src/errors.js';
 import { createPasskeyCredential, supportsPasskeys } from '../../src/webauthn.js';
 
-vi.mock('../../src/webauthn.js', () => ({
+vi.mock('../../src/webauthn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/webauthn.js')>()),
   createPasskeyCredential: vi.fn(),
   supportsPasskeys: vi.fn(() => true),
 }));
@@ -51,6 +52,8 @@ const copy: AccountCopy = {
     renamed: 'Passkey renamed.',
     removed: 'Passkey removed.',
     cancelled: 'The passkey prompt closed.',
+    needsHostName:
+      'Passkeys need a host name. Open the product at its public address or localhost.',
     unsupported: 'This browser cannot use passkeys.',
   },
   totp: {
@@ -224,6 +227,19 @@ describe('AccountSecurity', () => {
     fireEvent.click(screen.getByTestId(ids.confirm));
     expect((await screen.findByTestId(ids.success)).textContent).toBe(copy.passkeys.removed);
     expect(passkeys.remove).toHaveBeenCalledWith('b2', 'pw', expect.any(AbortSignal));
+  });
+
+  test('says a passkey needs a host name when the browser refuses the address', async () => {
+    const passkeys = makePasskeys();
+    vi.mocked(createPasskeyCredential).mockRejectedValue(
+      new DOMException('This is an invalid domain.', 'SecurityError'),
+    );
+    render(<AccountSecurity adapter={makeAdapter({ passkeys })} onSignedOut={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId(ids.passkeyAdd));
+    type(ids.currentPasswordInput, 'pw');
+    fireEvent.click(screen.getByTestId(ids.confirm));
+    expect((await screen.findByTestId(ids.error)).textContent).toBe(copy.passkeys.needsHostName);
+    expect(passkeys.finish).not.toHaveBeenCalled();
   });
 
   test('an empty list says so; an unsupported browser cannot add', async () => {
