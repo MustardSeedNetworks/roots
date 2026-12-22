@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // entryMode is recorded on every entry. Restore never reads it: the product
@@ -78,8 +79,13 @@ func (b *Backup) Add(name string, data []byte) error { return b.a.add(name, data
 
 // AddFile copies the regular file rel under dir as the member name. A link or
 // any other non-regular file is refused rather than followed or skipped, and
-// the file is opened through dir so it cannot lead outside it.
+// the file is opened through dir so it cannot lead outside it. An elevated
+// administrator can back up a key that is kept from Administrators on Windows.
 func (b *Backup) AddFile(name string, dir *os.Root, rel string) error {
+	// Even inspecting such a key needs the privilege.
+	if err := securedir.EnableBackupPrivileges(); err != nil {
+		return err
+	}
 	info, err := dir.Lstat(rel)
 	if err != nil {
 		return fmt.Errorf("supportbundle: inspect %s: %w", rel, err)
@@ -87,7 +93,7 @@ func (b *Backup) AddFile(name string, dir *os.Root, rel string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("supportbundle: %s is not a regular file", rel)
 	}
-	file, err := dir.Open(rel)
+	file, err := securedir.OpenForBackup(dir, rel)
 	if err != nil {
 		return fmt.Errorf("supportbundle: open %s: %w", rel, err)
 	}

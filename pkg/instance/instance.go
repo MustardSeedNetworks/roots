@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // LockFileName is the lock file's name inside the data directory.
@@ -78,6 +80,9 @@ var ErrReleased = errors.New("instance lock already released")
 // exist, and records this process's PID. It returns a *HeldError if another
 // instance holds it.
 //
+// Taken by root on a directory another account owns, the lock file it creates
+// is given to that account.
+//
 // Callers take the lock before binding a listener, so the port is not known
 // yet; call SetPort once it is.
 func Acquire(dir string) (*Lock, error) {
@@ -103,12 +108,31 @@ func Acquire(dir string) (*Lock, error) {
 	}
 
 	lock := &Lock{file: file, dir: dir}
-	if writeErr := lock.write(Info{PID: os.Getpid()}); writeErr != nil {
+	writeErr := lock.write(Info{PID: os.Getpid()})
+	if writeErr == nil {
+		writeErr = handToService(dir)
+	}
+	if writeErr != nil {
 		_ = unlock(file)
 		_ = file.Close()
 		return nil, writeErr
 	}
 	return lock, nil
+}
+
+// handToService gives a lock file root created to the directory's owner. Root
+// takes the lock on the service account's directory to back it up or set it
+// up, and the service could not open a file of root's.
+func handToService(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open data directory %s: %w", dir, err)
+	}
+	defer root.Close()
+	if err = securedir.HandToDirOwner(root, LockFileName); err != nil {
+		return fmt.Errorf("give the instance lock to the service account: %w", err)
+	}
+	return nil
 }
 
 // SetPort records the port the holder ended up listening on. The +1..+9

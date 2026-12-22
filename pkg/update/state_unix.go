@@ -40,11 +40,8 @@ func shareInDataDir(root *os.Root, name string) error {
 	return root.Lchown(name, int(st.Uid), int(st.Gid))
 }
 
-// enableCopyPrivileges does nothing: root reads every file.
-func enableCopyPrivileges() error { return nil }
-
-// openForCopy opens name for CopyState.
-func openForCopy(root *os.Root, name string) (*os.File, error) { return root.Open(name) }
+// makeStateDir creates dst for a copy of src.
+func makeStateDir(_ *os.Root, dst string, perm fs.FileMode) error { return os.Mkdir(dst, perm) }
 
 // copyAccess gives the copy the original's owner: the update runs as root,
 // and a restored state directory the daemon's account cannot write would
