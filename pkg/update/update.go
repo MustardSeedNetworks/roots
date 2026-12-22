@@ -72,6 +72,10 @@ type Updater struct {
 	// HealthTimeout overrides the package default, for tests.
 	HealthTimeout time.Duration
 	Log           *slog.Logger
+	// request is an install asked for in this process. It is not saved: the
+	// file would start the service's trigger, a second updater racing this one
+	// for the run lock.
+	request *Request
 }
 
 // Run answers the waiting request, or the automatic install mode when none is
@@ -94,6 +98,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	}
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
+	if u.request != nil {
+		pending, waiting, peekErr = *u.request, true, nil
+	}
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
 	resolved := peekErr == nil && (!waiting || pending.Action != ActionRollback)
@@ -105,7 +112,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
-			if waiting {
+			if u.request != nil {
+				err = errors.Join(err, dropInstallRequest(u.DataDir))
+			} else if waiting {
 				err = errors.Join(err, dropRequest(u.DataDir, pending))
 			}
 			return "", err
@@ -126,6 +135,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	// Under the run lock, the request is taken: this attempt answers it,
 	// whatever its outcome, and a request made during a run waited for it.
 	req, requested, err := TakeRequest(u.DataDir)
+	if u.request != nil {
+		// This install answers whatever else was waiting too.
+		req, requested, err = *u.request, true, nil
+	}
 	if err != nil {
 		return "", err
 	}
