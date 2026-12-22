@@ -97,13 +97,17 @@ func put(content string) func(io.Writer) error {
 	}
 }
 
+const readableByAll fs.FileMode = 0o644
+
 func TestReplaceFile(t *testing.T) {
-	const readable fs.FileMode = 0o644
 	for name, existing := range map[string]string{"new": "", "replaced": "old contents, longer than the new"} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if existing != "" {
-				if err := os.WriteFile("map.json", []byte(existing), readable); err != nil {
+				if err := os.WriteFile("map.json", []byte(existing), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod("map.json", readableByAll); err != nil {
 					t.Fatal(err)
 				}
 			}
