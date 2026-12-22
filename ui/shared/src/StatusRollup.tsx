@@ -98,7 +98,7 @@ export function StatusRollup({
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${styles.edge}`} />
 
       <div className="flex flex-col gap-6 p-6 pl-7 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0">
+        <div className="min-w-0 lg:flex-1">
           <p className="kicker flex items-center gap-2">
             {/* motion-safe: the pulse is decoration, and a reader who has asked
                 for less motion should not have to watch it to read the state. */}
@@ -114,12 +114,12 @@ export function StatusRollup({
         </div>
 
         {shown.length > 0 ? (
-          <dl className="flex shrink-0 flex-wrap gap-x-10 gap-y-4">
+          <dl className="flex min-w-0 flex-wrap gap-x-10 gap-y-4 lg:max-w-[55%]">
             {shown.map((figure) => (
               // dt must precede dd; the column is reversed so the figure reads first.
-              <div key={figure.label} className="flex flex-col-reverse gap-2">
+              <div key={figure.label} className="flex min-w-0 max-w-full flex-col-reverse gap-2">
                 <dt className="kicker">{figure.label}</dt>
-                <dd className="figure text-2xl font-bold leading-none text-text-primary">
+                <dd className="figure break-words text-2xl font-bold leading-none text-text-primary">
                   {state === 'unknown' ? '—' : figure.value}
                 </dd>
               </div>

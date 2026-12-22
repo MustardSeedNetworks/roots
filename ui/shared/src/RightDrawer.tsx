@@ -85,8 +85,11 @@ export function RightDrawer({
           className,
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-          <h2 id={titleId} className="min-w-0 truncate text-lg font-semibold text-text-primary">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-hairline px-4 py-3">
+          <h2
+            id={titleId}
+            className="min-w-0 break-words py-0.5 text-lg font-semibold text-text-primary"
+          >
             {title}
           </h2>
           <Button

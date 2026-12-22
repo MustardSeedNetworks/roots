@@ -95,7 +95,7 @@ export function CollapsibleSection({
           onOpenChange?.(!open);
         }}
         className={cx(
-          'flex min-h-10 w-full items-center gap-2 text-left text-sm font-semibold text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary',
+          'flex min-h-10 w-full items-center gap-2 py-2 text-left text-sm font-semibold text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary',
           compact ? 'rounded-lg' : 'bg-surface-base px-3',
         )}
       >
