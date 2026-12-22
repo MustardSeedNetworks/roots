@@ -171,7 +171,7 @@ function ReadinessRow({ item, readiness, onChanged, copy, ids }: ReadinessRowPro
               {action.deepLink ? (
                 <a
                   href={action.deepLink}
-                  className="text-sm font-medium text-brand-primary underline"
+                  className="text-sm font-medium text-brand-primary-strong underline"
                 >
                   {copy.openSettings}
                 </a>
