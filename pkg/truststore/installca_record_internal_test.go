@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 func recordedOpts(t *testing.T) (CAOptions, string) {
@@ -114,7 +117,7 @@ func TestInstallCAReplacesTheRecordedRoot(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			fb := &fakeBackend{}
+			fb := &fakeBackend{store: parsed(t, prev)}
 			if err := installCA(t.Context(), &bytes.Buffer{}, o, fb.backend(), func() time.Time { return fixedNow }); err != nil {
 				t.Fatal(err)
 			}
@@ -131,41 +134,61 @@ func TestInstallCAReplacesTheRecordedRoot(t *testing.T) {
 	}
 }
 
-// A record that is not the product's certificate stops both directions:
-// install would orphan the root it names, and uninstall must never remove a
-// certificate a record it cannot vouch for points at.
-func TestRecordedInstallAndUninstallRefuseAForeignRecord(t *testing.T) {
+// A record that is not the product's certificate is reported and never acted
+// on: the product's own roots are found in the trust store instead. A product
+// without its own common name has nothing else to go by, so there it stops
+// both directions.
+func TestForeignRecordIsNeverActedOn(t *testing.T) {
 	t.Parallel()
-	for _, op := range []string{"install", "uninstall"} {
-		t.Run(op, func(t *testing.T) {
+	for _, tt := range []struct {
+		op      string
+		noCN    bool
+		wantErr error
+	}{{op: "install"}, {op: "uninstall"},
+		{op: "install", noCN: true, wantErr: ErrRecordRefused}, {op: "uninstall", noCN: true, wantErr: ErrRecordRefused}} {
+		t.Run(fmt.Sprintf("%s noCN=%v", tt.op, tt.noCN), func(t *testing.T) {
 			t.Parallel()
-			o, _ := recordedOpts(t)
-			if err := o.Record.Write(readPEM(t, makeForeignCert(t))); err != nil {
+			o, certPath := recordedOpts(t)
+			if tt.noCN {
+				o.Cert.CommonName = ""
+				writeCertWith(t, filepath.Dir(certPath), o.Cert)
+			}
+			foreign := readPEM(t, makeForeignCert(t))
+			if err := o.Record.Write(foreign); err != nil {
 				t.Fatal(err)
 			}
-			fb := &fakeBackend{}
-			var err error
-			if op == "install" {
-				err = installCA(t.Context(), &bytes.Buffer{}, o, fb.backend(), func() time.Time { return fixedNow })
-			} else {
-				err = uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend())
+			old := oldShapeCert(t, "The Seed Self-Signed", true)
+			fb := &fakeBackend{store: append(parsed(t, foreign), old)}
+			var out bytes.Buffer
+			err := runOp(t, tt.op, o, fb.backend(), &out)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if !errors.Is(err, ErrRecordRefused) || len(fb.installed)+len(fb.uninstalled) != 0 {
-				t.Fatalf("err = %v, installs %v, uninstalls %v; want ErrRecordRefused and no change",
-					err, fb.installed, fb.uninstalled)
+			if tt.wantErr != nil {
+				if len(fb.installed)+len(fb.uninstalled) != 0 {
+					t.Fatalf("installs %v, uninstalls %v; want no change", fb.installed, fb.uninstalled)
+				}
+				return
+			}
+			if !slices.Equal(fb.uninstalled, []string{"seed " + Fingerprint(old.cert)}) {
+				t.Fatalf("untrusted %v, want only the product's own root", fb.uninstalled)
+			}
+			if !strings.Contains(out.String(), "Ignoring the trust record") {
+				t.Errorf("the refused record was not reported:\n%s", out.String())
 			}
 		})
 	}
 }
 
-// Uninstall removes the recorded root, not the certificate the daemon serves
-// now, and with no record it removes nothing.
-func TestUninstallCARemovesOnlyTheRecordedRoot(t *testing.T) {
+// Uninstall removes every root the product trusted, recorded or not, and never
+// the certificate the daemon serves now by name: it may never have been
+// trusted.
+func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	t.Parallel()
 	o, certPath := recordedOpts(t)
 	fb := &fakeBackend{}
 	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil || len(fb.uninstalled) != 0 {
-		t.Fatalf("uninstall with no record: %v, untrusted %v", err, fb.uninstalled)
+		t.Fatalf("uninstall with nothing trusted: %v, untrusted %v", err, fb.uninstalled)
 	}
 
 	recorded := readPEM(t, certPath)
@@ -173,15 +196,144 @@ func TestUninstallCARemovesOnlyTheRecordedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+	unrecorded := oldShapeCert(t, "The Seed Self-Signed", true)
+	fb.store = append(parsed(t, recorded), unrecorded)
 	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil {
 		t.Fatal(err)
 	}
-	if len(fb.uninstalled) != 1 || fb.uninstalled[0] != "seed "+fingerprintOf(t, recorded) {
-		t.Fatalf("untrusted %v, want only the recorded root", fb.uninstalled)
+	want := []string{"seed " + fingerprintOf(t, recorded), "seed " + Fingerprint(unrecorded.cert)}
+	if !slices.Equal(fb.uninstalled, want) {
+		t.Fatalf("untrusted %v, want %v", fb.uninstalled, want)
 	}
 	if _, _, found, _ := o.Record.Read(acceptAny); found {
 		t.Fatal("the record survived uninstall")
 	}
+}
+
+// A product without its own common name has only its record: uninstall removes
+// that root and no other.
+func TestUninstallCAWithoutACommonNameUsesTheRecord(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	o.Cert.CommonName = ""
+	recorded := writeCertWith(t, filepath.Dir(certPath), o.Cert)
+	if err := o.Record.Write(recorded); err != nil {
+		t.Fatal(err)
+	}
+	fb := &fakeBackend{store: []certData{oldShapeCert(t, "localhost", true)}}
+	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fb.uninstalled, []string{"seed " + fingerprintOf(t, recorded)}) {
+		t.Fatalf("untrusted %v, want only the recorded root", fb.uninstalled)
+	}
+}
+
+// An old root that cannot be removed never stands in the way of trusting the
+// certificate the service serves now, but it does stop an uninstall, which
+// keeps the record so a later run can finish.
+func TestOldRootThatCannotBeRemoved(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"install", "uninstall"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			previous := oldShapeCert(t, "The Seed Self-Signed", true)
+			if err := o.Record.Write(readPEM(t, certPath)); err != nil {
+				t.Fatal(err)
+			}
+			fb := &fakeBackend{store: []certData{previous}}
+			b := fb.backend()
+			b.uninstall = func(context.Context, string, certData) (Result, error) {
+				return Result{}, errors.New("SecItemDelete failed")
+			}
+			var out bytes.Buffer
+			err := runOp(t, op, o, b, &out)
+			if _, _, found, _ := o.Record.Read(acceptAny); !found {
+				t.Fatal("the record is gone although an old root is still trusted")
+			}
+			if op == "uninstall" {
+				if err == nil || !strings.Contains(err.Error(), "SecItemDelete failed") {
+					t.Fatalf("err = %v, want the failed removal", err)
+				}
+				return
+			}
+			if err != nil || len(fb.installed) != 1 {
+				t.Fatalf("err = %v, installs %v; want the current certificate trusted", err, fb.installed)
+			}
+			for _, want := range []string{"Warning: ", "SecItemDelete failed", "To remove the old one", "Trusted "} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output lacks %q:\n%s", want, out.String())
+				}
+			}
+			if strings.Contains(out.String(), "Next:") {
+				t.Errorf("the warning gives two next steps:\n%s", out.String())
+			}
+		})
+	}
+}
+
+// Without the privilege to read the record, a run stops with the way to get it
+// before it touches the trust store.
+func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	for _, op := range []string{"install", "uninstall"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			current := readPEM(t, certPath)
+			if err := o.Record.Write(current); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(o.Record.Dir, recordFileName), 0); err != nil {
+				t.Fatal(err)
+			}
+			fb := &fakeBackend{store: parsed(t, current)}
+			err := runOp(t, op, o, fb.backend(), &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), "sudo seed install-ca") {
+				t.Fatalf("err = %v, want the sudo command", err)
+			}
+			if len(fb.installed)+len(fb.uninstalled) != 0 {
+				t.Fatalf("installs %v, uninstalls %v; want no change", fb.installed, fb.uninstalled)
+			}
+		})
+	}
+}
+
+func TestRemoveByHand(t *testing.T) {
+	t.Parallel()
+	o := opts("")
+	for goos, want := range map[string]string{
+		"darwin": "Keychain Access", "windows": "certlm.msc", "linux": "update-ca-trust",
+	} {
+		if got := removeByHand(goos, o); !strings.Contains(got, want) {
+			t.Errorf("removeByHand(%s) = %q, want it to name %s", goos, got, want)
+		}
+	}
+}
+
+func runOp(t *testing.T, op string, o CAOptions, b backend, out *bytes.Buffer) error {
+	t.Helper()
+	if op == "install" {
+		return installCA(t.Context(), out, o, b, func() time.Time { return fixedNow })
+	}
+	return uninstallCA(t.Context(), out, o, b)
+}
+
+// parsed is the trust store holding the certificate in data, or nothing.
+func parsed(t *testing.T, data []byte) []certData {
+	t.Helper()
+	if data == nil {
+		return nil
+	}
+	cd, err := parseCert(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []certData{cd}
 }
 
 func acceptAny(*x509.Certificate) error { return nil }
@@ -333,4 +485,19 @@ func TestPowershellListCmd(t *testing.T) {
 	if !strings.Contains(listScript, "-ceq $want") {
 		t.Error("the script must compare the name exactly")
 	}
+}
+
+// writeCertWith writes the certificate the product generates under opts to dir
+// and returns its PEM.
+func writeCertWith(t *testing.T, dir string, opts httpserver.CertOptions) []byte {
+	t.Helper()
+	pair, err := httpserver.SelfSignedCertificate(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
+	if err = os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

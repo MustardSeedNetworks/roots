@@ -42,7 +42,7 @@ type CAOptions struct {
 	// root and the caller: the product vets the file itself and install-ca
 	// uses exactly the bytes it returns. An error wrapping
 	// *httpserver.NotFoundError means the service has not generated a
-	// certificate yet; any other error is reported as it is.
+	// certificate yet; an *Error is reported as it is.
 	Source func() (path string, pemBytes []byte, err error)
 
 	// StartHint is the command that makes the service generate its
@@ -61,9 +61,11 @@ type CAOptions struct {
 	Cert httpserver.CertOptions
 
 	// Record, when its Dir is set, keeps the certificate install-ca trusted.
-	// InstallCA then replaces the previously recorded root and records the
-	// exact bytes it trusts before trusting them; UninstallCA removes the
-	// recorded root, not whatever certificate the daemon serves by then.
+	// InstallCA then removes the roots it trusted before and records the exact
+	// bytes it trusts before trusting them; UninstallCA removes every root the
+	// product trusted, not whatever certificate the daemon serves by then.
+	// Those roots are found in the trust store by Cert's common name, or by
+	// the record alone for a product without one.
 	Record Record
 }
 
@@ -207,31 +209,30 @@ func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) er
 	return nil
 }
 
-// replaceRecorded untrusts the root the record names, when it is not cd, then
-// records cd. It runs after cd is validated and before cd is trusted, so the
-// record always holds the bytes about to be trusted and a root is never
-// trusted without one. A record it cannot read stops the install: replacing
-// it would leave the root it names trusted with nothing pointing at it.
+// replaceRecorded untrusts what install-ca trusted before, then records cd. It
+// runs after cd is validated and before cd is trusted, so the record always
+// holds the bytes about to be trusted and a root is never trusted without one.
+//
+// An old root that cannot be removed is reported, not fatal: it must not stand
+// in the way of trusting the certificate the service serves now, and the next
+// run or an uninstall finds it again by the product's name. A product without
+// its own common name has only the record to find it by, so there the failure
+// stops the install before the record is replaced.
 func replaceRecorded(ctx context.Context, w io.Writer, opts CAOptions, cd certData, b backend) error {
 	if opts.Record.Dir == "" {
 		return nil
 	}
-	prev, found, err := readRecord(opts)
-	if err != nil {
+	if err := checkRecordAccess(opts); err != nil {
 		return err
 	}
-	switch {
-	case !found:
-		if _, err = removeUnrecorded(ctx, w, opts, b, cd.cert); err != nil {
+	if _, err := untrustPrevious(ctx, w, opts, b, cd.cert); err != nil {
+		if opts.Cert.CommonName == "" {
 			return err
 		}
-	case !bytes.Equal(prev.cert.Raw, cd.cert.Raw):
-		if _, err = b.uninstall(ctx, opts.Product, prev); err != nil {
-			return failure(opts, "removing the previously trusted certificate failed", err)
-		}
-		write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(prev.cert))
+		write(w, "Warning: %s\nThe current certificate is trusted anyway. %s\n\n",
+			withoutNext(err), removeByHand(runtime.GOOS, opts))
 	}
-	if err = opts.Record.Write(cd.pem); err != nil {
+	if err := opts.Record.Write(cd.pem); err != nil {
 		return failure(opts, "recording the certificate to trust failed", err)
 	}
 	return nil
@@ -241,33 +242,88 @@ func uninstallRecorded(ctx context.Context, w io.Writer, opts CAOptions, b backe
 	if err := checkName(opts.Product); err != nil {
 		return err
 	}
-	cd, found, err := readRecord(opts)
-	if err != nil {
+	if err := checkRecordAccess(opts); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	if !found {
-		removed, err := removeUnrecorded(ctx, w, opts, b, nil)
-		if err == nil && removed == 0 {
-			write(w, "Nothing to remove: no %s certificate is trusted on this host\n", opts.Product)
-		}
-		return err
-	}
-	res, err := b.uninstall(ctx, opts.Product, cd)
+	removed, err := untrustPrevious(ctx, w, opts, b, nil)
 	if err != nil {
-		return failure(opts, "removing the certificate from the trust store failed", err)
+		return err
 	}
 	if err = opts.Record.Remove(); err != nil {
 		return failure(opts, "removing the trust record failed", err)
 	}
-	write(w, "Removed the trusted %s certificate from the trust store\n", opts.Product)
-	describe(w, cd.cert, res)
+	if removed == 0 {
+		write(w, "Nothing to remove: no %s certificate is trusted on this host\n", opts.Product)
+	}
 	return nil
 }
 
-// RemoveUnrecorded is the cleanup [InstallCA] and [UninstallCA] run when a
-// product has no [Record], for a product that drives [Install] and
+// untrustPrevious removes the roots install-ca trusted, except keep, and
+// returns how many it removed. For a product with its own common name the trust
+// store is listed rather than the record believed: a root already gone is not
+// an error, one trusted before records existed is not missed, and a record
+// that is not the product's certificate is reported and otherwise ignored.
+func untrustPrevious(ctx context.Context, w io.Writer, opts CAOptions, b backend, keep *x509.Certificate) (int, error) {
+	prev, found, err := readRecord(opts)
+	if opts.Cert.CommonName != "" {
+		if err != nil {
+			write(w, "Ignoring the trust record: %s\n", withoutNext(err))
+		}
+		return removeUnrecorded(ctx, w, opts, b, keep)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !found || (keep != nil && prev.cert.Equal(keep)) {
+		return 0, nil
+	}
+	if _, err = b.uninstall(ctx, opts.Product, prev); err != nil {
+		return 0, failure(opts, "removing the previously trusted certificate failed", err)
+	}
+	write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(prev.cert))
+	return 1, nil
+}
+
+// checkRecordAccess stops a run without the privilege to read the record
+// before it tries, and fails, to change the trust store.
+func checkRecordAccess(opts CAOptions) error {
+	if _, _, err := readRecord(opts); errors.Is(err, fs.ErrPermission) {
+		return failure(opts, "reading the trust record failed", err)
+	}
+	return nil
+}
+
+// withoutNext is err's text without its next step, for a message that gives
+// its own.
+func withoutNext(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.What + ": " + e.Why
+	}
+	return err.Error()
+}
+
+// removeByHand is the next step for an old root install-ca could not remove.
+// It never offers a command that matches by common name: that would remove the
+// current certificate with it.
+func removeByHand(goos string, opts CAOptions) string {
+	switch goos {
+	case "darwin":
+		return fmt.Sprintf("To remove the old one, open Keychain Access, choose the System keychain, and delete "+
+			"the older %q certificate (compare the expiry dates).", opts.Cert.CommonName)
+	case "windows":
+		return fmt.Sprintf("To remove the old one, open certlm.msc, go to Trusted Root Certification Authorities > "+
+			"Certificates, and delete the older %q certificate.", opts.Cert.CommonName)
+	default:
+		return fmt.Sprintf("To remove the old one, delete the older %s certificate from your distribution's trust "+
+			"anchors directory and rebuild the bundle (update-ca-certificates or update-ca-trust).", opts.Product)
+	}
+}
+
+// RemoveUnrecorded is the cleanup [InstallCA] and [UninstallCA] run for a
+// product with a [Record], for a product that drives [Install] and
 // [Uninstall] itself: it untrusts every trust-store certificate under
 // commonName that the product could have generated (self-signed, that name
 // as subject and issuer), except keep, and reports each one to w. It returns
@@ -279,12 +335,11 @@ func RemoveUnrecorded(ctx context.Context, w io.Writer, product, commonName stri
 
 // removeUnrecorded untrusts every certificate the trust store holds under the
 // product's common name that the product could have generated (self-signed,
-// that name as subject and issuer), except keep. It runs only when there is
-// no record: an install-ca from before records existed trusted the
-// certificate of its day, possibly a CA without name constraints, and nothing
-// else will ever remove it. The test is looser than [httpserver.CheckTrustAnchor]
-// because it only ever takes trust away; a certificate it would remove is never
-// one install-ca would trust. A product without its own common name gets no
+// that name as subject and issuer), except keep. An install-ca from before
+// records existed trusted the certificate of its day, possibly a CA without
+// name constraints, and nothing else will ever remove it. The test is looser
+// than [httpserver.CheckTrustAnchor] because it only ever takes trust away; a
+// certificate it would remove is never one install-ca would trust. A product without its own common name gets no
 // sweep, since "localhost" is shared with other tools.
 func removeUnrecorded(ctx context.Context, w io.Writer, opts CAOptions, b backend, keep *x509.Certificate) (int, error) {
 	if opts.Cert.CommonName == "" {
@@ -388,6 +443,11 @@ func unusableCert(path string, err error) error {
 }
 
 func locateError(opts CAOptions, err error) error {
+	// A Source that already says what, why and next is reported as it is.
+	var complete *Error
+	if errors.As(err, &complete) {
+		return err
+	}
 	var untrusted *httpserver.UntrustedError
 	if errors.As(err, &untrusted) {
 		return &Error{
