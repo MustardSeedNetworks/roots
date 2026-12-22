@@ -198,7 +198,7 @@ export function FileRecovery({ adapter, onSignIn, onUsePasskey }: FileRecoveryPr
                     </Button>
                   ) : null}
                   <Button
-                    variant="ghost"
+                    variant="link"
                     disabled={busy}
                     onClick={onSignIn}
                     data-testid={ids.cancel}

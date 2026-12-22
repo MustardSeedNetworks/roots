@@ -143,7 +143,7 @@ export function PasskeyRecovery({ adapter }: PasskeyRecoveryProps) {
                   </Button>
                 ) : null}
                 <Button
-                  variant="ghost"
+                  variant="link"
                   disabled={busy}
                   onClick={adapter.onSignIn}
                   data-testid={ids.cancel}
@@ -180,7 +180,7 @@ export function PasskeyRecovery({ adapter }: PasskeyRecoveryProps) {
                   {copy.submit}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="link"
                   disabled={busy}
                   onClick={adapter.onSignIn}
                   data-testid={ids.cancel}

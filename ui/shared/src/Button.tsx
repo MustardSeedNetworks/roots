@@ -37,7 +37,8 @@
  *
  * Disabled is visibly disabled: a flat sunken face with disabled-text colour
  * and a not-allowed cursor, not just a fade. A fade makes a primary button
- * read as a secondary one. Say why in a `title` or the surrounding copy.
+ * read as a secondary one. Say why in a `title` or the surrounding copy. A
+ * disabled link has no face to flatten: only its text dims.
  *
  * `size` is `xs` (24px, the WCAG 2.5.8 floor, for dense toolbars and table
  * rows, at 12px type), `sm` (32px) or `md` (40px), both at 14px type so a
@@ -102,7 +103,11 @@ interface IconOnlyButtonProps extends CommonProps {
 export type ButtonProps = LabelledButtonProps | IconOnlyButtonProps;
 
 const base =
-  'inline-flex items-center justify-center gap-2 rounded-lg border font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:border-hairline disabled:bg-surface-sunken disabled:text-text-disabled aria-disabled:cursor-not-allowed aria-disabled:border-hairline aria-disabled:bg-surface-sunken aria-disabled:text-text-disabled';
+  'inline-flex items-center justify-center gap-2 rounded-lg border font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:text-text-disabled aria-disabled:cursor-not-allowed aria-disabled:text-text-disabled';
+
+/** The flat sunken face of a disabled button. A link has no box to flatten. */
+const disabledFace =
+  'disabled:border-hairline disabled:bg-surface-sunken aria-disabled:border-hairline aria-disabled:bg-surface-sunken';
 
 const variants: Record<ButtonVariant, string> = {
   primary:
@@ -145,7 +150,7 @@ export function buttonClass(
   const box = iconOnly
     ? iconOnlySizes[size]
     : cx(heights[size], variant !== 'link' && paddings[size]);
-  return cx(base, variants[variant], box, className);
+  return cx(base, variants[variant], variant !== 'link' && disabledFace, box, className);
 }
 
 export function Button(props: ButtonProps) {

@@ -170,6 +170,23 @@ describe('ButtonLink', () => {
     expect(link).toBe(button);
   });
 
+  it('flattens a disabled button but gives a disabled link no box', () => {
+    render(
+      <>
+        <Button disabled>Save</Button>
+        <Button variant="link" disabled>
+          Rename
+        </Button>
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Save' }).className).toContain(
+      'disabled:bg-surface-sunken',
+    );
+    const link = screen.getByRole('button', { name: 'Rename' }).className;
+    expect(link).not.toContain('bg-surface-sunken');
+    expect(link).toContain('disabled:text-text-disabled');
+  });
+
   it('renders a router link through renderLink with the same look and the content', () => {
     render(
       <ButtonLink

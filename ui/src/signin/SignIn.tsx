@@ -206,17 +206,19 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                     {copy.passkey}
                   </Button>
                 ) : null}
-                {onForgotPassword ? (
+              </div>
+              {onForgotPassword ? (
+                <div>
                   <Button
-                    variant="ghost"
+                    variant="link"
                     disabled={busy}
                     onClick={onForgotPassword}
                     data-testid={ids.forgotPassword}
                   >
                     {copy.forgotPassword}
                   </Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </form>
           ) : (
             <form noValidate onSubmit={submitCode(phase.challenge)} className="flex flex-col gap-4">
@@ -242,7 +244,7 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                   {copy.totpSubmit}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="link"
                   disabled={busy}
                   onClick={() => {
                     setCode('');

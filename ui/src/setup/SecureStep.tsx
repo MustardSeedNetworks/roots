@@ -158,7 +158,7 @@ export function SecureStep({
                 {text.passkey}
               </Button>
             ) : null}
-            <Button variant="ghost" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
+            <Button variant="link" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
               {text.skip}
             </Button>
           </div>
@@ -198,7 +198,7 @@ export function SecureStep({
             >
               {text.totpConfirm}
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
+            <Button variant="link" disabled={busy} onClick={skip} data-testid={ids.secureSkip}>
               {text.skip}
             </Button>
           </div>

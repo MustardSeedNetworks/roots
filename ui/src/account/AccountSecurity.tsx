@@ -26,7 +26,7 @@ type Action =
 type Field = 'current' | 'next' | 'name' | 'code';
 type Errors = Partial<Record<Field, string | undefined>>;
 
-export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) {
+export function AccountSecurity({ adapter, onSignedOut, embedded = false }: AccountSecurityProps) {
   const { copy, testIds: ids, passkeys, totp } = adapter;
   const unmountSignal = useUnmountSignal();
   const [action, setAction] = useState<Action | null>(null);
@@ -124,9 +124,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
     }
   };
 
-  // An account with no password is never asked for one.
-  const currentRequired = adapter.changePassword ? { current } : {};
-  const currentField = adapter.changePassword ? (
+  const currentField = (
     <FormField label={copy.currentPassword} required error={errors.current}>
       {(control) => (
         <Input
@@ -142,7 +140,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
         />
       )}
     </FormField>
-  ) : null;
+  );
   const codeField = (
     <FormField label={copy.totp.code} required error={errors.code}>
       {(control) => (
@@ -180,7 +178,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       <Button type="submit" variant="primary" loading={busy} data-testid={ids.confirm}>
         {save}
       </Button>
-      <Button variant="ghost" disabled={busy} onClick={() => open(null)} data-testid={ids.cancel}>
+      <Button variant="link" disabled={busy} onClick={() => open(null)} data-testid={ids.cancel}>
         {copy.cancel}
       </Button>
     </div>
@@ -203,7 +201,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'password':
         return form(
           submit({ current, next }, async () => {
-            await adapter.changePassword?.(
+            await adapter.changePassword(
               { currentPassword: current, newPassword: next },
               unmountSignal(),
             );
@@ -237,7 +235,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'passkey-add':
         return passkeys
           ? form(
-              submit({ ...currentRequired, name }, async () => {
+              submit({ current, name }, async () => {
                 const options = await passkeys.begin(current, unmountSignal());
                 const credential = await createPasskeyCredential(options, unmountSignal());
                 await passkeys.finish(credential, name.trim(), unmountSignal());
@@ -264,7 +262,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'passkey-remove':
         return passkeys
           ? form(
-              submit(currentRequired, async () => {
+              submit({ current }, async () => {
                 await passkeys.remove(action.entry.id, current, unmountSignal());
                 return copy.passkeys.removed;
               }),
@@ -280,7 +278,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'totp-begin':
         return totp
           ? form(
-              submit(currentRequired, async () => {
+              submit({ current }, async () => {
                 const enrolment = await totp.begin(current, unmountSignal());
                 open({ kind: 'totp-confirm', enrolment });
                 return undefined;
@@ -315,7 +313,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'totp-remove':
         return totp
           ? form(
-              submit({ ...currentRequired, code }, async () => {
+              submit({ current, code }, async () => {
                 await totp.remove({ password: current, code: code.trim() }, unmountSignal());
                 return copy.totp.removed;
               }),
@@ -330,6 +328,147 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
   };
 
   const idle = action === null;
+  const content = (
+    <>
+      {success !== undefined ? (
+        <Alert tone="success" data-testid={ids.success}>
+          {success}
+        </Alert>
+      ) : null}
+      {failure !== undefined ? (
+        <Alert tone="error" data-testid={ids.error}>
+          {failure}
+        </Alert>
+      ) : null}
+      {panel()}
+      <section className="flex flex-col gap-2">
+        <h3 className="font-medium text-text-primary">{copy.password.heading}</h3>
+        <div>
+          <Button
+            variant="secondary"
+            disabled={!idle}
+            onClick={() => open({ kind: 'password' })}
+            data-testid={ids.passwordChange}
+          >
+            {copy.password.change}
+          </Button>
+        </div>
+      </section>
+      {passkeys ? (
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium text-text-primary">{copy.passkeys.heading}</h3>
+          <p className="text-sm text-text-secondary">
+            {supportsPasskeys() ? copy.passkeys.intro : copy.passkeys.unsupported}
+          </p>
+          <ul data-testid={ids.passkeysList} className="flex flex-col gap-2">
+            {entries?.length === 0 ? (
+              <li className="text-sm text-text-muted">{copy.passkeys.none}</li>
+            ) : null}
+            {entries?.map((entry) => (
+              <li
+                key={entry.id}
+                data-testid={`${ids.passkeyRow}-${entry.id}`}
+                className="flex flex-wrap items-center gap-3"
+              >
+                <span className="font-medium text-text-primary">{entry.name}</span>
+                <span className="text-xs text-text-muted">
+                  {copy.passkeys.created(new Date(entry.createdAt))}
+                  {entry.lastUsedAt
+                    ? ` · ${copy.passkeys.lastUsed(new Date(entry.lastUsedAt))}`
+                    : ''}
+                </span>
+                <Button
+                  variant="link"
+                  size="sm"
+                  disabled={!idle}
+                  aria-label={`${copy.passkeys.rename}: ${entry.name}`}
+                  onClick={() => open({ kind: 'passkey-rename', entry })}
+                  data-testid={`${ids.passkeyRow}-${entry.id}-rename`}
+                >
+                  {copy.passkeys.rename}
+                </Button>
+                <Button
+                  variant="link"
+                  size="sm"
+                  disabled={!idle}
+                  aria-label={`${copy.passkeys.remove}: ${entry.name}`}
+                  onClick={() => open({ kind: 'passkey-remove', entry })}
+                  data-testid={`${ids.passkeyRow}-${entry.id}-remove`}
+                >
+                  {copy.passkeys.remove}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {supportsPasskeys() ? (
+            <div>
+              <Button
+                variant="secondary"
+                disabled={!idle}
+                onClick={() => open({ kind: 'passkey-add' })}
+                data-testid={ids.passkeyAdd}
+              >
+                {copy.passkeys.add}
+              </Button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      {totp ? (
+        <section className="flex flex-col gap-2">
+          <h3 className="font-medium text-text-primary">{copy.totp.heading}</h3>
+          {totpOn !== undefined ? (
+            <p className="text-sm text-text-secondary" data-testid={ids.totpStatus}>
+              {totpOn ? copy.totp.on : copy.totp.off}
+            </p>
+          ) : null}
+          <div>
+            {totpOn === false ? (
+              <Button
+                variant="secondary"
+                disabled={!idle}
+                onClick={() => open({ kind: 'totp-begin' })}
+                data-testid={ids.totpSetUp}
+              >
+                {copy.totp.setUp}
+              </Button>
+            ) : null}
+            {totpOn === true ? (
+              <Button
+                variant="secondary"
+                disabled={!idle}
+                onClick={() => open({ kind: 'totp-remove' })}
+                data-testid={ids.totpRemove}
+              >
+                {copy.totp.remove}
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      <section className="flex flex-col gap-2">
+        <h3 className="font-medium text-text-primary">{copy.signOut.heading}</h3>
+        <div>
+          <Button
+            variant="secondary"
+            loading={busy && idle}
+            disabled={!idle}
+            onClick={() => void signOut()}
+            data-testid={ids.signOut}
+          >
+            {copy.signOut.button}
+          </Button>
+        </div>
+      </section>
+    </>
+  );
+  if (embedded) {
+    return (
+      <div data-testid={ids.page} className="flex flex-col gap-6">
+        {content}
+      </div>
+    );
+  }
   return (
     <div data-testid={ids.page}>
       <Card padding="lg">
@@ -341,138 +480,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
           >
             {copy.title}
           </h2>
-          {success !== undefined ? (
-            <Alert tone="success" data-testid={ids.success}>
-              {success}
-            </Alert>
-          ) : null}
-          {failure !== undefined ? (
-            <Alert tone="error" data-testid={ids.error}>
-              {failure}
-            </Alert>
-          ) : null}
-          {panel()}
-          {adapter.changePassword ? (
-            <section className="flex flex-col gap-2">
-              <h3 className="font-medium text-text-primary">{copy.password.heading}</h3>
-              <div>
-                <Button
-                  variant="secondary"
-                  disabled={!idle}
-                  onClick={() => open({ kind: 'password' })}
-                  data-testid={ids.passwordChange}
-                >
-                  {copy.password.change}
-                </Button>
-              </div>
-            </section>
-          ) : null}
-          {passkeys ? (
-            <section className="flex flex-col gap-2">
-              <h3 className="font-medium text-text-primary">{copy.passkeys.heading}</h3>
-              <p className="text-sm text-text-secondary">
-                {supportsPasskeys() ? copy.passkeys.intro : copy.passkeys.unsupported}
-              </p>
-              <ul data-testid={ids.passkeysList} className="flex flex-col gap-2">
-                {entries?.length === 0 ? (
-                  <li className="text-sm text-text-muted">{copy.passkeys.none}</li>
-                ) : null}
-                {entries?.map((entry) => (
-                  <li
-                    key={entry.id}
-                    data-testid={`${ids.passkeyRow}-${entry.id}`}
-                    className="flex flex-wrap items-center gap-3"
-                  >
-                    <span className="font-medium text-text-primary">{entry.name}</span>
-                    <span className="text-xs text-text-muted">
-                      {copy.passkeys.created(new Date(entry.createdAt))}
-                      {entry.lastUsedAt
-                        ? ` · ${copy.passkeys.lastUsed(new Date(entry.lastUsedAt))}`
-                        : ''}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!idle}
-                      aria-label={`${copy.passkeys.rename}: ${entry.name}`}
-                      onClick={() => open({ kind: 'passkey-rename', entry })}
-                      data-testid={`${ids.passkeyRow}-${entry.id}-rename`}
-                    >
-                      {copy.passkeys.rename}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!idle}
-                      aria-label={`${copy.passkeys.remove}: ${entry.name}`}
-                      onClick={() => open({ kind: 'passkey-remove', entry })}
-                      data-testid={`${ids.passkeyRow}-${entry.id}-remove`}
-                    >
-                      {copy.passkeys.remove}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {supportsPasskeys() ? (
-                <div>
-                  <Button
-                    variant="secondary"
-                    disabled={!idle}
-                    onClick={() => open({ kind: 'passkey-add' })}
-                    data-testid={ids.passkeyAdd}
-                  >
-                    {copy.passkeys.add}
-                  </Button>
-                </div>
-              ) : null}
-            </section>
-          ) : null}
-          {totp ? (
-            <section className="flex flex-col gap-2">
-              <h3 className="font-medium text-text-primary">{copy.totp.heading}</h3>
-              {totpOn !== undefined ? (
-                <p className="text-sm text-text-secondary" data-testid={ids.totpStatus}>
-                  {totpOn ? copy.totp.on : copy.totp.off}
-                </p>
-              ) : null}
-              <div>
-                {totpOn === false ? (
-                  <Button
-                    variant="secondary"
-                    disabled={!idle}
-                    onClick={() => open({ kind: 'totp-begin' })}
-                    data-testid={ids.totpSetUp}
-                  >
-                    {copy.totp.setUp}
-                  </Button>
-                ) : null}
-                {totpOn === true ? (
-                  <Button
-                    variant="secondary"
-                    disabled={!idle}
-                    onClick={() => open({ kind: 'totp-remove' })}
-                    data-testid={ids.totpRemove}
-                  >
-                    {copy.totp.remove}
-                  </Button>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
-          <section className="flex flex-col gap-2">
-            <h3 className="font-medium text-text-primary">{copy.signOut.heading}</h3>
-            <div>
-              <Button
-                variant="secondary"
-                loading={busy && idle}
-                disabled={!idle}
-                onClick={() => void signOut()}
-                data-testid={ids.signOut}
-              >
-                {copy.signOut.button}
-              </Button>
-            </div>
-          </section>
+          {content}
         </section>
       </Card>
     </div>
