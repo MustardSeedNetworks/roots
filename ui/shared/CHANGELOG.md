@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.9.0...ui-shared-v0.9.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ui:** judge focus rings by what they draw and stop motion under a CSP ([#662](https://github.com/MustardSeedNetworks/roots/issues/662)) ([9ada72d](https://github.com/MustardSeedNetworks/roots/commit/9ada72d12faec036818a2f42d222991ef8c73d58))
+
 ## [0.9.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.8.0...ui-shared-v0.9.0) (2026-12-22)
 
 
