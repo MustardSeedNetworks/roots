@@ -233,6 +233,9 @@ operator's security page, over `AccountAdapter`. It covers:
 
 - **Password change.** Needs the current password. A policy refusal is a 400
   on field `newPassword`.
+  Omit `changePassword` for an account with no password here, such as one
+  single sign-on created: the screen then asks for no password anywhere, and
+  the adapter confirms each change its own way.
 - **Passkeys** (optional `passkeys` capability): list, add with a name, rename,
   and remove.
 - **Authenticator app** (optional `totp` capability): set it up (secret, the
