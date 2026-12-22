@@ -139,6 +139,15 @@ func (u *Updater) held() string {
 	return h.Version
 }
 
+// checkHold refuses an automatic install of the release an administrator
+// rolled back.
+func (u *Updater) checkHold(to string) error {
+	if u.held() == to {
+		return fmt.Errorf("%w: %s", ErrHeld, to)
+	}
+	return nil
+}
+
 // revert restores the rollback point: the previous release and the state it
 // last ran on. It runs under the run lock, after the request was taken.
 func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) {

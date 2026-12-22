@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -207,10 +208,31 @@ func TestCLIScheduledWithNothingDue(t *testing.T) {
 	}
 }
 
-// A scheduled install that finds a run holding the lock records that and
-// stops before any network call.
-func TestCLIScheduledWaitsForARun(t *testing.T) {
-	t.Parallel()
+// latestSource answers one latest tag; no test here gets as far as a download.
+type latestSource struct {
+	tag string
+	err error
+}
+
+func (s latestSource) Latest(context.Context) (string, error) { return s.tag, s.err }
+
+func (latestSource) Open(context.Context, string, string) (io.ReadCloser, error) {
+	return nil, errors.New("not used")
+}
+
+// offers makes the verb's updater see latest as the newest release.
+func (c *CLI) offers(latest string) {
+	c.updater = func(context.Context, string) (*Updater, error) {
+		return &Updater{
+			Product: c.Product, Source: latestSource{tag: latest}, DataDir: c.DataDir, Running: c.Running, Log: c.Log,
+		}, nil
+	}
+}
+
+// automaticDuringRun is a data directory in automatic mode whose run lock a
+// run holds until the returned release is called.
+func automaticDuringRun(t *testing.T) (string, func()) {
+	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -222,33 +244,190 @@ func TestCLIScheduledWaitsForARun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	t.Cleanup(release)
+	return dataDir, release
+}
 
+func holdRelease(t *testing.T, c CLI, version string) {
+	t.Helper()
+	if !rollbackSupported {
+		t.Skip("no rollback hold on this platform yet")
+	}
+	dir := (&Updater{Product: c.Product, DataDir: c.DataDir}).rollbackDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(dir, holdName), hold{Version: version}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantOutcome(t *testing.T, dataDir string, want Outcome) {
+	t.Helper()
+	if st, found, err := LoadStatus(dataDir); err != nil || !found || st.Outcome != want {
+		t.Errorf("status = %+v, %v, %v; want %s", st, found, err, want)
+	}
+}
+
+func wantNoRequest(t *testing.T, dataDir string) {
+	t.Helper()
+	if req, found, err := PendingRequest(dataDir); found || err != nil {
+		t.Errorf("request = %+v, %v, %v; want none", req, found, err)
+	}
+}
+
+// A scheduled install that a run blocks is kept as an automatic request
+// naming the release it waits for.
+func TestCLIScheduledWaitsForARun(t *testing.T) {
+	t.Parallel()
+	dataDir, _ := automaticDuringRun(t)
 	c, _, logged := testCLI(t, dataDir)
-	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+	c.offers("v1.3.0")
+	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	st, found, err := LoadStatus(dataDir)
-	if err != nil || !found || st.Outcome != OutcomeRunActive {
-		t.Errorf("status = %+v, %v, %v; want run_active", st, found, err)
-	}
+	wantOutcome(t, dataDir, OutcomeRunActive)
 	if !strings.Contains(logged.String(), "reason=run_active") {
 		t.Errorf("log = %q", logged.String())
 	}
 	req, found, err := PendingRequest(dataDir)
-	if err != nil || !found || req.Action != ActionInstall || req.By != "widget (scheduled)" {
-		t.Fatalf("request = %+v, %v, %v; want the scheduled install kept", req, found, err)
+	if err != nil || !found || req.Action != ActionInstall || req.Trigger != TriggerAutomatic || req.Version != "1.3.0" {
+		t.Fatalf("request = %+v, %v, %v; want an automatic install of 1.3.0 kept", req, found, err)
 	}
 
-	// A second scheduled run during the same run finds the request and keeps
-	// it as it was.
+	// A second scheduled run during the same run leaves it as it was: writing
+	// the file would start the verb again.
 	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 		t.Fatalf("second Run: %v", err)
 	}
-	again, found, err := PendingRequest(dataDir)
-	if err != nil || !found || again != req {
-		t.Errorf("request after a second run = %+v, %v, %v; want %+v", again, found, err, req)
+	if again, _, againErr := PendingRequest(dataDir); againErr != nil || again != req {
+		t.Errorf("request after a second run = %+v, %v; want %+v", again, againErr, req)
 	}
+
+	// A newer release replaces the version it names.
+	c.offers("v1.4.0")
+	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Fatalf("third Run: %v", err)
+	}
+	if newer, _, newerErr := PendingRequest(dataDir); newerErr != nil || newer.Version != "1.4.0" {
+		t.Errorf("request after 1.4.0 came out = %+v, %v", newer, newerErr)
+	}
+}
+
+// During a run, an automatic install with nothing to install says why and
+// keeps no request, and drops one kept earlier.
+func TestCLIScheduledKeepsNothingWithoutAnUpdate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		latest string
+		held   string
+		kept   bool
+		want   Outcome
+	}{
+		{name: "up to date", latest: "v1.2.0", want: OutcomeUpToDate},
+		{name: "up to date, kept earlier", latest: "v1.2.0", kept: true, want: OutcomeUpToDate},
+		{name: "held", latest: "v1.3.0", held: "1.3.0", want: OutcomeHeld},
+		{name: "held, kept earlier", latest: "v1.3.0", held: "1.3.0", kept: true, want: OutcomeHeld},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dataDir, _ := automaticDuringRun(t)
+			c, _, _ := testCLI(t, dataDir)
+			c.offers(tc.latest)
+			if tc.held != "" {
+				holdRelease(t, c, tc.held)
+			}
+			if tc.kept {
+				if err := SaveRequest(dataDir, Request{Action: ActionInstall, Trigger: TriggerAutomatic}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			wantOutcome(t, dataDir, tc.want)
+			wantNoRequest(t, dataDir)
+		})
+	}
+}
+
+// Once the run ends, a kept install is judged again: a release rolled back,
+// or automatic updates switched off, in between stops it.
+func TestCLIKeptInstallIsJudgedAgainAfterTheRun(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		between func(*testing.T, CLI)
+		want    Outcome
+	}{
+		{"rolled back", func(t *testing.T, c CLI) { holdRelease(t, c, "1.3.0") }, OutcomeHeld},
+		{"switched to check", func(t *testing.T, c CLI) {
+			if err := SaveSettings(c.DataDir, Settings{Mode: ModeCheck}); err != nil {
+				t.Fatal(err)
+			}
+		}, OutcomeRunActive}, // no further attempt was made
+		{"switched off", func(t *testing.T, c CLI) {
+			if err := SaveSettings(c.DataDir, Settings{Mode: ModeOff}); err != nil {
+				t.Fatal(err)
+			}
+		}, OutcomeRunActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dataDir, release := automaticDuringRun(t)
+			c, _, _ := testCLI(t, dataDir)
+			c.offers("v1.3.0")
+			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Fatalf("Run during the run: %v", err)
+			}
+			tc.between(t, c)
+			release()
+			// The updater has no install method, so an attempt would panic.
+			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Fatalf("Run after the run: %v", err)
+			}
+			wantOutcome(t, dataDir, tc.want)
+			wantNoRequest(t, dataDir)
+		})
+	}
+}
+
+// An administrator's request that arrives while the scheduled run looks up
+// the release is never replaced by, or answered as, the automatic install.
+func TestCLIScheduledLeavesARequestMadeMeanwhile(t *testing.T) {
+	t.Parallel()
+	for _, latest := range []string{"v1.2.0", "v1.3.0"} {
+		dataDir, _ := automaticDuringRun(t)
+		if err := SaveRequest(dataDir, Request{Action: ActionInstall, Trigger: TriggerAutomatic}); err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := testCLI(t, dataDir)
+		admin := Request{Action: ActionInstall, Trigger: TriggerRequest, By: "admin"}
+		c.updater = func(context.Context, string) (*Updater, error) {
+			src := meanwhileSource{latestSource{tag: latest}, func() error { return SaveRequest(dataDir, admin) }}
+			return &Updater{Product: c.Product, Source: src, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+			t.Fatalf("%s: Run: %v", latest, err)
+		}
+		if req, found, err := PendingRequest(dataDir); err != nil || !found || req != admin {
+			t.Errorf("%s: request = %+v, %v, %v; want the administrator's", latest, req, found, err)
+		}
+	}
+}
+
+// meanwhileSource runs meanwhile during the lookup.
+type meanwhileSource struct {
+	latestSource
+	meanwhile func() error
+}
+
+func (s meanwhileSource) Latest(ctx context.Context) (string, error) {
+	if err := s.meanwhile(); err != nil {
+		return "", err
+	}
+	return s.latestSource.Latest(ctx)
 }
 
 // Only the automatic mode keeps a blocked install: in check mode nothing was
@@ -261,7 +440,7 @@ func TestCLIScheduledKeepsOnlyAnAutomaticInstall(t *testing.T) {
 		pending *Request
 	}{
 		{name: "check mode", mode: ModeCheck},
-		{name: "an administrator's request", mode: ModeAutomatic, pending: &Request{Action: ActionInstall, By: "admin"}},
+		{name: "an administrator's request", mode: ModeAutomatic, pending: &Request{Action: ActionInstall, Trigger: TriggerRequest, By: "admin"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -308,7 +487,7 @@ func TestCLIManualClearsAKeptScheduledInstall(t *testing.T) {
 	if err := os.Mkdir(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveRequest(dataDir, Request{Action: ActionInstall, By: "widget (scheduled)"}); err != nil {
+	if err := SaveRequest(dataDir, Request{Action: ActionInstall, Trigger: TriggerAutomatic, By: "widget (scheduled)"}); err != nil {
 		t.Fatal(err)
 	}
 	c, _, _ := testCLI(t, dataDir)
@@ -351,10 +530,10 @@ func TestCheckBuild(t *testing.T) {
 	}
 }
 
-func TestRunActiveErrorKeepsTheSentinel(t *testing.T) {
+func TestManualBlockedErrorKeepsTheSentinel(t *testing.T) {
 	t.Parallel()
-	err := error(runActiveError{message: "a widget run is active"})
+	err := error(manualBlockedError{message: "a widget run is active"})
 	if !errors.Is(err, ErrRunActive) || err.Error() != "a widget run is active" {
-		t.Errorf("runActiveError = %q, Is(ErrRunActive) = %v", err, errors.Is(err, ErrRunActive))
+		t.Errorf("manualBlockedError = %q, Is(ErrRunActive) = %v", err, errors.Is(err, ErrRunActive))
 	}
 }

@@ -59,7 +59,8 @@ staging directory inherits the %ProgramData% ACL, so it needs a
 `pkg/securedir` tree first (roots#524). The rollback runs
 under the run lock and calls out nowhere, so `Due` runs it whatever the
 callout gate says. The release it replaced is then held: an automatic run
-skips it (`ErrHeld`) and only an install request reinstalls it.
+skips it (`ErrHeld`) and only an administrator's install request reinstalls
+it.
 
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
@@ -67,11 +68,23 @@ verb run by a root-owned timer, as in stem. The daemon does two unprivileged
 things: it looks up the newest tag while checking is on, and, for the Install
 button, writes `update-request.json`. A root-owned trigger that watches that
 file (a systemd `.path` unit, a launchd `WatchPaths` job) runs the verb, which
-takes the request with `Due`. The request names no version or source: the verb
+takes the request with `Due`. The request chooses no version or source: the verb
 resolves the newest release from the saved source and verifies it exactly as a
 scheduled run does, and only a newer release is installed. A request left after
 checking was turned off is dropped, so turning checking off really stops the
 calls.
+
+**An automatic install that a run blocks waits as a request too**, so it does
+not wait a day for the timer. Its `trigger` is `automatic`, an administrator's
+is `request`. The kept one may do only what the scheduled run it stands in for
+may do: the hold applies, and it is dropped unless the mode is still
+`automatic` when it is taken. It is written only for a newer release that is
+not held, and `version` names that release for the UI; with nothing to install
+the status is `up_to_date` or `held` and nothing waits. `SaveRequest` refuses a
+request without a trigger. An install file without one, from an earlier
+version, is read as `automatic`: at worst an administrator asks again. A daemon
+that raises a waiting request again saves the request it read, trigger
+included.
 
 The verb records each attempt in `update-status.json` (`StatusFor`), so the UI
 can say that the last update rolled back, or found a run active.
