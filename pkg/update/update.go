@@ -112,7 +112,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
-			if waiting {
+			if u.request != nil {
+				err = errors.Join(err, dropInstallRequest(u.DataDir))
+			} else if waiting {
 				err = errors.Join(err, dropRequest(u.DataDir, pending))
 			}
 			return "", err

@@ -156,3 +156,36 @@ func TestCLIManualInstallsAHeldRelease(t *testing.T) {
 	}
 	wantNoRequest(t, dataDir)
 }
+
+// A command that finds no release to install has still answered a kept install.
+// A rollback an administrator asked for meanwhile is not its to answer.
+func TestCLIManualAnswersOnlyAKeptInstall(t *testing.T) {
+	for name, tc := range map[string]struct {
+		saved Request
+		kept  bool
+	}{
+		"install":  {saved: Request{Action: ActionInstall, Trigger: TriggerAutomatic, By: "widget (scheduled)"}},
+		"rollback": {saved: Request{Action: ActionRollback, Trigger: TriggerRequest, By: "admin"}, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"automatic"}`)
+			if err := SaveRequest(dataDir, tc.saved); err != nil {
+				t.Fatal(err)
+			}
+			c, _, _ := testCLI(t, dataDir)
+			c.updater = func(context.Context, string) (*Updater, error) {
+				return &Updater{
+					Product: c.Product, Source: latestSource{err: errors.New("no route to host")}, Method: plainInstall{},
+					DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
+				}, nil
+			}
+			if err := c.Run(t.Context(), Args{}); err == nil {
+				t.Fatal("Run succeeded without a release")
+			}
+			if _, found, err := PendingRequest(dataDir); err != nil || found != tc.kept {
+				t.Errorf("request kept = %v (%v), want %v", found, err, tc.kept)
+			}
+		})
+	}
+}

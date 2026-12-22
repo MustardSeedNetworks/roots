@@ -297,6 +297,16 @@ func dropRequest(dataDir string, answered Request) error {
 	return err
 }
 
+// dropInstallRequest removes a saved install request, which an install asked
+// for on the command line answers. A rollback request waits for its own run.
+func dropInstallRequest(dataDir string) error {
+	saved, found, err := PendingRequest(dataDir)
+	if err != nil || !found || saved.Action != ActionInstall {
+		return err
+	}
+	return dropRequest(dataDir, saved)
+}
+
 // removeRequest removes the request, if there is one, without reading it: a
 // request the verb cannot parse is still consumed.
 func removeRequest(root *os.Root) error {
