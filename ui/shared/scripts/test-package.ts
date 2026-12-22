@@ -92,6 +92,7 @@ try {
     'storage',
     'themeStore',
     'toastContext',
+    'touchTarget',
     'useActionError',
     'useBuildVersion',
     'useConnectionStatus',
