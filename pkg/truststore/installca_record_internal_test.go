@@ -26,8 +26,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 func recordedOpts(t *testing.T) (CAOptions, string) {
@@ -338,15 +336,6 @@ func parsed(t *testing.T, data []byte) []certData {
 
 func acceptAny(*x509.Certificate) error { return nil }
 
-func fingerprintOf(t *testing.T, data []byte) string {
-	t.Helper()
-	cd, err := parseCert(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Fingerprint(cd.cert)
-}
-
 // makeForeignCert writes a parseable certificate that is not one the product
 // generates.
 func makeForeignCert(t *testing.T) string {
@@ -366,35 +355,6 @@ func makeForeignCert(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-// oldShapeCert is a self-signed CA of the kind releases before v0.29.2
-// generated: the product's name, no name constraints.
-func oldShapeCert(t *testing.T, commonName string, selfSigned bool) certData {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: commonName},
-		NotBefore: fixedNow.Add(-time.Hour), NotAfter: fixedNow.Add(time.Hour),
-		BasicConstraintsValid: true, IsCA: true, DNSNames: []string{"localhost"},
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign}
-	signer := key
-	if !selfSigned {
-		if signer, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
-			t.Fatal(err)
-		}
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, signer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cd, err := parseCert(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cd
 }
 
 // With no record, a root an install-ca from before records trusted is
@@ -485,20 +445,4 @@ func TestPowershellListCmd(t *testing.T) {
 	if !strings.Contains(listScript, "-ceq $want") {
 		t.Error("the script must compare the name exactly")
 	}
-}
-
-// writeCertWith writes the certificate the product generates under opts to dir
-// and returns its PEM.
-func writeCertWith(t *testing.T, dir string, opts httpserver.CertOptions) []byte {
-	t.Helper()
-	pair, err := httpserver.SelfSignedCertificate(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	authority := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[1]})
-	served := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), authority...)
-	if err = os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), served, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return authority
 }
