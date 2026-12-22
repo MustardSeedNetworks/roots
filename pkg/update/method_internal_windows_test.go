@@ -29,7 +29,7 @@ func TestReplaceBinaryTwiceWhileItRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(self) // #nosec G304 -- this test binary
+	body, err := os.ReadFile(self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestReplaceBinaryTwiceWhileItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir.Name(), "widget.exe")
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestHoldOpen$") // #nosec G204 -- this test binary
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestHoldOpen$")
 	cmd.Env = append(os.Environ(), holdOpenEnv+"=1")
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestReplaceBinaryTwiceWhileItRuns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("install %q: %v", content, err)
 		}
-		if got, readErr := os.ReadFile(exe); readErr != nil || string(got) != content { // #nosec G304 -- test fixture
+		if got, readErr := os.ReadFile(exe); readErr != nil || string(got) != content {
 			t.Fatalf("installed %q, %v; want %q", got, readErr, content)
 		}
 	}

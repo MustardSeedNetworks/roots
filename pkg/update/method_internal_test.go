@@ -12,7 +12,7 @@ import (
 
 func writeZip(t *testing.T, path string, files map[string]string) {
 	t.Helper()
-	f, err := os.Create(path) // #nosec G304 -- test fixture
+	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestZipInstallReplacesTheBinary(t *testing.T) {
 		filepath.Join(dir, "configs", "widget.json"): "config",
 		filepath.Join(dir, "notes.txt"):              "operator's",
 	} {
-		got, err := os.ReadFile(path) // #nosec G304 -- test fixture
+		got, err := os.ReadFile(path)
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q, %v; want %q", filepath.Base(path), got, err, want)
 		}
@@ -87,7 +87,7 @@ func TestZipWithoutTheBinaryLeavesTheInstallAlone(t *testing.T) {
 	if err := (windowsMethod{name: "widget", exe: exe}).Apply(t.Context(), archive); err == nil {
 		t.Fatal("Apply succeeded without a binary in the archive")
 	}
-	got, err := os.ReadFile(exe) // #nosec G304 -- test fixture
+	got, err := os.ReadFile(exe)
 	if err != nil || string(got) != "old" {
 		t.Fatalf("binary = %q, %v; want it untouched", got, err)
 	}

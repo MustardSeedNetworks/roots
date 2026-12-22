@@ -207,7 +207,7 @@ func TestSaveNeverWritesThroughALeftoverTempFile(t *testing.T) {
 	if err := update.SaveSettings(dir, update.Settings{Mode: update.ModeCheck}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep" { // #nosec G304 -- test fixture
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep" {
 		t.Fatalf("the linked file = %q, %v; want it untouched", got, err)
 	}
 }

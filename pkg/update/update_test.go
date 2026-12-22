@@ -47,7 +47,7 @@ var errNetworkDown = errors.New("dial tcp: network is unreachable")
 type fakeFetcher struct{ refuse map[string]bool }
 
 func (f fakeFetcher) Verify(tag, dir, asset string) error {
-	got, err := os.ReadFile(filepath.Join(dir, asset)) // #nosec G304 -- test fixture
+	got, err := os.ReadFile(filepath.Join(dir, asset))
 	if err != nil || f.refuse[tag] || string(got) != tag {
 		return release.ErrVerification
 	}
@@ -83,7 +83,7 @@ func (*fakeMethod) Asset(version, goarch string) (string, error) {
 }
 
 func (m *fakeMethod) install(verb, path string) error {
-	tag, err := os.ReadFile(path) // #nosec G304 -- test fixture
+	tag, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		Running:      running,
 		GOARCH:       "amd64",
 		Health: func(_ context.Context, version string) error {
-			installed, err := os.ReadFile(filepath.Join(dataDir, "installed")) // #nosec G304 -- test fixture
+			installed, err := os.ReadFile(filepath.Join(dataDir, "installed"))
 			if err != nil {
 				return err
 			}
@@ -184,7 +184,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 
 func (f *fixture) read(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(f.dataDir, name)) // #nosec G304 -- test fixture
+	b, err := os.ReadFile(filepath.Join(f.dataDir, name))
 	if err != nil {
 		t.Fatal(err)
 	}
