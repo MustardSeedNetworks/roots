@@ -26,6 +26,7 @@ import {
 } from 'react';
 import { cx } from './cx.js';
 import { Tooltip } from './Tooltip.js';
+import { touchTarget } from './touchTarget.js';
 
 export const SIBLINGS_PATH = '/api/v1/fleet/siblings';
 
@@ -212,7 +213,10 @@ export function AppSwitcher({
               setOpen(true);
             }
           }}
-          className="inline-flex h-10 min-h-10 w-full items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
+          className={cx(
+            'inline-flex h-10 min-h-10 w-full items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+            touchTarget,
+          )}
         >
           <LayoutGrid className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -242,7 +246,7 @@ export function AppSwitcher({
               rel="noopener noreferrer"
               data-testid={`${testId}-${sibling.product}`}
               onClick={() => close(false)}
-              className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
+              className="flex min-h-9 w-full pointer-coarse:min-h-11 min-w-0 items-center gap-2 rounded-md px-2 text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
             >
               <span className="shrink-0 text-text-muted [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true">
                 {icons[sibling.product] ?? <LayoutGrid />}

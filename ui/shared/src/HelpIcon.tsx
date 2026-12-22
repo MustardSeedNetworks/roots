@@ -16,6 +16,7 @@ import { CircleHelp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cx } from './cx.js';
 import { Tooltip } from './Tooltip.js';
+import { touchTarget } from './touchTarget.js';
 
 export interface HelpIconProps {
   /** Accessible name of the button, already translated: "Help: Timeout". */
@@ -43,6 +44,7 @@ export function HelpIcon({ label, text, className, 'data-testid': testId }: Help
           }}
           className={cx(
             'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+            touchTarget,
             className,
           )}
         >

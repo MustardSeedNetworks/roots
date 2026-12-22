@@ -54,6 +54,7 @@ import { RailProductSlot, type RailProductSlotProps } from './RailProductSlot.js
 import { buildDetail, formatVersion } from './railVersion.js';
 import { StatusIndicator, StatusPill, type StatusTone } from './StatusPill.js';
 import { Tooltip } from './Tooltip.js';
+import { touchTarget } from './touchTarget.js';
 
 /** What the rail's connection or daemon verdict can be. */
 export type RailState = 'connected' | 'reconnecting' | 'disconnected' | 'degraded';
@@ -105,8 +106,10 @@ export interface RailFooterProps {
   };
 }
 
-const iconButton =
-  'inline-flex h-10 min-h-10 min-w-9 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary';
+const iconButton = cx(
+  'inline-flex h-10 min-h-10 min-w-9 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+  touchTarget,
+);
 
 function ActionButton({
   action,
@@ -260,7 +263,10 @@ export function RailFooter({
                 aria-label={collapsed ? collapse.expandLabel : collapse.collapseLabel}
                 aria-expanded={!collapsed}
                 data-testid="rail-collapse"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
+                className={cx(
+                  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+                  touchTarget,
+                )}
               >
                 {collapsed ? (
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />

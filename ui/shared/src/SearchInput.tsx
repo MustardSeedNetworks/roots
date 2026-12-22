@@ -58,15 +58,16 @@ export function SearchInput({
         )}
       />
       {value === '' ? null : (
-        <Button
-          variant="ghost"
-          size={small ? 'xs' : 'sm'}
-          iconOnly
-          icon={<X className="h-4 w-4" />}
-          onClick={() => onValueChange('')}
-          aria-label={clearLabel}
-          className="absolute right-1 top-1/2 -translate-y-1/2"
-        />
+        <span className="absolute right-1 top-1/2 flex -translate-y-1/2">
+          <Button
+            variant="ghost"
+            size={small ? 'xs' : 'sm'}
+            iconOnly
+            icon={<X className="h-4 w-4" />}
+            onClick={() => onValueChange('')}
+            aria-label={clearLabel}
+          />
+        </span>
       )}
     </div>
   );

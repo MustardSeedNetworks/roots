@@ -33,10 +33,11 @@ describe('SegmentedControl', () => {
     expect(names[0]).toBeTruthy();
   });
 
-  it('hides icons and truncates labels so it fits at 390px', () => {
+  it('hides icons and wraps labels, so every option is readable at 390px', () => {
     render(<SegmentedControl options={options} value="mine" onChange={() => {}} label="Source" />);
     expect(screen.getByTestId('icon').parentElement?.getAttribute('aria-hidden')).toBe('true');
-    expect(screen.getByText('My configs').className).toContain('truncate');
+    expect(screen.getByText('My configs').className).toContain('break-words');
+    expect(screen.getByText('My configs').className).not.toContain('truncate');
     expect(screen.getByRole('group').className).toContain('max-w-full');
   });
 

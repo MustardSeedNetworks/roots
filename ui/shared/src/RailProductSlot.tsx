@@ -190,7 +190,7 @@ export function RailProductSlot({
                 slot.onSelect?.(option.value);
                 close(true);
               }}
-              className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
+              className="flex min-h-9 w-full pointer-coarse:min-h-11 min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-text-primary hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary"
             >
               <Check
                 className={cx(

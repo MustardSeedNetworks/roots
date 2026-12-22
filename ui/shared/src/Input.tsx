@@ -22,8 +22,8 @@ const controlBase =
   'w-full min-w-0 rounded-lg border border-surface-border bg-surface-raised text-sm text-text-primary placeholder:text-text-muted hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:bg-surface-sunken disabled:text-text-disabled aria-[invalid=true]:border-status-error';
 
 const controlSizes: Record<ControlSize, string> = {
-  sm: 'min-h-8 px-2.5 py-1',
-  md: 'min-h-10 px-3 py-2',
+  sm: 'min-h-8 px-2.5 py-1 pointer-coarse:min-h-11',
+  md: 'min-h-10 px-3 py-2 pointer-coarse:min-h-11',
 };
 
 /** The look of a text control at a size. */

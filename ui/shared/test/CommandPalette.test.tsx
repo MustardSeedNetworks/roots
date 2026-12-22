@@ -36,7 +36,9 @@ const LABELS: CommandPaletteLabels = {
   switchToDark: 'Switch to dark mode',
 };
 
-const GROUPS = [{ label: 'Pages', items: [{ label: 'Home', path: '/', icon: House }] }];
+const GROUPS = [
+  { id: 'pages', label: 'Pages', items: [{ label: 'Home', path: '/', icon: House }] },
+];
 
 type Overrides = Partial<Omit<CommandPaletteProps, 'open' | 'onOpenChange'>> & {
   startOpen?: boolean;
@@ -69,6 +71,34 @@ describe('CommandPalette', () => {
     fireEvent.click(screen.getByText('Home'));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/'));
     expect(isOpen()).toBe('false');
+  });
+
+  it('takes groups with the same or no label, told apart by id', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <Host
+        groups={[
+          {
+            id: 'main',
+            label: '',
+            items: [{ label: 'Reflector', path: '/reflector', icon: House }],
+          },
+          { id: 'system', label: '', items: [{ label: 'Logs', path: '/logs', icon: House }] },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Reflector')).toBeDefined();
+    expect(screen.getByText('Logs')).toBeDefined();
+    // React reports a repeated key through console.error.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  it('exempts its backdrop and borderless input from the control scale', () => {
+    render(<Host />);
+    for (const control of [screen.getByRole('button'), screen.getByRole('combobox')]) {
+      expect(control.hasAttribute('data-control-scale-exempt')).toBe(true);
+    }
   });
 
   it('reports a navigation that fails', async () => {

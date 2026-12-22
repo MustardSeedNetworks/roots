@@ -20,6 +20,8 @@ export interface CommandPaletteNavItem {
 }
 
 export interface CommandPaletteNavGroup {
+  /** Unique among the groups. Labels can repeat, or be empty. */
+  id: string;
   label: string;
   items: readonly CommandPaletteNavItem[];
 }
@@ -124,6 +126,7 @@ export function CommandPalette({
         className="absolute inset-0 bg-scrim/70"
         onClick={() => change(false)}
         aria-label={labels.close}
+        data-control-scale-exempt=""
       />
       <div className="relative mx-4 w-full max-w-xl rounded-2xl border border-surface-border bg-surface-raised shadow-2xl">
         <div className="flex items-center gap-2 border-surface-border border-b px-4 py-3">
@@ -133,6 +136,7 @@ export function CommandPalette({
             value={query}
             onValueChange={setQuery}
             placeholder={labels.placeholder}
+            data-control-scale-exempt=""
             className="flex-1 bg-transparent text-sm text-text-primary placeholder:text-text-muted focus:outline-none"
           />
           <kbd className="hidden items-center rounded border border-surface-border px-1.5 py-0.5 text-[11px] text-text-muted sm:inline-flex">
@@ -145,7 +149,7 @@ export function CommandPalette({
           </Command.Empty>
 
           {groups.map((group) => (
-            <Command.Group key={group.label} heading={group.label} className={GROUP}>
+            <Command.Group key={group.id} heading={group.label} className={GROUP}>
               {group.items.map((item) => {
                 const ItemIcon = item.icon;
                 return (
