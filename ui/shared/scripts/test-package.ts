@@ -48,6 +48,7 @@ try {
     'CollapsibleSection',
     'CommandPalette',
     'ConfirmDialog',
+    'CopyButton',
     'DataTable',
     'DataTableHead',
     'DataTableModel',

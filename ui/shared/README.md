@@ -77,6 +77,7 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | --- | --- | --- |
 | `PageHeader` | The one title block every page opens with: breadcrumbs, kicker, title, optional subtitle, readout, actions, inline help button. | seed `PageHeader` |
 | `Breadcrumbs` | The trail above a header. `PageHeader` renders it; use directly only outside a page. | seed `PageHeader` (inner crumbs), a11y of seed `Breadcrumbs` |
+| `CopyButton` | Copies a text and says whether it worked: the outcome replaces the label for two seconds and a status region announces it. A missing or refusing clipboard says so. `ActionError` uses it. | seed `CopyButton`, and each product's copy handlers that stay silent |
 | `EmptyState` | Nothing to show: icon, title, hint, one action. Neutral. | stem `ModuleEmptyState` |
 | `DataTable` | Every table: sort (natural collation, configurable cycle), search, pagination, select-all (page or every row), row detail, row actions, row click, per-row test id and tone, skeleton loading, optional sticky header and virtualization, contained and keyboard-reachable scroll. | niac `DataTable`, `useVirtualScroll` |
 | `Card`, `CardRow`, `CardValue`, `CardDivider` | A block of page content: header (title, subtitle, icon, action, status indicator), status bar, loading, error and empty bodies, rows, dividers, padding variants. Flat, one radius, one border. | the shared `.panel` class; seed `Card`, niac `Card`, `StatusCard`, `BaseCard` |
