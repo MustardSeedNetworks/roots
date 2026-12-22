@@ -112,7 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -164,7 +164,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -186,7 +186,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: go build ./...
       - run: go vet ./...
       # -covermode=atomic because the suite runs under -race: the default
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: go build ./...
       - run: go vet ./...
       # Linking, not just compiling, is what proves the -framework LDFLAGS
@@ -274,7 +274,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - run: go build ./...
       - run: go vet ./...
       - run: go test -race ./...
@@ -288,7 +288,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-security.yml@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-security.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
 
   # Vocabulary and the file-size ratchet scan the whole tree, so a docs
   # edit still runs this job. The Go race matrix does not.
@@ -306,7 +306,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
 
       # go vet already runs above, but it is not a security linter: it does not
       # run gosec, so until this job existed the module holding the Ed25519
@@ -329,9 +329,9 @@ jobs:
       # and ci-conformance requires every repo to run them. The vocabulary
       # exceptions stay here, in scripts/banned-vocabulary-exclusions.txt.
       - name: Shared repo checks
-        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
+        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
         with:
-          checks: banned-vocabulary output-escaping untracked-todo
+          checks: banned-vocabulary npm-deps output-escaping untracked-todo
 
   # Linux lint never compiles *_darwin.go or *_windows.go (corewlan,
   # corebluetooth, securedir, truststore), so those trees get the same
@@ -353,7 +353,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
       - name: Run golangci-lint for GOOS=${{ matrix.goos }}
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         env:
@@ -372,7 +372,7 @@ jobs:
     name: License Compliance
     needs: [changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.ci_infra == 'true'
-    uses: MustardSeedNetworks/.github/.github/workflows/license-check.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/license-check.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
     permissions:
       contents: read
 
@@ -381,7 +381,7 @@ jobs:
   dependency-review:
     name: Dependency Review
     if: github.event_name == 'pull_request'
-    uses: MustardSeedNetworks/.github/.github/workflows/dependency-review.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/dependency-review.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
     permissions:
       contents: read
       # Only to post the findings comment when it fails.
@@ -394,7 +394,7 @@ jobs:
   # severity, several of which encode deliberate decisions.
   codeql-alert-gate:
     name: CodeQL Alert Gate
-    uses: MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
     permissions:
       security-events: read
 
@@ -404,11 +404,11 @@ jobs:
     if: needs.changes.outputs.ci_infra == 'true'
     permissions:
       contents: read
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-workflow-lint.yml@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-workflow-lint.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
 
   ci-conformance:
     name: CI Conformance
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
     permissions:
       contents: read
       id-token: write
@@ -420,7 +420,7 @@ jobs:
     name: Gitleaks
     permissions:
       contents: read
-    uses: MustardSeedNetworks/.github/.github/workflows/gitleaks.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/gitleaks.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
 
   # A release PR queued behind a releasable commit merges with a stale
   # changelog: v0.65.3 shipped F-96 without one (support plan G-69).
@@ -429,7 +429,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: MustardSeedNetworks/.github/.github/workflows/release-pr-freshness.yml@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+    uses: MustardSeedNetworks/.github/.github/workflows/release-pr-freshness.yml@ded02b58030ca114310d72afe86f5877e633b848 # v1.30.0
     secrets:
       APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
