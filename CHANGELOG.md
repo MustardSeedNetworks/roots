@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.71.2](https://github.com/MustardSeedNetworks/roots/compare/v0.71.1...v0.71.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **update:** keep the Windows service's environment across an update ([#672](https://github.com/MustardSeedNetworks/roots/issues/672)) ([54c1d2f](https://github.com/MustardSeedNetworks/roots/commit/54c1d2f34e9a3dd13b708c1617b47e60d0d8e1b1))
+
 ## [0.71.1](https://github.com/MustardSeedNetworks/roots/compare/v0.71.0...v0.71.1) (2026-12-22)
 
 

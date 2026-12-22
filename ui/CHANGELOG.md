@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.20.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.19.0...auth-ui-v0.20.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** adapters supply the new copy strings: passkeys.needsHostName (account), secure.passkeyNeedsHostName (setup), passkeyNeedsHostName (sign-in) and needsHostName (recovery).
+
+### Features
+
+* **ui:** account security for an account with no password ([#670](https://github.com/MustardSeedNetworks/roots/issues/670)) ([6c3478c](https://github.com/MustardSeedNetworks/roots/commit/6c3478c42e25099fa0bf57f4780cf06c7b9074b9))
+* **ui:** say a passkey needs a host name when the browser refuses the address ([#667](https://github.com/MustardSeedNetworks/roots/issues/667)) ([334f3a3](https://github.com/MustardSeedNetworks/roots/commit/334f3a394bddde6a4df2d56155ed77e7394f385d))
+
 ## [0.19.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.18.1...auth-ui-v0.19.0) (2026-12-22)
 
 
