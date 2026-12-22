@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,6 +41,9 @@ func TestRecordRoundTrip(t *testing.T) {
 	}
 	if err = record.Remove(); err != nil {
 		t.Fatalf("Remove: %v", err)
+	}
+	if _, err = os.Stat(record.Dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the emptied record directory is still there: %v", err)
 	}
 	if _, _, found, _ = record.Read(acceptAll); found {
 		t.Fatal("the record survived Remove")
