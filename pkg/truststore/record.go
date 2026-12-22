@@ -112,7 +112,8 @@ func (r Record) Write(pem []byte) error {
 	return securedir.WriteFile(filepath.Join(r.Dir, recordFileName), pem, securedir.Options{})
 }
 
-// Remove deletes the record; a missing one is not an error.
+// Remove deletes the record, and its directory once that is empty; a missing
+// one is not an error.
 func (r Record) Remove() error {
 	if r.Dir == "" {
 		return nil
@@ -123,9 +124,10 @@ func (r Record) Remove() error {
 		}
 		return fmt.Errorf("%w: %w", ErrRecordRefused, err)
 	}
-	err := os.Remove(filepath.Join(r.Dir, recordFileName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := os.Remove(filepath.Join(r.Dir, recordFileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return err
+	// Best effort: a directory that also holds another account's record stays.
+	_ = os.Remove(r.Dir)
+	return nil
 }

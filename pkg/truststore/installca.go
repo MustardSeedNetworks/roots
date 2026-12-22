@@ -21,8 +21,10 @@ import (
 )
 
 // installTimeout bounds the platform utilities (`security`,
-// `update-ca-certificates`, `certutil`).
-const installTimeout = 30 * time.Second
+// `update-ca-certificates`, `certutil`), so one that hangs does not hang the
+// command. It is generous because running out kills the utility while it
+// rewrites the system's bundle: Fedora's needs over a minute on a busy machine.
+const installTimeout = 5 * time.Minute
 
 // CAOptions is everything a product tells install-ca. All of it is policy:
 // roots supplies the mechanism.
@@ -412,11 +414,21 @@ func load(opts CAOptions) (httpserver.Location, certData, error) {
 	if err != nil {
 		return loc, certData{}, locateError(opts, err)
 	}
-	cd, err := loadCert(loc.CertPath)
+	cd, err := located(loc)
 	if err != nil {
 		return loc, certData{}, unusableCert(loc.CertPath, err)
 	}
 	return loc, cd, nil
+}
+
+// located is the certificate at loc: the bytes the Locator judged, or the file
+// the operator named. A judged path is never read again, since the service
+// account can replace what is there.
+func located(loc httpserver.Location) (certData, error) {
+	if loc.Cert != nil {
+		return parseCert(loc.Cert)
+	}
+	return loadCert(loc.CertPath)
 }
 
 // loadFromSource is load for a product that supplies the certificate itself.
@@ -450,12 +462,16 @@ func locateError(opts CAOptions, err error) error {
 	}
 	var untrusted *httpserver.UntrustedError
 	if errors.As(err, &untrusted) {
+		owner := "root"
+		if account := opts.Locator.ServiceAccount; account != "" {
+			owner = "root or the " + account + " service account"
+		}
 		return &Error{
 			What: fmt.Sprintf("refusing to trust %s", untrusted.Path),
-			Why: "install-ca makes this file a trusted root CA, and its directory is not private to root or you: " +
+			Why: "install-ca makes this file a trusted root CA, and its directory is not private to " + owner + ": " +
 				untrusted.Err.Error(),
-			Next: fmt.Sprintf("make %s and its parents owned by root and not writable by group or others, "+
-				"or inspect the file yourself and pass it with --cert", filepath.Dir(untrusted.Path)),
+			Next: fmt.Sprintf("make %s and its parents owned by %s and not writable by group or others, "+
+				"or inspect the file yourself and pass it with --cert", filepath.Dir(untrusted.Path), owner),
 			Err: err,
 		}
 	}

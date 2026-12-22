@@ -42,6 +42,9 @@ type linuxStore struct {
 	// Refresh runs the post-write bundle refresh and returns the
 	// combined stdout/stderr for diagnostics.
 	Refresh func(context.Context) ([]byte, error)
+	// Prune is Refresh after an anchor is removed, where that takes a
+	// different command; nil means Refresh.
+	Prune func(context.Context) ([]byte, error)
 }
 
 // detectLinuxStore inspects the filesystem and returns the trust-store
@@ -55,6 +58,11 @@ func detectLinuxStore() (linuxStore, bool) {
 			RefreshLabel: "update-ca-certificates",
 			Refresh: func(ctx context.Context) ([]byte, error) {
 				return exec.CommandContext(ctx, "update-ca-certificates").CombinedOutput()
+			},
+			// Without --fresh, Debian's script leaves the removed anchor's
+			// links dangling in /etc/ssl/certs until another one is added.
+			Prune: func(ctx context.Context) ([]byte, error) {
+				return exec.CommandContext(ctx, "update-ca-certificates", "--fresh").CombinedOutput()
 			},
 		},
 		{
@@ -207,7 +215,11 @@ func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd c
 		res.Skipped = append(res.Skipped, store.Label+": "+dst+" not present")
 	}
 
-	out, refreshErr := store.Refresh(ctx)
+	prune := store.Prune
+	if prune == nil {
+		prune = store.Refresh
+	}
+	out, refreshErr := prune(ctx)
 	if refreshErr != nil {
 		return res, fmt.Errorf(
 			"%s: %s: %w", store.RefreshLabel, trimError(out), refreshErr)
