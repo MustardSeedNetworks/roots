@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.70.0](https://github.com/MustardSeedNetworks/roots/compare/v0.69.1...v0.70.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **setupcode:** issue a code without a restart once the directory is repaired (FR-F6) ([#646](https://github.com/MustardSeedNetworks/roots/issues/646))
+* **update:** update.SaveRequest refuses a Request without a Trigger. Set TriggerRequest on an administrator's request, and save the request that was read when raising a waiting one again.
+
+### Features
+
+* **setupcode:** issue a code without a restart once the directory is repaired (FR-F6) ([#646](https://github.com/MustardSeedNetworks/roots/issues/646)) ([3282a01](https://github.com/MustardSeedNetworks/roots/commit/3282a01cf199e80c0b3307cca9e6c5b68367167d))
+
+
+### Bug Fixes
+
+* **update:** keep a blocked scheduled install automatic ([#644](https://github.com/MustardSeedNetworks/roots/issues/644)) ([800e836](https://github.com/MustardSeedNetworks/roots/commit/800e8365278655b8721d9ebc2e31251c61ec2199)), closes [#642](https://github.com/MustardSeedNetworks/roots/issues/642)
+
+
+### Continuous Integration
+
+* **workflows:** call the fleet's shared codeql, scorecard, link check, label sync and PR hygiene ([#637](https://github.com/MustardSeedNetworks/roots/issues/637)) ([94fad1b](https://github.com/MustardSeedNetworks/roots/commit/94fad1be1b6c038ec9aff31b84383bace9daed35))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.27.1 ([#643](https://github.com/MustardSeedNetworks/roots/issues/643)) ([fc925de](https://github.com/MustardSeedNetworks/roots/commit/fc925de8cf5fa17f34b018a86d915210b062c9aa))
+* **deps:** update mustardseednetworks/.github action to v1.28.0 ([#648](https://github.com/MustardSeedNetworks/roots/issues/648)) ([f0e61a3](https://github.com/MustardSeedNetworks/roots/commit/f0e61a3e9c30b24be944cf718295a4f7a16f0464))
+
 ## [0.69.1](https://github.com/MustardSeedNetworks/roots/compare/v0.69.0...v0.69.1) (2026-12-22)
 
 
