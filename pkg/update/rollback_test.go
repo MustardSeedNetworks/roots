@@ -34,7 +34,7 @@ func updated(t *testing.T) *fixture {
 
 func requestRollback(t *testing.T, dir string) {
 	t.Helper()
-	if err := update.SaveRequest(dir, update.Request{Action: update.ActionRollback, RequestedAt: time.Now(), By: "admin"}); err != nil {
+	if err := update.SaveRequest(dir, update.Request{Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,13 +114,27 @@ func TestRollbackRestoresThePreviousRelease(t *testing.T) {
 	if len(f.method.calls) != 0 {
 		t.Fatalf("a held run touched the service: %v", f.method.calls)
 	}
+	// ...and from an automatic run kept as a request, in the file format
+	// before the trigger too, which does not say who asked...
+	for _, kept := range []string{
+		`{"action":"install","trigger":"automatic","requestedAt":"2026-12-22T03:00:00Z","by":"widget (scheduled)","version":"0.29.0"}`,
+		`{"action":"install","requestedAt":"2026-12-22T03:00:00Z","by":"widget (scheduled)"}`,
+	} {
+		writeFile(t, filepath.Join(f.dataDir, update.RequestName), kept)
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+			t.Fatalf("Run on the kept request %s = %v; want ErrHeld", kept, err)
+		}
+		if _, pending, pendErr := update.PendingRequest(f.dataDir); pending || pendErr != nil {
+			t.Fatalf("the held request is still waiting: %v, %v", pending, pendErr)
+		}
+	}
 	// ...a second rollback has nothing to restore...
 	requestRollback(t, f.dataDir)
 	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNoRollbackPoint) {
 		t.Fatalf("second rollback = %v; want ErrNoRollbackPoint", err)
 	}
 	// ...and an explicit install request installs it again.
-	if err = update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, RequestedAt: time.Now()}); err != nil {
+	if err = update.SaveRequest(f.dataDir, update.Request{Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
@@ -328,6 +342,34 @@ func TestDueRunsARollbackWhateverTheGate(t *testing.T) {
 				t.Fatal("Due without a setup predicate ran the rollback")
 			}
 		})
+	}
+}
+
+// A writer must say who a request stands for: leaving it out must not turn an
+// automatic install into an administrator's, or the other way round.
+func TestRequestsNeedATrigger(t *testing.T) {
+	dir := t.TempDir()
+	for _, req := range []update.Request{
+		{Action: update.ActionInstall},
+		{Action: update.ActionRollback},
+		{Action: update.ActionInstall, Trigger: update.TriggerRollback},
+		{Action: update.ActionRollback, Trigger: update.TriggerAutomatic},
+	} {
+		if err := update.SaveRequest(dir, req); !errors.Is(err, update.ErrTrigger) {
+			t.Errorf("SaveRequest(%+v) = %v; want ErrTrigger", req, err)
+		}
+	}
+	// A file from before the trigger is still read: a rollback was only ever
+	// an administrator's, an install may have been a scheduled one.
+	for action, want := range map[update.Action]update.Trigger{
+		update.ActionInstall:  update.TriggerAutomatic,
+		update.ActionRollback: update.TriggerRequest,
+	} {
+		writeFile(t, filepath.Join(dir, update.RequestName),
+			`{"action":"`+string(action)+`","requestedAt":"2026-12-22T03:00:00+02:00","by":"admin"}`)
+		if req, found, err := update.TakeRequest(dir); err != nil || !found || req.Trigger != want {
+			t.Errorf("old %s request = %+v, %v, %v; want trigger %q", action, req, found, err, want)
+		}
 	}
 }
 

@@ -30,7 +30,7 @@ import (
 const (
 	// SettingsName holds the update choice.
 	SettingsName = "update.json"
-	// RequestName is an administrator's request to install now.
+	// RequestName is the waiting [Request].
 	RequestName = "update-request.json"
 	// StatusName is the outcome of the last update attempt.
 	StatusName = "update-status.json"
@@ -180,22 +180,43 @@ const (
 // ErrAction reports a request whose action is neither install nor rollback.
 var ErrAction = errors.New(`update request action must be "install" or "rollback"`)
 
-// Request is an administrator's request to the verb. It names no version or
-// source: an install resolves and verifies the newest release from the saved
-// source, exactly as a scheduled run does, and a rollback restores only the
-// point the verb itself kept. Admin scope, step-up and CSRF on the route that
-// writes it are the product's.
+// ErrTrigger reports a request that does not say who it stands for.
+var ErrTrigger = errors.New(
+	`update request trigger must be "request", or "automatic" for an install the scheduled run kept`)
+
+// Request is a request to the verb: an administrator's, or an automatic
+// install the scheduled run kept because a run was active. It never chooses a
+// version or source: an install resolves and verifies the newest release from
+// the saved source, exactly as a scheduled run does, and a rollback restores
+// only the point the verb itself kept. Admin scope, step-up and CSRF on the
+// route that writes it are the product's.
+//
+// A daemon that raises a waiting request again must save the request it read,
+// changing at most RequestedAt: Trigger decides what the request may do.
 type Request struct {
-	Action      Action    `json:"action"`
+	Action Action `json:"action"`
+	// Trigger is [TriggerRequest] for an administrator's request, which
+	// overrides a rollback hold. [TriggerAutomatic] is an automatic install
+	// that waits for a run to end; it does only what a scheduled automatic run
+	// may do when it is taken. A file without it, written before v0.70.0, does
+	// not say which it was, so its install is read as automatic.
+	Trigger     Trigger   `json:"trigger"`
 	RequestedAt time.Time `json:"requestedAt"`
 	// By is the account that asked, for the log.
 	By string `json:"by"`
+	// Version is the newer release a kept automatic install was waiting to
+	// install when it was written, for the UI. The verb installs the newest
+	// release at the time it runs. An administrator's request leaves it empty.
+	Version string `json:"version,omitempty"`
 }
 
-// Validate refuses an action the verb would have to guess at.
+// Validate refuses an action or a trigger the verb would have to guess at.
 func (r Request) Validate() error {
 	if r.Action != ActionInstall && r.Action != ActionRollback {
 		return fmt.Errorf("%w, not %q", ErrAction, r.Action)
+	}
+	if r.Trigger != TriggerRequest && (r.Trigger != TriggerAutomatic || r.Action != ActionInstall) {
+		return fmt.Errorf("%w, not %q on %s", ErrTrigger, r.Trigger, r.Action)
 	}
 	return nil
 }
@@ -251,10 +272,29 @@ func readRequest(root *os.Root) (req Request, found bool, err error) {
 	} else if err != nil {
 		return Request{}, true, fmt.Errorf("read %s: %w", RequestName, err)
 	}
-	if _, err = readIn(root, RequestName, &req); err == nil {
-		err = req.Validate()
+	if _, err = readIn(root, RequestName, &req); err != nil {
+		return req, true, err
 	}
-	return req, true, err
+	if req.Trigger == "" {
+		req.Trigger = TriggerRequest
+		if req.Action == ActionInstall {
+			req.Trigger = TriggerAutomatic
+		}
+	}
+	// One location, so two reads of the same file compare equal.
+	req.RequestedAt = req.RequestedAt.UTC()
+	return req, true, req.Validate()
+}
+
+// dropRequest removes the request an attempt has answered. One that replaced
+// it meanwhile is left for its own attempt.
+func dropRequest(dataDir string, answered Request) error {
+	current, found, err := PendingRequest(dataDir)
+	if err != nil || !found || current != answered {
+		return err
+	}
+	_, _, err = TakeRequest(dataDir)
+	return err
 }
 
 // removeRequest removes the request, if there is one, without reading it: a
@@ -275,7 +315,11 @@ const (
 	OutcomeUpToDate   Outcome = "up_to_date"
 	OutcomeRolledBack Outcome = "rolled_back"
 	OutcomeFailed     Outcome = "failed"
-	OutcomeRunActive  Outcome = "run_active"
+	// OutcomeRunActive is an update that waits for a run to end: a request
+	// waits too, and [Request].Version names the release an automatic one is
+	// waiting to install. An automatic run with nothing to install during a run
+	// records OutcomeUpToDate or OutcomeHeld instead.
+	OutcomeRunActive Outcome = "run_active"
 	// OutcomeReverted is a rollback an administrator asked for. A failed
 	// update that undid itself is OutcomeRolledBack.
 	OutcomeReverted Outcome = "reverted"
