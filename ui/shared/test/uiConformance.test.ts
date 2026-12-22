@@ -69,6 +69,22 @@ describe('scanText', () => {
     expect(rulesIn('a.tsx', '<h5 className="text-lg">')).toEqual([]);
   });
 
+  it('finds dates and numbers formatted without the chosen language', () => {
+    const blind = [
+      'at.toLocaleString()',
+      'at.toLocaleDateString(undefined, opts)',
+      "at.toLocaleTimeString([], { hour: '2-digit' })",
+      "n.toLocaleString('en-US')",
+      'at.toLocaleString(\n  undefined,\n)',
+      'new Intl.DateTimeFormat()',
+      "new Intl.NumberFormat('en-US', opts)",
+    ];
+    for (const text of blind) expect(rulesIn('a.ts', text)).toEqual(['locale-blind-format']);
+    const aware =
+      'at.toLocaleString(locale); n.toLocaleString(localeFor(lang), o); new Intl.NumberFormat(locale)';
+    expect(rulesIn('a.ts', aware)).toEqual([]);
+  });
+
   it('finds product CSS that redefines a shared class, on its own line', () => {
     const css = [
       '/* .heading-1 { } in a comment */',
