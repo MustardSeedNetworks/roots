@@ -275,6 +275,12 @@ operator's security page, over `AccountAdapter`. It covers:
   current code.
 - **Sign-out.**
 
+A product with API tokens gives the optional `apiTokens` capability. A new
+password does not end them, so the password form then says how many stay active
+and offers to revoke them all, unticked. `changePassword` gets
+`revokeApiTokens: true` when the operator ticked it, and the server revokes them
+in that request.
+
 `embedded` leaves the heading and frame to the product, for a page whose
 sections have their own. An account single sign-on created gets no
 `AccountSecurity` at all: a factor kept here would outlive the provider's

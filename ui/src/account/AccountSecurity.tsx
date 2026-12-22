@@ -4,6 +4,7 @@
 import { Alert } from '@mustardseednetworks/ui-shared/Alert';
 import { Button } from '@mustardseednetworks/ui-shared/Button';
 import { Card } from '@mustardseednetworks/ui-shared/Card';
+import { Checkbox } from '@mustardseednetworks/ui-shared/Checkbox';
 import { FormField } from '@mustardseednetworks/ui-shared/FormField';
 import { Input } from '@mustardseednetworks/ui-shared/Input';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
@@ -27,7 +28,7 @@ type Field = 'current' | 'next' | 'name' | 'code';
 type Errors = Partial<Record<Field, string | undefined>>;
 
 export function AccountSecurity({ adapter, onSignedOut, embedded = false }: AccountSecurityProps) {
-  const { copy, testIds: ids, passkeys, totp } = adapter;
+  const { copy, testIds: ids, passkeys, totp, apiTokens } = adapter;
   const unmountSignal = useUnmountSignal();
   const [action, setAction] = useState<Action | null>(null);
   const [current, setCurrent] = useState('');
@@ -40,6 +41,8 @@ export function AccountSecurity({ adapter, onSignedOut, embedded = false }: Acco
   const [busy, setBusy] = useState(false);
   const [entries, setEntries] = useState<readonly PasskeyEntry[] | undefined>();
   const [totpOn, setTotpOn] = useState<boolean | undefined>();
+  const [tokenCount, setTokenCount] = useState(0);
+  const [revokeTokens, setRevokeTokens] = useState(false);
 
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -67,6 +70,13 @@ export function AccountSecurity({ adapter, onSignedOut, embedded = false }: Acco
     setErrors({});
     setFailure(undefined);
     if (next !== null) setSuccess(undefined);
+  };
+
+  const openPassword = () => {
+    open({ kind: 'password' });
+    setTokenCount(0);
+    setRevokeTokens(false);
+    apiTokens?.count(unmountSignal()).then(setTokenCount, (err) => failWith(toApiError(err)));
   };
 
   const failWith = (error: ApiError) => {
@@ -202,7 +212,11 @@ export function AccountSecurity({ adapter, onSignedOut, embedded = false }: Acco
         return form(
           submit({ current, next }, async () => {
             await adapter.changePassword(
-              { currentPassword: current, newPassword: next },
+              {
+                currentPassword: current,
+                newPassword: next,
+                ...(revokeTokens && { revokeApiTokens: true as const }),
+              },
               unmountSignal(),
             );
             return copy.password.saved;
@@ -230,6 +244,15 @@ export function AccountSecurity({ adapter, onSignedOut, embedded = false }: Acco
                 />
               )}
             </FormField>
+            {apiTokens && tokenCount > 0 && (
+              <Checkbox
+                checked={revokeTokens}
+                onChange={setRevokeTokens}
+                label={apiTokens.revokeAll}
+                description={apiTokens.staying(tokenCount)}
+                data-testid={apiTokens.testId}
+              />
+            )}
           </>,
         );
       case 'passkey-add':
@@ -347,7 +370,7 @@ export function AccountSecurity({ adapter, onSignedOut, embedded = false }: Acco
           <Button
             variant="secondary"
             disabled={!idle}
-            onClick={() => open({ kind: 'password' })}
+            onClick={openPassword}
             data-testid={ids.passwordChange}
           >
             {copy.password.change}
