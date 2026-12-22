@@ -107,6 +107,7 @@ try {
     'e2e/density',
     'e2e/languageLayout',
     'e2e/phoneWidth',
+    'e2e/screenshots',
     'test/DataTableTestUtils',
     'test/a11y',
     'test/browserStubs',
