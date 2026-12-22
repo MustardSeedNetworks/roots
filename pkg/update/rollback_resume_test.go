@@ -32,13 +32,20 @@ func (m steppedMethod) Stop(ctx context.Context) error {
 }
 
 func (m steppedMethod) Reapply(ctx context.Context, path string) error {
-	defer m.step()
-	return m.fakeMethod.Reapply(ctx, path)
+	return m.cutInside(m.fakeMethod.Reapply(ctx, path))
 }
 
 func (m steppedMethod) Apply(ctx context.Context, path string) error {
-	defer m.step()
-	return m.fakeMethod.Apply(ctx, path)
+	return m.cutInside(m.fakeMethod.Apply(ctx, path))
+}
+
+// cutInside is a step at which the release is in place and the package manager
+// has not finished with it.
+func (m steppedMethod) cutInside(err error) error {
+	m.halfInstalled = true
+	m.step()
+	m.halfInstalled = false
+	return err
 }
 
 func (m steppedMethod) Start(ctx context.Context) error {
@@ -313,6 +320,9 @@ func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy
 		t.Errorf("step %d: ended on the old release = %v", step, old)
 	}
 	f.assertState(t, old)
+	if f.method.halfInstalled {
+		t.Errorf("step %d: the package manager was left halfway", step)
+	}
 	for _, name := range []string{"state.restoring", "forward.json"} {
 		if _, statErr := os.Lstat(filepath.Join(rollbackDir(f), name)); statErr == nil && pointExists(f) {
 			t.Errorf("step %d: %s is left with its rollback point", step, name)

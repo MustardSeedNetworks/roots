@@ -216,9 +216,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
 	}
 	if running == point.Version && u.revertCutShort() {
-		// The previous release is installed on its state; only the tidying
-		// was cut short.
-		return point.Version, u.finishRevert(ctx, log, point)
+		return u.repairRevert(context.WithoutCancel(ctx), log, point)
 	}
 	prevParts, okPrev := parseVersion(point.Version)
 	runParts, okRun := parseVersion(running)
@@ -323,6 +321,29 @@ func (u *Updater) goForward(
 	u.forgetRollbackPoint()
 	u.step()
 	return errors.Join(fmt.Errorf("%s failed and %s was restored: %w", attempt, running, cause), u.dropPoint(dir, dir))
+}
+
+// repairRevert ends a rollback that was cut short with the previous release on
+// its state and running. The package manager may not have been done with it, so
+// its package goes on again; failing that, the rollback failed.
+func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) (string, error) {
+	dir := u.rollbackDir()
+	previous, err := u.verifyKept(filepath.Join(dir, previousName), point.Version)
+	if err != nil {
+		return "", err
+	}
+	next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
+	if err != nil {
+		return "", err
+	}
+	if err = u.Method.Stop(ctx); err != nil {
+		return "", fmt.Errorf("stop the service: %w", err)
+	}
+	if err = u.install(ctx, u.Method.Reapply, previous, point.Version); err != nil {
+		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
+		return "", u.goForward(ctx, log, point, next, err)
+	}
+	return point.Version, u.finishRevert(ctx, log, point)
 }
 
 // finishRevert ends a rollback that worked: the release it replaced is held

@@ -142,6 +142,9 @@ func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrate
 	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
 		t.Errorf("step %d: a third run = %v, want ErrNotNewer", step, err)
 	}
+	if f.method.halfInstalled {
+		t.Errorf("step %d: the package manager was left halfway", step)
+	}
 }
 
 // The service may have been saving for hours when an update that never went on

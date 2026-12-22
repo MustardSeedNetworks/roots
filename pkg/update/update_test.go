@@ -74,6 +74,8 @@ type fakeMethod struct {
 	// failStop makes the nth call to Stop (from 1) fail.
 	failStop int
 	stops    int
+	// halfInstalled is what a cut inside an install leaves on record.
+	halfInstalled bool
 }
 
 func (*fakeMethod) Name() string { return "fake" }
@@ -88,6 +90,7 @@ func (m *fakeMethod) install(verb, path string) error {
 		return err
 	}
 	m.calls = append(m.calls, verb+" "+string(tag))
+	m.halfInstalled = false
 	root, err := os.OpenRoot(m.dataDir)
 	if err != nil {
 		return err
