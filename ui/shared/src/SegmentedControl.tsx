@@ -4,6 +4,11 @@
  * a labelled fieldset, so the arrow keys, the single Tab stop and the screen
  * reader's "1 of 3" come from the platform. For switching between page
  * sections use SettingsTabs or navigation, not this.
+ *
+ * An option's `data-testid` lands on its label, not the radio: the radio is
+ * visually hidden, so a pointer click has to land on the label. Assert the
+ * choice through the radio role, or Playwright's `toBeChecked()`, which
+ * follows a label to its control.
  */
 import { type ReactNode, useId } from 'react';
 import { cx } from './cx.js';
@@ -12,6 +17,8 @@ export interface SegmentedOption {
   value: string;
   label: string;
   icon?: ReactNode;
+  disabled?: boolean;
+  'data-testid'?: string;
 }
 
 export interface SegmentedControlProps {
@@ -42,13 +49,20 @@ export function SegmentedControl({
       {options.map((option) => (
         <label
           key={option.value}
-          className="relative inline-flex min-h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium has-[:checked]:bg-surface-raised has-[:checked]:text-text-primary has-[:checked]:shadow-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-primary text-text-muted hover:text-text-primary"
+          data-testid={option['data-testid']}
+          className={cx(
+            'relative inline-flex min-h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium has-[:checked]:bg-surface-raised has-[:checked]:text-text-primary has-[:checked]:shadow-sm has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-primary',
+            option.disabled
+              ? 'cursor-not-allowed text-text-disabled'
+              : 'cursor-pointer text-text-muted hover:text-text-primary',
+          )}
         >
           <input
             type="radio"
             name={name}
             value={option.value}
             checked={option.value === value}
+            disabled={option.disabled}
             onChange={() => onChange(option.value)}
             className="sr-only"
           />
