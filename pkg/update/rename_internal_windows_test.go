@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,7 +63,8 @@ func TestRenameGivesUp(t *testing.T) {
 	release := holdOpen(t, path)
 	defer release()
 	start := time.Now()
-	if err := rename(path, path+".old"); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+	if err := rename(path, path+".old"); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		!strings.Contains(err.Error(), "stayed in use") {
 		t.Errorf("rename = %v, want the sharing violation", err)
 	}
 	if took := time.Since(start); took < renamePatience || took > 2*renamePatience {

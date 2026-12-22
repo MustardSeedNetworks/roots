@@ -4,6 +4,7 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -23,9 +24,11 @@ func rename(from, to string) error {
 	deadline := time.Now().Add(renamePatience)
 	for {
 		err := os.Rename(from, to)
-		inUse := errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
-		if !inUse || time.Now().After(deadline) {
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s stayed in use, or closed to this account, for %s: %w", from, renamePatience, err)
 		}
 		time.Sleep(renamePause)
 	}
