@@ -152,12 +152,22 @@ func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
 	case c.AdminCommand && e.goos != "windows" && e.euid != 0 && f.Cert == "":
 		return c.printAdminCommand(w, opts, f.Uninstall, e.executable)
 	case f.Uninstall:
+		announcePasswordWindow(w, e.goos)
 		return uninstallCA(ctx, w, opts, e.backend)
 	default:
 		if err = waitForCert(ctx, opts, f.Wait, e); err != nil {
 			return err
 		}
+		announcePasswordWindow(w, e.goos)
 		return installCA(ctx, w, opts, e.backend, e.now)
+	}
+}
+
+// announcePasswordWindow says why the command may stand still on macOS, which
+// asks for an administrator's password in a window even under sudo.
+func announcePasswordWindow(w io.Writer, goos string) {
+	if goos == "darwin" {
+		write(w, "macOS may open a window asking for an administrator's password; this command waits for it.\n")
 	}
 }
 

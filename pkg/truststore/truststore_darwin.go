@@ -25,7 +25,7 @@ func installPlatform(ctx context.Context, _ string, cd certData) (Result, error)
 			"-k", systemKeychain, path)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("security add-trusted-cert: %s: %w", trimError(out), err)
+			return securityFailed(ctx, "add-trusted-cert", out, err)
 		}
 		return nil
 	})
@@ -33,6 +33,17 @@ func installPlatform(ctx context.Context, _ string, cd certData) (Result, error)
 		return Result{}, err
 	}
 	return Result{Stores: []string{darwinStore}}, nil
+}
+
+// securityFailed explains a failed change to the trust settings. macOS may ask
+// for an administrator's password in a window even when security(1) runs as
+// root, and security(1) waits, silent, until someone answers.
+func securityFailed(ctx context.Context, verb string, out []byte, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("security %s: nobody answered the window in which macOS asks for "+
+			"an administrator's password: %w", verb, ctx.Err())
+	}
+	return fmt.Errorf("security %s: %s: %w", verb, trimError(out), err)
 }
 
 // uninstallPlatform drops the admin trust settings for exactly this
@@ -45,7 +56,7 @@ func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, erro
 		cmd := exec.CommandContext(ctx, "security", "remove-trusted-cert", "-d", path)
 		out, err := cmd.CombinedOutput()
 		if err != nil && !keychainItemMissing(out) {
-			return fmt.Errorf("security remove-trusted-cert: %s: %w", trimError(out), err)
+			return securityFailed(ctx, "remove-trusted-cert", out, err)
 		}
 		return nil
 	})

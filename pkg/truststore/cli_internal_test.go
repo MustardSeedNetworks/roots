@@ -207,6 +207,10 @@ func TestCLIExecChoosesTheAction(t *testing.T) {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("output does not carry %q:\n%s", want, out.String())
 			}
+			waits := tt.goos == "darwin" && (tt.wantInstall || tt.wantUninstall)
+			if got := strings.Contains(out.String(), "administrator's password"); got != waits {
+				t.Errorf("password window announced = %v, want %v:\n%s", got, waits, out.String())
+			}
 			if got := len(fb.installed) == 1; got != tt.wantInstall {
 				t.Errorf("installed = %q, want install %v", fb.installed, tt.wantInstall)
 			}
