@@ -188,6 +188,7 @@ func (c *Checker) Run(ctx context.Context) {
 	if interval <= 0 {
 		interval = DefaultCheckInterval
 	}
+	defer time.AfterFunc(settleGrace+time.Minute, c.warnCutShort).Stop()
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	for {
@@ -198,6 +199,16 @@ func (c *Checker) Run(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// warnCutShort says in the daemon's log what the status file says to the UI.
+func (c *Checker) warnCutShort() {
+	st, found, err := LoadStatus(c.dataDir)
+	if err != nil || !found || !st.CutShort(time.Now()) {
+		return
+	}
+	c.log().Warn(fmt.Sprintf("the update to %s was cut short and is not finished; run `sudo %s update` to finish it",
+		st.To, c.product.Name), "event", "update.unsettled", "from", st.From, "to", st.To, "since", st.At)
 }
 
 func (c *Checker) log() *slog.Logger {

@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/MustardSeedNetworks/roots/pkg/update"
+)
+
+// migrating is a service whose new release changes the state when it starts.
+type migrating struct {
+	steppedMethod
+
+	f        *fixture
+	t        *testing.T
+	migrated *bool
+}
+
+func (m migrating) Start(ctx context.Context) error {
+	if afterCut(m.f, "0.28.0") == "0.29.0" {
+		for name, body := range map[string]string{
+			"lists/list.json": "new", "notes.txt": "new", "auth/account": "new", "widget.db": "migrated", "added": "new",
+		} {
+			path := filepath.Join(m.f.dataDir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				m.t.Fatal(err)
+			}
+			writeFile(m.t, path, body)
+		}
+		*m.migrated = true
+	}
+	return m.steppedMethod.Start(ctx)
+}
+
+func beforeUpdate(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	f.updater.Product.KeepOnRollback = []string{"lists", "notes.txt"}
+	for _, dir := range []string{"lists", "auth"} {
+		if err := os.Mkdir(filepath.Join(f.dataDir, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"lists/list.json", "notes.txt", "auth/account"} {
+		writeFile(t, filepath.Join(f.dataDir, filepath.FromSlash(name)), "old")
+	}
+	return f
+}
+
+// The power can fail anywhere in an update, or while a failed one is undone.
+// The next run, with no release to offer and no network, leaves one version's
+// state and release, and a service that was started on them.
+func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
+	for name, unhealthy := range map[string]string{
+		"update": "", "update that fails": "0.29.0", "update that fails, one by one": "0.29.0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			steps := 1
+			for ; ; steps++ {
+				f := beforeUpdate(t)
+				f.healthy = func(version string) bool { return version != unhealthy }
+				if strings.Contains(name, "one by one") {
+					update.SetOneByOne(f.updater)
+				}
+				f.updater.AfterRestore = adapting(t, f)
+				count, migrated := 0, false
+				step := func() {
+					if count++; count == steps {
+						panic(powerCut{})
+					}
+				}
+				method := migrating{steppedMethod{f.method, step}, f, t, &migrated}
+				f.updater.Method = method
+				if !cutAt(t, f.updater, step) {
+					break
+				}
+				f.assertLive(t, false)
+				method.step = func() {}
+				f.updater.Method = method
+				assertSettled(t, f, steps, unhealthy, &migrated)
+				if t.Failed() {
+					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
+				}
+			}
+			if steps < 6 {
+				t.Fatalf("only %d steps: the test is not cutting where it thinks", steps)
+			}
+		})
+	}
+}
+
+func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrated *bool) {
+	t.Helper()
+	// The host comes back and starts the service on whatever is there.
+	if update.CheckState(f.updater.Product, f.dataDir) == nil {
+		if err := f.updater.Method.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.updater.Running = afterCut(f, "0.28.0")
+	f.updater.Source = fakeSource{latest: "v" + f.updater.Running}
+	before := len(f.method.calls)
+	got, err := f.updater.Run(t.Context())
+	if err != nil && strings.Contains(err.Error(), "state copy is kept at") {
+		t.Errorf("step %d: not settled: %v", step, err)
+	}
+	calls := f.method.calls[before:]
+	if stopped := slices.Index(calls, "stop"); stopped >= 0 && calls[len(calls)-1] != "start" {
+		t.Errorf("step %d: the service was left stopped: %v", step, calls)
+	}
+
+	installed := f.read(t, "installed")
+	if installed == "v"+unhealthy {
+		t.Errorf("step %d: ended on the release that does not start: %q, %v", step, got, err)
+	}
+	want := map[string]string{"widget.db": "results", "auth/account": "old"}
+	if installed == "v0.29.0" {
+		want = map[string]string{"widget.db": "migrated", "auth/account": "new"}
+	}
+	kept := "old"
+	if *migrated {
+		kept = "new"
+	}
+	want["lists/list.json"], want["notes.txt"] = kept, kept
+	for name, body := range want {
+		if state := f.read(t, filepath.FromSlash(name)); state != body {
+			t.Errorf("step %d: on %s, %s = %q, want %q", step, installed, name, state, body)
+		}
+	}
+	// Settled once: another run finds nothing to do.
+	f.updater.Running = strings.TrimPrefix(installed, "v")
+	f.updater.Source = fakeSource{latest: installed}
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
+		t.Errorf("step %d: a third run = %v, want ErrNotNewer", step, err)
+	}
+	if f.method.halfInstalled {
+		t.Errorf("step %d: the package manager was left halfway", step)
+	}
+}
+
+// The service may have been saving for hours when an update that never went on
+// is settled. What it saved is kept.
+func TestAnUpdateCutBeforeItsInstallKeepsWhatWasSavedSince(t *testing.T) {
+	f := beforeUpdate(t)
+	count := 0
+	step := func() {
+		// Stop, then the mark; Apply never runs.
+		if count++; count == 2 {
+			panic(powerCut{})
+		}
+	}
+	f.updater.Method = steppedMethod{f.method, step}
+	if !cutAt(t, f.updater, step) {
+		t.Fatal("the update was not cut short")
+	}
+	f.updater.Method = f.method
+	writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved since")
+	f.updater.Source = fakeSource{latest: "v0.28.0"}
+	if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("Run = %v, want the update reported as cut short", err)
+	}
+	if got := f.read(t, "widget.db"); got != "saved since" {
+		t.Errorf("widget.db = %q; the settled update went back in time", got)
+	}
+	if left := f.leftovers(t); len(left) != 0 {
+		t.Errorf("left behind %v", left)
+	}
+}
+
+// The same once the previous release is back on its state: only the tidying was
+// cut off, and the service has been saving since.
+func TestAnUndoneUpdateKeepsWhatWasSavedSince(t *testing.T) {
+	for steps := 1; ; steps++ {
+		f := beforeUpdate(t)
+		f.healthy = func(version string) bool { return version != "0.29.0" }
+		count := 0
+		step := func() {
+			if count++; count == steps {
+				panic(powerCut{})
+			}
+		}
+		f.updater.Method = steppedMethod{f.method, step}
+		if !cutAt(t, f.updater, step) {
+			return
+		}
+		if !slices.Contains(f.method.calls, "reapply v0.28.0") {
+			continue
+		}
+		f.updater.Method = f.method
+		writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved since")
+		f.updater.Source = fakeSource{latest: "v0.28.0"}
+		_, _ = f.updater.Run(t.Context())
+		if got := f.read(t, "widget.db"); got != "saved since" {
+			t.Fatalf("step %d: widget.db = %q; the settled update went back in time", steps, got)
+		}
+	}
+}
+
+// Anyone may be able to create a directory beside the data directory; one that
+// is not the verb's own is not an attempt.
+func TestAForeignAttemptIsIgnored(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test cannot create a directory another account owns")
+	}
+	f := beforeUpdate(t)
+	dir := filepath.Join(filepath.Dir(f.dataDir), ".widget-update-planted")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "attempt.json"), `{"from":"0.27.0","to":"0.28.0"}`)
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Errorf("Run = %q, %v; want the update to go ahead", got, err)
+	}
+}

@@ -100,6 +100,8 @@ func (c *scmService) Stop(ctx context.Context) error {
 	return c.stop(ctx, handle)
 }
 
+func (c *scmService) Resume() { c.stopped = true }
+
 func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
 	st, err := handle.Query()
 	if err != nil {

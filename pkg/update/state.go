@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 
-	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -52,14 +51,17 @@ func CopyState(src, dst string, leaveOut ...string) error {
 	}
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
-		return name == RunLockName || slices.Contains(leaveOut, name)
+		return name == RunLockName || name == MixedName || slices.Contains(leaveOut, name)
 	}, func() {})
 }
 
 // copyEntries copies everything in src into dst except the top-level entries
-// skip names and the instance lock. step is called after each entry.
+// skip names and the instance lock. step is called after each entry. The copy
+// is on the disk when it returns: what is marked next, which is, says that the
+// copy can be relied on after a power cut.
 func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) error {
-	return fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	dirs := []string{"."}
+	err := fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -78,6 +80,7 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 		case name == ".":
 		case mode.IsDir():
 			copyErr = dst.Mkdir(name, mode.Perm())
+			dirs = append(dirs, name)
 		case mode&fs.ModeSymlink != 0:
 			var link string
 			if link, copyErr = src.Readlink(name); copyErr == nil {
@@ -96,6 +99,12 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 		}
 		return copyErr
 	})
+	for _, name := range slices.Backward(dirs) {
+		if err == nil {
+			err = syncDir(dst, name)
+		}
+	}
+	return err
 }
 
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
@@ -108,64 +117,11 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(out, in); err != nil {
-		return errors.Join(err, out.Close())
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
 	}
-	return out.Close()
-}
-
-// begunSuffix marks, beside a copy, that putting it back has begun.
-const begunSuffix = ".restoring"
-
-// leftAlone reports whether a restore never touches name: the update's own
-// lock and choice, and the offer to roll back, which a rollback that was cut
-// short still needs.
-func leftAlone(name string) bool {
-	return name == RunLockName || name == SettingsName || name == RollbackName
-}
-
-// restoreState puts the copy taken by CopyState back in dataDir, except for
-// the names in keep, which stay as they are. step is called after every
-// change.
-//
-// The copy is copied back, not moved, and stays whole for the caller to
-// remove. A restore that was cut short, by a power failure say, is then run
-// again from the start. It must not pick up where it stopped: the service may
-// have started meanwhile and changed what was already back.
-func restoreState(dataDir, copied string, keep []string, step func()) error {
-	saved, err := os.OpenRoot(copied)
-	if err != nil {
-		return err
-	}
-	defer saved.Close()
-	data, err := OpenDataDir(dataDir)
-	if err != nil {
-		return err
-	}
-	defer data.Close()
-	if err = atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
-		return err
-	}
-	step()
-	current, err := fs.ReadDir(data.FS(), ".")
-	if err != nil {
-		return err
-	}
-	for _, entry := range current {
-		name := entry.Name()
-		// A link where a kept entry belongs is not that entry.
-		if leftAlone(name) || slices.Contains(keep, name) && !isLink(entry.Type()) {
-			continue
-		}
-		if err = data.RemoveAll(name); err != nil {
-			return err
-		}
-		step()
-	}
-	// A copy an older version took may still hold a kept entry.
-	return copyEntries(saved, data, func(name string) bool {
-		return leftAlone(name) || slices.Contains(keep, name)
-	}, step)
+	return errors.Join(err, out.Close())
 }
 
 // isLink reports a symbolic link or, on Windows, any other reparse point.

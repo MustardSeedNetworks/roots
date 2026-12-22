@@ -57,6 +57,7 @@ jobs:
       # full suite runs. Path filtering stays in effect for pull_request/push.
       backend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.backend }}
       frontend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.frontend }}
+      update: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.update }}
       docs: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.docs }}
       ci_infra: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.ci_infra }}
     steps:
@@ -82,6 +83,14 @@ jobs:
               # setup-node reads .nvmrc. A pin bump with no other UI edit
               # must still run the package job.
               - '.nvmrc'
+            # What a host killed in the middle of an update runs.
+            update:
+              - 'pkg/update/**'
+              - 'pkg/instance/**'
+              - 'pkg/atomicfile/**'
+              - 'pkg/securedir/**'
+              - 'scripts/test-update-kill.sh'
+              - 'docs/update-recovery.md'
             docs:
               - '**/*.md'
             # Everything that *implements* a gate, not just the workflow that
@@ -283,6 +292,37 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  # Kills a host in the middle of real package installs, and puts one right by
+  # hand with the steps in docs/update-recovery.md. The step-by-step tests in
+  # pkg/update cannot cut off the package manager itself.
+  update-kill:
+    name: Update Cut Off (${{ matrix.kind }}, ${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [deb, rpm]
+        host: [container, vm]
+    runs-on: ubuntu-latest
+    needs: [changes]
+    if: needs.changes.outputs.update == 'true' || needs.changes.outputs.ci_infra == 'true'
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@8e8b0e42254a572bd4aefb1fbb0c271e4aa6aacf # v1.34.0
+      - name: Install QEMU
+        if: matrix.host == 'vm'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          sudo chmod 666 /dev/kvm
+      - env:
+          ENGINE: sudo podman
+          HOST: ${{ matrix.host }}
+          KIND: ${{ matrix.kind }}
+        run: ./scripts/test-update-kill.sh "$KIND" 6
+
   # The fleet's security gate (G-50): govulncheck, npm audit over every
   # lockfile, and Trivy. No path filter: an advisory is published without a
   # change to this repo.
@@ -458,6 +498,7 @@ jobs:
       - build-test
       - build-test-darwin
       - build-test-windows
+      - update-kill
       - security
       - lint
       - lint-cross

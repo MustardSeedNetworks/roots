@@ -71,6 +71,36 @@ func (m MSI) Run(t *testing.T) {
 	}
 	h.move(method, method.Apply, m.Newer, m.NewerVersion)
 	h.move(method, method.Reapply, m.Older, m.OlderVersion)
+	h.move(method, method.Apply, m.Newer, m.NewerVersion)
+	h.recoverByHand()
+}
+
+// recoverByHand puts the older package back with the commands an operator is
+// given in docs/update-recovery.md, for a newer release whose program cannot
+// run, and checks that they leave the data alone.
+func (h host) recoverByHand() {
+	h.Helper()
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		h.Fatal(err)
+	}
+	kept := filepath.Join(programData, h.msi.Product.WindowsPackage.InstallDir, "updatetest-kept.txt")
+	if err = os.WriteFile(kept, []byte("kept"), 0o600); err != nil {
+		h.Fatal(err)
+	}
+	h.Cleanup(func() { _ = os.Remove(kept) })
+	h.run("powershell.exe", "-NoProfile", "-Command", `$ErrorActionPreference = 'Stop'
+$code = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+  Where-Object DisplayName -eq '`+h.msi.ProductName+`').PSChildName
+if (-not $code) { throw 'the product is not in the list of installed apps' }
+Start-Process -Wait msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
+Start-Process -Wait msiexec "/i `+"`\"`"+h.msi.Older+"`\"`"+` /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"`)
+	if out := h.run(h.exe, "version"); !strings.Contains(out, h.msi.OlderVersion) {
+		h.Fatalf("after the recovery by hand %q is installed, want %s", out, h.msi.OlderVersion)
+	}
+	if _, err = os.Stat(kept); err != nil {
+		h.Fatalf("the recovery by hand removed the product's data: %v", err)
+	}
 }
 
 // host is the machine the package is installed on.

@@ -69,8 +69,28 @@ names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and
 a rollback, or the undoing of a failed update, leaves them as they are. The
 restored release has to cope with a newer version of them. For what a whole
-file is too coarse for, `Updater.AfterRestore` runs on the restored state, with
-a copy of the newer one, before the older release is installed on it.
+file is too coarse for, `Updater.AfterRestore` changes the older state, with the
+newer one to read, before it goes live.
+
+**Older state goes live in one step (2026-12-22).** The host starts the service
+again after a power failure, whatever the verb was doing. So the older state is
+made ready in a directory beside the live one, `AfterRestore` runs there, and
+then the two directories change places in one rename. No release, however old,
+finds data of two versions, or data the hook has not seen.
+
+Where that is not possible, the entries are renamed one by one: on Windows, for a
+data directory that is a file system of its own, and for one with access rules
+of its own that a new directory would not have. `update-mixed.json` is in the
+data directory while that happens, and each product calls `CheckState` before it
+opens anything there. It refuses to start and names the command that finishes
+the update.
+
+A release from before `CheckState` does not know that mark. If the host comes
+back during those renames, it starts on what is there: it can fail, or take a
+directory with entries missing for a new install. The window is the renames
+alone, well under a second, unless the data directory is a file system of its
+own, where the entries have to be copied. The next run of the verb still puts
+the state right.
 
 A rollback can lose power after any change it makes. It first copies the state
 it replaces, whole, into the rollback directory, and the state it restores is
@@ -79,8 +99,28 @@ it was asked for, starts the restore over before anything else. It must not pick
 up where the last one stopped: the host may have started the newer release
 meanwhile, on data that was half back. A rollback that failed and is
 putting the running release back is marked, so a second run continues in that
-direction. The undoing of a failed update has no such second run: its state copy
-stays beside the data directory for an administrator.
+direction.
+
+**An update that is cut short (2026-12-22).** After the service has stopped and
+its state is copied, and before the new release goes on, the verb marks the
+attempt in its staging directory, which holds both verified releases. The next
+run settles a marked attempt first, whatever the mode is and without the
+network:
+
+- The new release, if it is installed and comes up, is kept.
+- The old release, if it is still installed and comes up on state no undoing had
+  begun to replace, is kept with everything it saved since.
+- Anything else is undone from the start, state and release.
+
+A release that is kept has its package installed again, because the package
+manager may have been cut off too: `dpkg` can have a running release on record
+as half installed. `update-status.json` says `unsettled` from the mark to the
+outcome, so the daemon can tell an operator what to run (`Status.CutShort`). A
+new release whose program cannot run at all cannot settle anything; the steps by
+hand are in [update-recovery.md](../update-recovery.md).
+
+A host only recovers when the verb runs, so each product's trigger also fires
+once after a boot.
 
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged

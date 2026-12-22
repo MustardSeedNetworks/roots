@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -73,23 +74,32 @@ type Updater struct {
 	HealthTimeout time.Duration
 	Log           *slog.Logger
 	// AfterRestore carries something from the newer state into an older one
-	// that was just put back, before the older release is installed on it: for
-	// what a whole kept file ([Product.KeepOnRollback]) is too coarse for. It
-	// runs with the service stopped, for a rollback and for the undoing of a
-	// failed update. current is a whole copy of the newer data directory, less
-	// the lock files and the kept entries, taken with the service stopped: a
-	// database is there with its write-ahead log. The hook may read it and must
-	// not change it. It is empty when the copy could not be made. An error
-	// fails the step as a failed install does. A rollback that was cut short
-	// runs it again, with the same current, so it must be safe to repeat.
-	AfterRestore func(ctx context.Context, current, dataDir string) error
+	// that is about to go live, for what a whole kept file
+	// ([Product.KeepOnRollback]) is too coarse for. It runs with the service
+	// stopped, for a rollback and for the undoing of a failed update, and an
+	// error fails that as a failed install does.
+	//
+	// prepared is the older state, in a directory beside the data directory:
+	// nothing uses it until the hook has returned. newer is a data directory to
+	// read and not to change, a database's write-ahead log included. It is
+	// empty when the newer state could not be kept.
+	//
+	// After an attempt that was cut short the hook runs again on a fresh
+	// prepared. If the live state is of one version it then runs twice: with
+	// the state from before the first attempt, and with the live one, which the
+	// service may have changed since. The second call must not undo what the
+	// first one tightened.
+	AfterRestore func(ctx context.Context, newer, prepared string) error
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
 	request *Request
-	// afterStep is called after each change a rollback makes, so that tests
-	// can stop it there.
-	afterStep func()
+	// oneByOne makes a restore move entries where it could swap directories,
+	// for tests.
+	oneByOne bool
+	// AfterStep is called after each change that putting a state back makes. It
+	// is for tests, a product's too, which stop there as a power cut would.
+	AfterStep func()
 }
 
 // Run answers the waiting request, or the automatic install mode when none is
@@ -115,9 +125,11 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if u.request != nil {
 		pending, waiting, peekErr = *u.request, true, nil
 	}
-	// A rollback that was cut short left the state of two versions mixed.
-	// Whatever was asked for, it is finished first.
-	unfinished := u.revertCutShort()
+	// An update or a rollback that was cut short can leave the state of two
+	// versions mixed, or a release that does not start. Whatever was asked
+	// for, it is finished first.
+	work, cut, updateCut := u.cutShortUpdate()
+	unfinished := updateCut || u.revertCutShort()
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
 	resolved := !unfinished && peekErr == nil && (!waiting || pending.Action != ActionRollback)
@@ -159,6 +171,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if updateCut {
+		return u.resume(ctx, base, work, cut)
+	}
 	if unfinished || requested && req.Action == ActionRollback {
 		return u.revert(ctx, base)
 	}
@@ -176,7 +191,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
-	work, err := u.stagingDir()
+	work, err = u.stagingDir()
 	if err != nil {
 		return "", err
 	}
@@ -201,44 +216,76 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
-
-	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
-		log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", err)
-		if restored, rbErr := u.undo(ctx, log, work, previous, from); rbErr != nil {
-			return "", restoreFailure(log, "the update to "+to, from, err, rbErr, restored, state)
-		}
-		log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
+	if err = u.markAttempt(work, attempt{From: from, To: to}); err != nil {
 		return "", errors.Join(
-			fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, to, from, err),
-			os.RemoveAll(work))
+			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
+	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
+		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err)
+	}
+	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
+}
+
+// installed ends an update that came up healthy.
+func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
+	if err := flushInstalled(); err != nil {
+		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
+	}
+	// Without its mark the attempt can no longer be undone by a later run.
+	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
+	}
+	u.step()
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
-	u.keepRollbackPoint(ctx, log, work, from, to)
-	return to, nil
+	u.keepRollbackPoint(ctx, log, work, a.From, a.To)
+	return nil
+}
+
+// undoFailed puts back the state and the release from before an update that
+// failed with cause.
+func (u *Updater) undoFailed(
+	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
+) error {
+	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
+	if restored, err := u.undo(ctx, log, work, previous, a.From); err != nil {
+		return restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
+	}
+	u.step()
+	if err := flushInstalled(); err != nil {
+		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
+	}
+	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
+	return errors.Join(
+		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),
+		os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
 }
 
 // undo puts back the state copy in work and the release from, after a failed
 // update.
 func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string) (bool, error) {
-	state := filepath.Join(work, stateName)
-	if u.AfterRestore == nil {
-		return u.restore(ctx, u.Method.Reapply, previous, state, from)
+	restored := filepath.Join(work, restoredName)
+	if err := os.RemoveAll(restored); err != nil {
+		return false, err
 	}
-	if err := u.Method.Stop(ctx); err != nil {
-		return false, fmt.Errorf("stop the service: %w", err)
-	}
-	current := filepath.Join(work, currentName)
-	if err := CopyState(u.DataDir, current, u.Product.KeepOnRollback...); err != nil {
-		// Going back matters more than what the hook would carry over.
-		log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
-		current = ""
+	current := ""
+	if u.AfterRestore != nil {
+		if err := u.Method.Stop(ctx); err != nil {
+			return false, fmt.Errorf("stop the service: %w", err)
+		}
+		if err := u.keepCurrentState(work); err != nil {
+			// Going back matters more than what the hook would carry over.
+			log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
+		} else {
+			current = filepath.Join(work, currentName)
+		}
 	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
-		if err := u.AfterRestore(ctx, current, u.DataDir); err != nil {
+		if err := atomicfile.WriteFile(restored, []byte("{}\n"), 0o600); err != nil {
 			return err
 		}
+		u.step()
 		return u.Method.Reapply(ctx, artifact)
-	}, previous, state, from)
+	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
 }
 
 // fetch downloads and verifies the target release and the running one, and
@@ -275,6 +322,12 @@ func (u *Updater) install(
 	if err := apply(ctx, artifact); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
+	return u.startHealthy(ctx, version)
+}
+
+// startHealthy starts the service, which may be running already, and waits
+// until version is healthy and the service manager has not restarted it.
+func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	if err := u.Method.Start(ctx); err != nil {
 		return fmt.Errorf("start the service: %w", err)
 	}
