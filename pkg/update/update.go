@@ -90,6 +90,18 @@ type Updater struct {
 	// service may have changed since. The second call must not undo what the
 	// first one tightened.
 	AfterRestore func(ctx context.Context, newer, prepared string) error
+	// BeforeForward carries something from the older state into the newer one
+	// that is about to go live again, because a rollback failed after the older
+	// state had: what was changed while the older release was up. It runs with
+	// the service stopped. An error is logged, and the newer state goes back
+	// without the changes.
+	//
+	// older is the data directory of the older release, and restored the saved
+	// copy the rollback put back, from before AfterRestore; both are to read and
+	// not to change. prepared is a copy of the newer state, less the kept
+	// entries, which nothing uses until the hook has returned. After an attempt
+	// that was cut short the hook may run again, on a fresh prepared.
+	BeforeForward func(ctx context.Context, older, restored, prepared string) error
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
@@ -228,7 +240,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
-	if err := flushInstalled(); err != nil {
+	if err := flushInstalled(u.DataDir); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
 	// Without its mark the attempt can no longer be undone by a later run.
@@ -251,7 +263,7 @@ func (u *Updater) undoFailed(
 		return restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 	}
 	u.step()
-	if err := flushInstalled(); err != nil {
+	if err := flushInstalled(u.DataDir); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")

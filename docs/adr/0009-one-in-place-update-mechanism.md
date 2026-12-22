@@ -92,6 +92,15 @@ alone, well under a second, unless the data directory is a file system of its
 own, where the entries have to be copied. The next run of the verb still puts
 the state right.
 
+**A failed rollback keeps what changed on the older release (2026-12-22).** The
+older release is up while its health is checked, and an operator may revoke
+access on it. When it fails and the newer release goes back, `BeforeForward`
+carries such a change into the newer state before that goes live. An error there
+does not hold the newer release back. `update-live.json` goes live with a state
+and says which one it is, so that a run after a cut knows whether the older
+state can still be read, and does not replace a newer state that has been in use
+since.
+
 A rollback can lose power after any change it makes. It first copies the state
 it replaces, whole, into the rollback directory, and the state it restores is
 copied back, not moved, so both stay whole until the end. The next run, whatever

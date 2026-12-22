@@ -3,6 +3,7 @@
 package update
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +25,21 @@ import (
 // MixedName is in the data directory while its entries are being replaced one
 // by one. A service that finds it must not start ([CheckState]).
 const MixedName = "update-mixed.json"
+
+// LiveName is in the data directory from the moment a rollback replaced its
+// entries until the rollback is over, and says which state they are. It goes
+// live with them, so it can be relied on unless MixedName is there too.
+const LiveName = "update-live.json"
+
+// The states LiveName tells apart.
+const (
+	liveOlder = "older" // what the rollback put back
+	liveNewer = "newer" // what went back on when the rollback failed
+)
+
+type liveMark struct {
+	State string `json:"state"`
+}
 
 const (
 	// begunSuffix marks, beside a copy, that putting it back has begun.
@@ -68,12 +84,15 @@ func leftAlone(name string) bool {
 // except for what the product keeps. adapt, when there is one, changes the
 // state while it is made ready; whole says that the live state is of one
 // version, so that an attempt after one that was cut short may read it too.
-// from and to are the releases the status names.
+// from and to are the releases the status names, and mark is what LiveName
+// will say, if anything.
 //
 // The copy itself stays whole for the caller to remove, so an attempt that was
 // cut short is run again from the start. It must not pick up where it stopped:
 // the service may have changed what was already back.
-func (u *Updater) restoreState(copied, from, to string, adapt func(prepared string, again, whole bool) error) error {
+func (u *Updater) restoreState(
+	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
+) error {
 	again := exists(copied + begunSuffix)
 	whole := !exists(filepath.Join(u.DataDir, MixedName))
 	if err := atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
@@ -97,7 +116,12 @@ func (u *Updater) restoreState(copied, from, to string, adapt func(prepared stri
 			return err
 		}
 		u.step()
-		if err := flushInstalled(); err != nil {
+		if err := flushInstalled(u.DataDir); err != nil {
+			return err
+		}
+	}
+	if mark != "" {
+		if err := markLive(prepared, mark); err != nil {
 			return err
 		}
 	}
@@ -107,6 +131,48 @@ func (u *Updater) restoreState(copied, from, to string, adapt func(prepared stri
 		}
 	}
 	return errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced))
+}
+
+// liveState is the state LiveName names, or nothing while the entries are of
+// two versions or no rollback has replaced them.
+func (u *Updater) liveState() string {
+	if exists(filepath.Join(u.DataDir, MixedName)) {
+		return ""
+	}
+	data, err := OpenDataDir(u.DataDir)
+	if err != nil {
+		return ""
+	}
+	defer data.Close()
+	raw, err := data.ReadFile(LiveName)
+	var mark liveMark
+	if err != nil || json.Unmarshal(raw, &mark) != nil {
+		return ""
+	}
+	return mark.State
+}
+
+// markLive adds LiveName to a state that is about to go live.
+func markLive(prepared, state string) error {
+	raw, err := json.Marshal(liveMark{State: state})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(filepath.Join(prepared, LiveName), append(raw, '\n'), 0o600)
+}
+
+// unmarkLive removes LiveName. One that is left over does no harm: the next
+// rollback removes it before it starts.
+func (u *Updater) unmarkLive() error {
+	data, err := OpenDataDir(u.DataDir)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	if err = data.Remove(LiveName); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // stays reports whether an entry of the data directory is not a restore's to

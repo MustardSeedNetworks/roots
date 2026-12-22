@@ -5,4 +5,4 @@ package update
 import "golang.org/x/sys/unix"
 
 // flushInstalled writes out what the installer put in place.
-func flushInstalled() error { return unix.Sync() }
+func flushInstalled(string) error { return unix.Sync() }
