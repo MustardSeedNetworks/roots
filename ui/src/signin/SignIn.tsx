@@ -208,7 +208,7 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                 ) : null}
                 {onForgotPassword ? (
                   <Button
-                    variant="ghost"
+                    variant="link"
                     disabled={busy}
                     onClick={onForgotPassword}
                     data-testid={ids.forgotPassword}
@@ -242,7 +242,7 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                   {copy.totpSubmit}
                 </Button>
                 <Button
-                  variant="ghost"
+                  variant="link"
                   disabled={busy}
                   onClick={() => {
                     setCode('');

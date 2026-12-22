@@ -85,7 +85,7 @@
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
   "peerDependencies": {
-    "@mustardseednetworks/ui-shared": ">=0.3.0",
+    "@mustardseednetworks/ui-shared": ">=0.6.0",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -106,7 +106,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "@mustardseednetworks/ui-shared": "https://github.com/MustardSeedNetworks/roots/releases/download/ui-shared-v0.3.0/mustardseednetworks-ui-shared-0.3.0.tgz",
+    "@mustardseednetworks/ui-shared": "https://github.com/MustardSeedNetworks/roots/releases/download/ui-shared-v0.6.0/mustardseednetworks-ui-shared-0.6.0.tgz",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "26.6.11",

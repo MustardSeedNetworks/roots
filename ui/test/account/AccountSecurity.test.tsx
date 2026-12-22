@@ -242,35 +242,16 @@ describe('AccountSecurity', () => {
     expect(passkeys.finish).not.toHaveBeenCalled();
   });
 
-  test('an account with no password is never asked for one', async () => {
-    const passkeys = makePasskeys();
-    const totp = makeTotp({ enabled: vi.fn(() => Promise.resolve(true)) });
-    vi.mocked(createPasskeyCredential).mockResolvedValue({
-      id: 'new',
-    } as unknown as RegistrationResponseJSON);
-    const { changePassword: _, ...adapter } = makeAdapter({ passkeys, totp });
-    render(<AccountSecurity adapter={adapter} onSignedOut={vi.fn()} />);
-    fireEvent.click(await screen.findByTestId(`${ids.passkeyRow}-b2-remove`));
-    expect(screen.queryByTestId(ids.currentPasswordInput)).toBeNull();
-    expect(screen.queryByTestId(ids.passwordChange)).toBeNull();
-    fireEvent.click(screen.getByTestId(ids.confirm));
-    expect((await screen.findByTestId(ids.success)).textContent).toBe(copy.passkeys.removed);
-    expect(passkeys.remove).toHaveBeenCalledWith('b2', '', expect.any(AbortSignal));
-
-    fireEvent.click(screen.getByTestId(ids.passkeyAdd));
-    expect(screen.queryByTestId(ids.currentPasswordInput)).toBeNull();
-    fireEvent.click(screen.getByTestId(ids.confirm));
-    expect((await screen.findByTestId(ids.success)).textContent).toBe(copy.passkeys.added);
-    expect(passkeys.begin).toHaveBeenCalledWith('', expect.any(AbortSignal));
-
-    fireEvent.click(screen.getByTestId(ids.totpRemove));
-    type(ids.totpCodeInput, '123456');
-    fireEvent.click(screen.getByTestId(ids.confirm));
-    expect((await screen.findByTestId(ids.success)).textContent).toBe(copy.totp.removed);
-    expect(totp.remove).toHaveBeenCalledWith(
-      { password: '', code: '123456' },
-      expect.any(AbortSignal),
+  test('embedded, it leaves the heading and frame to the product', async () => {
+    const { container } = render(
+      <section aria-label="Account">
+        <AccountSecurity adapter={makeAdapter()} onSignedOut={vi.fn()} embedded />
+      </section>,
     );
+    expect(await screen.findByTestId(`${ids.passkeyRow}-a1`)).toBeTruthy();
+    expect(screen.queryByTestId(ids.heading)).toBeNull();
+    expect(screen.getByTestId(ids.passwordChange)).toBeTruthy();
+    await expectNoAxeViolations(container);
   });
 
   test('an empty list says so; an unsupported browser cannot add', async () => {

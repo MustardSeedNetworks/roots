@@ -233,15 +233,17 @@ operator's security page, over `AccountAdapter`. It covers:
 
 - **Password change.** Needs the current password. A policy refusal is a 400
   on field `newPassword`.
-  Omit `changePassword` for an account with no password here, such as one
-  single sign-on created: the screen then asks for no password anywhere, and
-  the adapter confirms each change its own way.
 - **Passkeys** (optional `passkeys` capability): list, add with a name, rename,
   and remove.
 - **Authenticator app** (optional `totp` capability): set it up (secret, the
   product's QR code, then the first code), or remove it with the password and a
   current code.
 - **Sign-out.**
+
+`embedded` leaves the heading and frame to the product, for a page whose
+sections have their own. An account single sign-on created gets no
+`AccountSecurity` at all: a factor kept here would outlive the provider's
+decision to cut the person off, so the product says who manages its sign-in.
 
 Every change that adds, removes or replaces a factor takes the current
 password. The adapter trades it for the product's step-up grant before the
