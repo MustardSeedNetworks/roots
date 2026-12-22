@@ -206,7 +206,9 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                     {copy.passkey}
                   </Button>
                 ) : null}
-                {onForgotPassword ? (
+              </div>
+              {onForgotPassword ? (
+                <div>
                   <Button
                     variant="link"
                     disabled={busy}
@@ -215,8 +217,8 @@ export function SignIn({ adapter, onSignedIn, onForgotPassword, notice, extras }
                   >
                     {copy.forgotPassword}
                   </Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
             </form>
           ) : (
             <form noValidate onSubmit={submitCode(phase.challenge)} className="flex flex-col gap-4">
