@@ -54,9 +54,11 @@ directory for the UI. A `Request{Action: "rollback"}` names no version: the
 verb restores only its own point, re-verifies both artifacts offline before
 it stops the service, and installs the previous release on the state it last
 ran on, so anything saved since the update is discarded, except the update
-mode, which keeps its current value. Windows keeps no rollback point yet: its
-staging directory inherits the %ProgramData% ACL, so it needs a
-`pkg/securedir` tree first (roots#524). The rollback runs
+mode, which keeps its current value. On Windows the staging directory and the
+rollback point are `pkg/securedir` trees that take nothing from
+`%ProgramData%`'s ACL, and the state copy keeps each protected file's own
+access control, so a rollback gives a TLS key back as it was (roots#524).
+The rollback runs
 under the run lock and calls out nowhere, so `Due` runs it whatever the
 callout gate says. The release it replaced is then held: an automatic run
 skips it (`ErrHeld`) and only an administrator's install request reinstalls

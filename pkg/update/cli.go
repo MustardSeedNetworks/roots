@@ -282,7 +282,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	if args.SourceSet {
 		source = args.Source
 	}
-	held := heldRelease(c.Product, c.DataDir)
+	held := (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).held()
 	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "cli"}
 	if err = SaveRequest(c.DataDir, req); err != nil {
 		return err
@@ -391,15 +391,16 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		health = binaryHealth(exe)
 	}
 	return &Updater{
-		Product:  c.Product,
-		Verifier: verifier,
-		Source:   src,
-		Method:   method,
-		DataDir:  c.DataDir,
-		Running:  c.Running,
-		GOARCH:   runtime.GOARCH,
-		Health:   health,
-		Log:      c.Log,
+		Product:      c.Product,
+		Verifier:     verifier,
+		Source:       src,
+		Method:       method,
+		DataDir:      c.DataDir,
+		DataDirTrust: c.DataDirTrust,
+		Running:      c.Running,
+		GOARCH:       runtime.GOARCH,
+		Health:       health,
+		Log:          c.Log,
 	}, nil
 }
 
@@ -446,9 +447,4 @@ func runLockHeld(dataDir string) (bool, error) {
 	}
 	release()
 	return false, nil
-}
-
-// heldRelease is the release an administrator rolled back, if any.
-func heldRelease(product Product, dataDir string) string {
-	return (&Updater{Product: product, DataDir: dataDir}).held()
 }

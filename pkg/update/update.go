@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/release"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // HealthTimeout bounds how long the new version has to come up healthy.
@@ -58,6 +59,10 @@ type Updater struct {
 	Method   Method
 	// DataDir is the daemon's state directory, which holds the run lock.
 	DataDir string
+	// DataDirTrust names any account beside the system's own that owns
+	// DataDir's parent. Windows checks the staging directory and the rollback
+	// point, which sit there, against it.
+	DataDirTrust securedir.Options
 	// Running is the running version, with or without the leading v.
 	Running string
 	GOARCH  string
@@ -141,7 +146,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
-	work, err := os.MkdirTemp(filepath.Dir(u.DataDir), "."+u.Product.Name+"-update-")
+	work, err := u.stagingDir()
 	if err != nil {
 		return "", err
 	}

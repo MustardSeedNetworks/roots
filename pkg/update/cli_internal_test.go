@@ -224,7 +224,8 @@ func (latestSource) Open(context.Context, string, string) (io.ReadCloser, error)
 func (c *CLI) offers(latest string) {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
-			Product: c.Product, Source: latestSource{tag: latest}, DataDir: c.DataDir, Running: c.Running, Log: c.Log,
+			Product: c.Product, Source: latestSource{tag: latest}, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust,
+			Running: c.Running, Log: c.Log,
 		}, nil
 	}
 }
@@ -250,11 +251,8 @@ func automaticDuringRun(t *testing.T) (string, func()) {
 
 func holdRelease(t *testing.T, c CLI, version string) {
 	t.Helper()
-	if !rollbackSupported {
-		t.Skip("no rollback hold on this platform yet")
-	}
 	dir := (&Updater{Product: c.Product, DataDir: c.DataDir}).rollbackDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := makePrivateDir(dir, c.DataDirTrust); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePrivate(filepath.Join(dir, holdName), hold{Version: version}); err != nil {

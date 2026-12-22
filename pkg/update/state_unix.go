@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // ShareWithDataDir gives path the owner of the data directory.
@@ -38,24 +40,30 @@ func shareInDataDir(root *os.Root, name string) error {
 	return root.Lchown(name, int(st.Uid), int(st.Gid))
 }
 
-// copyOwner gives the copy the original's owner: the update runs as root,
+// enableCopyPrivileges does nothing: root reads every file.
+func enableCopyPrivileges() error { return nil }
+
+// openForCopy opens name for CopyState.
+func openForCopy(root *os.Root, name string) (*os.File, error) { return root.Open(name) }
+
+// copyAccess gives the copy the original's owner: the update runs as root,
 // and a restored state directory the daemon's account cannot write would
 // stop it starting.
-func copyOwner(root *os.Root, name string, info fs.FileInfo) error {
+func copyAccess(_, dst *os.Root, name string, info fs.FileInfo) error {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return nil
 	}
-	return root.Lchown(name, int(st.Uid), int(st.Gid))
+	return dst.Lchown(name, int(st.Uid), int(st.Gid))
 }
 
-// rollbackSupported: the rollback point is a 0700 directory of the verb's
-// own user.
-const rollbackSupported = true
+// makePrivateDir creates path, which must not exist, for this process's user
+// alone.
+func makePrivateDir(path string, _ securedir.Options) error { return os.Mkdir(path, 0o700) }
 
 // checkPrivateDir refuses dir unless it is a real directory that this
 // process's user owns and nobody else can write or read.
-func checkPrivateDir(dir string) error {
+func checkPrivateDir(dir string, _ securedir.Options) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
