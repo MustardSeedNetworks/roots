@@ -21,8 +21,10 @@ import (
 )
 
 // installTimeout bounds the platform utilities (`security`,
-// `update-ca-certificates`, `certutil`).
-const installTimeout = 30 * time.Second
+// `update-ca-certificates`, `certutil`), so one that hangs does not hang the
+// command. It is generous because running out kills the utility while it
+// rewrites the system's bundle: Fedora's needs over a minute on a busy machine.
+const installTimeout = 5 * time.Minute
 
 // CAOptions is everything a product tells install-ca. All of it is policy:
 // roots supplies the mechanism.
