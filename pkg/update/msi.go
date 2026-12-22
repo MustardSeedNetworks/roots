@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+)
+
+// Windows Installer exit codes the update acts on.
+const (
+	msiSuccessRebootInitiated = 1641
+	msiSuccessRebootRequired  = 3010
+	msiInstallAlreadyRunning  = 1618
+)
+
+const (
+	msiBusyPoll    = 10 * time.Second
+	msiBusyTimeout = 5 * time.Minute
+)
+
+// installer is the Windows Installer as the update uses it.
+type installer interface {
+	// Command is msiexec's full path.
+	Command() (string, error)
+	// Installed lists the product codes installed under the product's upgrade
+	// code.
+	Installed() ([]string, error)
+	// FirewallRule reports whether the installed package opened the firewall.
+	FirewallRule() (bool, error)
+}
+
+// msiMethod updates an install the release's MSI owns with the new release's
+// MSI, the same package an administrator would run: the service, the
+// scheduled task, the data directory's ACL and every shipped file move with
+// the executable. The package starts the service itself.
+type msiMethod struct {
+	windowsMethod
+
+	run       Runner
+	installer installer
+}
+
+func (msiMethod) Name() string { return "msi" }
+
+func (m msiMethod) Asset(version, goarch string) (string, error) {
+	if goarch != "amd64" {
+		return "", fmt.Errorf("%w: no MSI is published for %s", ErrUnsupportedInstall, goarch)
+	}
+	return m.name + "-" + version + "-windows-" + goarch + ".msi", nil
+}
+
+// Apply upgrades the installed package. The package replaces the old one in
+// one transaction, and Windows Installer puts the old one back if it fails.
+func (m msiMethod) Apply(ctx context.Context, path string) error {
+	return m.install(ctx, path, nil)
+}
+
+// Reapply removes the installed package first, because an MSI refuses to
+// replace a newer version of itself.
+func (m msiMethod) Reapply(ctx context.Context, path string) error {
+	installed, err := m.installer.Installed()
+	if err != nil {
+		return err
+	}
+	return m.install(ctx, path, installed)
+}
+
+// install runs the package at path, after removing the packages in replaced.
+// The verb is usually the installed executable, which Windows Installer could
+// only replace at the next restart, so it is moved aside first. It goes back
+// if the package leaves none in its place.
+func (m msiMethod) install(ctx context.Context, path string, replaced []string) error {
+	msiexec, err := m.installer.Command()
+	if err != nil {
+		return err
+	}
+	firewall, err := m.installer.FirewallRule()
+	if err != nil {
+		return err
+	}
+	aside, err := moveAside(m.exe)
+	if err != nil {
+		return err
+	}
+	err = m.msiexec(ctx, msiexec, path, firewall, replaced)
+	if _, statErr := os.Lstat(m.exe); errors.Is(statErr, os.ErrNotExist) {
+		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), os.Rename(aside, m.exe))
+	}
+	return err
+}
+
+// msiexec runs the removals and then the install, silently and without a
+// restart. The operator's choices are kept: a firewall rule only where there
+// is one, and the certificate trust as it is, because UPGRADINGPRODUCTCODE
+// makes a removal the upgrade kind, which leaves trust, task and data alone.
+func (m msiMethod) msiexec(ctx context.Context, msiexec, path string, firewall bool, replaced []string) error {
+	silent := []string{"/qn", "/norestart", "REBOOT=ReallySuppress"}
+	for _, code := range replaced {
+		args := append([]string{"/x", code}, silent...)
+		if err := m.runInstaller(ctx, msiexec, append(args, "UPGRADINGPRODUCTCODE="+code)...); err != nil {
+			return fmt.Errorf("remove the installed package: %w", err)
+		}
+	}
+	rule := "0"
+	if firewall {
+		rule = "1"
+	}
+	args := append([]string{"/i", path}, silent...)
+	return m.runInstaller(ctx, msiexec, append(args, "FIREWALL="+rule, "TRUSTCERT=0", "OPENSETUP=0")...)
+}
+
+// exitCoder is the error of a command that ran and failed, such as
+// *exec.ExitError.
+type exitCoder interface {
+	error
+	ExitCode() int
+}
+
+// runInstaller runs msiexec, waiting while another installation holds Windows
+// Installer. Success with a restart pending is success: everything is in
+// place, and only a file someone else had open waits for it.
+func (m msiMethod) runInstaller(ctx context.Context, msiexec string, args ...string) error {
+	deadline := time.Now().Add(msiBusyTimeout)
+	for {
+		_, err := m.run(ctx, msiexec, args...)
+		exit, ok := errors.AsType[exitCoder](err)
+		if !ok {
+			return err
+		}
+		switch exit.ExitCode() {
+		case msiSuccessRebootInitiated, msiSuccessRebootRequired:
+			return nil
+		case msiInstallAlreadyRunning:
+			if time.Now().After(deadline) {
+				return err
+			}
+		default:
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(msiBusyPoll):
+		}
+	}
+}

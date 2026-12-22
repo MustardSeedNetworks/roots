@@ -109,16 +109,24 @@ decides whether anything calls out is `check`. Debian installs run dpkg with
 `DEBIAN_FRONTEND=noninteractive`, so an unattended update never waits on a
 package question.
 
-**Windows replaces the executable only**, as stem does. Files beside it in the
-zip keep their installed version.
+**Windows installs the release's MSI** when the MSI owns the running binary:
+its upgrade code is installed and the binary is in its folder under Program
+Files (`Product.WindowsPackage`). The service, the scheduled task, the data
+directory's ACL and every shipped file then move with the executable, as they
+do on the package platforms. The verb runs from the installed executable, so it
+is moved aside first; Windows Installer could otherwise only replace it at the
+next restart. The operator's firewall choice is read from the installed
+package and passed on, and the certificate trust is left as it is. An MSI
+refuses to go back a version, so a rollback first removes the installed one the
+way an upgrade does, which keeps trust, task and data. An install from the zip
+(arm64, or by hand) takes every file the zip ships.
 
 ## Consequences
 
 - Stem keeps its own copy until it adopts this package (msn-plans STM-24), and
   gains the notice and the separate check opt-in when it does.
-- The Install button waits for the trigger. On Windows no file watch exists,
-  so a request is taken by the next run of the operator-registered scheduled
-  task; each product documents that.
+- The Install button waits for the trigger. On Windows no file watch exists, so
+  the daemon starts the scheduled task itself (`StartWindowsTask`).
 - The state copy covers the data directory only. Configuration a product
   keeps elsewhere (seed's `/etc/seed`) is not rolled back with it; a release
   that changes that layout has to migrate it forward-compatibly.
