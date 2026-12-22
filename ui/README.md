@@ -65,13 +65,13 @@ refresh cookie left. It also knows which refusals are late. A request refused
 after a refresh it was sent before is sent again without a second refresh.
 
 A refresh can also leave the question open: the daemon answered 429 or 5xx, or
-did not answer. The session may still be good, so the helper never hands the
+409 because another tab had just redeemed the token, or did not answer. The session may still be good, so the helper never hands the
 request's 401 back then. It throws `SessionUndecidedError`, an `ApiError` with
 what the daemon said: show it like any failure, and do not sign out. So a 401
-that does come back means the session is over, for every request alike. Only
-then drop the cookies (they are `HttpOnly`, so that takes a sign-out request):
-a tab that dropped them on the refresh's own 401 would delete the ones another
-tab had just been given.
+that does come back means the session is over, for every request alike. Show
+sign-in then, but do not send a sign-out to get rid of the cookies: it could end
+the session another tab was just given. The daemon clears a dead session's
+cookies itself (`RefreshCookies` in roots' `pkg/session`).
 
 CSRF tokens stay in the product. `onSessionChanged` runs after every refresh,
 before anything is sent again, with its result: `refreshed` and the daemon's

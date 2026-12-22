@@ -76,6 +76,11 @@ var (
 	// ErrInvalidToken covers every reason a token is not honoured: malformed,
 	// wrong signature, expired, session ended, or account epoch changed.
 	ErrInvalidToken = errors.New("invalid session token")
+	// ErrRotated refuses a refresh token that another request redeemed within
+	// the last few seconds: two tabs refreshed at once, and the browser already
+	// holds or is about to receive the new one. It is an [ErrInvalidToken], so
+	// it is refused wherever that is, but the session it names is still live.
+	ErrRotated = fmt.Errorf("%w: just replaced by another refresh", ErrInvalidToken)
 	// ErrNoEpoch is returned when the account's epoch cannot be read, or the
 	// account does not exist, so no session can be proven current.
 	ErrNoEpoch = errors.New("session: account epoch unavailable")
@@ -254,8 +259,11 @@ func (m *Manager) startLocked(username string, epoch uint64, now time.Time) (Tok
 
 // Refresh redeems a refresh token for a new access token and a new refresh
 // token. Each refresh token works once. Presenting one that was already
-// rotated away, after the short race window, is treated as theft and ends the
-// whole session.
+// rotated away is refused with [ErrRotated] inside the short race window, which
+// starts at the rotation and which asking again does not move. After it, the
+// token is treated as stolen and the whole session ends. Only the last token
+// rotated away is remembered. A handler for browsers wants
+// [Manager.RefreshCookies].
 func (m *Manager) Refresh(refreshToken string) (Tokens, error) {
 	hash := hashToken(refreshToken)
 	account, ok := m.refreshAccount(hash)
@@ -272,13 +280,14 @@ func (m *Manager) Refresh(refreshToken string) (Tokens, error) {
 	if s == nil {
 		return Tokens{}, ErrInvalidToken
 	}
-	if hash != s.current {
-		if now.Sub(s.rotatedAt) > reuseGrace {
-			m.endLocked(s)
-		}
+	if epoch == 0 || epoch != s.epoch {
+		m.endLocked(s)
 		return Tokens{}, ErrInvalidToken
 	}
-	if epoch == 0 || epoch != s.epoch {
+	if hash != s.current {
+		if now.Sub(s.rotatedAt) <= reuseGrace {
+			return Tokens{}, ErrRotated
+		}
 		m.endLocked(s)
 		return Tokens{}, ErrInvalidToken
 	}

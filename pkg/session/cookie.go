@@ -55,10 +55,10 @@ func (m *Manager) AccessToken(r *http.Request) (string, bool) {
 	return "", false
 }
 
-// ErrNoToken is returned by [Manager.AuthenticateRequest] for a request that
-// carries no access token at all, so a product can say "sign in" rather than
-// "your session is not valid".
-var ErrNoToken = errors.New("session: no access token")
+// ErrNoToken is returned by [Manager.AuthenticateRequest] and
+// [Manager.RefreshCookies] for a request that carries no token at all, so a
+// product can say "sign in" rather than "your session is not valid".
+var ErrNoToken = errors.New("session: no token")
 
 // AuthenticateRequest verifies the request's access token, read the way
 // [Manager.AccessToken] reads it, and is the check a product's auth layer
@@ -90,6 +90,29 @@ func (m *Manager) RefreshToken(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return c.Value, true
+}
+
+// RefreshCookies redeems the request's refresh cookie and sends the new pair,
+// and is what a product's refresh route should call. A dead or unknown token's
+// cookies are cleared, so the browser stops presenting them. On [ErrRotated]
+// they are left alone: the tabs share them, and clearing them would delete the
+// pair the other tab was just given. Answer it 409 rather than 401, so the page
+// tries again instead of showing sign-in. For the same reason a browser must
+// not sign out because a refresh was refused. A request with no refresh cookie gets
+// [ErrNoToken] and has nothing cleared.
+func (m *Manager) RefreshCookies(w http.ResponseWriter, r *http.Request) (Tokens, error) {
+	refresh, ok := m.RefreshToken(r)
+	if !ok {
+		return Tokens{}, ErrNoToken
+	}
+	tokens, err := m.Refresh(refresh)
+	switch {
+	case err == nil:
+		m.SetCookies(w, tokens)
+	case errors.Is(err, ErrInvalidToken) && !errors.Is(err, ErrRotated):
+		m.ClearCookies(w)
+	}
+	return tokens, err
 }
 
 // CSRFKey is the csrf.SessionKeyFunc for this manager's requests: the CSRF
