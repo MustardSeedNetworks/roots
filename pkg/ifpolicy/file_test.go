@@ -365,6 +365,30 @@ func TestEditWritesReadableOwnerOnlyWritable(t *testing.T) {
 	}
 }
 
+func TestEditMakesDirectoriesTheServiceCanOpen(t *testing.T) {
+	previous := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(previous) })
+	existing := t.TempDir()
+	setMode(t, existing, 0o700)
+	made := filepath.Join(existing, "etc", "widget-policy")
+	file := modeFile(filepath.Join(made, fileName))
+
+	if _, err := file.Add(must("eth0=direct")); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]os.FileMode{
+		existing: 0o700, filepath.Dir(made): 0o755, made: 0o755,
+	} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s mode = %04o, want %04o", dir, info.Mode().Perm(), want)
+		}
+	}
+}
+
 func TestALooseLockFileIsTightened(t *testing.T) {
 	path := writeFile(t, "eth0=direct\n", 0o644)
 	lock := filepath.Join(filepath.Dir(path), "."+fileName+".lock")

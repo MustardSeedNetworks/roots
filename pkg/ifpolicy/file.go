@@ -16,11 +16,6 @@ import (
 // maxFileBytes bounds what a load reads. A real policy is a few lines.
 const maxFileBytes = 64 << 10
 
-const (
-	filePerm = 0o644
-	dirPerm  = 0o755
-)
-
 var (
 	// ErrUntrusted marks a file someone other than the operator account
 	// could have written; it approves nothing.
@@ -157,9 +152,7 @@ func (f File[E]) Change(from, to E) (Outcome, Approval[E], error) {
 // must be consistent, so a bad edit never replaces a good file.
 func (f File[E]) edit(change func(lines []string, entries []E) ([]string, Outcome, error)) (Outcome, error) {
 	dir := filepath.Dir(f.Path)
-	// #nosec G301 -- the product's service account reads the operator's policy
-	// file through this directory, and it is neither the owner nor the group.
-	if err := os.MkdirAll(dir, dirPerm); err != nil {
+	if err := createReadableDir(dir); err != nil {
 		return "", fmt.Errorf("create %s: %w", dir, err)
 	}
 	unlock, err := lockFile(f.Path, f.Trust)
