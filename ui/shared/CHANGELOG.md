@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.11.0...ui-shared-v0.12.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** ActionError needs copyFailedLabel.
+
+### Features
+
+* **ui-shared:** add CopyButton, which says when a copy fails ([#718](https://github.com/MustardSeedNetworks/roots/issues/718)) ([837ff6d](https://github.com/MustardSeedNetworks/roots/commit/837ff6d5773470130a9815a6829e454c944a670f))
+* **ui-shared:** share one tight screenshot limit for the visual gates ([#721](https://github.com/MustardSeedNetworks/roots/issues/721)) ([1110306](https://github.com/MustardSeedNetworks/roots/commit/1110306c4cebd5d91c7067cf13949938f7646c8e))
+
 ## [0.11.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.10.0...ui-shared-v0.11.0) (2026-12-22)
 
 
