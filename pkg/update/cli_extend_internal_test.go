@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/MustardSeedNetworks/roots/pkg/release"
+)
+
+// plainInstall is an install method and a fetcher with nothing behind them.
+type plainInstall struct{ fail error }
+
+func (plainInstall) Name() string                            { return "plain" }
+func (plainInstall) Asset(version, _ string) (string, error) { return "widget-" + version, nil }
+func (i plainInstall) Apply(context.Context, string) error   { return i.fail }
+func (plainInstall) Reapply(context.Context, string) error   { return nil }
+func (plainInstall) Stop(context.Context) error              { return nil }
+func (plainInstall) Start(context.Context) error             { return nil }
+func (plainInstall) Restarts(context.Context) (int, error)   { return 0, nil }
+func (plainInstall) Verify(string, string, string) error     { return nil }
+func (plainInstall) Fetch(_ context.Context, _ release.Source, _, asset, dir string) (string, error) {
+	path := filepath.Join(dir, asset)
+	return path, os.WriteFile(path, nil, 0o600)
+}
+
+// second is a product's own package, installed after the product's.
+type second struct {
+	Method
+	installed *[]string
+}
+
+func (s second) Apply(ctx context.Context, path string) error {
+	if err := s.Method.Apply(ctx, path); err != nil {
+		return err
+	}
+	*s.installed = append(*s.installed, filepath.Base(path))
+	return nil
+}
+
+func TestCLIExtendFollowsTheUpdate(t *testing.T) {
+	errSecond := errors.New("the second package was refused")
+	for name, tc := range map[string]struct {
+		install   error
+		extension error
+		outcome   Outcome
+		detail    string
+		followed  bool
+	}{
+		"the addition works":          {outcome: OutcomeInstalled, followed: true},
+		"the addition fails":          {extension: errSecond, outcome: OutcomeInstalled, detail: errSecond.Error(), followed: true},
+		"the update fails with it":    {install: fs.ErrPermission, extension: errSecond, outcome: OutcomeRolledBack, detail: "permission"},
+		"the update fails on its own": {install: fs.ErrPermission, outcome: OutcomeRolledBack, detail: "permission"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+			c, _, logged := testCLI(t, dataDir)
+			c.updater = func(context.Context, string) (*Updater, error) {
+				method := plainInstall{fail: tc.install}
+				return &Updater{
+					Product: c.Product, Verifier: method, Source: latestSource{tag: "v1.3.0"}, Method: method,
+					DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+				}, nil
+			}
+			var installed []string
+			c.Extend = func(_ context.Context, u *Updater) func() error {
+				u.Method = second{Method: u.Method, installed: &installed}
+				return func() error { return tc.extension }
+			}
+
+			err := c.Run(t.Context(), Args{})
+			if (err != nil) != (tc.install != nil) {
+				t.Fatalf("Run = %v; only the update's own failure is the verb's", err)
+			}
+			if followed := len(installed) == 1 && installed[0] == "widget-1.3.0"; followed != tc.followed {
+				t.Errorf("the addition installed %v, want it to follow: %v", installed, tc.followed)
+			}
+			status, _, err := LoadStatus(dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Outcome != tc.outcome || !strings.Contains(status.Error, tc.detail) ||
+				(tc.detail == "" && status.Error != "") {
+				t.Errorf("status = %+v, want %s with detail %q", status, tc.outcome, tc.detail)
+			}
+			if reported := strings.Contains(logged.String(), "update.extension_failed"); reported != (tc.extension != nil) {
+				t.Errorf("logged = %v, want the addition's failure logged: %v", reported, tc.extension != nil)
+			}
+		})
+	}
+}
