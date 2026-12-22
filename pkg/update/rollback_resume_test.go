@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/MustardSeedNetworks/roots/pkg/update"
+)
+
+// powerCut is what a test panics with to stop a rollback where it is: nothing
+// the rollback would do about an error gets to run.
+type powerCut struct{}
+
+// steppedMethod counts each action on the service as a change too.
+type steppedMethod struct {
+	*fakeMethod
+
+	step func()
+}
+
+func (m steppedMethod) Stop(ctx context.Context) error {
+	defer m.step()
+	return m.fakeMethod.Stop(ctx)
+}
+
+func (m steppedMethod) Reapply(ctx context.Context, path string) error {
+	defer m.step()
+	return m.fakeMethod.Reapply(ctx, path)
+}
+
+func (m steppedMethod) Apply(ctx context.Context, path string) error {
+	defer m.step()
+	return m.fakeMethod.Apply(ctx, path)
+}
+
+func (m steppedMethod) Start(ctx context.Context) error {
+	defer m.step()
+	return m.fakeMethod.Start(ctx)
+}
+
+// keeping is an updated fixture whose product keeps lists and notes.txt. Both
+// changed since the update, and a file that did not exist before it appeared.
+func keeping(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	f.updater.Product.KeepOnRollback = []string{"lists", "notes.txt"}
+	for _, dir := range []string{"lists", "auth"} {
+		if err := os.Mkdir(filepath.Join(f.dataDir, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(f.dataDir, "lists", "list.json"), "old")
+	writeFile(t, filepath.Join(f.dataDir, "auth", "account"), "old")
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	for name, body := range newerState() {
+		writeFile(t, filepath.Join(f.dataDir, filepath.FromSlash(name)), body)
+	}
+	if err := update.SaveSettings(f.dataDir, update.Settings{Mode: update.ModeCheck}); err != nil {
+		t.Fatal(err)
+	}
+	f.updater.Running = "0.29.0"
+	f.method.calls = nil
+	return f
+}
+
+// newerState is what the newer release writes.
+func newerState() map[string]string {
+	return map[string]string{
+		"lists/list.json": "new", "notes.txt": "new", "auth/account": "new", "widget.db": "migrated", "added": "new",
+	}
+}
+
+// assertState checks the whole data directory: everything from one version,
+// and the kept entries and the update choice as they are now.
+func (f *fixture) assertState(t *testing.T, old bool) {
+	t.Helper()
+	want := map[string]string{"widget.db": "migrated", "auth/account": "new"}
+	if old {
+		want = map[string]string{"widget.db": "results", "auth/account": "old"}
+	}
+	want["lists/list.json"], want["notes.txt"] = "new", "new"
+	for name, body := range want {
+		if got := f.read(t, filepath.FromSlash(name)); got != body {
+			t.Errorf("%s = %q, want %q", name, got, body)
+		}
+	}
+	_, err := os.Lstat(filepath.Join(f.dataDir, "added"))
+	if gone := errors.Is(err, os.ErrNotExist); gone != old {
+		t.Errorf("the file added since the update: gone = %v, want %v", gone, old)
+	}
+	if s, err := update.LoadSettings(f.dataDir); err != nil || s.Mode != update.ModeCheck {
+		t.Errorf("update choice = %+v, %v; want the current one", s, err)
+	}
+}
+
+// afterCut is the version whose binary the cut left installed.
+func afterCut(f *fixture) string {
+	running := "0.29.0"
+	for _, call := range f.method.calls {
+		if version, ok := strings.CutPrefix(call, "reapply v"); ok {
+			running = version
+		}
+		if version, ok := strings.CutPrefix(call, "apply v"); ok {
+			running = version
+		}
+	}
+	return running
+}
+
+func TestRollbackKeepsWhatTheProductNames(t *testing.T) {
+	f := keeping(t)
+	for _, name := range []string{"lists", "notes.txt"} {
+		if _, err := os.Lstat(filepath.Join(rollbackDir(f), "state", name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the copy taken before the update holds %s: %v", name, err)
+		}
+	}
+	requestRollback(t, f.dataDir)
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+	f.assertState(t, true)
+}
+
+// A failed update is undone without putting the kept entries back either.
+func TestUndoneUpdateKeepsWhatTheProductNames(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	f.updater.Product.KeepOnRollback = []string{"notes.txt"}
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" {
+			writeFile(t, filepath.Join(f.dataDir, "notes.txt"), "new")
+		}
+		return version != "0.29.0"
+	}
+	writeFile(t, filepath.Join(f.dataDir, "notes.txt"), "old")
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+		t.Fatalf("Run = %v, want ErrRolledBack", err)
+	}
+	if got := f.read(t, "notes.txt"); got != "new" {
+		t.Errorf("notes.txt = %q, want it left alone", got)
+	}
+}
+
+// A copy that still holds a kept entry, taken by a version that did not know
+// to leave it out, does not bring it back.
+func TestRollbackIgnoresAKeptEntryInAnOldCopy(t *testing.T) {
+	f := keeping(t)
+	old := filepath.Join(rollbackDir(f), "state", "notes.txt")
+	writeFile(t, old, "old")
+	requestRollback(t, f.dataDir)
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.assertState(t, true)
+	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the old copy is still on disk: %v", err)
+	}
+}
+
+func TestAKeptEntryThatIsALinkIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows data directory is a securedir tree, which holds no links")
+	}
+	f := keeping(t)
+	notes := filepath.Join(f.dataDir, "notes.txt")
+	if err := errors.Join(os.Remove(notes), os.Symlink("widget.db", notes)); err != nil {
+		t.Fatal(err)
+	}
+	requestRollback(t, f.dataDir)
+	if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Fatalf("Run = %v, want the link refused", err)
+	}
+	if want := []string{"stop", "start"}; !slices.Equal(f.method.calls, want) {
+		t.Errorf("calls = %v, want %v", f.method.calls, want)
+	}
+	if got := f.read(t, "widget.db"); got != "migrated" {
+		t.Errorf("widget.db = %q; the refused rollback changed the state", got)
+	}
+}
+
+func TestKeptNames(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"list.json": true, "kept-lists": true, "logs": true,
+		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, "/etc": false, "c:": false, "lists.": false,
+		".hidden": false, "Lists": false, "run.lock": false, ".instance.lock": false, "update.json": false,
+		"update-request.json": false, "update-status.json": false, "update-rollback.json": false,
+	} {
+		p := widget
+		p.KeepOnRollback = []string{name}
+		if err := p.Validate(); (err == nil) != ok {
+			t.Errorf("Validate with %q kept = %v, want accepted: %v", name, err, ok)
+		}
+	}
+	if slices.Contains([]string{"run.lock"}, update.RunLockName) != true {
+		t.Errorf("the run lock is %q; this test refuses another name", update.RunLockName)
+	}
+}
+
+// The power can fail after any change a rollback makes. Run again, whatever it
+// is asked for, it ends with the state and the release of one version.
+func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		unhealthy string // a release that never comes up, so the rollback goes forward again
+		install   bool   // the second run is an install request, not a rollback
+	}{
+		"rollback":               {},
+		"asked to install":       {install: true},
+		"rollback that fails":    {unhealthy: "0.28.0"},
+		"fails, then an install": {unhealthy: "0.28.0", install: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			steps := 1
+			for ; ; steps++ {
+				f := keeping(t)
+				f.healthy = func(version string) bool { return version != tc.unhealthy }
+				hooks := 0
+				f.updater.AfterRestore = func(_ context.Context, current, dataDir string) error {
+					hooks++
+					newer, err := os.ReadFile(filepath.Join(current, "auth", "account"))
+					if err != nil || string(newer) != "new" {
+						t.Errorf("step %d: the hook's copy of the newer state = %q, %v", steps, newer, err)
+					}
+					if older := f.read(t, filepath.Join("auth", "account")); dataDir != f.dataDir || older != "old" {
+						t.Errorf("step %d: the hook ran on %q in %s", steps, older, dataDir)
+					}
+					return nil
+				}
+				requestRollback(t, f.dataDir)
+				count := 0
+				stepped := steppedMethod{fakeMethod: f.method}
+				stepped.step = func() {
+					if count++; count == steps {
+						panic(powerCut{})
+					}
+				}
+				f.updater.Method = stepped
+				// The service's steps and the rollback's own share one count.
+				cut := cutAt(t, f.updater, stepped.step)
+				f.updater.Method = f.method
+				if !cut {
+					break
+				}
+				assertSecondRun(t, f, steps, tc.install, tc.unhealthy)
+				if t.Failed() {
+					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
+				}
+			}
+			if steps < 15 {
+				t.Fatalf("only %d steps: the test is not cutting where it thinks", steps)
+			}
+		})
+	}
+}
+
+func cutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
+	t.Helper()
+	update.SetAfterStep(u, step)
+	defer func() {
+		update.SetAfterStep(u, nil)
+		switch r := recover(); r.(type) {
+		case nil:
+		case powerCut:
+			cut = true
+		default:
+			panic(r)
+		}
+	}()
+	_, _ = u.Run(t.Context())
+	return false
+}
+
+// assertSecondRun runs the updater again after a cut, as the release the cut
+// left installed.
+func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy string) {
+	t.Helper()
+	f.updater.Running = afterCut(f)
+	boot(t, f)
+	_, pointErr := os.Lstat(filepath.Join(rollbackDir(f), "point.json"))
+	started := pointErr == nil
+	if install {
+		// Nothing newer is offered, so an install that ran would change nothing.
+		f.updater.Source = fakeSource{latest: "v" + f.updater.Running}
+		if err := update.SaveRequest(f.dataDir, update.Request{
+			Action: update.ActionInstall, Trigger: update.TriggerRequest,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		requestRollback(t, f.dataDir)
+	}
+	got, err := f.updater.Run(t.Context())
+	switch {
+	case unhealthy == "" && !install && started && (err != nil || got != "0.28.0"):
+		t.Errorf("step %d: second run = %q, %v; want 0.28.0", step, got, err)
+	case err != nil && strings.Contains(err.Error(), "state copy is kept at"):
+		t.Errorf("step %d: second run could not restore: %v", step, err)
+	}
+	// Whichever way it went, one version's state and release.
+	old := strings.HasPrefix(f.read(t, "installed"), "v0.28.0")
+	if !install && old != (unhealthy == "") && f.updater.Running != "0.28.0" {
+		t.Errorf("step %d: ended on the old release = %v", step, old)
+	}
+	f.assertState(t, old)
+	for _, name := range []string{"state.restoring", "forward.json"} {
+		if _, statErr := os.Lstat(filepath.Join(rollbackDir(f), name)); statErr == nil && pointExists(f) {
+			t.Errorf("step %d: %s is left with its rollback point", step, name)
+		}
+	}
+}
+
+// boot is the host coming back: it starts the release the cut left installed,
+// and a newer release changes whatever state it finds.
+func boot(t *testing.T, f *fixture) {
+	t.Helper()
+	if f.updater.Running != "0.29.0" {
+		return
+	}
+	for name, body := range newerState() {
+		path := filepath.Join(f.dataDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, body)
+	}
+}
+
+func pointExists(f *fixture) bool {
+	_, err := os.Lstat(filepath.Join(rollbackDir(f), "point.json"))
+	return err == nil
+}
+
+// The hook sees the newer state when a failed update is undone, and its error
+// is reported.
+func TestAfterRestoreOnAFailedUpdate(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	var newer string
+	f.updater.AfterRestore = func(_ context.Context, current, dataDir string) error {
+		b, err := os.ReadFile(filepath.Join(current, "installed"))
+		newer = string(b)
+		if got := f.read(t, "installed"); got != "v0.28.0" {
+			t.Errorf("the hook ran before the older state was back: %q", got)
+		}
+		return err
+	}
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+		t.Fatalf("Run = %v, want ErrRolledBack", err)
+	}
+	if newer != "v0.29.0" {
+		t.Errorf("the hook's newer state = %q", newer)
+	}
+	if left := f.leftovers(t); len(left) != 0 {
+		t.Errorf("left behind %v", left)
+	}
+}

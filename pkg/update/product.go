@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 )
 
@@ -35,6 +36,12 @@ type Product struct {
 	// installed is updated with the release's MSI. The zero value means the
 	// product ships only a zip.
 	WindowsPackage WindowsPackage
+	// KeepOnRollback names files and directories directly in the data
+	// directory that a rollback leaves as they are now, such as a log or a
+	// list that must not go back in time. The copy taken before an update
+	// leaves them out, so no old version of them stays on disk. The release a
+	// rollback restores must cope with a newer version of them.
+	KeepOnRollback []string
 }
 
 // WindowsPackage is what the fleet windows-msi action was given for the
@@ -48,6 +55,10 @@ type WindowsPackage struct {
 
 var productName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// keptName is one lowercase path element that names the same file on every
+// platform: no separator, no leading or trailing dot, no drive or stream colon.
+var keptName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$`)
+
 // Validate reports a Product that would name the wrong files or service.
 func (p Product) Validate() error {
 	switch {
@@ -59,6 +70,21 @@ func (p Product) Validate() error {
 		return errors.New("update: a Windows package needs both its upgrade code and its install directory")
 	case p.LaunchdLabel == "" || p.DarwinBinary == "":
 		return errors.New("update: product macOS launchd label and binary are required")
+	}
+	return checkKept(p.KeepOnRollback)
+}
+
+// checkKept refuses a name that is not plainly one entry of the data
+// directory, and the files the update itself manages there.
+func checkKept(names []string) error {
+	for _, name := range names {
+		if !keptName.MatchString(name) {
+			return fmt.Errorf("update: %q cannot be kept on rollback: it is not a plain lowercase name", name)
+		}
+		switch name {
+		case RunLockName, instance.LockFileName, SettingsName, RequestName, StatusName, RollbackName:
+			return fmt.Errorf("update: %q cannot be kept on rollback: the update manages it", name)
+		}
 	}
 	return nil
 }
