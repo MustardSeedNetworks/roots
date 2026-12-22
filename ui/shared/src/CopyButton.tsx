@@ -79,7 +79,9 @@ export function CopyButton({
       >
         {labels[outcome?.result ?? 'copy']}
       </Button>
-      <span role="status" className="sr-only">
+      {/* Fixed, not `sr-only`'s absolute: with no positioned parent, absolute text
+          escapes a scrolling list and lengthens the page by the whole list. */}
+      <span role="status" className="sr-only fixed!">
         {outcome ? labels[outcome.result] : ''}
       </span>
     </>

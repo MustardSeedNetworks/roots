@@ -55,7 +55,8 @@ export function Toggle({
   const descriptionId = `${id}-description`;
   return (
     <div className={cx('flex items-start justify-between gap-4', className)}>
-      <div className="min-w-0">
+      {/* Holds a hidden label, which is absolute, inside a scrolling list. */}
+      <div className="relative min-w-0">
         <label
           htmlFor={id}
           className={cx(
