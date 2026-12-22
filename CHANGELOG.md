@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.72.0](https://github.com/MustardSeedNetworks/roots/compare/v0.71.2...v0.72.0) (2026-12-22)
+
+
+### Features
+
+* **securedir:** create a private file in any directory ([#674](https://github.com/MustardSeedNetworks/roots/issues/674)) ([a13d0a3](https://github.com/MustardSeedNetworks/roots/commit/a13d0a3c9fd6b29984e7cd36cb16253830928bad))
+
 ## [0.71.2](https://github.com/MustardSeedNetworks/roots/compare/v0.71.1...v0.71.2) (2026-12-22)
 
 
