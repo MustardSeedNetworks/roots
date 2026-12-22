@@ -694,6 +694,32 @@ func markForDeletion(handle windows.Handle) {
 		(*byte)(unsafe.Pointer(&disposition)), uint32(unsafe.Sizeof(disposition)))
 }
 
+func createFile(path string) (*os.File, error) {
+	base := filepath.Base(path)
+	if err := plainName(base); err != nil {
+		return nil, err
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("securedir: read this process's account: %w", err)
+	}
+	sd, err := trustSet{extras: []string{user.User.Sid.String()}}.descriptor(false)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("securedir: %w", err)
+	}
+	defer dir.Close()
+	handle, err := ntOpen(windows.Handle(dir.Fd()), base, windows.GENERIC_WRITE|windows.READ_CONTROL,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, sd)
+	if err != nil {
+		return nil, fmt.Errorf("securedir: %w", &os.PathError{Op: "create", Path: path, Err: err})
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
 func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	dir, base := filepath.Split(path)
 	if err := plainName(base); err != nil {

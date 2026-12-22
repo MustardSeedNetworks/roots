@@ -298,6 +298,20 @@ func WriteFile(path string, data []byte, opts Options) error {
 	return writeFile(filepath.Clean(path), data, trust)
 }
 
+// CreateFile creates path, which must not exist, as a file only this process's
+// account and the system's administrators can open, whatever the directory
+// holding it grants. It is for an archive or export with secrets in it that an
+// operator puts where they like: unlike WriteFile and OpenFile it asks nothing
+// of the directory. The access control is attached at creation, so the file is
+// never open to anyone else: mode 0600 on unix, and on Windows, where a mode
+// means nothing and a new file takes its directory's ACL, a protected
+// descriptor granting SYSTEM, Administrators and the account. An existing
+// file, or a link, is an error matching [fs.ErrExist]. A volume that keeps no
+// access control, such as a FAT memory stick, gives none.
+func CreateFile(path string) (*os.File, error) {
+	return createFile(path)
+}
+
 // OpenFile opens a file directly inside a private directory and refuses a
 // symbolic link or reparse point at the file, with [ErrReparsePoint], rather
 // than following it: O_NOFOLLOW on unix, FILE_FLAG_OPEN_REPARSE_POINT on
