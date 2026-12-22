@@ -7,7 +7,8 @@ import { offeredPasskey, SecureStep } from '../../src/setup/SecureStep.js';
 import { createPasskeyCredential, supportsPasskeys } from '../../src/webauthn.js';
 import { apiError, copy, ids } from './fixtures.js';
 
-vi.mock('../../src/webauthn.js', () => ({
+vi.mock('../../src/webauthn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/webauthn.js')>()),
   createPasskeyCredential: vi.fn(),
   supportsPasskeys: vi.fn(() => true),
 }));
@@ -166,6 +167,7 @@ describe('SecureStep', () => {
   test.each([
     ['NotAllowedError', copy.secure.passkeyCancelled],
     ['NotSupportedError', copy.secure.passkeyUnsupported],
+    ['SecurityError', copy.secure.passkeyNeedsHostName],
   ])('tells a %s ceremony apart from a server failure', async (name, message) => {
     vi.mocked(createPasskeyCredential).mockRejectedValue(new DOMException('x', name));
     const p = passkey();

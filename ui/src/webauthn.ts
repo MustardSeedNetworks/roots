@@ -12,6 +12,15 @@ export function supportsPasskeys(): boolean {
   );
 }
 
+/**
+ * Whether the browser refused the ceremony because of the page's address: an
+ * IP address, which can hold no passkey, or a host name other than the one the
+ * server registers passkeys for.
+ */
+export function isWrongPasskeyHost(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'SecurityError';
+}
+
 function credentialJSON(
   credential: Credential | null,
 ): RegistrationResponseJSON | AuthenticationResponseJSON {

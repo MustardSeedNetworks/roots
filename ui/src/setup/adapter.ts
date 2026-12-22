@@ -114,6 +114,8 @@ export interface SetupCopy {
     passkeyUnsupported: string;
     /** The browser ceremony ended without a credential (cancelled or timed out). */
     passkeyCancelled: string;
+    /** The page's address is not the product's passkey host name, for example an IP address. Name the product's public address setting, or localhost. */
+    passkeyNeedsHostName: string;
   };
   /** The readiness step; the panel's loading, retry and rate-limit copy come from above. */
   readiness: Omit<ReadinessPanelCopy, 'loading' | 'retry' | 'rateLimited'> & {

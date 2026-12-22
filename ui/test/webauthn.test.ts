@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   createPasskeyCredential,
   getPasskeyCredential,
+  isWrongPasskeyHost,
   supportsPasskeys,
 } from '../src/webauthn.js';
 
@@ -152,6 +153,12 @@ test('preserves browser cancellation, timeout and invalid-option exceptions for 
   });
   await expect(createPasskeyCredential(creationOptions)).rejects.toBe(invalid);
   expect(create).not.toHaveBeenCalled();
+});
+
+test('names a refusal of the page address, and nothing else, as the wrong host', () => {
+  expect(isWrongPasskeyHost(new DOMException('invalid domain', 'SecurityError'))).toBe(true);
+  expect(isWrongPasskeyHost(new DOMException('closed', 'NotAllowedError'))).toBe(false);
+  expect(isWrongPasskeyHost(new Error('SecurityError'))).toBe(false);
 });
 
 test('rejects an assertion returned from creation instead of mislabelling it', async () => {

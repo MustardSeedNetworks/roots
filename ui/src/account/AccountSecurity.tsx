@@ -11,7 +11,7 @@ import { type ApiError, toApiError } from '../errors.js';
 import type { TotpEnrolment } from '../setup/adapter.js';
 import { useUnmountSignal } from '../setup/useUnmountSignal.js';
 import { isStepUpPasswordWrong } from '../stepup.js';
-import { createPasskeyCredential, supportsPasskeys } from '../webauthn.js';
+import { createPasskeyCredential, isWrongPasskeyHost, supportsPasskeys } from '../webauthn.js';
 import type { AccountSecurityProps, PasskeyEntry } from './adapter.js';
 
 type Action =
@@ -101,6 +101,8 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       } catch (err) {
         if (err instanceof DOMException && err.name === 'NotAllowedError') {
           setFailure(copy.passkeys.cancelled);
+        } else if (isWrongPasskeyHost(err)) {
+          setFailure(copy.passkeys.needsHostName);
         } else {
           failWith(toApiError(err));
         }

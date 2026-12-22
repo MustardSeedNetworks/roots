@@ -16,7 +16,11 @@ Passkey sign-in uses discoverable credentials through the standard browser JSON
 API. A cancelled or timed-out browser ceremony is not a server authentication
 failure; browsers may report both as `NotAllowedError`. Do not infer which one
 occurred from that exception alone. Unsupported browsers require the password
-path; do not substitute incomplete credential serialization.
+path; do not substitute incomplete credential serialization. A browser refuses
+the ceremony with `SecurityError` when the page's address is an IP address or a
+host name other than the server's relying party (`isWrongPasskeyHost`); each
+screen then shows the product's copy, which says a passkey needs a host name
+and names the product's public address setting or localhost.
 
 The interface describes the shared target, not current product readiness:
 

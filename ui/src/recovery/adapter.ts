@@ -25,6 +25,8 @@ export interface PasskeyRecoveryCopy {
   noPasskey: string;
   /** The prompt closed without a passkey (cancelled, timed out, or none for this site), with the same fallback. */
   cancelled: string;
+  /** The page's address is not the product's passkey host name, for example an IP address. Name the product's public address setting, or localhost. Give the same fallback. */
+  needsHostName: string;
   /** This browser cannot use passkeys, with the same fallback. */
   unsupported: string;
   /** The passkey proof expired before the password was saved; prove it again. */

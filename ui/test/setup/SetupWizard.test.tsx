@@ -9,7 +9,8 @@ import { SetupWizard } from '../../src/setup/SetupWizard.js';
 import { supportsPasskeys } from '../../src/webauthn.js';
 import { apiError, copy, ids, makeAdapter, pending, readinessFixtures } from './fixtures.js';
 
-vi.mock('../../src/webauthn.js', () => ({
+vi.mock('../../src/webauthn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/webauthn.js')>()),
   createPasskeyCredential: vi.fn(),
   supportsPasskeys: vi.fn(() => true),
 }));

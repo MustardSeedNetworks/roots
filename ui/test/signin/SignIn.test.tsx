@@ -7,7 +7,8 @@ import type { SignInAdapter, SignInCopy, SignInTestIds } from '../../src/signin/
 import { SignIn } from '../../src/signin/SignIn.js';
 import { getPasskeyCredential, supportsPasskeys } from '../../src/webauthn.js';
 
-vi.mock('../../src/webauthn.js', () => ({
+vi.mock('../../src/webauthn.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/webauthn.js')>()),
   getPasskeyCredential: vi.fn(),
   supportsPasskeys: vi.fn(() => true),
 }));
@@ -23,6 +24,8 @@ const copy: SignInCopy = {
   passkey: 'Sign in with a passkey',
   passkeyUnknown: 'No account here holds that passkey.',
   passkeyCancelled: 'The passkey prompt closed.',
+  passkeyNeedsHostName:
+    'Passkeys need a host name. Open the product at its public address or localhost.',
   totpTitle: 'Enter your code',
   totpIntro: 'Open your authenticator app.',
   totpCode: 'Code',
@@ -278,6 +281,18 @@ describe('SignIn', () => {
     expect(finish).toHaveBeenLastCalledWith(assertion, expect.any(AbortSignal));
     fireEvent.click(screen.getByTestId(ids.forgotPassword));
     expect(onForgotPassword).toHaveBeenCalledOnce();
+  });
+
+  test('says a passkey needs a host name when the browser refuses the address', async () => {
+    const finish = vi.fn();
+    const passkey = { begin: vi.fn(() => Promise.resolve(options)), finish };
+    vi.mocked(getPasskeyCredential).mockRejectedValue(
+      new DOMException('This is an invalid domain.', 'SecurityError'),
+    );
+    render(<SignIn adapter={makeAdapter({ passkey })} onSignedIn={vi.fn()} />);
+    fireEvent.click(screen.getByTestId(ids.passkey));
+    expect((await screen.findByTestId(ids.error)).textContent).toBe(copy.passkeyNeedsHostName);
+    expect(finish).not.toHaveBeenCalled();
   });
 
   test('hides the passkey button where the browser cannot use passkeys', () => {
