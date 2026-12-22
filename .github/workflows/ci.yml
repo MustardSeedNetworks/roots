@@ -279,26 +279,16 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
-  govulncheck:
-    name: govulncheck
-    runs-on: ubuntu-latest
-    needs: [changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci_infra == 'true'
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
-      - name: Run govulncheck
-        # Pinned, not @latest. govulncheck is a hard gate per fleet policy, and
-        # an unpinned gate can change behaviour with no code change here --
-        # either a spurious break or a silent loss of coverage. Same pin as
-        # trellis; Renovate tracks it via the customManager in
-        # MustardSeedNetworks/.github.
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
-          govulncheck ./...
+  # The fleet's security gate (G-50): govulncheck, npm audit over every
+  # lockfile, and Trivy. No path filter: an advisory is published without a
+  # change to this repo.
+  security:
+    name: Security
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-security.yml@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
 
   # Vocabulary and the file-size ratchet scan the whole tree, so a docs
   # edit still runs this job. The Go race matrix does not.
@@ -339,9 +329,9 @@ jobs:
       # and ci-conformance requires every repo to run them. The vocabulary
       # exceptions stay here, in scripts/banned-vocabulary-exclusions.txt.
       - name: Shared repo checks
-        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
+        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
         with:
-          checks: banned-vocabulary output-escaping
+          checks: banned-vocabulary output-escaping untracked-todo
 
   # Linux lint never compiles *_darwin.go or *_windows.go (corewlan,
   # corebluetooth, securedir, truststore), so those trees get the same
@@ -410,31 +400,11 @@ jobs:
 
   workflow-lint:
     name: Workflow Lint
-    runs-on: ubuntu-latest
     needs: [changes]
     if: needs.changes.outputs.ci_infra == 'true'
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@bbb40b20640d0bf8802dbf02deaf4ef405a6c337 # v1.29.0
-
-      - name: Run actionlint
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          # SC2129 is a style preference about grouping `>>` redirects in step
-          # summaries; every correctness-level rule stays enabled.
-          actionlint -ignore 'SC2129' -color
-
-      - name: Run zizmor
-        env:
-          # zizmor resolves action refs against the API; without a token it
-          # falls back to unauthenticated requests and gets rate-limited.
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          pipx install zizmor==1.33.1
-          zizmor --min-severity high --color always .github/workflows/
+    permissions:
+      contents: read
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-workflow-lint.yml@3ffb05d0a714807bbd3bfa36b9c3affb47d1893e # branch pilot
 
   ci-conformance:
     name: CI Conformance
@@ -484,7 +454,7 @@ jobs:
       - build-test
       - build-test-darwin
       - build-test-windows
-      - govulncheck
+      - security
       - lint
       - lint-cross
       - gitleaks
