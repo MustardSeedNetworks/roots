@@ -127,6 +127,8 @@ type fixture struct {
 	method  *fakeMethod
 	dataDir string
 	healthy func(version string) bool
+	// databases are the names the state's results are read by.
+	databases []string
 }
 
 func newFixture(t *testing.T, running, latest string) *fixture {
@@ -140,22 +142,30 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("widget.db", filepath.Join(dataDir, "current.db")); err != nil {
-		t.Fatal(err)
+	databases := []string{"widget.db"}
+	// A Windows data directory is a securedir tree, which holds no links.
+	if runtime.GOOS != "windows" {
+		databases = append(databases, "current.db")
+		if err := os.Symlink("widget.db", filepath.Join(dataDir, "current.db")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f := &fixture{
 		method:  &fakeMethod{dataDir: dataDir},
 		dataDir: dataDir,
 		healthy: func(string) bool { return true },
+
+		databases: databases,
 	}
 	f.updater = &update.Updater{
-		Product:  update.Product{Name: "widget"},
-		Verifier: fakeFetcher{},
-		Source:   fakeSource{latest: latest},
-		Method:   f.method,
-		DataDir:  dataDir,
-		Running:  running,
-		GOARCH:   "amd64",
+		Product:      update.Product{Name: "widget"},
+		Verifier:     fakeFetcher{},
+		Source:       fakeSource{latest: latest},
+		Method:       f.method,
+		DataDir:      dataDir,
+		DataDirTrust: update.TestDataDirTrust(t),
+		Running:      running,
+		GOARCH:       "amd64",
 		Health: func(_ context.Context, version string) error {
 			installed, err := os.ReadFile(filepath.Join(dataDir, "installed")) // #nosec G304 -- test fixture
 			if err != nil {
@@ -220,12 +230,6 @@ func TestUpdateInstallsTheNewerRelease(t *testing.T) {
 	if want := []string{"stop", "apply v0.29.0", "start"}; !slices.Equal(f.method.calls, want) {
 		t.Fatalf("calls = %v; want %v", f.method.calls, want)
 	}
-	if runtime.GOOS == "windows" {
-		if left := f.leftovers(t); len(left) != 0 {
-			t.Fatalf("left behind %v; want nothing (no rollback point on Windows yet)", left)
-		}
-		return
-	}
 	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
 		t.Fatalf("left behind %v; want only the rollback point", left)
 	}
@@ -270,8 +274,10 @@ func TestUpdateRollsBack(t *testing.T) {
 			if got := f.read(t, "installed"); got != "v0.28.0" {
 				t.Fatalf("installed after rollback = %q; want v0.28.0", got)
 			}
-			if got := f.read(t, "current.db"); got != "results" {
-				t.Fatalf("symlinked state after rollback = %q; want the original", got)
+			for _, name := range f.databases {
+				if got := f.read(t, name); got != "results" {
+					t.Fatalf("%s after rollback = %q; want the original", name, got)
+				}
 			}
 			if left := f.leftovers(t); len(left) != 0 {
 				t.Fatalf("left behind %v; want the staging directory removed", left)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -43,37 +42,10 @@ func rollbackDir(f *fixture) string {
 	return filepath.Join(filepath.Dir(f.dataDir), ".widget-rollback")
 }
 
-// requireRollback skips where the verb keeps no rollback point yet (Windows,
-// see rollback.go); TestRollbackUnsupportedRefuses covers that platform.
-func requireRollback(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("no rollback point on Windows yet")
-	}
-}
-
-// Where no rollback point is kept, a rollback request is refused as having
-// nothing to roll back, and the running release is left alone.
-func TestRollbackUnsupportedRefuses(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("rollback is supported on this platform")
-	}
-	f := newFixture(t, "0.29.0", "v0.29.0")
-	requestRollback(t, f.dataDir)
-
-	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrNoRollbackPoint) {
-		t.Fatalf("Run error = %v; want ErrNoRollbackPoint", err)
-	}
-	if len(f.method.calls) != 0 {
-		t.Fatalf("calls = %v; want none", f.method.calls)
-	}
-}
-
 // An administrator's rollback restores the previous release with the state
 // it last ran on, without a network request, and holds the release it
 // replaced from the next automatic run.
 func TestRollbackRestoresThePreviousRelease(t *testing.T) {
-	requireRollback(t)
 	f := updated(t)
 	lookups := 0
 	f.updater.Source = fakeSource{latest: "v0.29.0", lookups: &lookups}
@@ -145,7 +117,6 @@ func TestRollbackRestoresThePreviousRelease(t *testing.T) {
 // A rollback refuses before touching anything when there is nothing it can
 // trust to restore.
 func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
-	requireRollback(t)
 	for _, tc := range []struct {
 		name    string
 		prepare func(*testing.T, *fixture)
@@ -202,11 +173,9 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 		{
 			name: "directory others can write",
 			prepare: func(t *testing.T, f *fixture) {
-				if err := os.Chmod(rollbackDir(f), 0o777); err != nil { // #nosec G302 -- the case under test
-					t.Fatal(err)
-				}
+				letAnyoneWrite(t, rollbackDir(f))
 			},
-			wantErr: "not a directory only this user can use",
+			wantErr: "is not a directory only ",
 		},
 		{
 			name: "a run is active",
@@ -242,7 +211,6 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 // The old state carries the old update choice; the operator's current one
 // wins, so turning updates off and then rolling back keeps them off.
 func TestRollbackKeepsTheCurrentUpdateChoice(t *testing.T) {
-	requireRollback(t)
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	if err := update.SaveSettings(f.dataDir, update.Settings{Mode: update.ModeAutomatic}); err != nil {
 		t.Fatal(err)
@@ -266,7 +234,6 @@ func TestRollbackKeepsTheCurrentUpdateChoice(t *testing.T) {
 // A rollback whose previous release does not come up goes forward again, to
 // the release and the state it started from.
 func TestFailedRollbackRestoresTheRunningRelease(t *testing.T) {
-	requireRollback(t)
 	f := updated(t)
 	f.healthy = func(v string) bool { return v != "0.28.0" }
 	requestRollback(t, f.dataDir)

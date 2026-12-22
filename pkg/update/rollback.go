@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // After a successful update the verb keeps a rollback point beside the data
@@ -33,9 +36,10 @@ import (
 // install method, and verifies both artifacts again, offline, before it
 // stops the service.
 //
-// Windows has no rollback point yet: the staging directory there inherits
-// the %ProgramData% ACL, which lets any user add entries, so the point would
-// need a pkg/securedir tree first (roots#524).
+// On unix the directory is 0700 and the verb's own. On Windows it is a
+// pkg/securedir tree: the data directory's parent may be %ProgramData%, where
+// any user may add entries, so it takes nothing from its parent and is
+// verified before anything in it is read.
 
 // RollbackName is the daemon-readable copy of the rollback point, for the UI.
 // The verb writes it; nothing privileged reads it.
@@ -82,6 +86,16 @@ type hold struct {
 	Version string `json:"version"`
 }
 
+// stagingDir creates this attempt's private directory beside the data
+// directory.
+func (u *Updater) stagingDir() (string, error) {
+	dir := filepath.Join(filepath.Dir(u.DataDir), "."+u.Product.Name+"-update-"+rand.Text())
+	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
+		return "", fmt.Errorf("create the staging directory: %w", err)
+	}
+	return dir, nil
+}
+
 func (u *Updater) rollbackDir() string {
 	return filepath.Join(filepath.Dir(u.DataDir), "."+u.Product.Name+"-rollback")
 }
@@ -90,12 +104,6 @@ func (u *Updater) rollbackDir() string {
 // rollback point, replacing the last one. A failure leaves the update
 // installed and only loses the way back, so it is logged, not returned.
 func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
-	if !rollbackSupported {
-		if err := os.RemoveAll(work); err != nil {
-			log.WarnContext(ctx, "the staging directory was not removed", "event", "update.cleanup_failed", "error", err)
-		}
-		return
-	}
 	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
 	err := errors.Join(
 		os.Rename(filepath.Join(work, from), filepath.Join(work, previousName)),
@@ -133,7 +141,7 @@ func (u *Updater) forgetRollbackPoint() {
 // held is the release an administrator rolled back, if any.
 func (u *Updater) held() string {
 	var h hold
-	if err := readPrivate(u.rollbackDir(), holdName, &h); err != nil {
+	if err := readPrivate(u.rollbackDir(), holdName, u.DataDirTrust, &h); err != nil {
 		return ""
 	}
 	return h.Version
@@ -151,13 +159,10 @@ func (u *Updater) checkHold(to string) error {
 // revert restores the rollback point: the previous release and the state it
 // last ran on. It runs under the run lock, after the request was taken.
 func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) {
-	if !rollbackSupported {
-		return "", fmt.Errorf("%w: operator rollback is not available on this platform yet", ErrNoRollbackPoint)
-	}
 	running := strings.TrimPrefix(u.Running, "v")
 	dir := u.rollbackDir()
 	var point RollbackPoint
-	if err := readPrivate(dir, pointName, &point); err != nil {
+	if err := readPrivate(dir, pointName, u.DataDirTrust, &point); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", ErrNoRollbackPoint
 		}
@@ -190,7 +195,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
 
 	ctx = context.WithoutCancel(ctx)
-	work, err := os.MkdirTemp(filepath.Dir(u.DataDir), "."+u.Product.Name+"-update-")
+	work, err := u.stagingDir()
 	if err != nil {
 		return "", err
 	}
@@ -279,9 +284,9 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 }
 
 // readPrivate decodes name in dir, strictly, once dir is shown to be
-// writable only by this process's user.
-func readPrivate(dir, name string, v any) error {
-	if err := checkPrivateDir(dir); err != nil {
+// writable only by this process's user, or on Windows by administrators.
+func readPrivate(dir, name string, trust securedir.Options, v any) error {
+	if err := checkPrivateDir(dir, trust); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)

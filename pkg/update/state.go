@@ -23,8 +23,11 @@ import (
 // out of it.
 
 // CopyState copies the data directory src to dst, which must not exist,
-// keeping modes, ownership and symlinks.
+// keeping modes, ownership, access control and symlinks.
 func CopyState(src, dst string) error {
+	if err := enableCopyPrivileges(); err != nil {
+		return err
+	}
 	srcRoot, err := OpenDataDir(src)
 	if err != nil {
 		return err
@@ -71,12 +74,12 @@ func CopyState(src, dst string) error {
 		if copyErr != nil {
 			return copyErr
 		}
-		return copyOwner(dstRoot, name, entry)
+		return copyAccess(srcRoot, dstRoot, name, entry)
 	})
 }
 
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
-	in, err := src.Open(name)
+	in, err := openForCopy(src, name)
 	if err != nil {
 		return err
 	}

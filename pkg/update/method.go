@@ -25,6 +25,9 @@ var ErrUnsupportedInstall = errors.New("this binary was not installed by a relea
 
 const binaryMode = 0o755
 
+// maxOldBinaries bounds the replaced executables that can still be running.
+const maxOldBinaries = 8
+
 // Runner executes an external command and returns its combined output.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
@@ -279,9 +282,7 @@ func HasService(method Method) bool {
 }
 
 // replaceBinary writes the new executable beside exe and renames it into
-// place, so exe is never half-written. The previous file is moved to
-// exe.old first, which Windows needs for a running executable; a leftover
-// from an earlier update is replaced.
+// place, so exe is never half-written.
 func replaceBinary(exe string, write func(io.Writer) error) error {
 	next := exe + ".new"
 	// #nosec G302 -- an installed executable: the service account and operators
@@ -296,17 +297,33 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 	if err = f.Close(); err != nil {
 		return errors.Join(err, os.Remove(next))
 	}
-	old := exe + ".old"
-	if err = os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err = os.Rename(exe, old); err != nil {
-		return err
+	old, err := moveAside(exe)
+	if err != nil {
+		return errors.Join(err, os.Remove(next))
 	}
 	if err = os.Rename(next, exe); err != nil {
 		return errors.Join(err, os.Rename(old, exe))
 	}
 	return nil
+}
+
+// moveAside renames exe to a free exe.old name and returns that name. Windows
+// will not overwrite or delete a running executable but does let it be renamed.
+// The verb is usually exe itself, so when an attempt replaces exe twice, to
+// undo a failed update, the first .old is still running and keeps its name.
+// Leftovers nothing runs any more are removed.
+func moveAside(exe string) (string, error) {
+	old := exe + ".old"
+	for n := 1; ; n++ {
+		err := os.Remove(old)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return old, os.Rename(exe, old)
+		}
+		if n > maxOldBinaries {
+			return "", fmt.Errorf("move %s aside: %w", exe, err)
+		}
+		old = exe + ".old" + strconv.Itoa(n)
+	}
 }
 
 func extractZip(archive, member string, w io.Writer) error {
