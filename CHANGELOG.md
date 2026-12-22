@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.69.0](https://github.com/MustardSeedNetworks/roots/compare/v0.68.0...v0.69.0) (2026-12-22)
+
+
+### Features
+
+* **update:** keep a scheduled install that a run blocked (F-105) ([#634](https://github.com/MustardSeedNetworks/roots/issues/634)) ([f205461](https://github.com/MustardSeedNetworks/roots/commit/f2054612e82aa414ce931fc31e2e6ffcc358dd94)), closes [#633](https://github.com/MustardSeedNetworks/roots/issues/633)
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.25.0 ([#629](https://github.com/MustardSeedNetworks/roots/issues/629)) ([9ef5783](https://github.com/MustardSeedNetworks/roots/commit/9ef57836856338415769be66141464e9c970c929))
+
 ## [0.68.0](https://github.com/MustardSeedNetworks/roots/compare/v0.67.0...v0.68.0) (2026-12-21)
 
 
