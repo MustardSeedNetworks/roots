@@ -92,6 +92,15 @@ alone, well under a second, unless the data directory is a file system of its
 own, where the entries have to be copied. The next run of the verb still puts
 the state right.
 
+**A run after every boot settles what a power failure cut off (2026-12-22).** It
+runs `update --settle`, apart from the daily `--scheduled` run: that one may
+install a new release, and its timer has a random delay of up to an hour.
+`--settle` only finishes an update or a rollback that was under way. It never
+uses the network, and leaves quietly when there is nothing to finish or when an
+update holds the lock. It exits 0 when the host ends up on one whole release, the
+older one included, and 1 when it could not be settled, so that systemd, launchd
+and the Windows task show a failure only when someone has to act.
+
 **A failed rollback keeps what changed on the older release (2026-12-22).** The
 older release is up while its health is checked, and an operator may revoke
 access on it. When it fails and the newer release goes back, `BeforeForward`
