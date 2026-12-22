@@ -614,6 +614,12 @@ func TestInstallCA_SourceErrors(t *testing.T) {
 			func() (string, []byte, error) { return "", nil, errors.New("owned by uid 1234") },
 			[]string{"cannot look for the certificate", "owned by uid 1234"},
 		},
+		"product refusal with its own next step": {
+			func() (string, []byte, error) {
+				return "", nil, &Error{What: "refused server.crt", Why: "owned by uid 1234", Next: "run as root"}
+			},
+			[]string{"refused server.crt: owned by uid 1234\nNext: run as root"},
+		},
 		"not a certificate": {
 			func() (string, []byte, error) { return "/var/lib/seed/certs/server.crt", []byte("junk"), nil },
 			[]string{"cannot use /var/lib/seed/certs/server.crt as a certificate"},
