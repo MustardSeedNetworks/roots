@@ -37,6 +37,10 @@ type Args struct {
 	Source    string
 	SourceSet bool
 	Scheduled bool
+	// Settle finishes an update or a rollback that was cut off, and does
+	// nothing else: it installs no release that was not under way and never
+	// uses the network. It is for a trigger that runs after every boot.
+	Settle bool
 }
 
 // Messages are the product's own words in the verb's output.
@@ -111,6 +115,8 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	switch {
 	case args.ModeSet:
 		return c.configure(args)
+	case args.Settle:
+		return c.settleOnly(ctx)
 	case args.Scheduled:
 		return c.scheduled(ctx)
 	default:
@@ -120,6 +126,9 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 
 // validate checks the flags without touching the system.
 func (c CLI) validate(args Args) error {
+	if args.Settle && (args.Scheduled || args.ModeSet || args.SourceSet) {
+		return errors.New("--settle takes no other flag")
+	}
 	if args.Scheduled && (args.ModeSet || args.SourceSet) {
 		return errors.New("--scheduled takes no other flag: it installs from the saved source")
 	}
@@ -259,6 +268,27 @@ func (c CLI) unfinished() bool {
 func (c CLI) sayUnfinished() error {
 	_, err := fmt.Fprintln(c.Out, "An earlier update was cut short. Finishing it first.")
 	return err
+}
+
+// settleOnly is the run after a boot. It succeeds when the host is on one whole
+// release at the end, the older one included: the service manager should show a
+// failure only when someone has to act. An update that had to be undone is in the
+// log and in the status.
+func (c CLI) settleOnly(ctx context.Context) error {
+	if !c.unfinished() {
+		return nil
+	}
+	// The one that is under way looks unfinished too, and it holds the lock.
+	if active, err := runLockHeld(c.DataDir); err != nil || active {
+		return err
+	}
+	err := c.settle(ctx)
+	if err == nil || c.unfinished() {
+		return err
+	}
+	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
+	_, printErr := fmt.Fprintln(c.Out, err)
+	return printErr
 }
 
 // settle finishes an update or a rollback that was cut short, whatever the
