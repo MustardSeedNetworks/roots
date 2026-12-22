@@ -456,6 +456,14 @@ func writeFile(path string, data []byte, trust trustSet) error {
 	return nil
 }
 
+func createFile(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- the operator names the file
+	if err != nil {
+		return nil, fmt.Errorf("securedir: %w", err)
+	}
+	return file, nil
+}
+
 func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	dir, base := filepath.Split(path)
 	if err := plainName(base); err != nil {
