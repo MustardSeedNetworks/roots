@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.9.1...ui-shared-v0.10.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** AccountAdapter.changePassword is required, and ui-shared 0.6.0 is the oldest supported.
+
+### Features
+
+* **ui:** line up text actions with their fields and embed the account page ([#679](https://github.com/MustardSeedNetworks/roots/issues/679)) ([9cd9326](https://github.com/MustardSeedNetworks/roots/commit/9cd93265c5c1921b9d7abe0c791a48d72a3ee72e))
+
+
+### Bug Fixes
+
+* **ui-shared:** space the rail's five icons equally ([#683](https://github.com/MustardSeedNetworks/roots/issues/683)) ([f144656](https://github.com/MustardSeedNetworks/roots/commit/f1446568dce8d8932136ddf97f8a3920bc94b85f))
+* **ui-shared:** stack the page header's actions on phones and fit five rail icons ([#676](https://github.com/MustardSeedNetworks/roots/issues/676)) ([03eb67e](https://github.com/MustardSeedNetworks/roots/commit/03eb67e925e83fa962cd9c098b7df14ea8ea9740))
+
 ## [0.9.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.9.0...ui-shared-v0.9.1) (2026-12-22)
 
 

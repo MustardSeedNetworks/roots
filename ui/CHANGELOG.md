@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.21.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.20.0...auth-ui-v0.21.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** AccountAdapter.changePassword is required, and ui-shared 0.6.0 is the oldest supported.
+
+### Features
+
+* **ui:** line up text actions with their fields and embed the account page ([#679](https://github.com/MustardSeedNetworks/roots/issues/679)) ([9cd9326](https://github.com/MustardSeedNetworks/roots/commit/9cd93265c5c1921b9d7abe0c791a48d72a3ee72e))
+
 ## [0.20.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.19.0...auth-ui-v0.20.0) (2026-12-22)
 
 
