@@ -69,8 +69,28 @@ names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and
 a rollback, or the undoing of a failed update, leaves them as they are. The
 restored release has to cope with a newer version of them. For what a whole
-file is too coarse for, `Updater.AfterRestore` runs on the restored state, with
-a copy of the newer one, before the older release is installed on it.
+file is too coarse for, `Updater.AfterRestore` changes the older state, with the
+newer one to read, before it goes live.
+
+**Older state goes live in one step (2026-12-22).** The host starts the service
+again after a power failure, whatever the verb was doing. So the older state is
+made ready in a directory beside the live one, `AfterRestore` runs there, and
+then the two directories change places in one rename. No release, however old,
+finds data of two versions, or data the hook has not seen.
+
+Where that is not possible, the entries are renamed one by one: on Windows, for a
+data directory that is a file system of its own, and for one with access rules
+of its own that a new directory would not have. `update-mixed.json` is in the
+data directory while that happens, and each product calls `CheckState` before it
+opens anything there. It refuses to start and names the command that finishes
+the update.
+
+A release from before `CheckState` does not know that mark. If the host comes
+back during those renames, it starts on what is there: it can fail, or take a
+directory with entries missing for a new install. The window is the renames
+alone, well under a second, unless the data directory is a file system of its
+own, where the entries have to be copied. The next run of the verb still puts
+the state right.
 
 A rollback can lose power after any change it makes. It first copies the state
 it replaces, whole, into the rollback directory, and the state it restores is

@@ -167,16 +167,17 @@ wait_up() {
 # start_host boots a fresh host with 1.0.0 installed on its own state.
 start_host() {
 	host_fresh || fail "the host did not boot"
-	run bash -c 'for i in $(seq 40); do mkdir -p /var/lib/widget/part$i; echo 1 >/var/lib/widget/part$i/schema; done'
+	run bash -c 'for i in $(seq 40); do mkdir -p /var/lib/widget/part$i; echo 1 >/var/lib/widget/part$i/schema; echo loose >/var/lib/widget/part$i/access; done'
 	run bash -c "$([[ $kind == deb ]] && echo 'dpkg -i /opt/releases/v1.0.0/*.deb' || echo 'rpm -U /opt/releases/v1.0.0/*.rpm') >/dev/null 2>&1"
 	[[ $(serving) == 1.0.0 ]] || fail "1.0.0 did not come up"
 	run sync
 }
 
-# cut_update starts the update to $target and cuts the host off after $delay.
+# cut_update starts the update to $target, or what $1 names instead, and cuts
+# the host off after $delay.
 cut_update() {
 	latest "v$target"
-	run systemd-run -q --unit widget-update /usr/bin/widget update
+	run systemd-run -q --unit widget-update /usr/bin/widget "${1:-update}"
 	sleep "$delay"
 	host_cut
 	host_start
@@ -219,6 +220,24 @@ for ((n = 0; n < kills; n++)); do
 	echo "ok: to $target, killed after ${delay}s, settled on $version"
 done
 echo "$kind on a ${HOST:-container}: $kills kills, $ended_old settled on the old release and $ended_new on the new one"
+
+# --- a rollback, with access rules that were tightened since the update -------
+# No release may come up on the older rules, whenever the host comes back.
+for delay in 0.40 1.20 1.80 2.60 4.00 6.50; do
+	target=2.0.0
+	start_host
+	latest v2.0.0
+	run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "2.0.0 was not installed"; }
+	run bash -c 'for p in /var/lib/widget/part*; do echo strict >$p/access; done; rm -f /var/log/widget-served; sync'
+	cut_update rollback
+	run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "the updater could not settle the rollback"; }
+	check_settled
+	run systemctl restart widget
+	serving >/dev/null || fail "the service is down after the rollback"
+	rules=$(run bash -c 'cut -d" " -f2 /var/log/widget-served | sort -u | tr "\n" " "')
+	[[ $rules == "strict " ]] || fail "a release came up on the access rules: $rules"
+	echo "ok: rollback killed after ${delay}s, settled on $version, only on the rules in force"
+done
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
 target=4.0.0 delay=6

@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 
-	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -52,7 +51,7 @@ func CopyState(src, dst string, leaveOut ...string) error {
 	}
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
-		return name == RunLockName || slices.Contains(leaveOut, name)
+		return name == RunLockName || name == MixedName || slices.Contains(leaveOut, name)
 	}, func() {})
 }
 
@@ -123,60 +122,6 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 		err = out.Sync()
 	}
 	return errors.Join(err, out.Close())
-}
-
-// begunSuffix marks, beside a copy, that putting it back has begun.
-const begunSuffix = ".restoring"
-
-// leftAlone reports whether a restore never touches name: the update's own
-// lock, choice and status, and the offer to roll back, which a rollback that
-// was cut short still needs.
-func leftAlone(name string) bool {
-	return name == RunLockName || name == SettingsName || name == StatusName || name == RollbackName
-}
-
-// restoreState puts the copy taken by CopyState back in dataDir, except for
-// the names in keep, which stay as they are. step is called after every
-// change.
-//
-// The copy is copied back, not moved, and stays whole for the caller to
-// remove. A restore that was cut short, by a power failure say, is then run
-// again from the start. It must not pick up where it stopped: the service may
-// have started meanwhile and changed what was already back.
-func restoreState(dataDir, copied string, keep []string, step func()) error {
-	saved, err := os.OpenRoot(copied)
-	if err != nil {
-		return err
-	}
-	defer saved.Close()
-	data, err := OpenDataDir(dataDir)
-	if err != nil {
-		return err
-	}
-	defer data.Close()
-	if err = atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
-		return err
-	}
-	step()
-	current, err := fs.ReadDir(data.FS(), ".")
-	if err != nil {
-		return err
-	}
-	for _, entry := range current {
-		name := entry.Name()
-		// A link where a kept entry belongs is not that entry.
-		if leftAlone(name) || slices.Contains(keep, name) && !isLink(entry.Type()) {
-			continue
-		}
-		if err = data.RemoveAll(name); err != nil {
-			return err
-		}
-		step()
-	}
-	// A copy an older version took may still hold a kept entry.
-	return copyEntries(saved, data, func(name string) bool {
-		return leftAlone(name) || slices.Contains(keep, name)
-	}, step)
 }
 
 // isLink reports a symbolic link or, on Windows, any other reparse point.

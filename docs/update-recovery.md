@@ -12,6 +12,10 @@ sudo <product> update
 
 On Windows, run `<product> update` in an elevated PowerShell.
 
+If the service refuses to start and says that an update was cut off while it was
+replacing the data, that is the same case. Run the command, then start the
+service.
+
 ## If that command cannot run
 
 The new release's program may not run at all, and then it cannot settle

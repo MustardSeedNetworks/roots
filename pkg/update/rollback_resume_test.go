@@ -191,7 +191,7 @@ func TestAKeptEntryThatIsALinkIsRefused(t *testing.T) {
 func TestKeptNames(t *testing.T) {
 	for name, ok := range map[string]bool{
 		"list.json": true, "kept-lists": true, "logs": true,
-		"": false, ".": false, "..": false, "a/b": false, `a\b`: false, "/etc": false, "c:": false, "lists.": false,
+		"": false, ".": false, "..": false, "update-mixed.json": false, "a/b": false, `a\b`: false, "/etc": false, "c:": false, "lists.": false,
 		".hidden": false, "Lists": false, "run.lock": false, ".instance.lock": false, "update.json": false,
 		"update-request.json": false, "update-status.json": false, "update-rollback.json": false,
 	} {
@@ -212,11 +212,14 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 	for name, tc := range map[string]struct {
 		unhealthy string // a release that never comes up, so the rollback goes forward again
 		install   bool   // the second run is an install request, not a rollback
+		oneByOne  bool   // the data directory cannot be swapped in one step
 	}{
-		"rollback":               {},
-		"asked to install":       {install: true},
-		"rollback that fails":    {unhealthy: "0.28.0"},
-		"fails, then an install": {unhealthy: "0.28.0", install: true},
+		"rollback":                        {},
+		"asked to install":                {install: true},
+		"rollback that fails":             {unhealthy: "0.28.0"},
+		"fails, then an install":          {unhealthy: "0.28.0", install: true},
+		"rollback, one by one":            {oneByOne: true},
+		"rollback that fails, one by one": {unhealthy: "0.28.0", oneByOne: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -224,18 +227,10 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 			for ; ; steps++ {
 				f := keeping(t)
 				f.healthy = func(version string) bool { return version != tc.unhealthy }
-				hooks := 0
-				f.updater.AfterRestore = func(_ context.Context, current, dataDir string) error {
-					hooks++
-					newer, err := os.ReadFile(filepath.Join(current, "auth", "account"))
-					if err != nil || string(newer) != "new" {
-						t.Errorf("step %d: the hook's copy of the newer state = %q, %v", steps, newer, err)
-					}
-					if older := f.read(t, filepath.Join("auth", "account")); dataDir != f.dataDir || older != "old" {
-						t.Errorf("step %d: the hook ran on %q in %s", steps, older, dataDir)
-					}
-					return nil
+				if tc.oneByOne {
+					update.SetOneByOne(f.updater)
 				}
+				f.updater.AfterRestore = adapting(t, f)
 				requestRollback(t, f.dataDir)
 				count := 0
 				stepped := steppedMethod{fakeMethod: f.method}
@@ -251,12 +246,16 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 				if !cut {
 					break
 				}
+				f.assertLive(t, true)
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && runtime.GOOS != "windows" {
+					t.Errorf("step %d: the data directory was not swapped in one step: %v", steps, err)
+				}
 				assertSecondRun(t, f, steps, tc.install, tc.unhealthy)
 				if t.Failed() {
 					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
 				}
 			}
-			if steps < 15 {
+			if steps < 12 {
 				t.Fatalf("only %d steps: the test is not cutting where it thinks", steps)
 			}
 		})
@@ -285,7 +284,9 @@ func cutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
 func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy string) {
 	t.Helper()
 	f.updater.Running = afterCut(f, "0.29.0")
-	boot(t, f)
+	if update.CheckState(f.updater.Product, f.dataDir) == nil {
+		boot(t, f)
+	}
 	_, pointErr := os.Lstat(filepath.Join(rollbackDir(f), "point.json"))
 	started := pointErr == nil
 	if install {
@@ -335,6 +336,53 @@ func boot(t *testing.T, f *fixture) {
 	}
 }
 
+// adapting is a hook that marks the older state it was given. It fails the test
+// when that state is the live one, or was changed since the update.
+func adapting(t *testing.T, f *fixture) func(context.Context, string, string) error {
+	t.Helper()
+	return func(_ context.Context, newer, prepared string) error {
+		if _, err := os.Stat(filepath.Join(newer, "installed")); err != nil {
+			t.Errorf("the hook has no newer state: %v", err)
+		}
+		older, err := os.ReadFile(filepath.Join(prepared, "auth", "account"))
+		if err != nil || string(older) != "old" || prepared == f.dataDir {
+			t.Errorf("the hook was given %q in %s: %v", older, prepared, err)
+		}
+		return os.WriteFile(filepath.Join(prepared, "adapted"), nil, 0o600)
+	}
+}
+
+// assertLive checks what a service would find if the host came back now: a
+// mark that stops it, or the whole state of one version, which the hook has
+// seen if it is the older one put back.
+func (f *fixture) assertLive(t *testing.T, putBack bool) {
+	t.Helper()
+	if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
+		if !errors.Is(err, update.ErrStateMixed) || !strings.Contains(err.Error(), "sudo widget update") {
+			t.Errorf("CheckState = %v", err)
+		}
+		return
+	}
+	old := f.read(t, "widget.db") == "results"
+	account := "new"
+	if old {
+		account = "old"
+	}
+	if got := f.read(t, filepath.Join("auth", "account")); got != account {
+		t.Errorf("live: widget.db is old = %v beside auth/account = %q, with no mark", old, got)
+	}
+	_, added := os.Lstat(filepath.Join(f.dataDir, "added"))
+	if (added != nil) != old {
+		t.Errorf("live: widget.db is old = %v, the file added since is gone = %v, with no mark", old, added != nil)
+	}
+	if _, err := os.Lstat(filepath.Join(f.dataDir, "adapted")); old && putBack && err != nil {
+		t.Errorf("live: older state that the hook has not seen: %v", err)
+	}
+	for _, name := range []string{"lists/list.json", "notes.txt"} {
+		f.read(t, filepath.FromSlash(name))
+	}
+}
+
 func pointExists(f *fixture) bool {
 	_, err := os.Lstat(filepath.Join(rollbackDir(f), "point.json"))
 	return err == nil
@@ -346,11 +394,11 @@ func TestAfterRestoreOnAFailedUpdate(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	f.healthy = func(version string) bool { return version != "0.29.0" }
 	var newer string
-	f.updater.AfterRestore = func(_ context.Context, current, dataDir string) error {
-		b, err := os.ReadFile(filepath.Join(current, "installed"))
+	f.updater.AfterRestore = func(_ context.Context, from, prepared string) error {
+		b, err := os.ReadFile(filepath.Join(from, "installed"))
 		newer = string(b)
-		if got := f.read(t, "installed"); got != "v0.28.0" {
-			t.Errorf("the hook ran before the older state was back: %q", got)
+		if got, readErr := os.ReadFile(filepath.Join(prepared, "installed")); string(got) != "v0.28.0" {
+			t.Errorf("the hook was given %q to change: %v", got, readErr)
 		}
 		return err
 	}

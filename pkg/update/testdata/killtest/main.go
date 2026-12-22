@@ -34,7 +34,9 @@ var (
 )
 
 const (
-	dataDir  = "/var/lib/widget"
+	dataDir = "/var/lib/widget"
+	// served is where a release writes down whose access rules it came up on.
+	served   = "/var/log/widget-served"
 	releases = "/opt/releases"
 	addr     = "127.0.0.1:9123"
 )
@@ -46,8 +48,15 @@ func main() {
 		err = serve()
 	case len(os.Args) == 2 && os.Args[1] == "update":
 		err = selfUpdate()
+	case len(os.Args) == 2 && os.Args[1] == "rollback":
+		err = update.SaveRequest(dataDir, update.Request{
+			Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "test",
+		})
+		if err == nil {
+			err = selfUpdate()
+		}
 	default:
-		err = errors.New("usage: widget serve|update")
+		err = errors.New("usage: widget serve|update|rollback")
 	}
 	if err != nil {
 		slog.Error("widget", "version", version, "error", err)
@@ -63,6 +72,9 @@ func schema() int {
 
 // serve checks every state file, so state of two versions is refused.
 func serve() error {
+	if err := update.CheckState(product(), dataDir); err != nil {
+		return err
+	}
 	names, err := filepath.Glob(filepath.Join(dataDir, "part*", "schema"))
 	if err != nil {
 		return err
@@ -85,6 +97,9 @@ func serve() error {
 			return err
 		}
 	}
+	if err = recordAccess(names); err != nil {
+		return err
+	}
 	if broken != "" {
 		return errors.New("this release never comes up")
 	}
@@ -93,19 +108,62 @@ func serve() error {
 	return server.ListenAndServe()
 }
 
+// recordAccess appends every access rule the state holds to the served file.
+func recordAccess(names []string) error {
+	log, err := os.OpenFile(served, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	for _, name := range names {
+		rule, readErr := os.ReadFile(filepath.Join(filepath.Dir(name), "access"))
+		if readErr != nil {
+			return readErr
+		}
+		if _, err = fmt.Fprintf(log, "%s %s", version, rule); err != nil {
+			return err
+		}
+	}
+	return log.Sync()
+}
+
+// keepAccess is the hook: the older state gets the rules in force now. It
+// takes its time, so that a kill can land in it.
+func keepAccess(_ context.Context, newer, prepared string) error {
+	time.Sleep(time.Second)
+	names, err := filepath.Glob(filepath.Join(prepared, "part*"))
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		rule, readErr := os.ReadFile(filepath.Join(newer, filepath.Base(name), "access"))
+		if readErr != nil {
+			return readErr
+		}
+		if err = os.WriteFile(filepath.Join(name, "access"), rule, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func product() update.Product {
+	return update.Product{Name: "widget", Repository: "example/widget", LaunchdLabel: "com.widget", DarwinBinary: "/widget"}
+}
+
 func selfUpdate() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	product := update.Product{Name: "widget", Repository: "example/widget", LaunchdLabel: "com.widget", DarwinBinary: "/widget"}
-	method, err := update.Detect(context.Background(), update.ExecRunner, product, "linux", exe)
+	method, err := update.Detect(context.Background(), update.ExecRunner, product(), "linux", exe)
 	if err != nil {
 		return err
 	}
 	installed, err := (&update.Updater{
-		Product: product, Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir,
+		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir,
 		Running: version, GOARCH: "amd64", Health: healthy, HealthTimeout: 8 * time.Second,
+		AfterRestore: keepAccess,
 	}).Run(context.Background())
 	slog.Info("update ended", "installed", installed, "error", err)
 	if errors.Is(err, update.ErrNotNewer) || errors.Is(err, update.ErrRolledBack) {

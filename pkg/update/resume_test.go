@@ -59,19 +59,19 @@ func beforeUpdate(t *testing.T) *fixture {
 // The next run, with no release to offer and no network, leaves one version's
 // state and release, and a service that was started on them.
 func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
-	for name, unhealthy := range map[string]string{"update": "", "update that fails": "0.29.0"} {
+	for name, unhealthy := range map[string]string{
+		"update": "", "update that fails": "0.29.0", "update that fails, one by one": "0.29.0",
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			steps := 1
 			for ; ; steps++ {
 				f := beforeUpdate(t)
 				f.healthy = func(version string) bool { return version != unhealthy }
-				f.updater.AfterRestore = func(_ context.Context, current, _ string) error {
-					if _, err := os.Stat(filepath.Join(current, "installed")); err != nil {
-						t.Errorf("step %d: the hook has no newer state: %v", steps, err)
-					}
-					return nil
+				if strings.Contains(name, "one by one") {
+					update.SetOneByOne(f.updater)
 				}
+				f.updater.AfterRestore = adapting(t, f)
 				count, migrated := 0, false
 				step := func() {
 					if count++; count == steps {
@@ -83,6 +83,7 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 				if !cutAt(t, f.updater, step) {
 					break
 				}
+				f.assertLive(t, false)
 				method.step = func() {}
 				f.updater.Method = method
 				assertSettled(t, f, steps, unhealthy, &migrated)
@@ -100,8 +101,10 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrated *bool) {
 	t.Helper()
 	// The host comes back and starts the service on whatever is there.
-	if err := f.updater.Method.Start(t.Context()); err != nil {
-		t.Fatal(err)
+	if update.CheckState(f.updater.Product, f.dataDir) == nil {
+		if err := f.updater.Method.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.updater.Running = afterCut(f, "0.28.0")
 	f.updater.Source = fakeSource{latest: "v" + f.updater.Running}

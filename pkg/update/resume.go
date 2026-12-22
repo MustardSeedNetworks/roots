@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // An update can lose power after it stopped the service. What is then on the
@@ -107,6 +108,13 @@ func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
 		}
 	}
 	return "", attempt{}, false
+}
+
+// Unfinished reports an update or a rollback that was cut short. A product that
+// decides itself whether its scheduled run has anything to do ([Due]) asks this
+// first: such a run has, whatever the mode is and with no request waiting.
+func Unfinished(product Product, dataDir string, trust securedir.Options) bool {
+	return (&Updater{Product: product, DataDir: dataDir, DataDirTrust: trust}).unfinished()
 }
 
 // unfinished reports an update or a rollback that was cut short.

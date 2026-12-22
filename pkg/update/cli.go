@@ -253,7 +253,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 }
 
 func (c CLI) unfinished() bool {
-	return (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).unfinished()
+	return Unfinished(c.Product, c.DataDir, c.DataDirTrust)
 }
 
 func (c CLI) sayUnfinished() error {

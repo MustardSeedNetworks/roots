@@ -166,8 +166,8 @@ func (u *Updater) checkHold(to string) error {
 
 // step reports a change made by a rollback.
 func (u *Updater) step() {
-	if u.afterStep != nil {
-		u.afterStep()
+	if u.AfterStep != nil {
+		u.AfterStep()
 	}
 }
 
@@ -251,14 +251,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	if err = u.keepCurrentState(dir); err != nil {
 		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
 	}
-	if err = u.saveUnsettled(running, point.Version); err != nil {
-		return "", errors.Join(fmt.Errorf("record the rollback: %w", err), u.Method.Start(ctx))
-	}
-	err = restoreState(u.DataDir, filepath.Join(dir, stateName), u.Product.KeepOnRollback, u.step)
-	if err == nil && u.AfterRestore != nil {
-		err = u.AfterRestore(ctx, filepath.Join(dir, currentName), u.DataDir)
-		u.step()
-	}
+	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, u.adapt(ctx, filepath.Join(dir, currentName)))
 	if err == nil {
 		err = u.install(ctx, u.Method.Reapply, previous, point.Version)
 	}
@@ -267,6 +260,21 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", u.goForward(ctx, log, point, next, err)
 	}
 	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// adapt is AfterRestore for restoreState. An attempt after one that was cut
+// short also carries over what the service, if it was started in between, has
+// saved since newer was taken.
+func (u *Updater) adapt(ctx context.Context, newer string) func(prepared string, again, whole bool) error {
+	if u.AfterRestore == nil {
+		return nil
+	}
+	return func(prepared string, again, whole bool) error {
+		if err := u.AfterRestore(ctx, newer, prepared); err != nil || !again || !whole {
+			return err
+		}
+		return u.AfterRestore(ctx, u.DataDir, prepared)
+	}
 }
 
 // keepCurrentState copies the state the rollback replaces into the rollback
@@ -306,7 +314,7 @@ func (u *Updater) goForward(
 		}
 		u.step()
 	}
-	if restored, err := u.restore(ctx, u.Method.Apply, next, current, running); err != nil {
+	if restored, err := u.restore(ctx, u.Method.Apply, next, current, running, nil); err != nil {
 		return restoreFailure(log, attempt, running, cause, err, restored, current)
 	}
 	if err := flushInstalled(); err != nil {
@@ -375,11 +383,12 @@ func (u *Updater) restore(
 	ctx context.Context,
 	apply func(context.Context, string) error,
 	artifact, state, version string,
+	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
 	if err = u.Method.Stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
-	if err = restoreState(u.DataDir, state, u.Product.KeepOnRollback, u.step); err != nil {
+	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, adapt); err != nil {
 		return false, fmt.Errorf("restore the state copy: %w", err)
 	}
 	return true, u.install(ctx, apply, artifact, version)

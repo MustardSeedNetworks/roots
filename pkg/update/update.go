@@ -74,23 +74,32 @@ type Updater struct {
 	HealthTimeout time.Duration
 	Log           *slog.Logger
 	// AfterRestore carries something from the newer state into an older one
-	// that was just put back, before the older release is installed on it: for
-	// what a whole kept file ([Product.KeepOnRollback]) is too coarse for. It
-	// runs with the service stopped, for a rollback and for the undoing of a
-	// failed update. current is a whole copy of the newer data directory, less
-	// the lock files and the kept entries, taken with the service stopped: a
-	// database is there with its write-ahead log. The hook may read it and must
-	// not change it. It is empty when the copy could not be made. An error
-	// fails the step as a failed install does. A rollback that was cut short
-	// runs it again, with the same current, so it must be safe to repeat.
-	AfterRestore func(ctx context.Context, current, dataDir string) error
+	// that is about to go live, for what a whole kept file
+	// ([Product.KeepOnRollback]) is too coarse for. It runs with the service
+	// stopped, for a rollback and for the undoing of a failed update, and an
+	// error fails that as a failed install does.
+	//
+	// prepared is the older state, in a directory beside the data directory:
+	// nothing uses it until the hook has returned. newer is a data directory to
+	// read and not to change, a database's write-ahead log included. It is
+	// empty when the newer state could not be kept.
+	//
+	// After an attempt that was cut short the hook runs again on a fresh
+	// prepared. If the live state is of one version it then runs twice: with
+	// the state from before the first attempt, and with the live one, which the
+	// service may have changed since. The second call must not undo what the
+	// first one tightened.
+	AfterRestore func(ctx context.Context, newer, prepared string) error
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
 	request *Request
-	// afterStep is called after each change a rollback makes, so that tests
-	// can stop it there.
-	afterStep func()
+	// oneByOne makes a restore move entries where it could swap directories,
+	// for tests.
+	oneByOne bool
+	// AfterStep is called after each change that putting a state back makes. It
+	// is for tests, a product's too, which stop there as a power cut would.
+	AfterStep func()
 }
 
 // Run answers the waiting request, or the automatic install mode when none is
@@ -271,17 +280,12 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 		}
 	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
-		if u.AfterRestore != nil {
-			if err := u.AfterRestore(ctx, current, u.DataDir); err != nil {
-				return err
-			}
-		}
 		if err := atomicfile.WriteFile(restored, []byte("{}\n"), 0o600); err != nil {
 			return err
 		}
 		u.step()
 		return u.Method.Reapply(ctx, artifact)
-	}, previous, filepath.Join(work, stateName), from)
+	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
 }
 
 // fetch downloads and verifies the target release and the running one, and
