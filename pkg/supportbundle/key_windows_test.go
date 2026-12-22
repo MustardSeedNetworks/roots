@@ -64,8 +64,8 @@ func serviceTree(t *testing.T) *os.Root {
 	return root
 }
 
-// sddl is the owner and access list of name, without the AI flag: it only
-// records that Windows computed the list, and grants nothing.
+// sddl is the owner and access list of name, without the auto-inherited flag:
+// it only records that Windows computed the list, and grants nothing.
 func sddl(t *testing.T, root *os.Root, name string) string {
 	t.Helper()
 	sd, err := windows.GetNamedSecurityInfo(filepath.Join(root.Name(), name), windows.SE_FILE_OBJECT,

@@ -87,7 +87,8 @@ func TestCopyStateIsClosedToAnotherUser(t *testing.T) {
 	if err := update.CopyState(f.dataDir, copied); err != nil {
 		t.Fatalf("CopyState: %v", err)
 	}
-	// AI only records that Windows computed the list; it grants nothing.
+	// The auto-inherited flag only records that Windows computed the list; it
+	// grants nothing.
 	want := strings.Replace(readSDDL(t, f.dataDir), "D:PAI", "D:P", 1)
 	if got := readSDDL(t, copied); got != want {
 		t.Errorf("the copy's access control = %s, want the data directory's %s", got, want)
