@@ -97,7 +97,7 @@ type hold struct {
 // stagingDir creates this attempt's private directory beside the data
 // directory.
 func (u *Updater) stagingDir() (string, error) {
-	dir := filepath.Join(filepath.Dir(u.DataDir), "."+u.Product.Name+"-update-"+rand.Text())
+	dir := filepath.Join(filepath.Dir(u.DataDir), u.stagingPrefix()+rand.Text())
 	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
 		return "", fmt.Errorf("create the staging directory: %w", err)
 	}
@@ -205,6 +205,9 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", fmt.Errorf("read the rollback point: %w", err)
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
+	if u.revertCutShort() {
+		resumeService(u.Method)
+	}
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
 		if err != nil {
@@ -247,6 +250,9 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	}
 	if err = u.keepCurrentState(dir); err != nil {
 		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
+	}
+	if err = u.saveUnsettled(running, point.Version); err != nil {
+		return "", errors.Join(fmt.Errorf("record the rollback: %w", err), u.Method.Start(ctx))
 	}
 	err = restoreState(u.DataDir, filepath.Join(dir, stateName), u.Product.KeepOnRollback, u.step)
 	if err == nil && u.AfterRestore != nil {

@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+)
+
+// An update can lose power after it stopped the service. What is then on the
+// host may not start: a release that fails, or the state of two versions. The
+// staging directory holds both verified releases and the state copy, so the
+// attempt is marked there before the new release goes on, and the next run of
+// the verb, for whatever reason it was started, settles it first and without
+// the network. A new release that came up is kept. Anything else is undone.
+
+const (
+	attemptName = "attempt.json"
+	// restoredName says that the undoing got as far as putting the previous
+	// release back on its whole state.
+	restoredName = "restored.json"
+)
+
+// attempt is the update a staging directory belongs to.
+type attempt struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// errUpdateCutShort is the failure of an update whose own went with the run
+// that was cut short.
+var errUpdateCutShort = errors.New("it was cut short before the new release was healthy")
+
+func (u *Updater) stagingPrefix() string { return "." + u.Product.Name + "-update-" }
+
+// markAttempt records a in work. From here until the mark is removed, a later
+// run settles the update.
+func (u *Updater) markAttempt(work string, a attempt) error {
+	encoded, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if err = atomicfile.WriteFile(filepath.Join(work, attemptName), encoded, 0o600); err != nil {
+		return err
+	}
+	u.step()
+	return u.saveUnsettled(a.From, a.To)
+}
+
+// saveUnsettled tells the daemon, which cannot see the staging directory, that
+// an attempt is under way. The attempt's outcome replaces it.
+func (u *Updater) saveUnsettled(from, to string) error {
+	if err := SaveStatus(u.DataDir, Status{
+		At: time.Now().UTC(), Outcome: OutcomeUnsettled, From: from, To: to,
+	}); err != nil {
+		return err
+	}
+	u.step()
+	return nil
+}
+
+// cutShortUpdate finds a marked attempt beside the data directory. Only a
+// directory that is the verb's own counts: anyone may be able to create one
+// there.
+func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
+	parent := filepath.Dir(u.DataDir)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return "", attempt{}, false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), u.stagingPrefix()) {
+			continue
+		}
+		dir := filepath.Join(parent, entry.Name())
+		if readPrivate(dir, attemptName, u.DataDirTrust, &a) == nil {
+			return dir, a, true
+		}
+	}
+	return "", attempt{}, false
+}
+
+// unfinished reports an update or a rollback that was cut short.
+func (u *Updater) unfinished() bool {
+	_, _, found := u.cutShortUpdate()
+	return found || u.revertCutShort()
+}
+
+// comesUp reports whether version is running healthy, starting the service if
+// it is not up yet.
+func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
+	err := u.Health(ctx, version)
+	if err != nil {
+		err = u.startHealthy(ctx, version)
+	}
+	if err != nil {
+		log.WarnContext(ctx, "the installed release does not come up", "event", "update.not_healthy",
+			"version", version, "error", err)
+	}
+	return err == nil
+}
+
+// reinstall puts the package of a release that is up on again, on the state it
+// has. The package manager may have been cut off too: a release can run while
+// dpkg has it on record as half installed, and refuses everything else.
+func (u *Updater) reinstall(
+	ctx context.Context, work, version string, apply func(context.Context, string) error,
+) error {
+	artifact, err := u.verifyKept(filepath.Join(work, version), version)
+	if err != nil {
+		return err
+	}
+	if err = u.Method.Stop(ctx); err != nil {
+		return fmt.Errorf("stop the service: %w", err)
+	}
+	if err = u.install(ctx, apply, artifact, version); err != nil {
+		return fmt.Errorf("repair the installation of %s: %w", version, err)
+	}
+	return nil
+}
+
+// resume settles the attempt in work. It runs under the run lock.
+func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a attempt) (string, error) {
+	log = log.With("from", a.From, "to", a.To, "method", u.Method.Name())
+	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
+	ctx = context.WithoutCancel(ctx)
+
+	resumeService(u.Method)
+
+	// Until the undoing begins the state is whole, and so it is again once the
+	// previous release goes back on. In between it may be of two versions.
+	untouched := !exists(filepath.Join(work, stateName+begunSuffix))
+	restored := exists(filepath.Join(work, restoredName))
+	switch running := strings.TrimPrefix(u.Running, "v"); {
+	case running == a.To && untouched && u.comesUp(ctx, log, a.To):
+		if err := u.reinstall(ctx, work, a.To, u.Method.Apply); err != nil {
+			return "", err
+		}
+		return a.To, u.installed(ctx, log, work, a)
+	case running == a.From && (untouched || restored) && u.comesUp(ctx, log, a.From):
+		// The service has been saving since: the state copy is the older one.
+		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
+			return "", err
+		}
+		return "", errors.Join(
+			fmt.Errorf("%w: the update to %s was cut short, and %s is still running", ErrRolledBack, a.To, a.From),
+			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+	}
+	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
+	if err != nil {
+		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
+	}
+	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort)
+}

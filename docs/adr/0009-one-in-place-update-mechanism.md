@@ -79,8 +79,28 @@ it was asked for, starts the restore over before anything else. It must not pick
 up where the last one stopped: the host may have started the newer release
 meanwhile, on data that was half back. A rollback that failed and is
 putting the running release back is marked, so a second run continues in that
-direction. The undoing of a failed update has no such second run: its state copy
-stays beside the data directory for an administrator.
+direction.
+
+**An update that is cut short (2026-12-22).** After the service has stopped and
+its state is copied, and before the new release goes on, the verb marks the
+attempt in its staging directory, which holds both verified releases. The next
+run settles a marked attempt first, whatever the mode is and without the
+network:
+
+- The new release, if it is installed and comes up, is kept.
+- The old release, if it is still installed and comes up on state no undoing had
+  begun to replace, is kept with everything it saved since.
+- Anything else is undone from the start, state and release.
+
+A release that is kept has its package installed again, because the package
+manager may have been cut off too: `dpkg` can have a running release on record
+as half installed. `update-status.json` says `unsettled` from the mark to the
+outcome, so the daemon can tell an operator what to run (`Status.CutShort`). A
+new release whose program cannot run at all cannot settle anything; the steps by
+hand are in [update-recovery.md](../update-recovery.md).
+
+A host only recovers when the verb runs, so each product's trigger also fires
+once after a boot.
 
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged

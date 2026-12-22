@@ -103,9 +103,10 @@ func (f *fixture) assertState(t *testing.T, old bool) {
 	}
 }
 
-// afterCut is the version whose binary the cut left installed.
-func afterCut(f *fixture) string {
-	running := "0.29.0"
+// afterCut is the version whose binary the cut left installed, when before was
+// installed at the start.
+func afterCut(f *fixture, before string) string {
+	running := before
 	for _, call := range f.method.calls {
 		if version, ok := strings.CutPrefix(call, "reapply v"); ok {
 			running = version
@@ -283,7 +284,7 @@ func cutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
 // left installed.
 func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy string) {
 	t.Helper()
-	f.updater.Running = afterCut(f)
+	f.updater.Running = afterCut(f, "0.29.0")
 	boot(t, f)
 	_, pointErr := os.Lstat(filepath.Join(rollbackDir(f), "point.json"))
 	started := pointErr == nil

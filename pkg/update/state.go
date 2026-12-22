@@ -118,10 +118,10 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 const begunSuffix = ".restoring"
 
 // leftAlone reports whether a restore never touches name: the update's own
-// lock and choice, and the offer to roll back, which a rollback that was cut
-// short still needs.
+// lock, choice and status, and the offer to roll back, which a rollback that
+// was cut short still needs.
 func leftAlone(name string) bool {
-	return name == RunLockName || name == SettingsName || name == RollbackName
+	return name == RunLockName || name == SettingsName || name == StatusName || name == RollbackName
 }
 
 // restoreState puts the copy taken by CopyState back in dataDir, except for

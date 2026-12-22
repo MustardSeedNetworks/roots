@@ -336,7 +336,14 @@ const (
 	// OutcomeHeld is an automatic run that found only the release an
 	// administrator rolled back.
 	OutcomeHeld Outcome = "held"
+	// OutcomeUnsettled is an update or a rollback under way. One that keeps it
+	// was cut short ([Status.CutShort]).
+	OutcomeUnsettled Outcome = "unsettled"
 )
+
+// settleGrace is longer than any update takes to end once the service is up
+// to be asked about it.
+const settleGrace = 5 * time.Minute
 
 // Status is the outcome of the last update attempt, for the UI.
 type Status struct {
@@ -345,6 +352,13 @@ type Status struct {
 	From    string    `json:"from"`
 	To      string    `json:"to,omitempty"`
 	Error   string    `json:"error,omitempty"`
+}
+
+// CutShort reports an attempt that started and never ended, by a power failure
+// say. The product then tells the operator to run `<product> update`, which
+// finishes it before anything else.
+func (st Status) CutShort(now time.Time) bool {
+	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
 // maxStatusError keeps a long error from pushing the file past its cap.

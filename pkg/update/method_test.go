@@ -196,3 +196,33 @@ func TestDebInstallIsNoninteractive(t *testing.T) {
 		t.Fatalf("Apply ran %v; want %v", calls, want)
 	}
 }
+
+// The daemon an update has to stop may be the one that does not start, and
+// launchctl refuses to signal a daemon that is not running.
+func TestDarwinStopAcceptsADaemonThatIsDown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		print   string
+		stopped bool
+	}{
+		"down":           {"system/com.widget = {\n\tstate = not running\n\truns = 7\n}", true},
+		"still up":       {"system/com.widget = {\n\tstate = running\n\tpid = 812\n}", false},
+		"cannot be seen": {"", false},
+	} {
+		run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if args[0] == "print" && tc.print != "" {
+				return []byte(tc.print), nil
+			}
+			if args[0] == "kill" || args[0] == "print" {
+				return nil, errors.New("exit status 3")
+			}
+			return nil, nil
+		}
+		m, err := update.Detect(t.Context(), run, widget, "darwin", widget.DarwinBinary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = m.Stop(t.Context()); (err == nil) != tc.stopped {
+			t.Errorf("%s: Stop = %v, want accepted: %v", name, err, tc.stopped)
+		}
+	}
+}

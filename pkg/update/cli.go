@@ -199,6 +199,9 @@ func (c CLI) configure(args Args) error {
 // not wait a day for the next timer. Nothing it finds is an error except a
 // failed install.
 func (c CLI) scheduled(ctx context.Context) error {
+	if c.unfinished() {
+		return c.settle(ctx)
+	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
 		c.Log.InfoContext(ctx, "an install request was dropped: updates are off, "+
@@ -249,6 +252,34 @@ func (c CLI) scheduled(ctx context.Context) error {
 	return err
 }
 
+func (c CLI) unfinished() bool {
+	return (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).unfinished()
+}
+
+func (c CLI) sayUnfinished() error {
+	_, err := fmt.Fprintln(c.Out, "An earlier update was cut short. Finishing it first.")
+	return err
+}
+
+// settle finishes an update or a rollback that was cut short, whatever the
+// mode says: the service may not start until it has. It needs no network.
+func (c CLI) settle(ctx context.Context) error {
+	if err := c.sayUnfinished(); err != nil {
+		return err
+	}
+	installed, err := c.install(ctx, DefaultSource, nil)
+	switch {
+	case errors.Is(err, ErrRunActive):
+		c.Log.InfoContext(ctx, "a run is active; the update that was cut short waits for it to end",
+			"event", "update.skipped", "reason", "run_active")
+		return nil
+	case err != nil:
+		return err
+	}
+	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, ""))
+	return err
+}
+
 // keepAutomatic turns an automatic install that a run blocked into a request
 // naming the release it waits to install, which the service raises again when
 // the run's last hold is released. It stays an automatic install: the hold and
@@ -289,6 +320,11 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 		source = args.Source
 	}
 	held := (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).held()
+	if c.unfinished() {
+		if err = c.sayUnfinished(); err != nil {
+			return err
+		}
+	}
 	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "cli"}
 	installed, err := c.install(ctx, source, &req)
 	switch {

@@ -136,3 +136,20 @@ func TestWindowsServiceIsNotRestartedWhenItsEnvironmentWasKept(t *testing.T) {
 		t.Fatal("the service was stopped again with nothing to restore")
 	}
 }
+
+// A run that was cut short left the service stopped. The process that settles
+// it did not stop it, and has to start it all the same.
+func TestWindowsServiceStartsWhatAnEarlierRunStopped(t *testing.T) {
+	h := &fakeHandle{state: svc.Stopped}
+	c := controllerFor(h)
+	resumeService(windowsMethod{service: c})
+	if err := c.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatalf("Start = %v", err)
+	}
+	if h.starts != 1 || h.state != svc.Running {
+		t.Fatalf("after Start: starts %d, state %d", h.starts, h.state)
+	}
+}

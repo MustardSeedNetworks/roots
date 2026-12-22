@@ -156,13 +156,15 @@ func (m rpmMethod) Asset(version, goarch string) (string, error) {
 	return m.unit + "-" + version + "-1." + arch + ".rpm", nil
 }
 
+// Apply replaces the same version too: settling an update that was cut short
+// installs a package again that rpm may already have on record.
 func (m rpmMethod) Apply(ctx context.Context, path string) error {
-	_, err := m.run(ctx, "rpm", "-U", path)
+	_, err := m.run(ctx, "rpm", "-U", "--replacepkgs", path)
 	return err
 }
 
 func (m rpmMethod) Reapply(ctx context.Context, path string) error {
-	_, err := m.run(ctx, "rpm", "-U", "--oldpackage", path)
+	_, err := m.run(ctx, "rpm", "-U", "--replacepkgs", "--oldpackage", path)
 	return err
 }
 
@@ -196,9 +198,24 @@ func (m darwinMethod) Reapply(ctx context.Context, path string) error {
 
 // Stop uses SIGTERM: the plist restarts the daemon only after a crash, so a
 // clean exit stays down until the package bootstraps it again.
+//
+// launchctl refuses to signal a daemon that is not running. That is no failure
+// here: the daemon an update has to stop may be the one that will not start.
 func (m darwinMethod) Stop(ctx context.Context) error {
 	_, err := m.run(ctx, "launchctl", "kill", "SIGTERM", m.target)
-	return err
+	if err == nil {
+		return nil
+	}
+	out, printErr := m.run(ctx, "launchctl", "print", m.target)
+	if printErr != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "pid = ") {
+			return err
+		}
+	}
+	return nil
 }
 
 // Start starts the daemon if the package's postinstall did not. Without -k a
@@ -229,6 +246,9 @@ type serviceController interface {
 	Installed() bool
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
+	// Resume says that an earlier process stopped the service, so Start has
+	// to start it again.
+	Resume()
 }
 
 // windowsMethod is the release zip. A running executable can be renamed but
@@ -277,6 +297,14 @@ func (m windowsMethod) Start(ctx context.Context) error {
 		return nil
 	}
 	return m.service.Start(ctx)
+}
+
+// resumeService tells method that a run that was cut short had stopped the
+// service, for the methods that otherwise start only what they stopped.
+func resumeService(method Method) {
+	if m, ok := method.(windowsMethod); ok && m.service != nil {
+		m.service.Resume()
+	}
 }
 
 // Restarts is zero: the Windows service manager keeps no restart counter, so a
