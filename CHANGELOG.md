@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.72.1](https://github.com/MustardSeedNetworks/roots/compare/v0.72.0...v0.72.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **securedir:** leave the service its files after an administrator's command ([#682](https://github.com/MustardSeedNetworks/roots/issues/682)) ([640e004](https://github.com/MustardSeedNetworks/roots/commit/640e004a3532b7bd831897539ffa5b3d304e145d))
+* **truststore:** keep install-ca going when an old root cannot be removed ([#680](https://github.com/MustardSeedNetworks/roots/issues/680)) ([b61336b](https://github.com/MustardSeedNetworks/roots/commit/b61336b1e141544a7bd992d65d69d71a2250192d))
+
 ## [0.72.0](https://github.com/MustardSeedNetworks/roots/compare/v0.71.2...v0.72.0) (2026-12-22)
 
 
