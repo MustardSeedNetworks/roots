@@ -22,10 +22,16 @@ func TestCreateFileWritesANewFile(t *testing.T) {
 	if _, err = file.WriteString("archive"); err != nil {
 		t.Fatal(err)
 	}
+	if info, statErr := file.Stat(); statErr != nil || info.Size() != int64(len("archive")) {
+		t.Fatalf("Stat of the open file = %v, %v", info, statErr)
+	}
+	if err = file.Chmod(0o600); err != nil {
+		t.Fatalf("Chmod of the open file: %v", err)
+	}
 	if err = file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != "archive" { // #nosec G304 -- test fixture
+	if got, readErr := fs.ReadFile(os.DirFS(filepath.Dir(path)), "backup.tar.gz"); readErr != nil || string(got) != "archive" {
 		t.Fatalf("read back %q, %v", got, readErr)
 	}
 	info, err := os.Stat(path)
@@ -71,7 +77,7 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 			t.Errorf("CreateFile(%s) = %v, %v; want ErrExist", filepath.Base(path), file, err)
 		}
 	}
-	if got, err := os.ReadFile(existing); err != nil || string(got) != "kept" { // #nosec G304 -- test fixture
+	if got, err := fs.ReadFile(os.DirFS(dir), "existing"); err != nil || string(got) != "kept" {
 		t.Errorf("existing file = %q, %v", got, err)
 	}
 	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {

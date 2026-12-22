@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -22,76 +23,78 @@ func ShareWithDataDir(string, string) error { return nil }
 // directory's ACL.
 func shareInDataDir(*os.Root, string) error { return nil }
 
-// enableCopyPrivileges turns on the backup and restore privileges an elevated
-// token holds but leaves off. The data directory may hold a key that denies
-// Administrators its content (securedir's ExcludeAdministrators): the verb has
-// to copy it, and give the copy its owner, when an administrator runs it.
-func enableCopyPrivileges() error {
-	var token windows.Token
-	err := windows.OpenProcessToken(windows.CurrentProcess(),
-		windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token)
+// makeStateDir creates dst for a copy of src with src's own access control from
+// the start. Under a parent such as %ProgramData% an inherited one would let
+// other users into the copy.
+func makeStateDir(src *os.Root, dst string, _ fs.FileMode) error {
+	owner, dacl, _, err := accessControl(src, ".")
 	if err != nil {
-		return fmt.Errorf("open the process token: %w", err)
+		return err
 	}
-	defer token.Close()
-	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
-		wide, nameErr := windows.UTF16PtrFromString(name)
-		if nameErr != nil {
-			return nameErr
-		}
-		privileges := windows.Tokenprivileges{PrivilegeCount: 1}
-		privileges.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
-		if err = windows.LookupPrivilegeValue(nil, wide, &privileges.Privileges[0].Luid); err != nil {
-			return fmt.Errorf("look up %s: %w", name, err)
-		}
-		// A token without the privilege is no error here: only a file that
-		// needs it then fails, by name.
-		if err = windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
-			return fmt.Errorf("enable %s: %w", name, err)
-		}
+	sd, err := windows.NewSecurityDescriptor()
+	if err == nil {
+		err = sd.SetOwner(owner, false)
+	}
+	if err == nil {
+		err = sd.SetDACL(dacl, true, false)
+	}
+	if err == nil {
+		err = sd.SetControl(windows.SE_DACL_PROTECTED, windows.SE_DACL_PROTECTED)
+	}
+	if err != nil {
+		return fmt.Errorf("build the access control of %s: %w", dst, err)
+	}
+	attributes := &windows.SecurityAttributes{SecurityDescriptor: sd}
+	attributes.Length = uint32(unsafe.Sizeof(*attributes))
+	name, err := windows.UTF16PtrFromString(dst)
+	if err != nil {
+		return err
+	}
+	if err = windows.CreateDirectory(name, attributes); err != nil {
+		return &os.PathError{Op: "mkdir", Path: dst, Err: err}
 	}
 	return nil
 }
 
-// openForCopy opens name for CopyState, using the backup privilege.
-func openForCopy(root *os.Root, name string) (*os.File, error) {
-	return root.OpenFile(name, os.O_RDONLY|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+// accessControl reads the owner and DACL of name under root, and whether the
+// DACL is protected: the entry's own rather than its directory's.
+func accessControl(root *os.Root, name string) (owner *windows.SID, dacl *windows.ACL, protected bool, err error) {
+	file, err := securedir.OpenForBackup(root, name)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer file.Close()
+	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("read the access control of %s: %w", name, err)
+	}
+	control, _, controlErr := sd.Control()
+	owner, _, ownerErr := sd.Owner()
+	dacl, _, daclErr := sd.DACL()
+	if err = errors.Join(controlErr, ownerErr, daclErr); err != nil {
+		return nil, nil, false, fmt.Errorf("read the access control of %s: %w", name, err)
+	}
+	return owner, dacl, control&windows.SE_DACL_PROTECTED != 0, nil
 }
 
 // copyAccess gives the copy of a file or directory the original's own access
-// control. Only a protected descriptor is the entry's own, as on the data
-// directory and on a key kept from Administrators; anything else inherits, and
-// so does its copy, from a parent that has the original parent's. The data
-// directory itself always keeps what it had in force, inherited or not. dst is
-// inside the verb's private directory, so its path is safe to use.
+// control. Only a protected descriptor is the entry's own, as on a key kept
+// from Administrators; anything else inherits, and so does its copy, from a
+// parent that has the original parent's. dst is inside the verb's private
+// directory, or has the data directory's own access control, so its path is
+// safe to use.
 func copyAccess(src, dst *os.Root, name string, info fs.FileInfo) error {
-	if info.Mode()&fs.ModeSymlink != 0 {
+	if info.Mode()&fs.ModeSymlink != 0 || name == "." {
 		return nil
 	}
-	file, err := openForCopy(src, name)
-	if err != nil {
+	owner, dacl, protected, err := accessControl(src, name)
+	if err != nil || !protected {
 		return err
-	}
-	defer file.Close()
-	const parts = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
-	sd, err := windows.GetSecurityInfo(windows.Handle(file.Fd()), windows.SE_FILE_OBJECT, parts)
-	if err != nil {
-		return fmt.Errorf("read the access control of %s: %w", name, err)
-	}
-	control, _, err := sd.Control()
-	if err != nil {
-		return err
-	}
-	if control&windows.SE_DACL_PROTECTED == 0 && name != "." {
-		return nil
-	}
-	owner, _, ownerErr := sd.Owner()
-	dacl, _, daclErr := sd.DACL()
-	if err = errors.Join(ownerErr, daclErr); err != nil {
-		return fmt.Errorf("read the access control of %s: %w", name, err)
 	}
 	err = windows.SetNamedSecurityInfo(filepath.Join(dst.Name(), name), windows.SE_FILE_OBJECT,
-		parts|windows.PROTECTED_DACL_SECURITY_INFORMATION, owner, nil, dacl, nil)
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
 	if err != nil {
 		return fmt.Errorf("copy the access control of %s: %w", name, err)
 	}

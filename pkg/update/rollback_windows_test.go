@@ -3,12 +3,16 @@
 package update_test
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -68,6 +72,39 @@ func TestRollbackPointIsPrivateUnderAnOpenParent(t *testing.T) {
 	if err = securedir.Verify(canonical, trust); err != nil {
 		t.Fatalf("the rollback point is not a private tree: %v", err)
 	}
+}
+
+// A copy kept beside the data directory, as a restore keeps one, is no more
+// open than the data directory, whatever its parent grants.
+func TestCopyStateIsClosedToAnotherUser(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	user := update.TestDataDirTrust(t).ExtraTrustedSIDs[0]
+	trusted := "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + user + ")"
+	parent := filepath.Dir(f.dataDir)
+	setDACL(t, parent, trusted+"(A;OICI;0x1200a9;;;WD)")
+	setDACL(t, f.dataDir, trusted)
+	copied := filepath.Join(parent, "copy")
+	if err := update.CopyState(f.dataDir, copied); err != nil {
+		t.Fatalf("CopyState: %v", err)
+	}
+	// The auto-inherited flag only records that Windows computed the list; it
+	// grants nothing.
+	want := strings.Replace(readSDDL(t, f.dataDir), "D:PAI", "D:P", 1)
+	if got := readSDDL(t, copied); got != want {
+		t.Errorf("the copy's access control = %s, want the data directory's %s", got, want)
+	}
+	ordinary := filepath.Join(parent, "ordinary")
+	if err := os.WriteFile(ordinary, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	windowstest.AsAnotherUser(t, func() {
+		if _, err := os.ReadFile(ordinary); err != nil {
+			t.Errorf("the other user cannot read an ordinary file, so this proves nothing: %v", err)
+		}
+		if _, err := os.ReadFile(filepath.Join(copied, "widget.db")); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("the other user's read = %v, want permission denied", err)
+		}
+	})
 }
 
 // A TLS key kept from Administrators comes back from a rollback with the owner

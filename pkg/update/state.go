@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // The state copy makes a database migration by the new version undoable
@@ -25,9 +26,6 @@ import (
 // CopyState copies the data directory src to dst, which must not exist,
 // keeping modes, ownership, access control and symlinks.
 func CopyState(src, dst string) error {
-	if err := enableCopyPrivileges(); err != nil {
-		return err
-	}
 	srcRoot, err := OpenDataDir(src)
 	if err != nil {
 		return err
@@ -37,7 +35,7 @@ func CopyState(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Mkdir(dst, info.Mode().Perm()); err != nil {
+	if err = makeStateDir(srcRoot, dst, info.Mode().Perm()); err != nil {
 		return err
 	}
 	dstRoot, err := os.OpenRoot(dst)
@@ -79,7 +77,7 @@ func CopyState(src, dst string) error {
 }
 
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
-	in, err := openForCopy(src, name)
+	in, err := securedir.OpenForBackup(src, name)
 	if err != nil {
 		return err
 	}

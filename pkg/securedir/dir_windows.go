@@ -694,6 +694,10 @@ func markForDeletion(handle windows.Handle) {
 		(*byte)(unsafe.Pointer(&disposition)), uint32(unsafe.Sizeof(disposition)))
 }
 
+// newFileAccess is what the creator of a new file holds on it: writing it, and
+// what [os.File]'s Stat and Chmod ask for.
+const newFileAccess = windows.GENERIC_WRITE | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES
+
 func createFile(path string) (*os.File, error) {
 	base := filepath.Base(path)
 	if err := plainName(base); err != nil {
@@ -712,7 +716,7 @@ func createFile(path string) (*os.File, error) {
 		return nil, fmt.Errorf("securedir: %w", err)
 	}
 	defer dir.Close()
-	handle, err := ntOpen(windows.Handle(dir.Fd()), base, windows.GENERIC_WRITE|windows.READ_CONTROL,
+	handle, err := ntOpen(windows.Handle(dir.Fd()), base, newFileAccess,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, sd)
 	if err != nil {
 		return nil, fmt.Errorf("securedir: %w", &os.PathError{Op: "create", Path: path, Err: err})

@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // Swap replaces a set of live files as one change. [Swap.Write] stages each
@@ -61,11 +63,32 @@ type createdDir struct {
 // original set aside by an interrupted commit is still there, Write refuses
 // and names it rather than lose it.
 func (s *Swap) Write(dir *os.Root, name string, body io.Reader, mode fs.FileMode) error {
-	if err := s.admit(dir, name); err != nil {
-		return err
-	}
 	if mode&^fs.ModePerm != 0 {
 		return fmt.Errorf("supportbundle: mode %v for %s is not plain permission bits", mode, name)
+	}
+	return s.stage(dir, name, body, mode, func(staged string) (*os.File, error) {
+		return dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	})
+}
+
+// WriteKey is [Swap.Write] for a private key only the service may read. On
+// Windows the staged file is created with that access control
+// ([securedir.CreateKey]), so the key is never in dir under the directory's
+// own; a service that finds a wider one refuses the key. trust is what the
+// service checks its directory with. An elevated administrator can replace a
+// key they cannot read, and a failed Commit puts it back as it was.
+func (s *Swap) WriteKey(dir *os.Root, name string, body io.Reader, trust securedir.Options) error {
+	return s.stage(dir, name, body, 0o600, func(staged string) (*os.File, error) {
+		return securedir.CreateKey(dir, staged, trust)
+	})
+}
+
+// stage is Write with the staged file created by create.
+func (s *Swap) stage(
+	dir *os.Root, name string, body io.Reader, mode fs.FileMode, create func(staged string) (*os.File, error),
+) error {
+	if err := s.admit(dir, name); err != nil {
+		return err
 	}
 	own, err := rootOwner(dir)
 	if err != nil {
@@ -82,7 +105,7 @@ func (s *Swap) Write(dir *os.Root, name string, body io.Reader, mode fs.FileMode
 		return err
 	}
 	staged := sideName(name, stagedTag)
-	if err = writeStaged(dir, staged, body, mode, own); err != nil {
+	if err = writeStaged(dir, staged, body, mode, own, create); err != nil {
 		_ = dir.Remove(staged)
 		return err
 	}
@@ -115,7 +138,8 @@ func (s *Swap) Remove(dir *os.Root, name string) error {
 }
 
 // admit refuses a call after Commit or Abort, an unsafe name (a side file
-// included), and a second change to the same file.
+// included), and a second change to the same file. It also lets an elevated
+// administrator move and remove files that are kept from Administrators.
 func (s *Swap) admit(dir *os.Root, name string) error {
 	if s.done {
 		return errors.New("supportbundle: swap already committed or aborted")
@@ -131,7 +155,7 @@ func (s *Swap) admit(dir *os.Root, name string) error {
 			return fmt.Errorf("supportbundle: %s is already part of this swap", name)
 		}
 	}
-	return nil
+	return securedir.EnableBackupPrivileges()
 }
 
 // Commit installs every staged file and removes every marked one. If any step
@@ -302,8 +326,10 @@ func checkTarget(dir *os.Root, name string, own owner) (bool, error) {
 
 // writeStaged creates staged with exactly mode, whatever the umask, fills it
 // from body and flushes it, so the rename at commit installs complete content.
-func writeStaged(dir *os.Root, staged string, body io.Reader, mode fs.FileMode, own owner) error {
-	file, err := dir.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+func writeStaged(
+	dir *os.Root, staged string, body io.Reader, mode fs.FileMode, own owner, create func(string) (*os.File, error),
+) error {
+	file, err := create(staged)
 	if err != nil {
 		return fmt.Errorf("supportbundle: stage %s: %w", staged, err)
 	}
