@@ -185,8 +185,10 @@ func (c CLI) configure(args Args) error {
 // scheduled is what the update timer and the Install trigger run. It decides
 // from the data directory alone, before any network call, whether anything is
 // due, and whether a run holds the lock: a request made during a run is left
-// in place, and the service raises it again when the run ends. Nothing it
-// finds is an error except a failed install.
+// in place, and the service raises it again when the run ends. An automatic
+// install a run blocks is kept the same way, as a request ([CLI.keepAutomatic]),
+// so it does not wait a day for the next timer. Nothing it finds is an error
+// except a failed install.
 func (c CLI) scheduled(ctx context.Context) error {
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
@@ -210,7 +212,8 @@ func (c CLI) scheduled(ctx context.Context) error {
 	if active {
 		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
-		return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", ErrRunActive))
+		return errors.Join(c.keepAutomatic(trigger),
+			SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", ErrRunActive)))
 	}
 	c.Log.InfoContext(ctx, "update due", "event", "update.due", "trigger", string(trigger))
 	installed, err := c.install(ctx, settings.SourceSpec())
@@ -224,12 +227,29 @@ func (c CLI) scheduled(ctx context.Context) error {
 	case errors.Is(err, ErrRunActive):
 		c.Log.InfoContext(ctx, "a run started; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
-		return nil
+		return c.keepAutomatic(trigger)
 	case err != nil:
 		return err
 	}
 	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, ""))
 	return err
+}
+
+// keepAutomatic turns an automatic install that a run blocked into an install
+// request, which the service raises again when the run's last hold is
+// released. Due reports the automatic trigger only while no request waits, so
+// this never replaces an administrator's request, and a later scheduled run
+// during the same run finds the request and writes nothing. A manual or UI
+// install replaces it with its own.
+func (c CLI) keepAutomatic(trigger Trigger) error {
+	if trigger != TriggerAutomatic {
+		return nil
+	}
+	return SaveRequest(c.DataDir, Request{
+		Action:      ActionInstall,
+		RequestedAt: time.Now().UTC(),
+		By:          c.Product.Name + " (scheduled)",
+	})
 }
 
 // manual installs the newest release now, from --source or the saved source.

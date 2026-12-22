@@ -235,6 +235,89 @@ func TestCLIScheduledWaitsForARun(t *testing.T) {
 	if !strings.Contains(logged.String(), "reason=run_active") {
 		t.Errorf("log = %q", logged.String())
 	}
+	req, found, err := PendingRequest(dataDir)
+	if err != nil || !found || req.Action != ActionInstall || req.By != "widget (scheduled)" {
+		t.Fatalf("request = %+v, %v, %v; want the scheduled install kept", req, found, err)
+	}
+
+	// A second scheduled run during the same run finds the request and keeps
+	// it as it was.
+	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	again, found, err := PendingRequest(dataDir)
+	if err != nil || !found || again != req {
+		t.Errorf("request after a second run = %+v, %v, %v; want %+v", again, found, err, req)
+	}
+}
+
+// Only the automatic mode keeps a blocked install: in check mode nothing was
+// due, and an administrator's own request is left exactly as written.
+func TestCLIScheduledKeepsOnlyAnAutomaticInstall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		mode    Mode
+		pending *Request
+	}{
+		{name: "check mode", mode: ModeCheck},
+		{name: "an administrator's request", mode: ModeAutomatic, pending: &Request{Action: ActionInstall, By: "admin"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dataDir := filepath.Join(t.TempDir(), "data")
+			if err := os.Mkdir(dataDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveSettings(dataDir, Settings{Mode: tc.mode}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pending != nil {
+				if err := SaveRequest(dataDir, *tc.pending); err != nil {
+					t.Fatal(err)
+				}
+			}
+			release, err := NewRunGuard(dataDir).Acquire()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+
+			c, _, _ := testCLI(t, dataDir)
+			if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			req, found, err := PendingRequest(dataDir)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case tc.pending == nil && found:
+				t.Errorf("request %+v written", req)
+			case tc.pending != nil && (!found || req.By != tc.pending.By):
+				t.Errorf("request = %+v, %v; want the administrator's kept", req, found)
+			}
+		})
+	}
+}
+
+// A manual install answers a kept scheduled request: it replaces it with its
+// own, which the install takes, and never writes a scheduled one.
+func TestCLIManualClearsAKeptScheduledInstall(t *testing.T) {
+	t.Parallel()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveRequest(dataDir, Request{Action: ActionInstall, By: "widget (scheduled)"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, _ := testCLI(t, dataDir)
+	if err := c.Run(t.Context(), Args{}); err == nil {
+		t.Fatal("Run succeeded from a test binary")
+	}
+	if req, found, err := PendingRequest(dataDir); found || err != nil {
+		t.Errorf("request %+v left pending (%v)", req, err)
+	}
 }
 
 func TestOutcomeLine(t *testing.T) {
