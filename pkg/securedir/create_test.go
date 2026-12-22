@@ -103,19 +103,24 @@ func TestReplaceFile(t *testing.T) {
 	for name, existing := range map[string]string{"new": "", "replaced": "old contents, longer than the new"} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
+			root, err := os.OpenRoot(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
 			if existing != "" {
-				if err := os.WriteFile("map.json", []byte(existing), 0o600); err != nil {
+				if err = os.WriteFile("map.json", []byte(existing), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod("map.json", readableByAll); err != nil {
+				if err = root.Chmod("map.json", readableByAll); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := securedir.ReplaceFile("map.json", put("new")); err != nil {
+			if err = securedir.ReplaceFile("map.json", put("new")); err != nil {
 				t.Fatalf("ReplaceFile: %v", err)
 			}
-			if got, err := os.ReadFile("map.json"); err != nil || string(got) != "new" {
-				t.Errorf("read back %q, %v", got, err)
+			if got, readErr := os.ReadFile("map.json"); readErr != nil || string(got) != "new" {
+				t.Errorf("read back %q, %v", got, readErr)
 			}
 			info, err := os.Stat("map.json")
 			if err != nil {
