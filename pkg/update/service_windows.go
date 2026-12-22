@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -33,6 +35,13 @@ type serviceHandle interface {
 type scmService struct {
 	name string
 	open func() (serviceHandle, func(), error)
+	// readEnvironment and writeEnvironment are the service's own environment,
+	// which holds the settings an operator gave it.
+	readEnvironment  func() ([]string, error)
+	writeEnvironment func([]string) error
+	// environment is what the service had at the first Stop. A package that
+	// registers the service again drops it, so Start puts it back.
+	environment []string
 	// stopped records that Stop took a running service down, so Start brings
 	// back only what the update stopped: a service the operator left stopped
 	// stays stopped.
@@ -43,7 +52,12 @@ func newServiceController(name string) serviceController {
 	if name == "" {
 		return nil
 	}
-	return &scmService{name: name, open: func() (serviceHandle, func(), error) { return openService(name) }}
+	return &scmService{
+		name:             name,
+		open:             func() (serviceHandle, func(), error) { return openService(name) },
+		readEnvironment:  func() ([]string, error) { return readEnvironment(name) },
+		writeEnvironment: func(env []string) error { return writeEnvironment(name, env) },
+	}
 }
 
 func openService(name string) (serviceHandle, func(), error) {
@@ -78,6 +92,15 @@ func (c *scmService) Stop(ctx context.Context) error {
 		return err
 	}
 	defer closeFn()
+	if c.environment == nil {
+		if c.environment, err = c.readEnvironment(); err != nil {
+			return err
+		}
+	}
+	return c.stop(ctx, handle)
+}
+
+func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
 	st, err := handle.Query()
 	if err != nil {
 		return fmt.Errorf("query service: %w", err)
@@ -96,14 +119,17 @@ func (c *scmService) Stop(ctx context.Context) error {
 }
 
 func (c *scmService) Start(ctx context.Context) error {
-	if !c.stopped {
-		return nil
-	}
 	handle, closeFn, err := c.open()
 	if err != nil || handle == nil {
 		return err
 	}
 	defer closeFn()
+	if err = c.restoreEnvironment(ctx, handle); err != nil {
+		return err
+	}
+	if !c.stopped {
+		return nil
+	}
 	if err = handle.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("start service: %w", err)
 	}
@@ -111,6 +137,54 @@ func (c *scmService) Start(ctx context.Context) error {
 		return err
 	}
 	c.stopped = false
+	return nil
+}
+
+// restoreEnvironment gives the service the environment it had at the first
+// Stop. A running service read its environment when it started, so it is
+// stopped first, and Start starts it again.
+func (c *scmService) restoreEnvironment(ctx context.Context, handle serviceHandle) error {
+	if len(c.environment) == 0 {
+		return nil
+	}
+	current, err := c.readEnvironment()
+	if err != nil || slices.Equal(current, c.environment) {
+		return err
+	}
+	if err = c.stop(ctx, handle); err != nil {
+		return err
+	}
+	return c.writeEnvironment(c.environment)
+}
+
+const servicesKey = `SYSTEM\CurrentControlSet\Services\`
+
+// readEnvironment returns nil when the service has none.
+func readEnvironment(name string) ([]string, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.QUERY_VALUE)
+	if err != nil {
+		return nil, fmt.Errorf("read the settings of service %s: %w", name, err)
+	}
+	defer key.Close()
+	env, _, err := key.GetStringsValue("Environment")
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the environment of service %s: %w", name, err)
+	}
+	return env, nil
+}
+
+func writeEnvironment(name string, env []string) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("open the settings of service %s: %w", name, err)
+	}
+	defer key.Close()
+	if err = key.SetStringsValue("Environment", env); err != nil {
+		return fmt.Errorf("restore the environment of service %s: %w", name, err)
+	}
 	return nil
 }
 
