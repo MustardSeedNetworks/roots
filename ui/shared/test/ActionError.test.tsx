@@ -11,6 +11,7 @@ const labels = {
   requestIdLabel: 'Request ID',
   copyLabel: 'Copy',
   copiedLabel: 'Copied',
+  copyFailedLabel: 'Copy failed',
 } as const;
 
 // Omit over each member of the props union, so the retry pair stays either
@@ -91,22 +92,14 @@ describe('ActionError', () => {
     expect(writeText).toHaveBeenCalledWith('req-8f3a');
   });
 
-  it('stays quiet when the clipboard rejects, and the id remains selectable', async () => {
-    const writeText = vi.fn(() => Promise.reject(new Error('denied')));
-    stubClipboard(writeText);
+  it('says so when the clipboard refuses, and the id remains selectable', async () => {
+    stubClipboard(() => Promise.reject(new Error('denied')));
     setup({ error: { message: 'Failed.', requestId: 'req-8f3a' } });
     fireEvent.click(screen.getByTestId('action-error-copy'));
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
-    expect(screen.getByTestId('action-error-copy').textContent).toBe('Copy');
-    expect(screen.getByTestId('action-error-request-id').textContent).toBe('req-8f3a');
-  });
-
-  it('stays quiet when there is no clipboard', () => {
-    vi.stubGlobal('navigator', {});
-    setup({ error: { message: 'Failed.', requestId: 'req-8f3a' } });
-    fireEvent.click(screen.getByTestId('action-error-copy'));
-    expect(screen.getByTestId('action-error-copy').textContent).toBe('Copy');
+    await waitFor(() =>
+      expect(screen.getByTestId('action-error-copy').textContent).toBe('Copy failed'),
+    );
+    expect(screen.getByTestId('action-error-request-id').className).toContain('select-all');
   });
 
   it('forgets "Copied" when the request id changes', async () => {

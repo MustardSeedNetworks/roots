@@ -20,12 +20,13 @@
  * or path in backticks; those spans render as `<code>`.
  *
  * The request id is always visible text (`select-all`, so one click selects
- * it) with a Copy button beside it. Where the clipboard is missing or refuses,
- * the button does nothing visible and the id can still be copied by hand.
+ * it) with a CopyButton beside it, which says so when the clipboard refuses; the
+ * id can then still be copied by hand.
  */
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { Alert } from './Alert.js';
 import { Button } from './Button.js';
+import { CopyButton } from './CopyButton.js';
 import { cx } from './cx.js';
 
 export interface ActionErrorDetail {
@@ -57,6 +58,8 @@ interface BaseProps {
   copyLabel: string;
   /** Copy button label after a successful copy. */
   copiedLabel: string;
+  /** Copy button label when the browser refused the clipboard. */
+  copyFailedLabel: string;
   className?: string;
   'data-testid'?: string;
 }
@@ -105,23 +108,14 @@ export function ActionError(props: ActionErrorProps) {
     requestIdLabel,
     copyLabel,
     copiedLabel,
+    copyFailedLabel,
     className,
     'data-testid': testId = 'action-error',
   } = props;
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   if (error === null) {
     return null;
   }
   const { message, details, hint, requestId, code } = error;
-
-  const copyButtonLabel =
-    copiedId !== null && copiedId === error.requestId ? copiedLabel : copyLabel;
-  const copy = (id: string) => {
-    navigator.clipboard?.writeText(id).then(
-      () => setCopiedId(id),
-      () => undefined,
-    );
-  };
 
   return (
     <Alert tone="error" className={cx('min-w-0', className)} data-testid={testId}>
@@ -170,14 +164,15 @@ export function ActionError(props: ActionErrorProps) {
                 >
                   {requestId}
                 </code>
-                <Button
+                {/* Keyed by id: another error's outcome is not this one's. */}
+                <CopyButton
+                  key={requestId}
+                  text={requestId}
+                  labels={{ copy: copyLabel, copied: copiedLabel, failed: copyFailedLabel }}
                   variant="ghost"
                   size="xs"
                   data-testid="action-error-copy"
-                  onClick={() => copy(requestId)}
-                >
-                  {copyButtonLabel}
-                </Button>
+                />
               </>
             ) : null}
             {code ? (
