@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.7.0...ui-shared-v0.8.0) (2026-12-22)
+
+
+### Features
+
+* **ui-shared:** per-option data-testid and disabled on SegmentedControl ([#640](https://github.com/MustardSeedNetworks/roots/issues/640)) ([56851f5](https://github.com/MustardSeedNetworks/roots/commit/56851f54bed60847e8d6abadea5c88fd103ccaf2)), closes [#639](https://github.com/MustardSeedNetworks/roots/issues/639)
+
 ## [0.7.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.6.0...ui-shared-v0.7.0) (2026-12-21)
 
 

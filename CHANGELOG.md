@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.69.1](https://github.com/MustardSeedNetworks/roots/compare/v0.69.0...v0.69.1) (2026-12-22)
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.27.0 ([#638](https://github.com/MustardSeedNetworks/roots/issues/638)) ([03fcdef](https://github.com/MustardSeedNetworks/roots/commit/03fcdef949104a9f6f94ee31e20d993db74399c0))
+
 ## [0.69.0](https://github.com/MustardSeedNetworks/roots/compare/v0.68.0...v0.69.0) (2026-12-22)
 
 
