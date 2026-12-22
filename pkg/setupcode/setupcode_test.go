@@ -72,12 +72,12 @@ func TestNewRejectsBadTTL(t *testing.T) {
 
 func TestNewRequiresAbsoluteDir(t *testing.T) {
 	t.Parallel()
-	if _, err := New("relative/setup", DefaultTTL, Options{Trust: trust(t)}); err == nil {
-		t.Fatal("relative directory accepted")
+	if _, err := New("relative/setup", DefaultTTL, Options{Trust: trust(t)}); !errors.Is(err, ErrDir) {
+		t.Fatalf("relative directory: error = %v, want ErrDir", err)
 	}
 }
 
-func TestNewRemovesStaleCodeFile(t *testing.T) {
+func TestPrepareRemovesStaleCodeFile(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "setup")
 	first, err := New(dir, DefaultTTL, Options{Trust: trust(t)})
@@ -88,7 +88,17 @@ func TestNewRemovesStaleCodeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = New(dir, DefaultTTL, Options{Trust: trust(t)}); err != nil {
+	if err = first.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(iss.Path); err != nil {
+		t.Fatalf("Prepare removed the outstanding code: %v", err)
+	}
+	restarted, err := New(dir, DefaultTTL, Options{Trust: trust(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restarted.Prepare(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(iss.Path); !errors.Is(err, fs.ErrNotExist) {
@@ -320,6 +330,51 @@ func TestConcurrentRedeemClaimsOnce(t *testing.T) {
 	}
 }
 
+// The FR-F6 contract: a daemon that started with a directory it cannot trust
+// issues a working code once the directory is repaired, with no restart.
+func TestIssueRecoversOnceTheDirectoryIsRepaired(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode is a unix check; Windows ACLs are covered in securedir")
+	}
+	for name, repair := range map[string]func(string) error{
+		"mode restored":     func(dir string) error { return chmod(dir, 0o700) },
+		"directory removed": os.RemoveAll,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(t.TempDir(), "setup")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := chmod(dir, worldWritable); err != nil {
+				t.Fatal(err)
+			}
+			m, err := New(dir, DefaultTTL, Options{Trust: trust(t)})
+			if err != nil {
+				t.Fatalf("New on a directory to repair: %v", err)
+			}
+			if _, err = m.Issue(); !errors.Is(err, securedir.ErrUnsafeAccess) {
+				t.Fatalf("Issue before the repair: error = %v, want ErrUnsafeAccess", err)
+			}
+			if _, live := m.Outstanding(); live {
+				t.Fatal("a failed Issue left a code outstanding")
+			}
+
+			if err = repair(dir); err != nil {
+				t.Fatal(err)
+			}
+			iss, err := m.Issue()
+			if err != nil {
+				t.Fatalf("Issue after the repair: %v", err)
+			}
+			if err = m.Redeem(t.Context(), readCode(t, iss), ok); err != nil {
+				t.Fatalf("Redeem: %v", err)
+			}
+		})
+	}
+}
+
 func TestIssueRefusesUntrustedDirectory(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -330,14 +385,17 @@ func TestIssueRefusesUntrustedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = m.Prepare(); err != nil {
+		t.Fatal(err)
+	}
 	if err = chmod(dir, worldWritable); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = m.Issue(); !errors.Is(err, securedir.ErrUnsafeAccess) {
 		t.Fatalf("Issue in a world-writable directory: error = %v, want ErrUnsafeAccess", err)
 	}
-	if _, err = New(dir, DefaultTTL, Options{Trust: trust(t)}); !errors.Is(err, securedir.ErrUnsafeAccess) {
-		t.Fatalf("New on a world-writable directory: error = %v, want ErrUnsafeAccess", err)
+	if err = m.Prepare(); !errors.Is(err, securedir.ErrUnsafeAccess) {
+		t.Fatalf("Prepare on a world-writable directory: error = %v, want ErrUnsafeAccess", err)
 	}
 }
 

@@ -84,6 +84,9 @@ var (
 	// ErrFileName means Options.FileName is not a plain file name.
 	ErrFileName = errors.New("setupcode: file name must be a plain name")
 
+	// ErrDir means the directory is not an absolute path.
+	ErrDir = errors.New("setupcode: directory must be an absolute path")
+
 	// ErrTTL means a lifetime outside (0, MaxTTL].
 	ErrTTL = errors.New("setupcode: lifetime must be positive and at most one hour")
 )
@@ -111,20 +114,22 @@ type Issued struct {
 
 // Manager issues and redeems one setup code at a time.
 type Manager struct {
-	dir   string
-	name  string
-	ttl   time.Duration
-	trust securedir.Options
-	now   func() time.Time
+	configured string // the directory as the product named it
+	name       string
+	ttl        time.Duration
+	trust      securedir.Options
+	now        func() time.Time
 
 	mu      sync.Mutex
+	dir     string // canonical, set once the directory was prepared
 	code    string
 	expires time.Time
 }
 
-// New prepares dir, creating it private when missing and refusing it unless it
-// is already private, and removes a code file left by an earlier process: its
-// code died with that process, so the file would only mislead the operator.
+// New returns a manager for codes in dir, which must be absolute. It does not
+// touch the disk: [Manager.Issue] prepares the directory each time, so a daemon
+// that starts with an unusable one issues a code as soon as it is repaired,
+// without a restart.
 func New(dir string, ttl time.Duration, opts Options) (*Manager, error) {
 	if ttl <= 0 || ttl > MaxTTL {
 		return nil, ErrTTL
@@ -133,29 +138,56 @@ func New(dir string, ttl time.Duration, opts Options) (*Manager, error) {
 	if name != filepath.Base(name) || name == "." || name == ".." {
 		return nil, ErrFileName
 	}
-	canonical, err := securedir.Canonical(dir, opts.Trust)
+	if !filepath.IsAbs(dir) {
+		return nil, ErrDir
+	}
+	return &Manager{configured: dir, name: name, ttl: ttl, trust: opts.Trust, now: time.Now}, nil
+}
+
+// Prepare makes the directory ready now, creating it private when missing and
+// refusing it unless it is already private, and removes a code file left by an
+// earlier process: its code died with that process, so the file would only
+// mislead the operator. Issue needs no Prepare before it; a product that
+// issues later, on request, calls it at startup to find a fault early.
+func (m *Manager) Prepare() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := m.prepareDir(); err != nil {
+		return err
+	}
+	if m.code != "" {
+		return nil
+	}
+	if err := os.Remove(m.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("setupcode: remove stale code: %w", err)
+	}
+	return nil
+}
+
+// prepareDir creates or verifies the directory. Callers hold m.mu.
+func (m *Manager) prepareDir() error {
+	canonical, err := securedir.Canonical(m.configured, m.trust)
 	if err != nil {
-		return nil, fmt.Errorf("setupcode: %w", err)
+		return fmt.Errorf("setupcode: %w", err)
 	}
 	if _, statErr := os.Lstat(canonical); errors.Is(statErr, fs.ErrNotExist) {
-		err = securedir.Ensure(canonical, opts.Trust)
+		err = securedir.Ensure(canonical, m.trust)
 	} else {
-		err = securedir.Verify(canonical, opts.Trust)
+		err = securedir.Verify(canonical, m.trust)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("setupcode: %w", err)
+		return fmt.Errorf("setupcode: %w", err)
 	}
-	m := &Manager{dir: canonical, name: name, ttl: ttl, trust: opts.Trust, now: time.Now}
-	if err = os.Remove(m.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("setupcode: remove stale code: %w", err)
-	}
-	return m, nil
+	m.dir = canonical
+	return nil
 }
 
 func (m *Manager) path() string { return filepath.Join(m.dir, m.name) }
 
-// Issue writes a new code, replacing any outstanding one, and returns where to
-// read it. The file is written through [securedir.WriteFile], so it is never
+// Issue prepares the directory, writes a new code, replacing any outstanding
+// one, and returns where to read it. After a failure the next Issue tries again
+// from the start. The file is written through [securedir.WriteFile], so it is never
 // readable by an untrusted principal, even briefly.
 func (m *Manager) Issue() (Issued, error) {
 	code, err := generate()
@@ -165,6 +197,9 @@ func (m *Manager) Issue() (Issued, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if err = m.prepareDir(); err != nil {
+		return Issued{}, err
+	}
 	if err = securedir.WriteFile(m.path(), []byte(display(code)+"\n"), m.trust); err != nil {
 		return Issued{}, fmt.Errorf("setupcode: write code: %w", err)
 	}

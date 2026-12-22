@@ -125,6 +125,9 @@ func New(dir string, ttl time.Duration, opts Options) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("recovery: %w", err)
 	}
+	if err = tokens.Prepare(); err != nil {
+		return nil, fmt.Errorf("recovery: %w", err)
+	}
 	canonical, err := securedir.Canonical(dir, opts.Trust)
 	if err != nil {
 		return nil, fmt.Errorf("recovery: %w", err)

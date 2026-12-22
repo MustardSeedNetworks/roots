@@ -86,6 +86,6 @@ func PendingStatus(issued Issued) Status {
 func Unavailable(command string, cause error) *apierr.Error {
 	return apierr.Wrap(cause, apierr.Unavailable,
 		"Setup is unavailable: the service could not write the one-time setup code.",
-		"The service log names why. Fix it and restart the service, or stop the service and claim "+
+		"The service log names why. Fix it and try again; no restart is needed. Or stop the service and claim "+
 			"the install from a shell on this host with `"+command+" setup --generate-password`.")
 }
