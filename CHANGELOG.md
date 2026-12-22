@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.74.0](https://github.com/MustardSeedNetworks/roots/compare/v0.73.0...v0.74.0) (2026-12-22)
+
+
+### Features
+
+* **update:** let a product add its own work to an update ([#694](https://github.com/MustardSeedNetworks/roots/issues/694)) ([b9e138a](https://github.com/MustardSeedNetworks/roots/commit/b9e138ae46c73180663c96e2a9bc9af0e04cb0fb)), closes [#692](https://github.com/MustardSeedNetworks/roots/issues/692)
+
+
+### Bug Fixes
+
+* **oidc:** do not follow redirects on the code exchange ([#705](https://github.com/MustardSeedNetworks/roots/issues/705)) ([20047b1](https://github.com/MustardSeedNetworks/roots/commit/20047b1c0765f2f6bf91ae02969092c9634cb373)), closes [#702](https://github.com/MustardSeedNetworks/roots/issues/702)
+* **update:** keep a manual install from racing the service's own trigger ([#696](https://github.com/MustardSeedNetworks/roots/issues/696)) ([a59e3bd](https://github.com/MustardSeedNetworks/roots/commit/a59e3bd6b69323b495a6d10759c2d3d98cd599bf))
+
+
+### Tests
+
+* use made-up network names in fixtures ([#701](https://github.com/MustardSeedNetworks/roots/issues/701)) ([4021205](https://github.com/MustardSeedNetworks/roots/commit/402120554fa916491f93886d18b75e72e51de030))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.34.0 ([#665](https://github.com/MustardSeedNetworks/roots/issues/665)) ([c1d2296](https://github.com/MustardSeedNetworks/roots/commit/c1d2296733f781b8bd71a1d3f53a37351e06cdb5))
+
 ## [0.73.0](https://github.com/MustardSeedNetworks/roots/compare/v0.72.1...v0.73.0) (2026-12-22)
 
 

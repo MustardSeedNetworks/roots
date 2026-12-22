@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.23.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.22.0...auth-ui-v0.23.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** onSessionChanged gets a RefreshResult (refreshed, refused or undecided) instead of a Response or null, and a request can reject with SessionUndecidedError.
+
+### Features
+
+* **ui:** tell an undecided session refresh from a refused one ([#699](https://github.com/MustardSeedNetworks/roots/issues/699)) ([26b1914](https://github.com/MustardSeedNetworks/roots/commit/26b1914dc485cb060052e8bf9dc78d83878f8ce8))
+
 ## [0.22.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.21.0...auth-ui-v0.22.0) (2026-12-22)
 
 
