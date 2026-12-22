@@ -5,13 +5,16 @@ package httpserver
 import (
 	"context"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
-// SetVerifyDir swaps the directory-trust check and returns a restore func.
-func SetVerifyDir(f func(string) error) func() {
-	old := verifyDir
-	verifyDir = f
-	return func() { verifyDir = old }
+// SetReadVerified swaps the check of a discovered certificate and returns a
+// restore func.
+func SetReadVerified(f func(string, securedir.Options) ([]byte, error)) func() {
+	old := readVerified
+	readVerified = f
+	return func() { readVerified = old }
 }
 
 // ListenPolling is [Listen] with the certificate poll interval set by the

@@ -5,9 +5,13 @@ package httpserver
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -53,10 +57,12 @@ const (
 // runs as root and turns the file it finds into a trusted root CA, so a
 // "certs/server.crt" planted in whatever directory root happens to be in must
 // not be reachable. Find also refuses a certificate it merely discovered (via
-// EnvVar or Candidates) unless its directory passes [securedir.Verify]:
-// owned by root or the effective user, not a link, not writable by anyone
-// else, and the same for the parent. An operator who names a file with --cert
-// has chosen it and is not second-guessed.
+// EnvVar, Candidates or FirstRun) unless it and its directories pass
+// [securedir.OpenFile]: owned by root, the effective user or, in an installed
+// location, ServiceAccount; not links; not writable by anyone else. It returns
+// the bytes it judged ([Location.Cert]), so nothing reads the path again. An
+// operator who names a file with --cert has chosen it and is not
+// second-guessed.
 //
 // All the policy is input: roots knows the mechanism and the file name
 // ([DefaultCertFileName]), not which environment variable, install
@@ -84,6 +90,17 @@ type Locator struct {
 	// in System32) names its service directory here.
 	FirstRun string
 
+	// ServiceAccount is the account the Linux package runs the service as, which
+	// owns the directory it generates its certificate in (seed's
+	// /var/lib/seed). [Locator.Find] accepts files that account owns in
+	// Candidates and FirstRun, and nowhere else. That gives the service a say
+	// in what install-ca trusts, so a caller that makes the certificate a root
+	// must pass it through [CheckTrustAnchor], which limits it to this host's
+	// own names. Empty, or an account this host does not have, accepts root and
+	// the effective user alone. Unused on macOS and Windows, where the services
+	// run as root and LocalSystem.
+	ServiceAccount string
+
 	// Getenv reads the environment; nil means [os.Getenv]. Tests set it.
 	Getenv func(string) string
 }
@@ -103,6 +120,12 @@ type Location struct {
 
 	// Source is the rule that chose Dir.
 	Source Source
+
+	// Cert is the content of CertPath, when [Locator.Find] discovered it: the
+	// bytes read through the handle whose owner and permissions it judged. Use
+	// them, never CertPath again. Nil for a file the operator named, which is
+	// not judged.
+	Cert []byte
 
 	// Tried lists every certificate path examined, in order.
 	Tried []string
@@ -137,7 +160,7 @@ func (e *NotFoundError) Error() string {
 type UntrustedError struct {
 	// Path is the certificate that was refused.
 	Path string
-	// Err is the reason, from [securedir.Verify].
+	// Err is the reason, from [securedir.OpenFile].
 	Err error
 }
 
@@ -148,10 +171,14 @@ func (e *UntrustedError) Error() string {
 // Unwrap returns the reason.
 func (e *UntrustedError) Unwrap() error { return e.Err }
 
-// verifyDir checks that dir and its ancestors are private and that the
-// certificate in it is a plain file with a trusted owner, judged through the
-// handle it is opened with. Tests replace it: whether a temp directory counts
-// as trusted depends on the runner's accounts.
+// maxCertBytes bounds what is read as a certificate; a generated one is well
+// under 4 KiB.
+const maxCertBytes = 1 << 20
+
+// readVerified checks that dir and its ancestors are private and that the
+// certificate in it is a plain file with a trusted owner, and returns what the
+// handle it judged reads. Tests replace it: whether a temp directory counts as
+// trusted depends on the runner's accounts.
 //
 // The directory's other contents are not walked. The private key beside the
 // certificate is written for the service account alone
@@ -159,19 +186,44 @@ func (e *UntrustedError) Unwrap() error { return e.Err }
 // install-ca on Windows cannot open it to judge it, and a walk that must open
 // every entry refused every installed service's directory. Only the
 // certificate is trusted here, so only the certificate is judged.
-var verifyDir = func(dir string) error {
-	var opts securedir.Options
+var readVerified = func(dir string, opts securedir.Options) ([]byte, error) {
 	// Canonical resolves links that root owns (macOS /var) and refuses one an
 	// unprivileged user planted; OpenFile refuses a link at the file.
 	canonical, err := securedir.Canonical(dir, opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	file, err := securedir.OpenFile(filepath.Join(canonical, DefaultCertFileName), os.O_RDONLY, opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return file.Close()
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxCertBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxCertBytes {
+		return nil, fmt.Errorf("%s is larger than a certificate", file.Name())
+	}
+	return data, nil
+}
+
+// trust is who may own a certificate source found, beside root and the
+// effective user. The account is looked up by name: taking the UID from the
+// directory's own owner would trust whoever that is.
+func (l Locator) trust(source Source) securedir.Options {
+	if runtime.GOOS != "linux" || l.ServiceAccount == "" || source == SourceEnv {
+		return securedir.Options{}
+	}
+	account, err := user.Lookup(l.ServiceAccount)
+	if err != nil {
+		return securedir.Options{}
+	}
+	uid, err := strconv.Atoi(account.Uid)
+	if err != nil {
+		return securedir.Options{}
+	}
+	return securedir.Options{ExtraTrustedUIDs: []int{uid}}
 }
 
 // Resolve returns the certificate directory and file for the daemon. It never
@@ -240,9 +292,11 @@ func (l Locator) Find() (Location, error) {
 		return loc, &NotFoundError{Tried: loc.Tried}
 	}
 	if loc.Source == SourceEnv || loc.Source == SourceInstalled || loc.Source == SourceFirstRun {
-		if err := verifyDir(loc.Dir); err != nil {
+		data, err := readVerified(loc.Dir, l.trust(loc.Source))
+		if err != nil {
 			return loc, &UntrustedError{Path: loc.CertPath, Err: err}
 		}
+		loc.Cert = data
 	}
 	return loc, nil
 }

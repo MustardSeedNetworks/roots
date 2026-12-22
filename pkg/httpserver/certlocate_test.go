@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // seedCert creates <dir>/server.crt and returns the directory.
@@ -305,7 +306,10 @@ func TestFindVerifiesDiscoveredCertificates(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name+"/trusted", func(t *testing.T) {
 			var checked []string
-			defer httpserver.SetVerifyDir(func(dir string) error { checked = append(checked, dir); return nil })()
+			defer httpserver.SetReadVerified(func(dir string, _ securedir.Options) ([]byte, error) {
+				checked = append(checked, dir)
+				return []byte("judged"), nil
+			})()
 			got, err := tt.loc.Find()
 			if err != nil || got.Dir != tt.wantDir {
 				t.Fatalf("Find() = %+v, %v", got, err)
@@ -313,9 +317,12 @@ func TestFindVerifiesDiscoveredCertificates(t *testing.T) {
 			if (len(checked) == 1 && checked[0] == tt.wantDir) != tt.wantCheck || (len(checked) != 0) != tt.wantCheck {
 				t.Errorf("verify calls = %q, want check=%v of %s", checked, tt.wantCheck, tt.wantDir)
 			}
+			if (string(got.Cert) == "judged") != tt.wantCheck {
+				t.Errorf("Cert = %q, want the judged bytes: %v", got.Cert, tt.wantCheck)
+			}
 		})
 		t.Run(tt.name+"/untrusted", func(t *testing.T) {
-			defer httpserver.SetVerifyDir(func(string) error { return denied })()
+			defer httpserver.SetReadVerified(func(string, securedir.Options) ([]byte, error) { return nil, denied })()
 			_, err := tt.loc.Find()
 			var ue *httpserver.UntrustedError
 			if tt.wantCheck {

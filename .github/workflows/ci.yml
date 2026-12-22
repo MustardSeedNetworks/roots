@@ -194,6 +194,10 @@ jobs:
       # would be reported as a test failure rather than a coverage problem.
       - run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
+      # Only root can hand a directory to another account, so these skip above.
+      - name: Ownership tests, as root
+        run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore
+
       - name: Check coverage threshold
         run: |
           COVERAGE=$(go tool cover -func=coverage.out | grep total: | awk '{print $3}' | sed 's/%//')

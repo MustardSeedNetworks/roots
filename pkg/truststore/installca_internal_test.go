@@ -33,6 +33,12 @@ var fixedNow = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 // writeServerCert writes a self-signed certificate as <dir>/server.crt.
 func writeServerCert(t *testing.T, dir string, notAfter time.Time) *x509.Certificate {
 	t.Helper()
+	return writeCertNaming(t, dir, notAfter, "localhost", "seed.local")
+}
+
+// writeCertNaming is writeServerCert for a certificate that names names.
+func writeCertNaming(t *testing.T, dir string, notAfter time.Time, names ...string) *x509.Certificate {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +48,7 @@ func writeServerCert(t *testing.T, dir string, notAfter time.Time) *x509.Certifi
 		Subject:               pkix.Name{CommonName: "The Seed Self-Signed"},
 		NotBefore:             fixedNow.Add(-time.Hour),
 		NotAfter:              notAfter,
-		DNSNames:              []string{"localhost", "seed.local"},
+		DNSNames:              names,
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.IPv6loopback},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -52,7 +58,7 @@ func writeServerCert(t *testing.T, dir string, notAfter time.Time) *x509.Certifi
 		// nothing else.
 		MaxPathLenZero:              true,
 		PermittedDNSDomainsCritical: true,
-		PermittedDNSDomains:         []string{"localhost", "seed.local"},
+		PermittedDNSDomains:         names,
 		PermittedIPRanges: []*net.IPNet{
 			{IP: net.IPv4(127, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)},
 			{IP: net.IPv6loopback, Mask: net.CIDRMask(128, 128)},
@@ -641,5 +647,22 @@ func TestInstallCA_SourceErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLocatedUsesTheJudgedBytes(t *testing.T) {
+	t.Parallel()
+	judged := newCertData(t)
+	dir := t.TempDir()
+	swapped := writeServerCert(t, dir, fixedNow.Add(time.Hour))
+	loc := httpserver.Location{CertPath: filepath.Join(dir, httpserver.DefaultCertFileName), Cert: judged.pem}
+
+	got, err := located(loc)
+	if err != nil || !got.cert.Equal(judged.cert) {
+		t.Fatalf("located() = %v, want the judged certificate, not the file swapped in at its path", err)
+	}
+	loc.Cert = nil
+	if got, err = located(loc); err != nil || !got.cert.Equal(swapped) {
+		t.Fatalf("located() without judged bytes = %v, want the file the operator named", err)
 	}
 }
