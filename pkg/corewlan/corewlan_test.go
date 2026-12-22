@@ -19,10 +19,10 @@ func TestDecodeScan(t *testing.T) {
 		{
 			name: "populated scan",
 			payload: `{"authorized":true,"networks":[
-				{"ssid":"Neuroplasticity","bssid":"24:5a:4c:6b:b5:c9","rssi":-54,"noise":-87,
+				{"ssid":"ExampleBeacon01","bssid":"24:5a:4c:00:00:c9","rssi":-54,"noise":-87,
 				 "channel":149,"width":40,"band":5,"phyMode":"802.11ax","security":"wpa3Transition"}]}`,
 			want: []corewlan.Network{{
-				SSID: "Neuroplasticity", BSSID: "24:5a:4c:6b:b5:c9",
+				SSID: "ExampleBeacon01", BSSID: "24:5a:4c:00:00:c9",
 				RSSI: -54, Noise: -87, Channel: 149, ChannelWidth: 40,
 				Band: corewlan.Band5GHz, PHYMode: "802.11ax", Security: "wpa3Transition",
 			}},

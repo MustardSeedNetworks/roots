@@ -15,19 +15,20 @@ import (
 // realBeaconFrame is one beacon captured off an Edimax EW-7611ULB (rtl8xxxu)
 // in monitor mode on 2437 MHz, 2026-09-09: a 26-octet radiotap header (TSFT,
 // flags, rate, channel, dBm antenna signal, antenna, RX flags) and a WPA2/WPA3
-// transition beacon for "Neuroplasticity" on channel 6. The expected values
-// were read off the same frame with tcpdump.
+// transition beacon for "ExampleBeacon01" on channel 6. The expected values
+// were read off the same frame with tcpdump. Its network name, address and
+// device ID are made up, each at its own length.
 const realBeaconFrame = "00001a002f4800007c678e510000000000028509a000f200000080000000ffffffffff" +
-	"ff245a4c6bb5c8245a4c6bb5c8001398810f656a00000064003114000f4e6575726f70" +
-	"6c6173746963697479010882848b961224486c0301060504000100000706555320010b" +
+	"ff245a4c0000c8245a4c0000c8001398810f656a00000064003114000f4578616d706c" +
+	"65426561636f6e3031010882848b961224486c0301060504000100000706555320010b" +
 	"2420010023021a0046057200010000330c0c0102030405060708090a0b2a010032040c" +
 	"18306030180100000fac040100000fac040200000fac02000fac0880000b0500002f12" +
 	"7a2d1aad0117ffffffff000000000000000000000000000018048719003d1606000000" +
 	"0000000000000000000000000000000000007f080000088000000000dd180050f20201" +
 	"01000003a4000027a4000042435e0062322f00dd07000c4300000000dd21000ce70000" +
 	"0000bf0cb101c0332aff92042aff9204c0050000002affc303010202dd3900156d0001" +
-	"0100010220a68106245a4c6bb5c7892437343165646535612d316561392d343238382d" +
-	"613434612d646462366235316630303161"
+	"0100010220a68106245a4c0000c7892430303030303030302d303030302d343030302d" +
+	"383030302d303030303030303030303030"
 
 const realBeaconRadiotapLen = 26
 
@@ -82,7 +83,7 @@ func TestDecodeRealBeacon(t *testing.T) {
 	if f.Kind != KindBeacon || f.BSS == nil {
 		t.Fatalf("kind = %v, BSS = %v; want a beacon with a BSS", f.Kind, f.BSS)
 	}
-	if got := f.BSSID.String(); got != "24:5a:4c:6b:b5:c8" {
+	if got := f.BSSID.String(); got != "24:5a:4c:00:00:c8" {
 		t.Errorf("BSSID = %s", got)
 	}
 	if got := f.Receiver.String(); got != "ff:ff:ff:ff:ff:ff" {
@@ -94,7 +95,7 @@ func TestDecodeRealBeacon(t *testing.T) {
 		t.Errorf("Radio = %+v, want -14 dBm, no noise, 2437 MHz channel 6", r)
 	}
 	b := f.BSS
-	if b.SSID != "Neuroplasticity" || b.Channel != 6 || b.CountryCode != "US" {
+	if b.SSID != "ExampleBeacon01" || b.Channel != 6 || b.CountryCode != "US" {
 		t.Errorf("SSID/channel/country = %q/%d/%q", b.SSID, b.Channel, b.CountryCode)
 	}
 	p := b.Protection
@@ -114,7 +115,7 @@ func TestDecodeKeepsNoReferenceToInput(t *testing.T) {
 		t.Fatalf("Decode: %v", err)
 	}
 	clear(raw)
-	if f.BSSID.String() != "24:5a:4c:6b:b5:c8" || f.BSS.SSID != "Neuroplasticity" {
+	if f.BSSID.String() != "24:5a:4c:00:00:c8" || f.BSS.SSID != "ExampleBeacon01" {
 		t.Errorf("frame changed when the input buffer was reused: %s %q", f.BSSID, f.BSS.SSID)
 	}
 }
