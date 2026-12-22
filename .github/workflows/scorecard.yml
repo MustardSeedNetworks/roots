@@ -23,38 +23,9 @@ permissions: read-all
 
 jobs:
   analysis:
-    name: Scorecard analysis
-    runs-on: ubuntu-latest
     permissions:
       security-events: write
       id-token: write
       contents: read
       actions: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run analysis
-        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
-        with:
-          results_file: results.sarif
-          results_format: sarif
-          # publish_results: lets the OpenSSF Scorecard project ingest results
-          # so the public scorecard badge stays up to date. Safe for public
-          # repos; only metadata about checks is published, no source.
-          publish_results: true
-
-      # The merge queue deletes its temporary ref as soon as the group
-      # finishes, often before this upload runs. Code scanning then fails
-      # the job with "ref not found". The analysis above still runs; only
-      # the upload is skipped on that event. This workflow is not on the
-      # merge_group trigger today — the guard is here so enabling a queue
-      # cannot turn a deleted ref into a red job.
-      - name: Upload SARIF to GitHub Code Scanning
-        if: github.event_name != 'merge_group'
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          sarif_file: results.sarif
+    uses: MustardSeedNetworks/.github/.github/workflows/scorecard.yml@bf1952610a78603b7618d3b009e8e52d25da2aef # v1.28.0

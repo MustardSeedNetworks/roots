@@ -23,46 +23,20 @@ permissions:
 
 jobs:
   analyze:
-    # Matches the fleet: CodeQL on private repos needs Advanced Security, which
-    # the org's plan does not carry. roots is public, so this runs.
-    # release-please's own PR changes only CHANGELOG.md, the manifest and
-    # version strings, so a fresh analysis there repeats main's; it ran on
-    # every regeneration of that branch. Analyze is not a required check. A
-    # fork can name a branch the same, so the skip also requires the head to
-    # be this repository.
+    # CodeQL on private repos needs Advanced Security, which the org's plan
+    # does not carry; roots is public, so this runs. release-please's own PR
+    # changes only CHANGELOG.md, the manifest and version strings, so its
+    # analysis would repeat main's. A fork can name a branch the same, so the
+    # skip also requires the head to be this repository.
     if: >-
       github.event.repository.visibility == 'public' &&
       !(github.head_ref == 'release-please--branches--main' &&
         github.event.pull_request.head.repo.full_name == github.repository)
-    name: Analyze
-    runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
       security-events: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          languages: go
-          config-file: ./.github/codeql/codeql-config.yml
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-
-      # Analysis still runs and still fails the job. The upload does not, on
-      # merge_group: the queue ref can be deleted before code scanning
-      # accepts the SARIF, which fails the job with "ref not found".
-      # 'never' is truthy, so the &&/|| pair selects it on that event and
-      # 'always' otherwise.
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          category: "/language:go"
-          upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}
+    uses: MustardSeedNetworks/.github/.github/workflows/codeql.yml@bf1952610a78603b7618d3b009e8e52d25da2aef # v1.28.0
+    with:
+      languages: '["go"]'
+      config-file: ./.github/codeql/codeql-config.yml
