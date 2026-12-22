@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.71.0](https://github.com/MustardSeedNetworks/roots/compare/v0.70.0...v0.71.0) (2026-12-22)
+
+
+### Features
+
+* **redact:** take URLs apart in Redactor.JSON ([#655](https://github.com/MustardSeedNetworks/roots/issues/655)) ([7802142](https://github.com/MustardSeedNetworks/roots/commit/780214224c40a328869945307a2dc6598165275d))
+* **update:** install the release's MSI on Windows ([#657](https://github.com/MustardSeedNetworks/roots/issues/657)) ([71c854b](https://github.com/MustardSeedNetworks/roots/commit/71c854b5fd53306eb730a5899bed405255004866))
+
+
+### Bug Fixes
+
+* **update:** keep the Windows staging and rollback trees private ([#649](https://github.com/MustardSeedNetworks/roots/issues/649)) ([82c1f9d](https://github.com/MustardSeedNetworks/roots/commit/82c1f9d0f42ef41efcba2c8c4b365a7d06238509)), closes [#524](https://github.com/MustardSeedNetworks/roots/issues/524)
+
+
+### Continuous Integration
+
+* call the fleet's shared security gate and workflow lint ([#651](https://github.com/MustardSeedNetworks/roots/issues/651)) ([aa42036](https://github.com/MustardSeedNetworks/roots/commit/aa4203647104e4ab690065fffef102d704f89e52))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.29.0 ([#652](https://github.com/MustardSeedNetworks/roots/issues/652)) ([b6360d9](https://github.com/MustardSeedNetworks/roots/commit/b6360d93a49f00cc0a7eac411a0c4cbe0f5bb003))
+
 ## [0.70.0](https://github.com/MustardSeedNetworks/roots/compare/v0.69.1...v0.70.0) (2026-12-22)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.18.1...auth-ui-v0.19.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** add accessibility checks for browser tests, fix the readiness link's contrast (FR-A11Y) ([#660](https://github.com/MustardSeedNetworks/roots/issues/660)) ([a5158c6](https://github.com/MustardSeedNetworks/roots/commit/a5158c6c8cdbefefc74d0d92854074c0cc742a78))
+
 ## [0.18.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.18.0...auth-ui-v0.18.1) (2026-12-21)
 
 
