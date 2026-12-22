@@ -115,6 +115,17 @@ describe('long text', () => {
     expect(screen.getByRole('button').className).toContain('py-2');
   });
 
+  it('CollapsibleSection lets a long read-only note drop under the title', () => {
+    render(
+      <CollapsibleSection title="Umbrales" readOnlyReason={LONG}>
+        x
+      </CollapsibleSection>,
+    );
+    const note = screen.getByText(LONG);
+    expect(note.className).not.toContain('shrink-0');
+    expect(note.parentElement?.className).toContain('flex-wrap');
+  });
+
   it('RailFooter wraps a long status rather than cutting it off', () => {
     const action = { label: 'x', onClick: noop };
     render(
