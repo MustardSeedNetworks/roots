@@ -82,7 +82,8 @@ func checkKept(names []string) error {
 			return fmt.Errorf("update: %q cannot be kept on rollback: it is not a plain lowercase name", name)
 		}
 		switch name {
-		case RunLockName, instance.LockFileName, SettingsName, RequestName, StatusName, RollbackName, MixedName:
+		case RunLockName, instance.LockFileName, SettingsName, RequestName, StatusName, RollbackName,
+			MixedName, LiveName:
 			return fmt.Errorf("update: %q cannot be kept on rollback: the update manages it", name)
 		}
 	}

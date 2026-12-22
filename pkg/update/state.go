@@ -51,7 +51,7 @@ func CopyState(src, dst string, leaveOut ...string) error {
 	}
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
-		return name == RunLockName || name == MixedName || slices.Contains(leaveOut, name)
+		return name == RunLockName || name == MixedName || name == LiveName || slices.Contains(leaveOut, name)
 	}, func() {})
 }
 
