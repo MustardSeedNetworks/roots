@@ -45,6 +45,25 @@ non-OK `fetch` response, `apiErrorFromBody` when the body is already parsed, and
 `toApiError` for a thrown value (Connect error, network failure, abort). A
 non-OK response is never reported as `network`; that code means no response at all.
 
+## Session refresh
+
+`@mustardseednetworks/auth-ui/refresh` keeps a page signed in when its access
+token lapses. `createSessionRefresh({ onSessionChanged })` returns one function
+per page: hand it a request, and when that is refused with 401 it refreshes the
+session once and sends the request again. Requests refused together share the
+refresh. A second refusal means the session is over, which the product shows.
+
+Each refresh token works once, so the helper guards the two ways a good session
+used to end. The refresh is sent `keepalive`, so a reload cannot lose the answer
+that carries the next token; never give it a signal that aborts with the page.
+And a refused refresh still sends the request once more, because another tab may
+have refreshed first and left a live session in the shared cookies.
+
+CSRF tokens stay in the product. `onSessionChanged` runs after every refresh,
+refused ones included, before anything is sent again: drop the token kept for
+the old session there. A transport that throws its refusals (Connect) passes a
+second argument that recognises one.
+
 ## Step-up
 
 `@mustardseednetworks/auth-ui/stepup` is the browser half of roots'
