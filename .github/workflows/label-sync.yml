@@ -10,16 +10,10 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   sync:
-    name: Sync Labels
-    runs-on: ubuntu-latest
-    steps:
-      # v7 reads the label file through the API at the event's commit, so
-      # there is nothing to check out; it ignores the v6 yaml-file input.
-      - uses: crazy-max/ghaction-github-labeler@092cfbf23c7572d3b5d55be3d667ede3df412e52 # v7.0.0
-        with:
-          files: .github/labels.yml
-          skip-delete: false
+    permissions:
+      contents: read
+      issues: write
+    uses: MustardSeedNetworks/.github/.github/workflows/label-sync.yml@c3d1033dfe3921f2eb11805455272f821477beab # g49 branch
