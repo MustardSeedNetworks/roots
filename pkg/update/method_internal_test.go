@@ -34,21 +34,35 @@ func writeZip(t *testing.T, path string, files map[string]string) {
 	}
 }
 
-// The Windows install replaces only the binary, takes it from the zip's own
-// member, and keeps the old one as .old.
+// The Windows zip install takes the binary from the zip's own member, keeps
+// the old one as .old, and writes every other file the zip ships. A file the
+// zip does not hold stays.
 func TestZipInstallReplacesTheBinary(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "widget.exe")
 	if err := os.WriteFile(exe, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	archive := filepath.Join(dir, "widget.zip")
-	writeZip(t, archive, map[string]string{"widget.exe": "new", "configs/widget.json": "config"})
+	for name, body := range map[string]string{"README.md": "old readme", "notes.txt": "operator's"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(t.TempDir(), "widget.zip")
+	writeZip(t, archive, map[string]string{
+		"widget.exe": "new", "configs/widget.json": "config", "README.md": "new readme",
+	})
 
 	if err := (windowsMethod{name: "widget", exe: exe}).Apply(t.Context(), archive); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	for path, want := range map[string]string{exe: "new", exe + ".old": "old"} {
+	for path, want := range map[string]string{
+		exe:                             "new",
+		exe + ".old":                    "old",
+		filepath.Join(dir, "README.md"): "new readme",
+		filepath.Join(dir, "configs", "widget.json"): "config",
+		filepath.Join(dir, "notes.txt"):              "operator's",
+	} {
 		got, err := os.ReadFile(path) // #nosec G304 -- test fixture
 		if err != nil || string(got) != want {
 			t.Fatalf("%s = %q, %v; want %q", filepath.Base(path), got, err, want)

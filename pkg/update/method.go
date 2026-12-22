@@ -80,7 +80,12 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 		}
 		return darwinMethod{run: run, name: p.Name, target: "system/" + p.LaunchdLabel}, nil
 	case "windows":
-		return windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}, nil
+		zipped := windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}
+		packaged, err := installerFor(p.WindowsPackage, exe)
+		if err != nil || packaged == nil {
+			return zipped, err
+		}
+		return msiMethod{windowsMethod: zipped, run: run, installer: packaged}, nil
 	default:
 		return nil, fmt.Errorf("%w: no install method for %s", ErrUnsupportedInstall, goos)
 	}
@@ -227,9 +232,9 @@ type serviceController interface {
 }
 
 // windowsMethod is the release zip. A running executable can be renamed but
-// not overwritten, so the old one is moved aside first. Only the executable
-// is replaced: files shipped beside it in the zip keep the version they were
-// installed with. When the product's service is installed it is stopped
+// not overwritten, so the old one is moved aside first. Every other file the
+// zip ships is written beside it, so the install is the new release's
+// throughout. When the product's service is installed it is stopped
 // before the swap and started after it; without one there is nothing to
 // restart.
 type windowsMethod struct {
@@ -245,7 +250,11 @@ func (m windowsMethod) Asset(version, goarch string) (string, error) {
 }
 
 func (m windowsMethod) Apply(_ context.Context, path string) error {
-	return replaceBinary(m.exe, func(w io.Writer) error { return extractZip(path, m.name+".exe", w) })
+	binary := m.name + ".exe"
+	if err := replaceBinary(m.exe, func(w io.Writer) error { return extractZip(path, binary, w) }); err != nil {
+		return err
+	}
+	return extractSideFiles(path, filepath.Dir(m.exe), binary)
 }
 
 func (m windowsMethod) Reapply(ctx context.Context, path string) error {
@@ -344,4 +353,53 @@ func extractZip(archive, member string, w io.Writer) error {
 		return errors.Join(copyErr, rc.Close())
 	}
 	return fmt.Errorf("%s holds no %s", filepath.Base(archive), member)
+}
+
+// extractSideFiles writes every file in archive but binary under dir, each
+// complete before it takes its name. Files the archive does not hold are left.
+func extractSideFiles(archive, dir, binary string) error {
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, member := range zr.File {
+		if member.Name == binary || member.FileInfo().IsDir() {
+			continue
+		}
+		if err = extractMember(root, member); err != nil {
+			return fmt.Errorf("install %s: %w", member.Name, err)
+		}
+	}
+	return nil
+}
+
+func extractMember(root *os.Root, member *zip.File) error {
+	name := filepath.FromSlash(member.Name)
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	body, err := member.Open()
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	next := name + ".new"
+	file, err := root.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, body) // #nosec G110 -- the archive is verified against the release signature
+	if err = errors.Join(err, file.Close()); err == nil {
+		err = root.Rename(next, name)
+	}
+	if err != nil {
+		return errors.Join(err, root.Remove(next))
+	}
+	return nil
 }

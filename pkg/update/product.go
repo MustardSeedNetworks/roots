@@ -31,6 +31,19 @@ type Product struct {
 	// WindowsService is the Windows service name, when the product registers
 	// one: "Seed". Empty means the Windows install has no service.
 	WindowsService string
+	// WindowsPackage identifies the MSI the product ships. A binary the MSI
+	// installed is updated with the release's MSI. The zero value means the
+	// product ships only a zip.
+	WindowsPackage WindowsPackage
+}
+
+// WindowsPackage is what the fleet windows-msi action was given for the
+// product; both values are fixed for the life of the product.
+type WindowsPackage struct {
+	// UpgradeCode is upgrade-code, a GUID without braces.
+	UpgradeCode string
+	// InstallDir is install-dir-name, the folder under Program Files.
+	InstallDir string
 }
 
 var productName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -42,6 +55,8 @@ func (p Product) Validate() error {
 		return fmt.Errorf("update: product name %q is not a lowercase identifier", p.Name)
 	case p.Repository == "":
 		return errors.New("update: product repository is empty")
+	case (p.WindowsPackage.UpgradeCode == "") != (p.WindowsPackage.InstallDir == ""):
+		return errors.New("update: a Windows package needs both its upgrade code and its install directory")
 	case p.LaunchdLabel == "" || p.DarwinBinary == "":
 		return errors.New("update: product macOS launchd label and binary are required")
 	}
