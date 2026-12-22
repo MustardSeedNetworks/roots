@@ -289,7 +289,7 @@ func (u *Updater) keepCurrentState(dir string) error {
 		return err
 	}
 	u.step()
-	return nil
+	return syncDirs(dir)
 }
 
 // goForward undoes a rollback that failed with cause: it puts back the state
@@ -309,6 +309,9 @@ func (u *Updater) goForward(
 	if restored, err := u.restore(ctx, u.Method.Apply, next, current, running); err != nil {
 		return restoreFailure(log, attempt, running, cause, err, restored, current)
 	}
+	if err := flushInstalled(); err != nil {
+		return err
+	}
 	u.forgetRollbackPoint()
 	u.step()
 	return errors.Join(fmt.Errorf("%s failed and %s was restored: %w", attempt, running, cause), u.dropPoint(dir, dir))
@@ -317,6 +320,9 @@ func (u *Updater) goForward(
 // finishRevert ends a rollback that worked: the release it replaced is held
 // from automatic runs, and the point is used up.
 func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) error {
+	if err := flushInstalled(); err != nil {
+		return err
+	}
 	dir := u.rollbackDir()
 	// The restored state may hold an older offer than the one being used.
 	u.forgetRollbackPoint()

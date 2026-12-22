@@ -192,5 +192,9 @@ func download(ctx context.Context, src Source, tag, name, path string) (err erro
 	if n > maxAssetBytes {
 		return fmt.Errorf("%w: %s exceeds %d bytes", ErrVerification, name, maxAssetBytes)
 	}
+	// An update keeps the files to go back with, after a power cut too.
+	if err = f.Sync(); err != nil {
+		return fmt.Errorf("release: write %s: %w", name, err)
+	}
 	return nil
 }

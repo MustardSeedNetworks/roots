@@ -219,6 +219,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
+	if err := flushInstalled(); err != nil {
+		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
+	}
 	// Without its mark the attempt can no longer be undone by a later run.
 	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
@@ -239,6 +242,9 @@ func (u *Updater) undoFailed(
 		return restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 	}
 	u.step()
+	if err := flushInstalled(); err != nil {
+		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
+	}
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
 	return errors.Join(
 		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),

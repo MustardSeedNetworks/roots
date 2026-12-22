@@ -40,11 +40,31 @@ type attempt struct {
 // that was cut short.
 var errUpdateCutShort = errors.New("it was cut short before the new release was healthy")
 
+func syncDirs(paths ...string) error {
+	for _, path := range paths {
+		root, err := os.OpenRoot(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = errors.Join(syncDir(root, "."), root.Close())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (u *Updater) stagingPrefix() string { return "." + u.Product.Name + "-update-" }
 
 // markAttempt records a in work. From here until the mark is removed, a later
 // run settles the update.
 func (u *Updater) markAttempt(work string, a attempt) error {
+	// The files under work are on the disk; make sure their names are.
+	if err := syncDirs(work, filepath.Join(work, a.From), filepath.Join(work, a.To), filepath.Dir(work)); err != nil {
+		return err
+	}
 	encoded, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -149,6 +169,9 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	case running == a.From && (untouched || restored) && u.comesUp(ctx, log, a.From):
 		// The service has been saving since: the state copy is the older one.
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
+			return "", err
+		}
+		if err := flushInstalled(); err != nil {
 			return "", err
 		}
 		return "", errors.Join(

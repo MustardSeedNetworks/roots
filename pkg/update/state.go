@@ -57,9 +57,12 @@ func CopyState(src, dst string, leaveOut ...string) error {
 }
 
 // copyEntries copies everything in src into dst except the top-level entries
-// skip names and the instance lock. step is called after each entry.
+// skip names and the instance lock. step is called after each entry. The copy
+// is on the disk when it returns: what is marked next, which is, says that the
+// copy can be relied on after a power cut.
 func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) error {
-	return fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	dirs := []string{"."}
+	err := fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -78,6 +81,7 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 		case name == ".":
 		case mode.IsDir():
 			copyErr = dst.Mkdir(name, mode.Perm())
+			dirs = append(dirs, name)
 		case mode&fs.ModeSymlink != 0:
 			var link string
 			if link, copyErr = src.Readlink(name); copyErr == nil {
@@ -96,6 +100,12 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 		}
 		return copyErr
 	})
+	for _, name := range slices.Backward(dirs) {
+		if err == nil {
+			err = syncDir(dst, name)
+		}
+	}
+	return err
 }
 
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
@@ -108,10 +118,11 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(out, in); err != nil {
-		return errors.Join(err, out.Close())
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
 	}
-	return out.Close()
+	return errors.Join(err, out.Close())
 }
 
 // begunSuffix marks, beside a copy, that putting it back has begun.

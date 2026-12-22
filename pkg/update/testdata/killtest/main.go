@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -148,8 +149,9 @@ func (local) Fetch(_ context.Context, _ release.Source, tag, asset, dir string) 
 	if err != nil {
 		return "", err
 	}
+	// On the disk before it returns, as pkg/release's downloads are.
 	path := filepath.Join(dir, asset)
-	return path, os.WriteFile(path, data, 0o600)
+	return path, atomicfile.WriteFile(path, data, 0o600)
 }
 
 func (local) Verify(_, dir, asset string) error {

@@ -328,7 +328,10 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	if err = write(f); err != nil {
+	if err = write(f); err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
 		return errors.Join(err, f.Close(), os.Remove(next))
 	}
 	if err = f.Close(); err != nil {
