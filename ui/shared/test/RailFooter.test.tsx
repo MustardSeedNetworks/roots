@@ -268,7 +268,7 @@ describe('RailFooter in the 390px drawer', () => {
     render(<RailFooter {...full()} variant="drawer" />);
     expect(screen.getByTestId('rail-footer').className).toContain('min-w-0');
     expect(screen.getByTestId('rail-help').className).toContain('grow');
-    expect(screen.getByTestId('rail-help').className).toContain('min-w-10');
+    expect(screen.getByTestId('rail-help').className).toContain('min-w-9');
     expect(screen.getByTestId('rail-product-slot').className).toContain('min-w-0');
     expect(screen.getByText('Mustard Seed Networks').className).toContain('truncate');
   });
@@ -397,7 +397,7 @@ describe('RailFooter touch targets', () => {
     ['collapsed rail', { collapsed: true }],
     ['expanded rail', { collapsed: false }],
     ['drawer', { collapsed: false, variant: 'drawer' as const }],
-  ])('keeps every action at least 24px high and 40px for the icon buttons: %s', (_, props) => {
+  ])('keeps every action at least 24px high and the icon buttons 40px by 36px: %s', (_, props) => {
     render(<RailFooter {...full()} {...props} />);
     for (const id of actionIds) {
       const button = screen.queryByTestId(id);
@@ -410,7 +410,7 @@ describe('RailFooter touch targets', () => {
       if (id !== 'rail-collapse') {
         expect(px(classes, 'h'), id).toBe(40);
         expect(px(classes, 'min-h'), id).toBe(40);
-        expect(px(classes, 'min-w'), id).toBe(40);
+        expect(px(classes, 'min-w'), id).toBe(36);
         expect(classes, id).toContain('shrink-0');
       }
     }
@@ -425,6 +425,30 @@ describe('RailFooter touch targets', () => {
 });
 
 describe('RailFooter apps', () => {
+  it('fits all five actions, equally spaced, in the 199px row of a 224px rail', async () => {
+    vi.useRealTimers();
+    const load = () =>
+      Promise.resolve({
+        siblings: [{ product: 'stem', displayName: 'Stem', port: 8444, version: 'v1' }],
+      });
+    render(<RailFooter {...full()} apps={{ label: 'Mustard Seed apps', load }} />);
+    await act(async () => {});
+
+    const row = screen.getByTestId('rail-help').closest('div.flex.min-w-0') as HTMLElement;
+    const buttons = [...row.querySelectorAll('button')];
+    expect(buttons).toHaveLength(5);
+    expect(row.className).toContain('gap-1');
+    const widths = buttons.map(({ className }) => Number(/min-w-(\d+)/.exec(className)?.[1]) * 4);
+    const needed = widths.reduce((sum, width) => sum + width, 0) + 4 * (buttons.length - 1);
+    expect(needed).toBeLessThanOrEqual(199);
+    // One minimum width and one growth factor, so the spare width is shared equally.
+    expect(new Set(widths).size).toBe(1);
+    for (const button of buttons) {
+      const item = button.dataset.testid === 'rail-apps' ? row.firstElementChild : button;
+      expect([...(item?.classList ?? [])], button.dataset.testid).toContain('grow');
+    }
+  });
+
   it('leads the actions with the app switcher when siblings run', async () => {
     vi.useRealTimers();
     const load = () =>

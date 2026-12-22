@@ -183,7 +183,7 @@ export function AppSwitcher({
               setOpen(true);
             }
           }}
-          className="inline-flex h-10 min-h-10 w-full min-w-10 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
+          className="inline-flex h-10 min-h-10 w-full min-w-9 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary"
         >
           <LayoutGrid className="h-5 w-5" aria-hidden="true" />
         </button>

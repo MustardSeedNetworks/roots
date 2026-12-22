@@ -47,6 +47,14 @@ describe('PageHeader', () => {
     expect(group?.parentElement?.className).toContain('flex-wrap');
   });
 
+  it('gives the title block the whole row below sm, so the actions stack under it on a phone', () => {
+    render(<PageHeader {...base} actions={<button type="button">Start</button>} />);
+    const block = screen.getByTestId('page-header-title').parentElement?.parentElement;
+    const classes = [...(block?.classList ?? [])];
+    expect(classes).toEqual(expect.arrayContaining(['grow', 'basis-full', 'sm:basis-0']));
+    expect(classes).not.toContain('flex-1');
+  });
+
   it('renders the help button only when asked, inside the title row, and calls back', () => {
     const onClick = vi.fn();
     const { rerender } = render(<PageHeader {...base} />);

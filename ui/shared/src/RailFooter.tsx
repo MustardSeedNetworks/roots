@@ -12,7 +12,9 @@
  *   | (e) mark      ◆ Mustard Seed Networks   ‹ |  (f) collapse, same row
  *   +------------------------------+
  *
- * - Actions are 40px icon buttons in every variant (WCAG 2.5.8 asks 24px).
+ * - Actions are icon buttons 40px high and at least 36px wide in every variant
+ *   (WCAG 2.5.8 asks 24px). 36px lets all five share a 224px rail, whose row
+ *   is 199px inside the padding and border; `grow` spaces them equally.
  *   They `grow` rather than `flex-1`: in the collapsed column `flex-1` sets a
  *   zero flex-basis that overrides `h-10` and leaves the icon's 20px, and
  *   `min-h-10 shrink-0` keep them 40px even when the rail is short, so no
@@ -104,7 +106,7 @@ export interface RailFooterProps {
 }
 
 const iconButton =
-  'inline-flex h-10 min-h-10 min-w-10 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary';
+  'inline-flex h-10 min-h-10 min-w-9 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary';
 
 function ActionButton({
   action,
