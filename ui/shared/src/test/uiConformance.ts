@@ -18,6 +18,7 @@ export const CONFORMANCE_RULES = [
   'raw-colour',
   'inline-font-size',
   'heading-off-scale',
+  'locale-blind-format',
   'shared-class-redefined',
 ] as const;
 
@@ -93,6 +94,13 @@ const SOURCE_RULES: readonly {
   {
     rule: 'heading-off-scale',
     pattern: /<h[1-4]\b[^>]*?\btext-(?:xs|sm|base|lg|xl|[2-9]xl)\b/g,
+  },
+  {
+    // No locale means the browser's language, and a literal one is fixed: both
+    // ignore the language picked in the product. Pass useLocale() or localeFor().
+    rule: 'locale-blind-format',
+    pattern:
+      /(?:\.toLocale(?:Date|Time)?String|\bIntl\.(?:DateTime|Number|RelativeTime|List)Format)\(\s*(?:\)|\[|undefined\b|['"`])/g,
   },
 ];
 
