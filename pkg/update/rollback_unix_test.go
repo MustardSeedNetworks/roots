@@ -9,9 +9,16 @@ import (
 	"testing"
 )
 
+const worldWritable os.FileMode = 0o777
+
 func letAnyoneWrite(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.Chmod(dir, 0o777); err != nil { // #nosec G302 -- the case under test
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err = root.Chmod(".", worldWritable); err != nil {
 		t.Fatal(err)
 	}
 }

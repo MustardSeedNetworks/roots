@@ -27,8 +27,11 @@
 package securedir
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -310,6 +313,48 @@ func WriteFile(path string, data []byte, opts Options) error {
 // access control, such as a FAT memory stick, gives none.
 func CreateFile(path string) (*os.File, error) {
 	return createFile(path)
+}
+
+// ReplaceFile is [CreateFile] for a file that may already exist: write fills a
+// new file beside path, which takes path's name once it is complete. Nothing
+// of the old file survives, its access control included, and if write or
+// anything after it fails the old file is left as it was. A link at path is
+// refused with [ErrReparsePoint], since whoever can write to the directory
+// could have planted it, and so is anything else that is not a regular file.
+func ReplaceFile(path string, write func(io.Writer) error) error {
+	base := filepath.Base(path)
+	if err := plainName(base); err != nil {
+		return err
+	}
+	switch info, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("securedir: %w", err)
+	case info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
+		return fmt.Errorf("%w: %s", ErrReparsePoint, path)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("securedir: %s is not a regular file", path)
+	}
+
+	tmp := filepath.Join(filepath.Dir(path), "."+base+".tmp-"+rand.Text())
+	file, err := createFile(tmp)
+	if err != nil {
+		return err
+	}
+	if err = write(file); err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("securedir: write %s: %w", path, err)
+	}
+	return nil
 }
 
 // OpenFile opens a file directly inside a private directory and refuses a

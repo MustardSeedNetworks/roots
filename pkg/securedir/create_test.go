@@ -4,10 +4,12 @@ package securedir_test
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -85,5 +87,105 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 	}
 	if _, err := securedir.CreateFile(filepath.Join(dir, "missing", "f")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("CreateFile in a missing directory = %v, want ErrNotExist", err)
+	}
+}
+
+func put(content string) func(io.Writer) error {
+	return func(w io.Writer) error {
+		_, err := io.WriteString(w, content)
+		return err
+	}
+}
+
+const readableByAll fs.FileMode = 0o644
+
+func TestReplaceFile(t *testing.T) {
+	for name, existing := range map[string]string{"new": "", "replaced": "old contents, longer than the new"} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			root, err := os.OpenRoot(".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			if existing != "" {
+				if err = os.WriteFile("map.json", []byte(existing), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err = root.Chmod("map.json", readableByAll); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = securedir.ReplaceFile("map.json", put("new")); err != nil {
+				t.Fatalf("ReplaceFile: %v", err)
+			}
+			if got, readErr := os.ReadFile("map.json"); readErr != nil || string(got) != "new" {
+				t.Errorf("read back %q, %v", got, readErr)
+			}
+			info, err := os.Stat("map.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
+				t.Errorf("mode = %o, want 600", perm)
+			}
+			assertOnly(t, ".", "map.json")
+		})
+	}
+}
+
+func TestReplaceFileKeepsTheOldFileWhenWritingFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("map.json", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	full := errors.New("disk full")
+	err := securedir.ReplaceFile("map.json", func(w io.Writer) error {
+		return errors.Join(put("half")(w), full)
+	})
+	if !errors.Is(err, full) {
+		t.Errorf("ReplaceFile = %v, want the writer's error", err)
+	}
+	if got, readErr := os.ReadFile("map.json"); readErr != nil || string(got) != "old" {
+		t.Errorf("old file = %q, %v", got, readErr)
+	}
+	assertOnly(t, ".", "map.json")
+}
+
+func TestReplaceFileReplacesOnlyARegularFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("target", []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target", "link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("dir", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := securedir.ReplaceFile("link", put("new")); !errors.Is(err, securedir.ErrReparsePoint) {
+		t.Errorf("ReplaceFile on a link = %v, want ErrReparsePoint", err)
+	}
+	if err := securedir.ReplaceFile("dir", put("new")); err == nil {
+		t.Error("ReplaceFile replaced a directory")
+	}
+	if got, err := os.ReadFile("target"); err != nil || string(got) != "kept" {
+		t.Errorf("the link's target = %q, %v", got, err)
+	}
+	assertOnly(t, ".", "dir", "link", "target")
+}
+
+func assertOnly(t *testing.T, dir string, want ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(entries))
+	for i, entry := range entries {
+		got[i] = entry.Name()
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("directory holds %v, want %v", got, want)
 	}
 }

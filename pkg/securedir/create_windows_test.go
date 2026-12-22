@@ -4,6 +4,7 @@ package securedir
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -69,6 +70,35 @@ func TestCreateFileIsClosedToAnotherUser(t *testing.T) {
 			t.Errorf("the other user cannot read an ordinary file, so this proves nothing: %v", err)
 		}
 		if _, err := os.ReadFile(private); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("the other user's read = %v, want permission denied", err)
+		}
+	})
+}
+
+// A file already there may be open to everyone, by its directory's ACL or its
+// own; its replacement is not.
+func TestReplaceFileDropsALooserACL(t *testing.T) {
+	dir := sharedDir(t)
+	path := filepath.Join(dir, "map.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	windowstest.AsAnotherUser(t, func() {
+		if _, err := os.ReadFile(path); err != nil {
+			t.Errorf("the other user cannot read the old file, so this proves nothing: %v", err)
+		}
+	})
+	if err := ReplaceFile(path, func(w io.Writer) error {
+		_, err := io.WriteString(w, "secret")
+		return err
+	}); err != nil {
+		t.Fatalf("ReplaceFile: %v", err)
+	}
+	if _, control := readNamed(t, path); control&windows.SE_DACL_PROTECTED == 0 {
+		t.Error("the file inherits its directory's access control")
+	}
+	windowstest.AsAnotherUser(t, func() {
+		if _, err := os.ReadFile(path); !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("the other user's read = %v, want permission denied", err)
 		}
 	})
