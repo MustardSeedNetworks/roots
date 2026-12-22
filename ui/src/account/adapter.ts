@@ -39,6 +39,18 @@ export interface TotpAccountCapability {
   renderQr?(uri: string): ReactNode;
 }
 
+/** For a product with API tokens, which a new password does not end by itself. */
+export interface ApiTokensCapability {
+  /** How many are in force; read each time the password form opens. */
+  count(signal: AbortSignal): Promise<number>;
+  /** Says that this many tokens keep working after the change. */
+  staying(count: number): string;
+  /** The checkbox that revokes them all with the change. */
+  revokeAll: string;
+  /** Its test id. */
+  testId: string;
+}
+
 export interface AccountCopy {
   title: string;
   currentPassword: string;
@@ -124,15 +136,20 @@ export interface AccountTestIds {
 }
 
 export interface AccountAdapter {
-  /** Changes the password; a policy refusal is 400 on field `newPassword`. */
+  /**
+   * Changes the password; a policy refusal is 400 on field `newPassword`.
+   * `revokeApiTokens` is set only when the operator ticked it, and the server
+   * then revokes them in the same request.
+   */
   changePassword(
-    input: { currentPassword: string; newPassword: string },
+    input: { currentPassword: string; newPassword: string; revokeApiTokens?: true },
     signal: AbortSignal,
   ): Promise<void>;
   /** Ends this session (POST auth/logout). */
   signOut(signal: AbortSignal): Promise<void>;
   passkeys?: PasskeysCapability;
   totp?: TotpAccountCapability;
+  apiTokens?: ApiTokensCapability;
   copy: AccountCopy;
   testIds: AccountTestIds;
 }

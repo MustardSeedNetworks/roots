@@ -186,6 +186,68 @@ describe('AccountSecurity', () => {
     await expectNoAxeViolations(container);
   });
 
+  test('says how many API tokens outlive a new password, and revokes them only when asked', async () => {
+    const changePassword = vi.fn(() => Promise.resolve());
+    const count = vi
+      .fn()
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(0)
+      .mockRejectedValueOnce(apiError({ code: 'internal', message: 'No answer.' }));
+    const apiTokens = {
+      count,
+      staying: (n: number) => `${String(n)} API tokens stay active.`,
+      revokeAll: 'Also revoke all API tokens',
+      testId: 'revokeTokens',
+    };
+    const { container } = render(
+      <AccountSecurity
+        adapter={makeAdapter({ changePassword, apiTokens })}
+        onSignedOut={vi.fn()}
+      />,
+    );
+    const change = async () => {
+      type(ids.currentPasswordInput, 'old');
+      type(ids.newPasswordInput, 'new');
+      fireEvent.click(screen.getByTestId(ids.confirm));
+      await screen.findByTestId(ids.success);
+    };
+
+    fireEvent.click(screen.getByTestId(ids.passwordChange));
+    const box = await screen.findByRole<HTMLInputElement>('checkbox', {
+      name: apiTokens.revokeAll,
+    });
+    expect(box.checked).toBe(false);
+    expect(screen.getByText('2 API tokens stay active.')).toBeTruthy();
+    await expectNoAxeViolations(container);
+    await change();
+    expect(changePassword).toHaveBeenLastCalledWith(
+      { currentPassword: 'old', newPassword: 'new' },
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(screen.getByTestId(ids.passwordChange));
+    fireEvent.click(await screen.findByTestId(apiTokens.testId));
+    await change();
+    expect(changePassword).toHaveBeenLastCalledWith(
+      { currentPassword: 'old', newPassword: 'new', revokeApiTokens: true },
+      expect.any(AbortSignal),
+    );
+
+    // The last tick does not carry over, and with no tokens there is no choice.
+    fireEvent.click(screen.getByTestId(ids.passwordChange));
+    await vi.waitFor(() => expect(count).toHaveBeenCalledTimes(3));
+    expect(screen.queryByTestId(apiTokens.testId)).toBeNull();
+    await change();
+    expect(changePassword).toHaveBeenLastCalledWith(
+      { currentPassword: 'old', newPassword: 'new' },
+      expect.any(AbortSignal),
+    );
+
+    fireEvent.click(screen.getByTestId(ids.passwordChange));
+    expect((await screen.findByTestId(ids.error)).textContent).toBe('No answer.');
+  });
+
   test('adds, renames and removes passkeys, re-reading the list after each', async () => {
     const passkeys = makePasskeys();
     vi.mocked(createPasskeyCredential)

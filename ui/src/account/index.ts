@@ -4,6 +4,7 @@ export type {
   AccountCopy,
   AccountSecurityProps,
   AccountTestIds,
+  ApiTokensCapability,
   PasskeyEntry,
   PasskeysCapability,
   TotpAccountCapability,
