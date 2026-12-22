@@ -283,7 +283,7 @@ func (u *Updater) forwardState(ctx context.Context, log *slog.Logger, current st
 		err = u.BeforeForward(ctx, u.DataDir, filepath.Join(filepath.Dir(current), stateName), partial)
 	}
 	if err == nil {
-		err = flushInstalled()
+		err = flushInstalled(u.DataDir)
 	}
 	if err == nil {
 		err = errors.Join(os.Rename(partial, forward), syncDirs(filepath.Dir(forward)))
@@ -349,7 +349,7 @@ func (u *Updater) goForward(
 	if err := u.install(ctx, u.Method.Apply, next, running); err != nil {
 		return restoreFailure(log, attempt, running, cause, err, true, current)
 	}
-	if err := flushInstalled(); err != nil {
+	if err := flushInstalled(u.DataDir); err != nil {
 		return err
 	}
 	u.forgetRollbackPoint()
@@ -435,7 +435,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 // finishRevert ends a rollback that worked: the release it replaced is held
 // from automatic runs, and the point is used up.
 func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) error {
-	if err := flushInstalled(); err != nil {
+	if err := flushInstalled(u.DataDir); err != nil {
 		return err
 	}
 	dir := u.rollbackDir()

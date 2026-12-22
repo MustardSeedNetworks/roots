@@ -116,7 +116,7 @@ func (u *Updater) restoreState(
 			return err
 		}
 		u.step()
-		if err := flushInstalled(); err != nil {
+		if err := flushInstalled(u.DataDir); err != nil {
 			return err
 		}
 	}

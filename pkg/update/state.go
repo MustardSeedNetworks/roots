@@ -99,12 +99,10 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 		}
 		return copyErr
 	})
-	for _, name := range slices.Backward(dirs) {
-		if err == nil {
-			err = syncDir(dst, name)
-		}
+	if err != nil {
+		return err
 	}
-	return err
+	return flushTree(dst, dirs)
 }
 
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
@@ -118,7 +116,7 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 		return err
 	}
 	_, err = io.Copy(out, in)
-	if err == nil {
+	if err == nil && flushEachFile {
 		err = out.Sync()
 	}
 	return errors.Join(err, out.Close())
