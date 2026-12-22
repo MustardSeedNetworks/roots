@@ -87,14 +87,14 @@ function Gate({
 
   if (probe.kind === 'checking') {
     return (
-      <div data-testid={ids.checking}>
+      <div data-testid={ids.checking} className="flex min-h-screen items-center justify-center">
         <PageLoader label={copy.checking} />
       </div>
     );
   }
   if (probe.kind === 'unreachable') {
     return (
-      <div className="flex flex-col gap-3">
+      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-3 p-4">
         <Alert tone="error" data-testid={ids.unreachable}>
           {copy.unreachable}
         </Alert>
@@ -103,7 +103,7 @@ function Gate({
             {copy.retry}
           </Button>
         </div>
-      </div>
+      </main>
     );
   }
   if (probe.state === 'setup') return <>{renderSetup(recheck)}</>;
