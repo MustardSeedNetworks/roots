@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$UI_SHARED_RELEASE_TAG^{commit}")"
           git merge-base --is-ancestor HEAD origin/main
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@3e52904889323c3d800b0ca9eb28379ce6319593 # v1.31.1
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@8e8b0e42254a572bd4aefb1fbb0c271e4aa6aacf # v1.34.0
         with:
           # Release path: a restored cache entry must not reach a published artifact.
           cache: ''
