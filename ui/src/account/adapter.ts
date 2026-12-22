@@ -124,8 +124,13 @@ export interface AccountTestIds {
 }
 
 export interface AccountAdapter {
-  /** Changes the password; a policy refusal is 400 on field `newPassword`. */
-  changePassword(
+  /**
+   * Changes the password; a policy refusal is 400 on field `newPassword`.
+   * Omitted for an account with no password here, such as one single sign-on
+   * created: the screen then never asks for one, passes '' where a change
+   * takes the current password, and the adapter confirms the change its own way.
+   */
+  changePassword?(
     input: { currentPassword: string; newPassword: string },
     signal: AbortSignal,
   ): Promise<void>;

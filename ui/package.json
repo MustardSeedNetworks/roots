@@ -10,6 +10,7 @@
   "description": "Shared authentication interface for Mustard Seed Networks products",
   "license": "BUSL-1.1",
   "type": "module",
+  "sideEffects": false,
   "files": [
     "dist"
   ],

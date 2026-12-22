@@ -124,7 +124,9 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
     }
   };
 
-  const currentField = (
+  // An account with no password is never asked for one.
+  const currentRequired = adapter.changePassword ? { current } : {};
+  const currentField = adapter.changePassword ? (
     <FormField label={copy.currentPassword} required error={errors.current}>
       {(control) => (
         <Input
@@ -140,7 +142,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
         />
       )}
     </FormField>
-  );
+  ) : null;
   const codeField = (
     <FormField label={copy.totp.code} required error={errors.code}>
       {(control) => (
@@ -201,7 +203,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'password':
         return form(
           submit({ current, next }, async () => {
-            await adapter.changePassword(
+            await adapter.changePassword?.(
               { currentPassword: current, newPassword: next },
               unmountSignal(),
             );
@@ -235,7 +237,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'passkey-add':
         return passkeys
           ? form(
-              submit({ current, name }, async () => {
+              submit({ ...currentRequired, name }, async () => {
                 const options = await passkeys.begin(current, unmountSignal());
                 const credential = await createPasskeyCredential(options, unmountSignal());
                 await passkeys.finish(credential, name.trim(), unmountSignal());
@@ -262,7 +264,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'passkey-remove':
         return passkeys
           ? form(
-              submit({ current }, async () => {
+              submit(currentRequired, async () => {
                 await passkeys.remove(action.entry.id, current, unmountSignal());
                 return copy.passkeys.removed;
               }),
@@ -278,7 +280,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'totp-begin':
         return totp
           ? form(
-              submit({ current }, async () => {
+              submit(currentRequired, async () => {
                 const enrolment = await totp.begin(current, unmountSignal());
                 open({ kind: 'totp-confirm', enrolment });
                 return undefined;
@@ -313,7 +315,7 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
       case 'totp-remove':
         return totp
           ? form(
-              submit({ current, code }, async () => {
+              submit({ ...currentRequired, code }, async () => {
                 await totp.remove({ password: current, code: code.trim() }, unmountSignal());
                 return copy.totp.removed;
               }),
@@ -350,19 +352,21 @@ export function AccountSecurity({ adapter, onSignedOut }: AccountSecurityProps) 
             </Alert>
           ) : null}
           {panel()}
-          <section className="flex flex-col gap-2">
-            <h3 className="font-medium text-text-primary">{copy.password.heading}</h3>
-            <div>
-              <Button
-                variant="secondary"
-                disabled={!idle}
-                onClick={() => open({ kind: 'password' })}
-                data-testid={ids.passwordChange}
-              >
-                {copy.password.change}
-              </Button>
-            </div>
-          </section>
+          {adapter.changePassword ? (
+            <section className="flex flex-col gap-2">
+              <h3 className="font-medium text-text-primary">{copy.password.heading}</h3>
+              <div>
+                <Button
+                  variant="secondary"
+                  disabled={!idle}
+                  onClick={() => open({ kind: 'password' })}
+                  data-testid={ids.passwordChange}
+                >
+                  {copy.password.change}
+                </Button>
+              </div>
+            </section>
+          ) : null}
           {passkeys ? (
             <section className="flex flex-col gap-2">
               <h3 className="font-medium text-text-primary">{copy.passkeys.heading}</h3>
