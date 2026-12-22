@@ -67,6 +67,14 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func setMode(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	must(t, err)
+	defer func() { _ = dir.Close() }()
+	must(t, dir.Chmod(filepath.Base(path), mode))
+}
+
 func TestInstallCATrustsTheServiceAccountsCertificate(t *testing.T) {
 	s := newServiceInstall(t)
 	cert := writeServerCert(t, s.certs, fixedNow.Add(time.Hour))
@@ -115,24 +123,24 @@ func TestInstallCARefusesWhatTheServiceAccountDoesNotVouchFor(t *testing.T) {
 			s.opts.Locator.Getenv = func(string) string { return s.certs }
 		}, securedir.ErrUntrustedOwner},
 		"a group-writable directory": {func(t *testing.T, s *serviceInstall) {
-			must(t, os.Chmod(s.certs, 0o770))
+			setMode(t, s.certs, 0o770)
 		}, securedir.ErrUnsafeAccess},
 		"a group-writable parent": {func(t *testing.T, s *serviceInstall) {
-			must(t, os.Chmod(filepath.Dir(s.certs), 0o770))
+			setMode(t, filepath.Dir(s.certs), 0o770)
 		}, securedir.ErrUnsafeAccess},
 		"a group-writable file": {func(t *testing.T, s *serviceInstall) {
-			must(t, os.Chmod(s.file(), 0o660))
+			setMode(t, s.file(), 0o660)
 		}, securedir.ErrUnsafeAccess},
 		"a link at the file": {func(t *testing.T, s *serviceInstall) {
-			real := filepath.Join(s.certs, "real.crt")
-			must(t, os.Rename(s.file(), real))
-			must(t, os.Symlink(real, s.file()))
+			target := filepath.Join(s.certs, "real.crt")
+			must(t, os.Rename(s.file(), target))
+			must(t, os.Symlink(target, s.file()))
 			must(t, os.Lchown(s.file(), s.uid, s.gid))
 		}, securedir.ErrReparsePoint},
 		"a link at the directory": {func(t *testing.T, s *serviceInstall) {
-			real := filepath.Join(filepath.Dir(s.certs), "real")
-			must(t, os.Rename(s.certs, real))
-			must(t, os.Symlink(real, s.certs))
+			target := filepath.Join(filepath.Dir(s.certs), "real")
+			must(t, os.Rename(s.certs, target))
+			must(t, os.Symlink(target, s.certs))
 			must(t, os.Lchown(s.certs, s.uid, s.gid))
 		}, securedir.ErrReparsePoint},
 		"a second name for the file": {func(t *testing.T, s *serviceInstall) {
