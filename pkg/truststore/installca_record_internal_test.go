@@ -495,9 +495,10 @@ func writeCertWith(t *testing.T, dir string, opts httpserver.CertOptions) []byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
-	if err = os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), data, 0o600); err != nil {
+	authority := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[1]})
+	served := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), authority...)
+	if err = os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), served, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return data
+	return authority
 }

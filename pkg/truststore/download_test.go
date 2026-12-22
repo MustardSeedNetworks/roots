@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/apierr"
@@ -26,8 +27,12 @@ func writeAnchor(t *testing.T, opts httpserver.CertOptions) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var served []byte
+	for _, der := range pair.Certificate {
+		served = append(served, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
 	path := filepath.Join(t.TempDir(), "server.crt")
-	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0o600); err != nil {
+	if err = os.WriteFile(path, served, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -158,6 +163,54 @@ func TestDownloadHandler(t *testing.T) {
 			}
 			if tc.code == apierr.Internal && refused.Hint != "Run `probe logs`." {
 				t.Errorf("internal hint = %q; want the product's log hint", refused.Hint)
+			}
+		})
+	}
+}
+
+// A file is one certificate, or a certificate with the authority that signed
+// it. Two unrelated certificates leave it unclear which one would be trusted.
+func TestValidateCertFileReturnsTheAuthorityOnlyForItsOwnCertificate(t *testing.T) {
+	t.Parallel()
+	pair := writeAnchor(t, anchorOpts)
+	other := writeAnchor(t, anchorOpts)
+	blocks := func(path string) (server, authority []byte) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, rest := pem.Decode(data)
+		return pem.EncodeToMemory(block), rest
+	}
+	server, authority := blocks(pair)
+	_, stranger := blocks(other)
+
+	for _, tt := range []struct {
+		name string
+		data []byte
+		want []byte
+	}{
+		{"generated pair", slices.Concat(server, authority), authority},
+		{"authority alone", authority, authority},
+		{"someone else's authority", slices.Concat(server, stranger), nil},
+		{"a third certificate", slices.Concat(server, authority, stranger), nil},
+		{"trailing data", slices.Concat(server, authority, []byte("x")), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "server.crt")
+			if err := os.WriteFile(path, tt.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cert, err := truststore.ValidateCertFile(path)
+			if tt.want == nil {
+				if !errors.Is(err, truststore.ErrInvalidCertificate) {
+					t.Fatalf("err = %v, want ErrInvalidCertificate", err)
+				}
+				return
+			}
+			if err != nil || !bytes.Equal(truststore.PEM(cert), tt.want) {
+				t.Errorf("err = %v; got a certificate other than the authority", err)
 			}
 		})
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -109,7 +110,7 @@ var hostBackend = backend{install: installPlatform, uninstall: uninstallPlatform
 
 // InstallCA locates the product's certificate, validates it, trusts it in the
 // OS root store and writes a summary of what it trusted to w: the path,
-// subject, SANs, SHA-256 fingerprint, the trust store, and the command that
+// subject, the names it vouches for, SHA-256 fingerprint, the trust store, and the command that
 // proves the daemon serves the same certificate.
 //
 // A returned error is already complete (see [Error]); the caller prints it to
@@ -168,7 +169,7 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 		return &Error{
 			What: fmt.Sprintf("refusing to trust %s", loc.CertPath),
 			Why: "install-ca trusts only the certificate " + opts.Product + " generates for this host, " +
-				"a CA limited to its own names, and this is not it: " + err.Error(),
+				"an authority limited to its own names, and this is not it: " + err.Error(),
 			Next: fmt.Sprintf("restart %s so it replaces the certificate (roots v0.29.2 or later), then run install-ca again", opts.StartHint),
 			Err:  err,
 		}
@@ -188,6 +189,36 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 	describe(w, cert, res)
 	write(w, "\nVerify the running service serves this certificate (the fingerprints must match):\n")
 	write(w, "  curl -sk https://localhost:%d/__version | jq -r .tlsFingerprint\n", opts.Port)
+	return nil
+}
+
+// discardCertificate deletes the certificate the service generated, which makes
+// it generate another when it next starts ([httpserver.EnsureCertificate]). It
+// deletes nothing an operator supplied. The key can stay: it is replaced with
+// the certificate, and on Windows an administrator may not open it.
+func discardCertificate(w io.Writer, opts CAOptions) error {
+	loc, cd, err := load(opts)
+	if err != nil {
+		return err
+	}
+	if err = httpserver.CheckSelfSignedShape(cd.cert, opts.Cert.CommonName); err != nil {
+		return &Error{
+			What: "leaving " + loc.CertPath + " as it is",
+			Why:  opts.Product + " did not generate it: " + err.Error(),
+			Next: "replace it where you got it, and copy the new certificate and key over the old ones",
+			Err:  err,
+		}
+	}
+	dir, err := os.OpenRoot(loc.Dir)
+	if err == nil {
+		err = errors.Join(dir.Remove(filepath.Base(loc.CertPath)), dir.Close())
+	}
+	if err != nil {
+		return failure(opts, "deleting the certificate failed", err)
+	}
+	write(w, "Deleted %s (SHA-256 %s)\n", loc.CertPath, Fingerprint(cd.cert))
+	write(w, "Next: restart %s, which makes a new certificate, then trust the new one again on every computer that trusted this one: "+
+		"download it from Trust this certificate, or run install-ca on this host.\n", opts.Product)
 	return nil
 }
 
@@ -449,7 +480,7 @@ func unusableCert(path string, err error) error {
 	return &Error{
 		What: fmt.Sprintf("cannot use %s as a certificate", path),
 		Why:  err.Error(),
-		Next: "pass --cert with a file that holds exactly one PEM-encoded certificate (the server.crt the service generated)",
+		Next: "pass --cert with the server.crt the service generated, or a file that holds exactly one PEM-encoded certificate",
 		Err:  err,
 	}
 }
@@ -541,8 +572,8 @@ func elevationHint(goos, product string) string {
 
 func describe(w io.Writer, cert *x509.Certificate, res Result) {
 	write(w, "  Subject:     %s\n", subject(cert))
-	if sans := sans(cert); len(sans) > 0 {
-		write(w, "  SANs:        %s\n", strings.Join(sans, ", "))
+	if vouched := vouchesFor(cert); len(vouched) > 0 {
+		write(w, "  Vouches for: %s\n", strings.Join(vouched, ", "))
 	}
 	write(w, "  SHA-256:     %s\n", Fingerprint(cert))
 	for _, s := range res.Stores {
@@ -560,10 +591,11 @@ func subject(cert *x509.Certificate) string {
 	return cert.Subject.String()
 }
 
-func sans(cert *x509.Certificate) []string {
-	out := append([]string(nil), cert.DNSNames...)
-	for _, ip := range cert.IPAddresses {
-		out = append(out, ip.String())
+// vouchesFor is every name and address the name constraints of cert permit.
+func vouchesFor(cert *x509.Certificate) []string {
+	out := slices.Clone(cert.PermittedDNSDomains)
+	for _, r := range cert.PermittedIPRanges {
+		out = append(out, r.IP.String())
 	}
 	return out
 }
