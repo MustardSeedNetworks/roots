@@ -45,7 +45,7 @@ func TestWalk(t *testing.T) {
 		"up/..":         {Last: at("own")},
 		"up/../deeper":  {Last: at("own/deeper")},
 		"sticky/own/..": {Last: base},
-		"shared/any":    {Last: base, Shared: at("shared")},
+		"shared/any":    {Last: base, Shared: at("shared"), Entry: at("shared"), Rest: "any"},
 		"sticky":        {Last: base},
 		"sticky/own":    {Last: at("sticky/own")},
 	} {

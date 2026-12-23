@@ -43,8 +43,8 @@ func runHolder(dir string) int {
 		return 1
 	}
 	if port != 0 {
-		if portErr := lock.SetPort(port); portErr != nil {
-			_, _ = io.WriteString(os.Stderr, "holder SetPort: "+portErr.Error()+"\n")
+		if portErr := lock.SetAddr(on(port)); portErr != nil {
+			_, _ = io.WriteString(os.Stderr, "holder SetAddr: "+portErr.Error()+"\n")
 			return 1
 		}
 	}

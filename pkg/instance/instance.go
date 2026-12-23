@@ -16,11 +16,15 @@
 package instance
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -29,19 +33,58 @@ import (
 // LockFileName is the lock file's name inside the data directory.
 const LockFileName = ".instance.lock"
 
-// recordSize fixes the on-disk record's width so SetPort never changes the
+// recordSize fixes the on-disk record's width so SetAddr never changes the
 // file's length. A reader racing the write then sees the old bytes, the new
 // bytes, or a mix of the two at fixed offsets — never a short read of a
 // truncated file, and never trailing bytes from a longer previous record.
 // JSON ignores the trailing padding.
-const recordSize = 64
+//
+// The address has a block of its own behind it. An update is checked by the
+// release it replaces, and releases before the address read only the first
+// block, so that one has to stay a whole document within its width. Such a release
+// also writes only the first one, over whatever address is behind it, so the
+// first says whether the second belongs to it.
+const (
+	recordSize  = 64
+	addressSize = 128
+)
 
-// Info is what the holder published about itself. Port is 0 until the holder
-// has bound its listener and called SetPort; PID is 0 when the record could
-// not be read (see Probe).
+// Info is what the holder published about itself. Port and Address are zero
+// until the holder has bound its listener and called SetAddr; PID is 0 when the
+// record could not be read (see Probe).
 type Info struct {
 	PID  int `json:"pid"`
 	Port int `json:"port"`
+	// Address is the one address the holder listens on, or the unspecified one
+	// for every address. It is also zero for a release that does not publish it.
+	Address netip.Addr `json:"-"`
+}
+
+// record is the first block.
+type record struct {
+	Info
+
+	HasAddress int `json:"a,omitempty"`
+}
+
+// Dial is where a program on this host reaches the holder, as host:port:
+// loopback, unless the holder listens on one address of its own.
+func (i Info) Dial() string {
+	address := i.Address
+	if !address.IsValid() || address.IsUnspecified() {
+		address = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	}
+	return net.JoinHostPort(address.String(), strconv.Itoa(i.Port))
+}
+
+// Host is the name for the holder in a link that is opened on this host. A
+// link-local address needs its interface, which a browser takes in no link, so
+// that is localhost as well.
+func (i Info) Host() string {
+	if !i.Address.IsValid() || i.Address.IsUnspecified() || i.Address.IsLoopback() || i.Address.IsLinkLocalUnicast() {
+		return "localhost"
+	}
+	return i.Address.String()
 }
 
 // HeldError reports that another instance holds the data directory. PID and
@@ -73,7 +116,7 @@ type Lock struct {
 	released bool
 }
 
-// ErrReleased is returned by SetPort after the lock has been released.
+// ErrReleased is returned by SetAddr after the lock has been released.
 var ErrReleased = errors.New("instance lock already released")
 
 // Acquire takes the single-instance lock on dir, creating dir if it does not
@@ -84,7 +127,7 @@ var ErrReleased = errors.New("instance lock already released")
 // is given to that account.
 //
 // Callers take the lock before binding a listener, so the port is not known
-// yet; call SetPort once it is.
+// yet; call SetAddr once it is.
 func Acquire(dir string) (*Lock, error) {
 	if mkdirErr := os.MkdirAll(dir, 0o700); mkdirErr != nil {
 		return nil, fmt.Errorf("create data directory %s: %w", dir, mkdirErr)
@@ -171,16 +214,16 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 	return file, nil
 }
 
-// SetPort records the port the holder ended up listening on. The +1..+9
-// fallback means that is not known at Acquire time and can settle more than
-// once, so SetPort is repeatable.
-func (l *Lock) SetPort(port int) error {
+// SetAddr records where the holder ended up listening. The +1..+9 fallback means
+// that is not known at Acquire time and can settle more than once, so SetAddr is
+// repeatable.
+func (l *Lock) SetAddr(addr netip.AddrPort) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.released {
 		return ErrReleased
 	}
-	return l.write(Info{PID: os.Getpid(), Port: port})
+	return l.write(Info{PID: os.Getpid(), Port: int(addr.Port()), Address: addr.Addr().Unmap()})
 }
 
 // Release hands the data directory back. It is idempotent.
@@ -250,21 +293,26 @@ func Probe(dir string) (Info, bool, error) {
 }
 
 func (l *Lock) write(info Info) error {
-	encoded, marshalErr := json.Marshal(info)
+	first, address := record{Info: info}, ""
+	if info.Address.IsValid() {
+		first.HasAddress, address = 1, info.Address.String()
+	}
+	encoded, marshalErr := json.Marshal(first)
 	if marshalErr != nil {
 		return fmt.Errorf("encode instance record: %w", marshalErr)
 	}
 	if len(encoded) > recordSize {
 		return fmt.Errorf("instance record is %d bytes, over the %d-byte record", len(encoded), recordSize)
 	}
-
-	record := make([]byte, recordSize)
-	for i := range record {
-		record[i] = ' '
+	if len(address) > addressSize {
+		return fmt.Errorf("listen address is %d bytes, over the %d-byte block", len(address), addressSize)
 	}
-	copy(record, encoded)
 
-	if _, writeErr := l.file.WriteAt(record, 0); writeErr != nil {
+	blocks := bytes.Repeat([]byte{' '}, recordSize+addressSize)
+	copy(blocks, encoded)
+	copy(blocks[recordSize:], address)
+
+	if _, writeErr := l.file.WriteAt(blocks, 0); writeErr != nil {
 		return fmt.Errorf("write instance record in %s: %w", l.dir, writeErr)
 	}
 	return nil
@@ -274,14 +322,19 @@ func (l *Lock) write(info Info) error {
 // Info rather than an error. The caller already knows the lock is held; the
 // record only adds a name to it.
 func readRecord(file *os.File) Info {
-	buf := make([]byte, recordSize)
+	buf := make([]byte, recordSize+addressSize)
 	n, readErr := file.ReadAt(buf, 0)
 	if n == 0 && readErr != nil {
 		return Info{}
 	}
-	var info Info
-	if unmarshalErr := json.Unmarshal(buf[:n], &info); unmarshalErr != nil {
+	var first record
+	if unmarshalErr := json.Unmarshal(buf[:min(n, recordSize)], &first); unmarshalErr != nil {
 		return Info{}
 	}
-	return info
+	if first.HasAddress == 1 && n > recordSize {
+		// One that cannot be read is the zero address, as for a release that
+		// publishes none.
+		first.Address, _ = netip.ParseAddr(string(bytes.TrimSpace(buf[recordSize:n])))
+	}
+	return first.Info
 }
