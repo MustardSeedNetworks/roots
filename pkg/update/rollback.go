@@ -420,8 +420,8 @@ func (u *Updater) prepareRevert(
 	if next, err = u.verifyKept(filepath.Join(dir, nextName), running); err != nil {
 		return "", "", err
 	}
-	if info, statErr := os.Lstat(filepath.Join(dir, stateName)); statErr != nil || !info.IsDir() {
-		return "", "", fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
+	if err = checkKeptState(dir); err != nil {
+		return "", "", err
 	}
 	// The operator's update choice survives the rollback, so it must be one
 	// the restored release can read.
@@ -459,6 +459,19 @@ func (u *Updater) prepareRevert(
 		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
 	}
 	return previous, next, nil
+}
+
+// checkKeptState refuses a rollback directory without the state copy. One that
+// cannot be read at the moment is still a rollback point.
+func checkKeptState(dir string) error {
+	switch info, err := os.Lstat(filepath.Join(dir, stateName)); {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read the kept state copy: %w", err)
+	case err != nil || !info.IsDir():
+		return fmt.Errorf("%w: the kept state copy is missing", ErrNoRollbackPoint)
+	default:
+		return nil
+	}
 }
 
 // repairRevert ends a rollback that was cut short with the previous release on

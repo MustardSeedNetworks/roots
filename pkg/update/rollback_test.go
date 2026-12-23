@@ -205,6 +205,10 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 			if tc.wantIs != nil && !errors.Is(err, tc.wantIs) || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("Run = %v; want %v %q", err, tc.wantIs, tc.wantErr)
 			}
+			// The page offers what is published, so nothing that cannot be done.
+			if _, offered, _ := update.LoadRollbackPoint(f.dataDir); offered == errors.Is(err, update.ErrNoRollbackPoint) {
+				t.Errorf("offered = %v after %v", offered, err)
+			}
 			if len(f.method.calls) != 0 {
 				t.Fatalf("calls = %v; want none", f.method.calls)
 			}

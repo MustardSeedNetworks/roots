@@ -100,6 +100,9 @@ func (u *Updater) takeOldFolders() error {
 	if samePath(filepath.Dir(u.DataDir), u.place) {
 		return nil
 	}
+	if err := u.settleAside(); err != nil {
+		return err
+	}
 	old, err := u.oldFolders()
 	if err != nil {
 		return err
@@ -216,10 +219,11 @@ func (u *Updater) wentBackTo(version string) error {
 }
 
 // mayTake reports whether the old folder dir may still go to the place. It
-// never replaces one that is there.
+// never replaces one that is there, unless that is only what a rollback left.
 func (u *Updater) mayTake(dir string) bool {
 	mark, found := u.takenBefore()
-	if found && !mark.Open || exists(filepath.Join(u.place, filepath.Base(dir))) {
+	to := filepath.Join(u.place, filepath.Base(dir))
+	if found && !mark.Open || exists(to) && !u.usedUp(to) {
 		return false
 	}
 	folder, err := u.openOldFolder(dir)
@@ -237,6 +241,17 @@ func (u *Updater) mayTake(dir string) bool {
 	from, to := u.updateIn(folder, dir)
 	running := strings.TrimPrefix(u.Running, "v")
 	return from == mark.From && from != to && (running == "" || running == to)
+}
+
+// usedUp reports whether dir is the rollback directory after a rollback. All it
+// still says is which release automatic runs skip, and an update since then is
+// the administrator's answer to that.
+func (u *Updater) usedUp(dir string) bool {
+	if dir != u.rollbackDir() || !exists(filepath.Join(dir, holdName)) {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(dir, pointName))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // madeBy is the release whose updater made the old folder dir, or empty.
@@ -313,6 +328,34 @@ func (u *Updater) takeFolder(dir string) error {
 		return err
 	}
 	to := filepath.Join(u.place, filepath.Base(dir))
+	if u.usedUp(to) {
+		if err = rename(to, u.aside()); err != nil {
+			return err
+		}
+		u.step()
+	}
+	return errors.Join(u.moveFolder(folder, judged, dir, to), u.settleAside())
+}
+
+// aside is where a used-up rollback directory waits until the one that replaces
+// it has arrived.
+func (u *Updater) aside() string { return u.takenMark() + "-old" }
+
+// settleAside ends that wait, also after a cut: the directory goes, or it goes
+// back if nothing has taken its place.
+func (u *Updater) settleAside() error {
+	switch {
+	case !exists(u.aside()):
+		return nil
+	case exists(u.rollbackDir()):
+		u.step()
+		return os.RemoveAll(u.aside())
+	default:
+		return rename(u.aside(), u.rollbackDir())
+	}
+}
+
+func (u *Updater) moveFolder(folder *os.Root, judged fs.FileInfo, dir, to string) error {
 	if rename(dir, to) != nil {
 		return u.carryFolder(folder, dir, to)
 	}
