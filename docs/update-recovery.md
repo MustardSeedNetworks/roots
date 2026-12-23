@@ -72,7 +72,8 @@ The service stays stopped. The copy of your data that the message names is
 whole, so nothing is lost, and running the command again does no harm. A newer
 release can carry the fix. Install its package over the one you have, which
 does not touch the data, and run the command again. It starts over from the
-copy.
+copy, and puts back the release that the copy belongs to. So once the service
+runs, update again.
 
 ```sh
 sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
