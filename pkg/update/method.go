@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The install table: how the running binary was installed decides how a
@@ -29,6 +30,13 @@ const maxMemberBytes = 1 << 30
 
 // maxOldBinaries bounds the replaced executables that can still be running.
 const maxOldBinaries = 8
+
+// How often, and how far apart, a running macOS daemon is signalled that
+// launchctl would not signal.
+const (
+	darwinStopAttempts = 5
+	darwinStopPause    = time.Second
+)
 
 // Runner executes an external command and returns its combined output.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -203,21 +211,40 @@ func (m darwinMethod) Reapply(ctx context.Context, path string) error {
 //
 // launchctl refuses to signal a daemon that is not running. That is no failure
 // here: the daemon an update has to stop may be the one that will not start.
+// launchd starts that one again every few seconds, which can fall between the
+// refusal and the look at its state, so a daemon that is up is signalled again.
 func (m darwinMethod) Stop(ctx context.Context) error {
-	_, err := m.run(ctx, "launchctl", "kill", "SIGTERM", m.target)
-	if err == nil {
-		return nil
-	}
-	out, printErr := m.run(ctx, "launchctl", "print", m.target)
-	if printErr != nil {
-		return err
-	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "pid = ") {
+	for attempt := 1; ; attempt++ {
+		_, err := m.run(ctx, "launchctl", "kill", "SIGTERM", m.target)
+		if err == nil {
+			return nil
+		}
+		out, printErr := m.run(ctx, "launchctl", "print", m.target)
+		if printErr != nil {
 			return err
 		}
+		if !launchdRunning(out) {
+			return nil
+		}
+		if attempt == darwinStopAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(darwinStopPause):
+		}
 	}
-	return nil
+}
+
+// launchdRunning reads from launchctl print whether the job has a process.
+func launchdRunning(printed []byte) bool {
+	for line := range strings.SplitSeq(string(printed), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "pid = ") {
+			return true
+		}
+	}
+	return false
 }
 
 // Start starts the daemon if the package's postinstall did not. Without -k a

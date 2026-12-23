@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -197,32 +198,44 @@ func TestDebInstallIsNoninteractive(t *testing.T) {
 	}
 }
 
-// The daemon an update has to stop may be the one that does not start, and
-// launchctl refuses to signal a daemon that is not running.
+// The daemon an update has to stop may be the one that does not start.
+// launchctl refuses to signal a daemon that is not running, and launchd can
+// start it again right after that refusal.
 func TestDarwinStopAcceptsADaemonThatIsDown(t *testing.T) {
+	const (
+		down = "system/com.widget = {\n\tstate = not running\n\truns = 7\n}"
+		up   = "system/com.widget = {\n\tstate = running\n\tpid = 812\n}"
+	)
 	for name, tc := range map[string]struct {
-		print   string
+		prints  []string // what launchctl print says in turn; the last one stays
 		stopped bool
 	}{
-		"down":           {"system/com.widget = {\n\tstate = not running\n\truns = 7\n}", true},
-		"still up":       {"system/com.widget = {\n\tstate = running\n\tpid = 812\n}", false},
-		"cannot be seen": {"", false},
+		"down":                       {[]string{down}, true},
+		"started after the refusal":  {[]string{up, down}, true},
+		"cannot be signalled at all": {[]string{up}, false},
+		"cannot be seen":             {nil, false},
 	} {
-		run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if args[0] == "print" && tc.print != "" {
-				return []byte(tc.print), nil
-			}
-			if args[0] == "kill" || args[0] == "print" {
-				return nil, errors.New("exit status 3")
-			}
-			return nil, nil
-		}
-		m, err := update.Detect(t.Context(), run, widget, "darwin", widget.DarwinBinary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = m.Stop(t.Context()); (err == nil) != tc.stopped {
-			t.Errorf("%s: Stop = %v, want accepted: %v", name, err, tc.stopped)
-		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				prints := tc.prints
+				run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					if args[0] != "print" || len(prints) == 0 {
+						return nil, errors.New("exit status 3")
+					}
+					out := prints[0]
+					if len(prints) > 1 {
+						prints = prints[1:]
+					}
+					return []byte(out), nil
+				}
+				m, err := update.Detect(t.Context(), run, widget, "darwin", widget.DarwinBinary)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = m.Stop(t.Context()); (err == nil) != tc.stopped {
+					t.Errorf("Stop = %v, want accepted: %v", err, tc.stopped)
+				}
+			})
+		})
 	}
 }
