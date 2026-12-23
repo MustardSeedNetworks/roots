@@ -112,6 +112,9 @@ type Updater struct {
 	// noExchange makes the swap itself fail, once everything for it is ready, as
 	// on a file system that has none. It is for tests.
 	noExchange bool
+	// stopped records that this run stopped the service, or that one that was
+	// cut off may have.
+	stopped bool
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
@@ -180,6 +183,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	u.stopped = updateCut || unfinished
+	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
 	// whatever its outcome, and a request made during a run waited for it.
 	req, requested, err := TakeRequest(u.DataDir)
@@ -226,7 +231,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	// deadline.
 	ctx = context.WithoutCancel(ctx)
 
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
 	}
 	state := filepath.Join(work, stateName)
@@ -279,6 +284,26 @@ func (u *Updater) undoFailed(
 		os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
 }
 
+// stop stops the service for the rest of the run.
+func (u *Updater) stop(ctx context.Context) error {
+	u.stopped = true
+	return u.Method.Stop(ctx)
+}
+
+// loadAgain ends every run that stopped the service, or found it stopped by one
+// that was cut off. Where stopping takes the service away from the service
+// manager, a run that failed before it started one would leave it unknown there
+// until the next boot. Starting it is what that boot would do.
+func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
+	method, ok := u.Method.(interface{ load(context.Context) error })
+	if !ok || !u.stopped {
+		return
+	}
+	if err := method.load(context.WithoutCancel(ctx)); err != nil {
+		log.ErrorContext(ctx, "the service could not be loaded again", "event", "update.load_failed", "error", err)
+	}
+}
+
 // undo puts back the state copy in work and the release from, after a failed
 // update.
 func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string) (bool, error) {
@@ -288,7 +313,7 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 	}
 	current := ""
 	if u.AfterRestore != nil {
-		if err := u.Method.Stop(ctx); err != nil {
+		if err := u.stop(ctx); err != nil {
 			return false, fmt.Errorf("stop the service: %w", err)
 		}
 		if err := u.keepCurrentState(work); err != nil {
