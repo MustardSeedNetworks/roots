@@ -23,14 +23,15 @@ var measureWords = []string{
 // removes from text. A JSON document stays one, laid out as it was: it is
 // redacted value by value, each judged by the name it stands under. A number
 // under a credential's name becomes a [Placeholder] in quotes, unless the name
-// is that of a measure.
+// is that of a measure, and so does a whole list of numbers that are a secret's
+// bytes.
 func (r *Redactor) Document(text string, secrets []string) string {
 	redacted, isJSON := r.document(text, secrets)
 	if !isJSON {
 		return r.String(Values(text, secrets))
 	}
-	// A secret written as a list of numbers is no single value. Losing it counts
-	// for more than leaving the document whole.
+	// A secret that spans several values is still there. Losing it counts for more
+	// than leaving the document whole.
 	return Values(redacted, secrets)
 }
 
@@ -65,6 +66,18 @@ func (r *Redactor) document(text string, secrets []string) (string, bool) {
 		top := len(names) - 1
 		switch t := token.(type) {
 		case json.Delim:
+			if list := numberList(text[end-len(written):]); Values(list, secrets) == Placeholder {
+				for err == nil && token != json.Delim(']') {
+					token, err = decoder.Token()
+				}
+				if err != nil {
+					return "", false
+				}
+				out.WriteString(quoted("", Placeholder, ""))
+				last = int(decoder.InputOffset())
+				atName = inObject[top]
+				continue
+			}
 			out.WriteString(written)
 			if t == '}' || t == ']' {
 				names, inObject = names[:top], inObject[:top]
@@ -93,6 +106,19 @@ func (r *Redactor) document(text string, secrets []string) (string, bool) {
 		}
 		atName = inObject[top]
 	}
+}
+
+// numberList returns the list of numbers that text starts with, without white
+// space, or "" if it starts with anything else.
+func numberList(text string) string {
+	if text[0] != '[' {
+		return ""
+	}
+	end := strings.IndexFunc(text[1:], func(c rune) bool { return !strings.ContainsRune("0123456789, \t\r\n", c) }) + 1
+	if end == 0 || text[end] != ']' {
+		return ""
+	}
+	return strings.Join(strings.Fields(text[:end+1]), "")
 }
 
 func (r *Redactor) documentString(name, value string, secrets []string) string {

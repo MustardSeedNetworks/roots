@@ -57,8 +57,26 @@ func TestDocumentRedactsWhatIsNoDocumentAsText(t *testing.T) {
 			t.Errorf("Document(%s) = %s", in, got)
 		}
 	}
-	list := "[107,101,121,45,118,97,108]"
-	if got := r.Document(`{"raw":`+list+`}`, redact.Encodings("key-val")); strings.Contains(got, "107,101") {
-		t.Errorf("a secret as numbers stays: %s", got)
+}
+
+func TestDocumentRedactsASecretWrittenAsNumbers(t *testing.T) {
+	t.Parallel()
+	r := redact.New(redact.Options{})
+	secrets := append(redact.Encodings("key-val"), "845121")
+	for in, want := range map[string]string{
+		`{"raw":[107,101,121,45,118,97,108],"n":1}`:                                                               `{"raw":"[REDACTED]","n":1}`,
+		"{\n  \"raw\": [\n    107,\n    101,\n    121,\n    45,\n    118,\n    97,\n    108\n  ],\n  \"n\": 1\n}": "{\n  \"raw\": \"[REDACTED]\",\n  \"n\": 1\n}",
+		`[[107,101,121,45,118,97,108],[1,2]]`:                                                                     `["[REDACTED]",[1,2]]`,
+		`[107,101,121,45,118,97,108]`:                                                                             `"[REDACTED]"`,
+		`[107,101,121,45,118,97,109]`:                                                                             `[107,101,121,45,118,97,109]`,
+		`{"ids":[1,845121,3]}`:                                                                                    `{"ids":[1,"[REDACTED]",3]}`,
+		`[]`:                                                                                                      `[]`,
+	} {
+		if got := r.Document(in, secrets); got != want {
+			t.Errorf("Document(%s)\n got %s\nwant %s", in, got, want)
+		}
 	}
+	// Not JSON: it must return.
+	r.Document(`[1 07,101,121,45,118,97,108]`, secrets)
+	r.Document(`[`, secrets)
 }
