@@ -266,7 +266,7 @@ func TestNoAnswerDeletesMoreThanTheUpdaterMade(t *testing.T) {
 // A directory may become unreadable while the question is being answered.
 func TestDamagedNamesNoSharedDirectory(t *testing.T) {
 	_, u := asked(t)
-	u.place = filepath.Join(u.DataDir, SettingsName)
+	u.place += "\x00" // no system can read that, and none says it does not exist
 	if path, err := u.damaged(); err == nil || path != "" {
 		t.Errorf("damaged = %q, %v; want an error and no path", path, err)
 	}
