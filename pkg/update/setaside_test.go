@@ -492,29 +492,43 @@ func TestNoCopyNoUndoing(t *testing.T) {
 			t.Errorf("with room again, Run = %v and %q is kept", err, f.keptData("widget.db"))
 		}
 	})
-	t.Run("once more after a cut", func(t *testing.T) {
-		f := failingUpdate(t)
-		cutWhen(t, f, func() bool {
-			_, err := os.Lstat(filepath.Join(f.dataDir, update.LiveName))
-			return err == nil
+	for name, how := range swaps {
+		t.Run("once more after a cut, "+name, func(t *testing.T) {
+			f := failingUpdate(t)
+			how(f.updater)
+			cutWhen(t, f, f.olderIsLive)
+			f.installByHand(t, "0.29.0", "saved")
+			update.SetFault(f.updater, fullDisk("since-"))
+			if _, err := f.updater.Run(t.Context()); !errors.Is(err, errDiskFull) || f.read(t, "widget.db") != "saved" {
+				t.Errorf("Run = %v with %q", err, f.read(t, "widget.db"))
+			}
 		})
-		f.installByHand(t, "0.29.0", "saved")
-		update.SetFault(f.updater, fullDisk("since-"))
-		if _, err := f.updater.Run(t.Context()); !errors.Is(err, errDiskFull) || f.read(t, "widget.db") != "saved" {
-			t.Errorf("Run = %v with %q", err, f.read(t, "widget.db"))
-		}
-	})
+	}
+}
+
+// swaps are the ways the older data goes live: in one step, or by entry, as on Windows.
+var swaps = map[string]func(*update.Updater){"swapped": func(*update.Updater) {}, "no exchange": update.SetNoExchange}
+
+// olderIsLive reports that an undoing has put the older data back whole. Before
+// that a release refuses to start on it, so nothing can have been saved to it.
+func (f *fixture) olderIsLive() bool {
+	_, err := os.Lstat(filepath.Join(f.dataDir, update.LiveName))
+	return err == nil && update.CheckState(f.updater.Product, f.dataDir) == nil
 }
 
 // An undoing that keeps being cut off stops in the end, keeps every copy and says
 // what to do. With one copy gone it goes on.
 func TestAnUndoingThatIsAlwaysCutOffStops(t *testing.T) {
-	f := failingUpdate(t)
-	back := func() bool {
-		_, err := os.Lstat(filepath.Join(f.dataDir, update.LiveName))
-		return err == nil
+	for name, how := range swaps {
+		t.Run(name, func(t *testing.T) { alwaysCutOff(t, how) })
 	}
-	cutWhen(t, f, back)
+}
+
+func alwaysCutOff(t *testing.T, how func(*update.Updater)) {
+	t.Helper()
+	f := failingUpdate(t)
+	how(f.updater)
+	cutWhen(t, f, f.olderIsLive)
 	work := f.attemptDir(t)
 	saved := []string{"first", "second", "third", "fourth"}
 	for _, body := range saved[:3] {
@@ -522,7 +536,7 @@ func TestAnUndoingThatIsAlwaysCutOffStops(t *testing.T) {
 		if err := os.Remove(filepath.Join(f.dataDir, update.LiveName)); err != nil {
 			t.Fatal(err)
 		}
-		cutWhen(t, f, back)
+		cutWhen(t, f, f.olderIsLive)
 	}
 	f.installByHand(t, "0.29.0", saved[3])
 	_, err := f.updater.Run(t.Context())
