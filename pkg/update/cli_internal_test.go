@@ -574,3 +574,11 @@ func TestManualBlockedErrorKeepsTheSentinel(t *testing.T) {
 		t.Errorf("manualBlockedError = %q, Is(ErrRunActive) = %v", err, errors.Is(err, ErrRunActive))
 	}
 }
+
+// The release workflows upload the provenance under this name. An updater that
+// looks for another one refuses every release.
+func TestPolicyNamesTheProvenance(t *testing.T) {
+	if got := cliProduct.Policy().ProvenanceAsset; got != cliProduct.Name+"-provenance.intoto.jsonl" {
+		t.Errorf("the provenance is looked for as %q", got)
+	}
+}
