@@ -18,17 +18,15 @@
  * try/catch. An error whose action finished after the inputs had already
  * changed is never shown: it describes a request the user has moved on from.
  *
- * `normalise` turns what was thrown into an `ActionErrorValue`. A product
- * passes roots' `toApiError`. The default keeps `message`, `hint`,
- * `requestId` and `code` from an object that carries them as strings, and
- * otherwise says only that the action failed: it never stringifies the thrown
- * value, which is how `[object Object]` and stack text reach a user.
+ * `normalise` turns what was thrown into an `ActionErrorValue`, worded in the
+ * page's language: roots' `toApiError`. It never stringifies the thrown value,
+ * which is how `[object Object]` and stack text reach a user.
  */
 import { useState } from 'react';
 import type { ActionErrorValue } from './ActionError.js';
 
 export interface UseActionErrorOptions {
-  normalise?: (thrown: unknown) => ActionErrorValue;
+  normalise: (thrown: unknown) => ActionErrorValue;
 }
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: ActionErrorValue };
@@ -39,28 +37,6 @@ export interface UseActionError {
   setError: (error: ActionErrorValue) => void;
   clear: () => void;
   run: <T>(action: () => Promise<T> | T) => Promise<ActionResult<T>>;
-}
-
-const FALLBACK_MESSAGE = 'The action failed.';
-
-function stringField(source: object, key: string): string | undefined {
-  const value: unknown = Reflect.get(source, key);
-  return typeof value === 'string' && value !== '' ? value : undefined;
-}
-
-export function defaultNormalise(thrown: unknown): ActionErrorValue {
-  if (typeof thrown !== 'object' || thrown === null) {
-    return { message: FALLBACK_MESSAGE };
-  }
-  const hint = stringField(thrown, 'hint');
-  const requestId = stringField(thrown, 'requestId');
-  const code = stringField(thrown, 'code');
-  return {
-    message: stringField(thrown, 'message') ?? FALLBACK_MESSAGE,
-    ...(hint === undefined ? {} : { hint }),
-    ...(requestId === undefined ? {} : { requestId }),
-    ...(code === undefined ? {} : { code }),
-  };
 }
 
 function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -74,10 +50,9 @@ interface Held {
 
 export function useActionError(
   inputs: readonly unknown[],
-  options: UseActionErrorOptions = {},
+  { normalise }: UseActionErrorOptions,
 ): UseActionError {
   const [held, setHeld] = useState<Held | null>(null);
-  const normalise = options.normalise ?? defaultNormalise;
 
   // `inputs` here is the render the caller's handler closed over, so an action
   // that settles after the inputs changed records the old ones and stays hidden.

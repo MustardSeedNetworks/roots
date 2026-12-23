@@ -51,3 +51,13 @@ gh pr merge --squash --auto "$pr"
 
 To hold a release, label the release PR `release: hold`; the daily arm step
 then leaves it alone.
+
+After a release that changed `pkg/credstore` or `pkg/passkey`, move the test of
+its format on to that release:
+
+```bash
+cd pkg/credstore/testdata/previous
+go get github.com/MustardSeedNetworks/roots@vX.Y.Z && go mod tidy
+dir=$(mktemp -d) && go run . write "$dir"
+mv "$dir/credential.key" key.json && mv "$dir/credentials.sealed" store.sealed
+```

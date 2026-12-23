@@ -6,9 +6,16 @@ package update
 
 import (
 	"context"
+	"crypto/rand"
+	"log/slog"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"unsafe"
 
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 )
 
@@ -142,7 +149,8 @@ func TestWindowsServiceIsNotRestartedWhenItsEnvironmentWasKept(t *testing.T) {
 func TestWindowsServiceStartsWhatAnEarlierRunStopped(t *testing.T) {
 	h := &fakeHandle{state: svc.Stopped}
 	c := controllerFor(h)
-	resumeService(windowsMethod{service: c})
+	// The MSI's method is the one that most installs have.
+	msiMethod{windowsMethod: windowsMethod{service: c}}.ResumeService(nil)
 	if err := c.Stop(t.Context()); err != nil {
 		t.Fatalf("Stop = %v", err)
 	}
@@ -151,5 +159,107 @@ func TestWindowsServiceStartsWhatAnEarlierRunStopped(t *testing.T) {
 	}
 	if h.starts != 1 || h.state != svc.Running {
 		t.Fatalf("after Start: starts %d, state %d", h.starts, h.state)
+	}
+}
+
+// registryService is a service whose settings are really in the registry, under
+// a name no service has.
+func registryService(t *testing.T, h *fakeHandle) (service *scmService, drop func()) {
+	t.Helper()
+	name := "roots-update-test-" + rand.Text()
+	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, servicesKey+name, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = key.Close()
+		_ = registry.DeleteKey(registry.LOCAL_MACHINE, servicesKey+name)
+	})
+	service = controllerFor(h)
+	service.readEnvironment = func() ([]string, error) { return readEnvironment(name) }
+	service.writeEnvironment = func(env []string) error { return writeEnvironment(name, env) }
+	return service, func() {
+		if err := key.DeleteValue("Environment"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The process that settles an update cut off in its reinstall finds a service
+// without the operator's environment, and only what the first process saved.
+// Other users of the host cannot read that.
+func TestWindowsServiceEnvironmentOutlivesTheProcess(t *testing.T) {
+	want := []string{
+		"WIDGET_ADDR=0.0.0.0:8443", `WIDGET_KEY=a "b" {c}`, "WIDGET_LONG=" + strings.Repeat("<", 30000),
+	}
+	h := &fakeHandle{state: svc.Running}
+	service, drop := registryService(t, h)
+	if err := service.writeEnvironment(want); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "attempt")
+	updater := func(s *scmService) *Updater {
+		return &Updater{DataDirTrust: testDataDirTrust(t), Method: msiMethod{windowsMethod: windowsMethod{service: s}}}
+	}
+	if err := makePrivateDir(dir, testDataDirTrust(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := updater(service).saveService(dir); err != nil {
+		t.Fatal(err)
+	}
+	drop()
+	assertOnlyTrusted(t, filepath.Join(dir, serviceName))
+
+	next := controllerFor(h)
+	next.readEnvironment, next.writeEnvironment = service.readEnvironment, service.writeEnvironment
+	updater(next).resumeService(t.Context(), slog.New(slog.DiscardHandler), dir)
+	if err := next.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := service.readEnvironment(); err != nil || !slices.Equal(got, want) || h.state != svc.Running {
+		t.Fatalf("the service has %q (%v), state %d; want %q and running", got, err, h.state, want)
+	}
+}
+
+// assertOnlyTrusted fails when path grants anything to an account other than
+// SYSTEM, Administrators and the test's own.
+func assertOnlyTrusted(t *testing.T, path string) {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil || dacl == nil {
+		t.Fatalf("the access list of %s = %v, %v", path, dacl, err)
+	}
+	trusted := append([]string{"S-1-5-18", "S-1-5-32-544"}, testDataDirTrust(t).ExtraTrustedSIDs...)
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err = windows.GetAce(dacl, i, &ace); err != nil {
+			t.Fatal(err)
+		}
+		if sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String(); !slices.Contains(trusted, sid) {
+			t.Fatalf("%s can use %s: %s", sid, path, sd)
+		}
+	}
+	if dacl.AceCount == 0 {
+		t.Fatalf("nobody can use %s", path)
+	}
+}
+
+func TestWindowsServiceKeepsAnEnvironmentSetSinceTheCut(t *testing.T) {
+	since := []string{"WIDGET_ADDR=127.0.0.1:9443"}
+	h := &fakeHandle{state: svc.Stopped, env: since}
+	c := controllerFor(h)
+	c.Resume([]string{"WIDGET_ADDR=0.0.0.0:8443"})
+	if err := c.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.ranWith, since) || !slices.Equal(c.Environment(), since) {
+		t.Fatalf("running with %q, saved %q; want %q", h.ranWith, c.Environment(), since)
 	}
 }

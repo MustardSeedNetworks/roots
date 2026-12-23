@@ -283,9 +283,11 @@ type serviceController interface {
 	Installed() bool
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
+	// Environment is what the service had at the first Stop.
+	Environment() []string
 	// Resume says that an earlier process stopped the service, so Start has
-	// to start it again.
-	Resume()
+	// to start it again, and gives the environment it had saved, if any.
+	Resume(environment []string)
 }
 
 // windowsMethod is the release zip. A running executable can be renamed but
@@ -336,11 +338,24 @@ func (m windowsMethod) Start(ctx context.Context) error {
 	return m.service.Start(ctx)
 }
 
-// resumeService tells method that a run that was cut short had stopped the
-// service, for the methods that otherwise start only what they stopped.
-func resumeService(method Method) {
-	if m, ok := method.(windowsMethod); ok && m.service != nil {
-		m.service.Resume()
+// serviceKeeper is a [Method] that itself starts only what it stopped, and puts
+// back what a package drops from the service. A run that was cut short takes
+// both with it, so the next one hands them over.
+type serviceKeeper interface {
+	ServiceEnvironment() []string
+	ResumeService(environment []string)
+}
+
+func (m windowsMethod) ServiceEnvironment() []string {
+	if m.service == nil {
+		return nil
+	}
+	return m.service.Environment()
+}
+
+func (m windowsMethod) ResumeService(environment []string) {
+	if m.service != nil {
+		m.service.Resume(environment)
 	}
 }
 

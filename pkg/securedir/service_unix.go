@@ -14,7 +14,9 @@ func ownFilesAsAdministrators() error { return nil }
 
 func enableBackupPrivileges() error { return nil }
 
-func openForBackup(dir *os.Root, name string) (*os.File, error) { return dir.Open(name) }
+func openForBackup(dir *os.Root, name string) (*os.File, error) {
+	return dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
 
 func createKey(dir *os.Root, name string, _ trustSet) (*os.File, error) {
 	return dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

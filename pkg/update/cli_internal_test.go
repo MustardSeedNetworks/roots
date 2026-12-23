@@ -251,7 +251,11 @@ func automaticDuringRun(t *testing.T) (string, func()) {
 
 func holdRelease(t *testing.T, c CLI, version string) {
 	t.Helper()
-	dir := (&Updater{Product: c.Product, DataDir: c.DataDir}).rollbackDir()
+	u, err := lookAt(c.Product, c.DataDir, "", c.DataDirTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := u.rollbackDir()
 	if err := makePrivateDir(dir, c.DataDirTrust); err != nil {
 		t.Fatal(err)
 	}

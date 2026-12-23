@@ -100,7 +100,17 @@ func (c *scmService) Stop(ctx context.Context) error {
 	return c.stop(ctx, handle)
 }
 
-func (c *scmService) Resume() { c.stopped = true }
+func (c *scmService) Environment() []string { return c.environment }
+
+// Resume keeps an environment the service has now: a package leaves none, so an
+// operator set it after the run was cut short.
+func (c *scmService) Resume(environment []string) {
+	c.stopped = true
+	c.environment = environment
+	if current, err := c.readEnvironment(); err == nil && len(current) > 0 {
+		c.environment = current
+	}
+}
 
 func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
 	st, err := handle.Query()

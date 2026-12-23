@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const openNoWait = 0
+
 // The lock is one byte at offset 0. The file holds no data, so nothing needs
 // to read past the locked range.
 func tryLock(file *os.File) (bool, error) {

@@ -170,7 +170,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		Running:      running,
 		GOARCH:       "amd64",
 		Health: func(_ context.Context, version string) error {
-			installed, err := os.ReadFile(filepath.Join(dataDir, "installed"))
+			installed, err := os.ReadFile(filepath.Join(f.dataDir, "installed"))
 			if err != nil {
 				return err
 			}
@@ -194,7 +194,8 @@ func (f *fixture) read(t *testing.T, name string) string {
 	return string(b)
 }
 
-// leftovers lists what the update left beside the data directory.
+// leftovers lists what the update left beside the data directory, but for the
+// lock that says one is running, which stays.
 func (f *fixture) leftovers(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Dir(f.dataDir))
@@ -203,7 +204,7 @@ func (f *fixture) leftovers(t *testing.T) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Name() != "widget" {
+		if e.Name() != "widget" && e.Name() != ".widget-updating" {
 			names = append(names, e.Name())
 		}
 	}
@@ -446,4 +447,57 @@ func TestUpdateReportsUpToDateDuringARun(t *testing.T) {
 		t.Fatalf("request after an up-to-date answer: pending %v, %v; want it taken", pending, pendErr)
 	}
 	f.assertUntouched(t)
+}
+
+// Where any user may create entries beside the data, as on Windows, somebody can
+// have taken the name of the directory that says an update is running. Asking is
+// then "could not tell", which blocks no removal, and an update puts its own in
+// its place.
+func TestSquattedRunningMark(t *testing.T) {
+	for name, squat := range map[string]func(t *testing.T, path string){
+		"a directory": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			letAnyoneWrite(t, path)
+		},
+		"a file": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			squat(t, filepath.Join(filepath.Dir(f.dataDir), ".widget-updating"))
+			ask := func() (bool, error) {
+				u := &update.Updater{Product: f.updater.Product, DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust}
+				return u.UpdateRunning()
+			}
+			if running, err := ask(); running || err == nil {
+				t.Errorf("before the update: %v, %v; want that it could not tell", running, err)
+			}
+			err := update.CLI{Product: f.updater.Product, DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust}.
+				RunPrivileged(t.Context(), update.Args{Unfinished: true})
+			if err == nil || errors.Is(err, update.ErrUnfinished) {
+				t.Errorf("--unfinished = %v; want an error that is not ErrUnfinished", err)
+			}
+
+			during := false
+			f.healthy = func(string) bool {
+				running, err := ask()
+				during = running && err == nil
+				return true
+			}
+			if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+				t.Errorf("Run = %q, %v", got, err)
+			}
+			if !during {
+				t.Error("the update ran without anybody being able to see it")
+			}
+			if running, err := ask(); running || err != nil {
+				t.Errorf("after the update: %v, %v; want none", running, err)
+			}
+		})
+	}
 }

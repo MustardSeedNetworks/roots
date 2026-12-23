@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,7 @@ import (
 
 // The state copy makes a database migration by the new version undoable
 // along with the binary (niac-go#2092). It is taken with the service stopped
-// and lives beside the data directory. The instance lock is left out of the copy, because a daemon
+// and lives in the verb's own place ([workPlace]). The instance lock is left out of the copy, because a daemon
 // holds it (a held lock cannot be read on Windows). The run lock is left out both ways: the update holds it
 // on the open file, and swapping the file underneath would let the restarted
 // daemon lock a different inode. Every path is resolved through an os.Root,
@@ -87,7 +88,9 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 				copyErr = dst.Symlink(link, name)
 			}
 		case mode.IsRegular():
-			copyErr = copyFile(src, dst, name, mode.Perm())
+			if copyErr = copyFile(src, dst, name, mode.Perm()); errors.Is(copyErr, errNotRegular) {
+				return nil // as below; it took the file's place since the listing
+			}
 		default:
 			return nil // sockets and FIFOs belong to a running daemon, which is stopped
 		}
@@ -111,6 +114,9 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 		return err
 	}
 	defer in.Close()
+	if info, statErr := in.Stat(); statErr != nil || !info.Mode().IsRegular() {
+		return cmp.Or(statErr, errNotRegular)
+	}
 	out, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err

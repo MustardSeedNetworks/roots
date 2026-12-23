@@ -46,7 +46,7 @@ verb's release source is built over the gate's transport, so the default of
 `check` never calls out before the wizard finishes.
 
 **Operator rollback (FR-F4, 2026-12-19).** After a successful update the verb
-keeps one rollback point beside the data directory, in a directory only it
+keeps one rollback point near the data directory, in a directory only it
 can write: the previous release's verified artifact and proofs, the new
 release's (so a failed rollback can go forward again), and the state copy
 taken before the update. It publishes `update-rollback.json` in the data
@@ -68,7 +68,10 @@ it.
 names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and
 a rollback, or the undoing of a failed update, leaves them as they are. The
-restored release has to cope with a newer version of them. For what a whole
+restored release has to cope with a newer version of them. So a release that
+writes one of them in a format the previous release cannot read does not keep it,
+but carries the changes over instead. For the credential store a test compares
+the format with a file the previous release wrote. For that, and for what a whole
 file is too coarse for, `Updater.AfterRestore` changes the older state, with the
 newer one to read, before it goes live.
 

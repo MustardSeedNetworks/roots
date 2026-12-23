@@ -40,6 +40,15 @@ func (e runActiveError) Error() string {
 }
 func (runActiveError) Unwrap() error { return ErrRunActive }
 
+// ErrUpdateRunning is [ErrRunActive] when what holds the run lock is another
+// update.
+var ErrUpdateRunning error = updateRunningError{}
+
+type updateRunningError struct{}
+
+func (updateRunningError) Error() string { return "another update is running; wait for it to end" }
+func (updateRunningError) Unwrap() error { return ErrRunActive }
+
 // ErrRolledBack reports an update that failed after the service stopped and
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
@@ -87,7 +96,7 @@ type Updater struct {
 	// stopped, for a rollback and for the undoing of a failed update, and an
 	// error fails that as a failed install does.
 	//
-	// prepared is the older state, in a directory beside the data directory:
+	// prepared is the older state, in a directory only the verb can write:
 	// nothing uses it until the hook has returned. newer is a data directory to
 	// read and not to change, a database's write-ahead log included. It is
 	// empty when the newer state could not be kept.
@@ -110,6 +119,8 @@ type Updater struct {
 	// entries, which nothing uses until the hook has returned. After an attempt
 	// that was cut short the hook may run again, on a fresh prepared.
 	BeforeForward func(ctx context.Context, older, restored, prepared string) error
+	// place is where the update keeps its own files ([Updater.findPlace]).
+	place string
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
@@ -152,6 +163,19 @@ func (u *Updater) log() *slog.Logger {
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
 	base := u.log()
+	if err := u.findPlace(); err != nil {
+		return "", err
+	}
+	ended, err := u.holdRunning()
+	switch {
+	case errors.Is(err, ErrUpdateRunning):
+		return "", err
+	case err != nil:
+		// Somebody else's under that name must not stop updates.
+		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
+	default:
+		defer ended()
+	}
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
 	if u.request != nil {
@@ -160,11 +184,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	// An update or a rollback that was cut short can leave the state of two
 	// versions mixed, or a release that does not start. Whatever was asked
 	// for, it is finished first.
-	work, cut, updateCut := u.cutShortUpdate()
-	unfinished := updateCut || u.revertCutShort()
+	unfinished := u.unfinished()
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
-	resolved := !unfinished && peekErr == nil && (!waiting || pending.Action != ActionRollback)
+	resolved := !unfinished && !u.mixed() && peekErr == nil && (!waiting || pending.Action != ActionRollback)
 	if resolved {
 		var err error
 		tgt, err = u.resolve(ctx)
@@ -193,6 +216,15 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	if err = u.takeOldFolders(); err != nil {
+		return "", err
+	}
+	work, cut, updateCut := u.cutShortUpdate()
+	unfinished = updateCut || u.revertCutShort()
+	if !unfinished && u.mixed() {
+		// Its folder was not taken, or is gone. An update would copy the mixture.
+		return "", u.mixedWithoutFolder()
+	}
 	u.stopped = updateCut || unfinished
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
@@ -225,6 +257,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
+	if err = u.checkRoom(); err != nil {
+		return "", err
+	}
 	work, err = u.stagingDir()
 	if err != nil {
 		return "", err
@@ -253,7 +288,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
-	if err = u.markAttempt(work, attempt{From: from, To: to}); err != nil {
+	if err = u.markAttempt(work, attempt{From: from, To: to}); err == nil {
+		err = u.saveService(work)
+	}
+	if err != nil {
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -265,11 +303,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
-	if err := flushInstalled(u.DataDir); err != nil {
+	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
-	// Without its mark the attempt can no longer be undone by a later run.
-	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+	if err := u.closeAttempt(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
 	u.step()
@@ -288,13 +325,13 @@ func (u *Updater) undoFailed(
 		return restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 	}
 	u.step()
-	if err := flushInstalled(u.DataDir); err != nil {
+	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
 	return errors.Join(
 		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),
-		os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+		u.closeAttempt(work), os.RemoveAll(work))
 }
 
 // stop stops the service for the rest of the run.

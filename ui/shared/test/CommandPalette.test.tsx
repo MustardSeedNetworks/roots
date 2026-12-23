@@ -64,6 +64,32 @@ function Host({ startOpen = true, ...props }: Overrides) {
 const isOpen = () => screen.getByTestId('open').textContent;
 
 describe('CommandPalette', () => {
+  it('finds its own actions by the words on screen, in any language', () => {
+    render(
+      <Host
+        labels={{
+          ...LABELS,
+          openSettings: 'Abrir ajustes',
+          openHelp: 'Abrir ayuda',
+          switchToLight: 'Cambiar a modo claro',
+          switchToDark: 'Cambiar a modo oscuro',
+        }}
+        onOpenSettings={() => undefined}
+        onOpenHelp={() => undefined}
+        onToggleTheme={() => undefined}
+      />,
+    );
+    const shown = (query: string) => {
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: query } });
+      return screen.queryAllByRole('option').map((option) => option.textContent);
+    };
+    expect(shown('ajustes')).toEqual(['Abrir ajustes']);
+    expect(shown('ayuda')).toEqual(['Abrir ayuda']);
+    // Either mode's name finds the one switch.
+    expect(shown('oscuro')).toEqual(['Cambiar a modo oscuro']);
+    expect(shown('claro')).toEqual(['Cambiar a modo oscuro']);
+  });
+
   it('navigates to a page and closes', async () => {
     const navigate = vi.fn();
     render(<Host navigate={navigate} />);
