@@ -14,8 +14,8 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { toApiError } from '../errors.js';
-import type { AuthGateAdapter, GateState } from './adapter.js';
+import { type ApiError, toApiError } from '../errors.js';
+import type { AuthGateAdapter, AuthGateCopy, GateState } from './adapter.js';
 
 /** Which signed-out screen is showing. */
 export type SignedOutView = 'sign-in' | 'file-recovery' | 'passkey-recovery';
@@ -50,7 +50,22 @@ export function useAuthGate(): AuthGateContextValue {
   return gate;
 }
 
-type Probe = { kind: 'checking' } | { kind: 'unreachable' } | { kind: 'ready'; state: GateState };
+type Probe =
+  | { kind: 'checking' }
+  | { kind: 'failed'; error: ApiError }
+  | { kind: 'ready'; state: GateState };
+
+/** Why the probe failed: a server that answered is not one that is out of reach. */
+function ProbeFailure({ error, copy }: { error: ApiError; copy: AuthGateCopy }) {
+  if (error.code === 'network' || error.code === 'unreachable') return copy.unreachable;
+  if (error.code === 'rate_limited') return copy.rateLimited(error.retryAfter);
+  return (
+    <>
+      <p>{error.message}</p>
+      {error.hint ? <p>{error.hint}</p> : null}
+    </>
+  );
+}
 
 export function AuthGate(props: AuthGateProps) {
   // Each recheck remounts the gate, so a fresh probe runs and the signed-out
@@ -76,7 +91,8 @@ function Gate({
     adapter.probe(controller.signal).then(
       (state) => setProbe({ kind: 'ready', state }),
       (err: unknown) => {
-        if (toApiError(err).code !== 'aborted') setProbe({ kind: 'unreachable' });
+        const error = toApiError(err);
+        if (error.code !== 'aborted') setProbe({ kind: 'failed', error });
       },
     );
     return () => controller.abort();
@@ -92,11 +108,11 @@ function Gate({
       </div>
     );
   }
-  if (probe.kind === 'unreachable') {
+  if (probe.kind === 'failed') {
     return (
       <main className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center gap-3 p-4">
         <Alert tone="error" data-testid={ids.unreachable}>
-          {copy.unreachable}
+          <ProbeFailure error={probe.error} copy={copy} />
         </Alert>
         <div>
           <Button variant="primary" onClick={recheck} data-testid={ids.retry}>

@@ -5,7 +5,12 @@ import type { ApiError } from '../../src/errors.js';
 import { AuthGate, useAuthGate } from '../../src/signin/AuthGate.js';
 import type { AuthGateAdapter, GateState } from '../../src/signin/adapter.js';
 
-const copy = { checking: 'Checking…', unreachable: 'Cannot reach the daemon.', retry: 'Retry' };
+const copy = {
+  checking: 'Checking…',
+  unreachable: 'Cannot reach the daemon.',
+  rateLimited: (seconds: number | undefined) => `Too many attempts. Wait ${seconds} s.`,
+  retry: 'Retry',
+};
 const ids = { checking: 'checking', unreachable: 'unreachable', retry: 'retry' };
 
 function makeAdapter(probe: AuthGateAdapter['probe']): AuthGateAdapter {
@@ -75,6 +80,30 @@ describe('AuthGate', () => {
     fireEvent.click(screen.getByTestId(ids.retry));
     await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
     expect(screen.getByTestId(ids.checking)).toBeTruthy();
+  });
+
+  test.each<[string, ApiError, string]>([
+    [
+      'a rate limit says when to try again',
+      { code: 'rate_limited', message: 'Slow down.', retryAfter: 40, status: 429 },
+      'Too many attempts. Wait 40 s.',
+    ],
+    [
+      'a gateway with no daemon behind it is out of reach',
+      { code: 'unreachable', message: 'Bad gateway', status: 502 },
+      copy.unreachable,
+    ],
+    [
+      'a failure is told as the server told it',
+      { code: 'internal', message: 'The account store is damaged.', hint: 'Restore a backup.' },
+      'The account store is damaged.Restore a backup.',
+    ],
+    ['a hint is optional', { code: 'conflict', message: 'Try again.' }, 'Try again.'],
+  ])('%s', async (_name, error, shown) => {
+    renderGate(makeAdapter(vi.fn().mockRejectedValue(error)));
+    expect((await screen.findByTestId(ids.unreachable)).textContent).toBe(shown);
+    expect(screen.getByTestId(ids.retry)).toBeTruthy();
+    expect(screen.queryByTestId('view')).toBeNull();
   });
 
   test('useAuthGate outside a gate is a programming error', () => {

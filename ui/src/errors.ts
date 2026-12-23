@@ -1,4 +1,6 @@
 // Normalises every product's failure shape into one ApiError the interface can show.
+import { clientMessages } from './clientMessages.js';
+
 export type ApiErrorCode =
   | 'invalid_input'
   | 'config_invalid'
@@ -211,17 +213,14 @@ export function toApiError(err: unknown): ApiError {
   const connect = asConnect(err);
   if (connect) return fromConnect(connect);
   if (isApiError(err)) return err;
+  const say = clientMessages();
   if (err instanceof Error && err.name === 'AbortError') {
-    return make('aborted', 'The action was cancelled.');
+    return make('aborted', say.aborted);
   }
   if (err instanceof TypeError) {
-    return make('network', 'Could not reach the server.', {
-      hint: 'Check that the service is running and reachable, then retry.',
-    });
+    return make('network', say.network, { hint: say.networkHint });
   }
-  return make('internal', 'Something went wrong in the interface.', {
-    hint: 'Retry the action. If it keeps failing, report it with what you were doing.',
-  });
+  return make('internal', say.internal, { hint: say.internalHint });
 }
 
 export function apiErrorFromBody(
@@ -234,11 +233,10 @@ export function apiErrorFromBody(
     (isRecord(body) ? text(body.requestId) : undefined) ?? text(headers?.get('X-Request-ID'));
   const message = isRecord(body) ? (text(body.message) ?? text(body.error)) : undefined;
   if (message === undefined) {
-    const named = statusText ? ` ${statusText}` : '';
-    return make(codeFromStatus(status), `The server answered ${status}${named} without details.`, {
-      hint: requestId
-        ? `Look in the service log for the line with request_id=${requestId}.`
-        : 'Look in the service log for the cause.',
+    const say = clientMessages();
+    const named = statusText ? `${status} ${statusText}` : `${status}`;
+    return make(codeFromStatus(status), say.noDetails(named), {
+      hint: requestId ? say.logLineHint(requestId) : say.logHint,
       ...(requestId ? { requestId } : {}),
       status,
     });

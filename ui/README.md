@@ -44,6 +44,8 @@ screen can say what happened and the next step. Use `responseToApiError` for a
 non-OK `fetch` response, `apiErrorFromBody` when the body is already parsed, and
 `toApiError` for a thrown value (Connect error, network failure, abort). A
 non-OK response is never reported as `network`; that code means no response at all.
+The few messages the package words itself, such as the one for no response, are in
+English or Spanish by the page's `<html lang>`.
 
 ## Session refresh
 
@@ -246,8 +248,10 @@ adapter (transport, copy and test IDs, as in `./setup`):
   `signed-in`). It renders the product's setup, one signed-out screen
   (`sign-in`, `file-recovery` or `passkey-recovery`, switched with
   `navigation.show`) or the app. Inside the app, `useAuthGate().recheck()`
-  probes again after a sign-out or a 401. A daemon that cannot answer shows a
-  retry. Pass a stable adapter: a new one re-probes.
+  probes again after a sign-out or a 401. A failed probe shows why, with a
+  retry: `copy.unreachable` when nothing answered, `copy.rateLimited` for too
+  many attempts, and otherwise what the server said. Pass a stable adapter: a new
+  one re-probes.
 - `SignIn`: username and password, then the authenticator-app code when
   `password` resolves `totp-required` with the server's MFA token, plus a
   passkey button when the adapter has `passkey` and the browser supports it.
