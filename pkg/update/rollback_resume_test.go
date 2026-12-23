@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -645,32 +647,90 @@ func TestALaterReleaseWithoutTheNewerStateTellsTheHook(t *testing.T) {
 }
 
 // What is left of the attempt is found again by the next run, so this one has not
-// succeeded.
+// succeeded. The next one leaves the state alone: the service has run on it since.
 func TestALaterReleaseThatCannotClearTheRollbackAwayFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory its owner may not write to")
 	}
-	f := askedToRollBack(t)
-	count := 0
-	if !cutAt(t, f.updater, func() {
-		if count++; count == 2 {
-			panic(powerCut{})
+	for steps := 1; ; steps++ {
+		f := askedToRollBack(t)
+		update.SetNoExchange(f.updater)
+		count := 0
+		if !cutAt(t, f.updater, func() {
+			if count++; count == steps {
+				panic(powerCut{})
+			}
+		}) {
+			t.Fatal("no cut left the state mixed")
 		}
-	}) {
-		t.Fatal("the rollback was not cut short")
+		if update.CheckState(f.updater.Product, f.dataDir) == nil {
+			continue
+		}
+		f.updater.Running, f.updater.Method = "0.30.0", noInstall{f.method, t}
+		f.updater.Health = func(context.Context, string) error { return chmod(rollbackDir(f), 0o500) }
+		_, err := f.updater.Run(t.Context())
+		if chmodErr := chmod(rollbackDir(f), 0o700); chmodErr != nil {
+			t.Fatal(chmodErr)
+		}
+		if err == nil || errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), rollbackDir(f)) || !pointExists(f) {
+			t.Errorf("Run = %v, the point is there: %v; want the failure, with the folder", err, pointExists(f))
+		}
+		if err = update.CheckState(f.updater.Product, f.dataDir); err != nil {
+			t.Errorf("the state was not put right: %v", err)
+		}
+
+		writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved since")
+		f.method.calls = nil
+		f.updater.Health = func(context.Context, string) error { return nil }
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || pointExists(f) {
+			t.Errorf("the next run = %v, the point is there: %v; want it over", err, pointExists(f))
+		}
+		if got := f.read(t, "widget.db"); got != "saved since" || slices.Contains(f.method.calls, "stop") {
+			t.Errorf("the next run did %v and left widget.db as %q; want neither touched", f.method.calls, got)
+		}
+		return
 	}
-	f.updater.Running, f.updater.Method = "0.30.0", noInstall{f.method, t}
-	f.updater.Health = func(context.Context, string) error { return chmod(rollbackDir(f), 0o500) }
-	_, err := f.updater.Run(t.Context())
-	if chmodErr := chmod(rollbackDir(f), 0o700); chmodErr != nil {
-		t.Fatal(chmodErr)
-	}
-	if err == nil || errors.Is(err, update.ErrSuperseded) || !pointExists(f) {
-		t.Errorf("Run = %v, the point is there: %v; want the failure", err, pointExists(f))
-	}
-	f.updater.Health = func(context.Context, string) error { return nil }
-	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || pointExists(f) {
-		t.Errorf("the next run = %v, the point is there: %v; want it over", err, pointExists(f))
+}
+
+// A release that is up but slow to answer is in order. It must not be stopped
+// before its time is over.
+func TestASlowReleaseIsNotStoppedWhenItsUpdateIsSettled(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answersAfter time.Duration
+		stops        int
+	}{
+		"slow":            {answersAfter: 50 * time.Second},
+		"needs a restart": {answersAfter: 90 * time.Second, stops: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			if !cutAt(t, f.updater, func() { panic(powerCut{}) }) {
+				t.Fatal("the update was not cut short")
+			}
+			synctest.Test(t, func(t *testing.T) {
+				since := time.Now()
+				f.method.calls = nil
+				f.updater.Running, f.updater.HealthTimeout = "0.30.0", time.Minute
+				f.updater.Health = func(context.Context, string) error {
+					if time.Since(since) < tc.answersAfter {
+						return errors.New("still busy")
+					}
+					return nil
+				}
+				if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) {
+					t.Errorf("Run = %v, want the later release kept", err)
+				}
+				stops := 0
+				for _, call := range f.method.calls {
+					if call == "stop" {
+						stops++
+					}
+				}
+				if stops != tc.stops {
+					t.Errorf("it was stopped %d times (%v), want %d", stops, f.method.calls, tc.stops)
+				}
+			})
+		})
 	}
 }
 

@@ -269,11 +269,15 @@ func (u *Updater) cutShortIn(dir string) bool {
 }
 
 // comesUp reports whether version is running healthy, starting the service if
-// it is not up yet.
+// it is not up yet. One that is up is given its time first: it may be busy with
+// its data, and stopping it then could cost a release that is in order.
 func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
 	err := u.Health(ctx, version)
 	if err != nil {
-		// It may run and not answer, and Start leaves one that runs alone.
+		err = u.startHealthy(ctx, version)
+	}
+	if err != nil {
+		// It may run and never answer, and Start leaves one that runs alone.
 		if err = u.stop(ctx); err == nil {
 			err = u.startHealthy(ctx, version)
 		}
@@ -334,11 +338,12 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 }
 
 // superseded is the outcome of an attempt that ended under a later release. If
-// the attempt could not be closed it is no longer ErrSuperseded, which counts as
-// a success: the next run finds it again.
-func superseded(outcome error, closing ...error) error {
+// its folder could not be cleared away it is no longer ErrSuperseded, which counts
+// as a success: the next run finds the attempt again.
+func superseded(outcome error, folder string, closing ...error) error {
 	if err := errors.Join(closing...); err != nil {
-		return fmt.Errorf("%s, but the attempt could not be cleared away: %w", outcome.Error(), err)
+		return fmt.Errorf("%s, but %s could not be cleared away (%w); remove that folder, or run the update again",
+			outcome.Error(), folder, err)
 	}
 	return outcome
 }
@@ -362,7 +367,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
 		}
 		return "", superseded(
-			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
+			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running), work,
 			u.closeAttempt(work), os.RemoveAll(work))
 	}
 

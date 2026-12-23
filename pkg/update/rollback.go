@@ -274,7 +274,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	u.forgetRollbackPoint()
 	u.step()
 	return superseded(
-		fmt.Errorf("the rollback to %s was cut short; %w: %s%s", point.Version, ErrSuperseded, running, data),
+		fmt.Errorf("the rollback to %s was cut short; %w: %s%s", point.Version, ErrSuperseded, running, data), dir,
 		u.dropPoint(dir, dir), u.unmarkLive())
 }
 
