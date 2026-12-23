@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.76.0](https://github.com/MustardSeedNetworks/roots/compare/v0.75.0...v0.76.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** AfterRestore is given the prepared directory and not the data directory, and may run twice after an attempt that was cut short.
+
+### Features
+
+* **update:** add --settle, for a run after every boot ([#737](https://github.com/MustardSeedNetworks/roots/issues/737)) ([2bf2534](https://github.com/MustardSeedNetworks/roots/commit/2bf2534778829a58b0a8cd0608269b8000c89366))
+* **update:** keep what changed on the older release when a rollback fails ([#725](https://github.com/MustardSeedNetworks/roots/issues/725)) ([cfc52d9](https://github.com/MustardSeedNetworks/roots/commit/cfc52d91c6113c1d1d502c07fcfdb57ff8688212))
+
+
+### Bug Fixes
+
+* **httpserver:** serve a certificate signed by its own limited authority ([#722](https://github.com/MustardSeedNetworks/roots/issues/722)) ([7d755cf](https://github.com/MustardSeedNetworks/roots/commit/7d755cf5b062a906db7cb737a5aed95f08d130fc))
+* **securedir:** keep a written file through a power cut ([#733](https://github.com/MustardSeedNetworks/roots/issues/733)) ([098ea72](https://github.com/MustardSeedNetworks/roots/commit/098ea722fa4724b6513490fbfaf84f49bde7f4d8))
+* **update,ifpolicy:** limit unpacked size and set directory modes explicitly ([#728](https://github.com/MustardSeedNetworks/roots/issues/728)) ([7aef527](https://github.com/MustardSeedNetworks/roots/commit/7aef5275d35c374ed500a205a4d6f1a4b9daf981))
+* **update:** settle an update that was cut short ([#717](https://github.com/MustardSeedNetworks/roots/issues/717)) ([aac752f](https://github.com/MustardSeedNetworks/roots/commit/aac752f78e572736ff68047e55543230c442f098))
+* **update:** wait for a file that is briefly in use on Windows ([#735](https://github.com/MustardSeedNetworks/roots/issues/735)) ([a124af6](https://github.com/MustardSeedNetworks/roots/commit/a124af653c8296aa17bcbda2fb28043c080f4c5a))
+
 ## [0.75.0](https://github.com/MustardSeedNetworks/roots/compare/v0.74.0...v0.75.0) (2026-12-22)
 
 
