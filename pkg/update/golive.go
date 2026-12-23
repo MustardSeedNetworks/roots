@@ -78,6 +78,17 @@ func (p Product) runUpdate() string {
 	return "run `sudo " + p.Name + " update`"
 }
 
+// mixed reports a data directory whose entries were being replaced.
+func (u *Updater) mixed() bool { return exists(filepath.Join(u.DataDir, MixedName)) }
+
+// mixedWithoutFolder tells an administrator how to go on where the verb cannot.
+func (u *Updater) mixedWithoutFolder() error {
+	return fmt.Errorf("%w, and the folder to finish it from is not in %s. If the log names a folder that was left alone "+
+		"(event=update.old_folder_ignored) and it is the last update's, move it there and run this again. Otherwise check that "+
+		"the data in %s is complete, or restore a backup of it; then remove %s and run this again",
+		ErrStateMixed, u.place, u.DataDir, filepath.Join(u.DataDir, MixedName))
+}
+
 // leftAlone reports whether a restore never touches name: the update's own
 // lock, choice and status, the offer to roll back, which a rollback that was
 // cut short still needs, and the mark of a data directory it is replacing.
@@ -103,7 +114,7 @@ func (u *Updater) restoreState(
 	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
 ) error {
 	again := exists(copied + begunSuffix)
-	whole := !exists(filepath.Join(u.DataDir, MixedName))
+	whole := !u.mixed()
 	if err := atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
 		return err
 	}
@@ -125,7 +136,7 @@ func (u *Updater) restoreState(
 			return err
 		}
 		u.step()
-		if err := flushInstalled(u.DataDir); err != nil {
+		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return err
 		}
 	}
@@ -147,7 +158,7 @@ func (u *Updater) restoreState(
 // liveState is the state LiveName names, or nothing while the entries are of
 // two versions or no rollback has replaced them.
 func (u *Updater) liveState() string {
-	if exists(filepath.Join(u.DataDir, MixedName)) {
+	if u.mixed() {
 		return ""
 	}
 	data, err := OpenDataDir(u.DataDir)
@@ -199,6 +210,10 @@ func copyTree(src, dst string, skip func(name string) bool, step func()) error {
 		return err
 	}
 	defer from.Close()
+	return copyOpenedTree(from, dst, skip, step)
+}
+
+func copyOpenedTree(from *os.Root, dst string, skip func(name string) bool, step func()) error {
 	info, err := from.Lstat(".")
 	if err != nil {
 		return err

@@ -5,11 +5,15 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/release"
 )
 
 // The timer settles an update that was cut short even while updates are off:
@@ -44,7 +48,10 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 			Health: c.DaemonHealth, HealthTimeout: 20 * time.Millisecond,
 		}, nil
 	}
-	u := &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust}
+	u, err := lookAt(c.Product, dataDir, "", c.DataDirTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
 	work, err := u.stagingDir()
 	if err != nil {
 		t.Fatal(err)
@@ -133,10 +140,183 @@ func TestCLISettle(t *testing.T) {
 			t.Errorf("Run = %v, output %q; want neither", err, out)
 		}
 	})
+	t.Run("by hand while another run finishes it", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		c, _, _ := testCLI(t, dataDir)
+		cutOff(t, &c, dataDir, "1.3.0", nil)
+		release, err := runningIn(t, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err = c.Run(t.Context(), Args{}); !errors.Is(err, ErrUpdateRunning) {
+			t.Errorf("Run = %v, want ErrUpdateRunning", err)
+		}
+		wantOutcome(t, dataDir, OutcomeUnsettled) // the other run's to replace
+	})
 	t.Run("with another flag", func(t *testing.T) {
 		c, _, _ := testCLI(t, t.TempDir())
 		if err := c.Run(t.Context(), Args{Settle: true, Scheduled: true}); err == nil {
 			t.Error("--settle --scheduled was accepted")
 		}
 	})
+}
+
+// The question a package script asks before a removal. It leaves everything as
+// it is, whatever the answer.
+func TestCLIUnfinished(t *testing.T) {
+	ask := func(t *testing.T, c CLI) error {
+		t.Helper()
+		before := listing(t, filepath.Dir(c.DataDir))
+		err := c.Run(t.Context(), Args{Unfinished: true})
+		if after := listing(t, filepath.Dir(c.DataDir)); after != before {
+			t.Errorf("it changed the host:\n%s\nis now\n%s", before, after)
+		}
+		return err
+	}
+	t.Run("before there is any data", func(t *testing.T) {
+		c, out, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
+		if err := ask(t, c); err != nil || out.Len() != 0 {
+			t.Errorf("Run = %v, output %q; want neither", err, out)
+		}
+	})
+	t.Run("only a mark in the data", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		if err := os.WriteFile(filepath.Join(dataDir, MixedName), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := testCLI(t, dataDir)
+		if err := ask(t, c); err != nil {
+			t.Errorf("Run = %v: what the service can write blocks a removal", err)
+		}
+	})
+	t.Run("a cut-off update", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		c, _, _ := testCLI(t, dataDir)
+		work := cutOff(t, &c, dataDir, "1.3.0", nil)
+		release, err := NewRunGuard(dataDir).Acquire() // it asks for no lock
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		err = ask(t, c)
+		if !errors.Is(err, ErrUnfinished) {
+			t.Fatalf("Run = %v, want ErrUnfinished", err)
+		}
+		for _, want := range []string{c.Product.runUpdate(), "Its folder is " + work, removeCommand(work)} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q lacks %q", err, want)
+			}
+		}
+	})
+	t.Run("while one downloads", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		c, _, _ := testCLI(t, dataDir)
+		asked := false
+		u := &Updater{
+			Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: "1.2.0", Method: plainInstall{},
+			Source: latestSource{tag: "v1.3.0"}, Verifier: fetching(func() error {
+				asked = true
+				if err := ask(t, c); !errors.Is(err, ErrUnfinished) || !strings.Contains(err.Error(), "an update is running") {
+					t.Errorf("Run = %v, want it to say that an update is running", err)
+				}
+				return errors.New("the download failed")
+			}),
+		}
+		if _, err := u.Run(t.Context()); err == nil || !asked {
+			t.Fatalf("Run = %v, asked: %v", err, asked)
+		}
+		if err := ask(t, c); err != nil {
+			t.Errorf("once it has ended: %v, want nil", err)
+		}
+	})
+	t.Run("after an updater that died while it downloaded", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		c, _, _ := testCLI(t, dataDir)
+		release, err := runningIn(t, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release() // as the system does for a process that dies
+		u, err := lookAt(c.Product, dataDir, "", c.DataDirTrust)
+		if err == nil {
+			_, err = u.stagingDir()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = ask(t, c); err != nil {
+			t.Errorf("Run = %v: what a dead updater left blocks a removal", err)
+		}
+	})
+	t.Run("while the service holds the run lock", func(t *testing.T) {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		c, _, _ := testCLI(t, dataDir)
+		release, err := NewRunGuard(dataDir).Acquire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err = ask(t, c); err != nil {
+			t.Errorf("Run = %v: a test run blocks a removal", err)
+		}
+	})
+	t.Run("cannot tell", func(t *testing.T) {
+		c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
+		c.privileged = func() bool { return false }
+		if err := ask(t, c); !errors.Is(err, ErrNotPrivileged) || errors.Is(err, ErrUnfinished) {
+			t.Errorf("Run = %v, want ErrNotPrivileged", err)
+		}
+	})
+	t.Run("with another flag", func(t *testing.T) {
+		c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
+		if err := c.Run(t.Context(), Args{Unfinished: true, Settle: true}); err == nil || errors.Is(err, ErrUnfinished) {
+			t.Errorf("Run = %v, want a refusal of the flags", err)
+		}
+	})
+}
+
+// fetching is a release that calls the function while it downloads.
+type fetching func() error
+
+func (fetching) Verify(string, string, string) error { return nil }
+
+func (f fetching) Fetch(context.Context, release.Source, string, string, string) (string, error) {
+	return "", f()
+}
+
+// runningIn is a run of c's update that is under way until release is called.
+func runningIn(t *testing.T, c CLI) (release func(), err error) {
+	t.Helper()
+	u, err := lookAt(c.Product, c.DataDir, "", c.DataDirTrust)
+	if err != nil {
+		return nil, err
+	}
+	return u.holdRunning()
+}
+
+// listing names every file under dir with its size and time.
+func listing(t *testing.T, dir string) string {
+	t.Helper()
+	var lines strings.Builder
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err == nil {
+			_, _ = fmt.Fprintln(&lines, path, info.Size(), info.Mode(), info.ModTime())
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lines.String()
 }

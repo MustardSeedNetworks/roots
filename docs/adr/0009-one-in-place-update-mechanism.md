@@ -46,7 +46,7 @@ verb's release source is built over the gate's transport, so the default of
 `check` never calls out before the wizard finishes.
 
 **Operator rollback (FR-F4, 2026-12-19).** After a successful update the verb
-keeps one rollback point beside the data directory, in a directory only it
+keeps one rollback point near the data directory, in a directory only it
 can write: the previous release's verified artifact and proofs, the new
 release's (so a failed rollback can go forward again), and the state copy
 taken before the update. It publishes `update-rollback.json` in the data

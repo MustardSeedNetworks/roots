@@ -53,7 +53,10 @@ func TestHoldDataRefusals(t *testing.T) {
 	})
 	t.Run("unfinished", func(t *testing.T) {
 		p, dataDir := holdFixture(t)
-		u := &Updater{Product: p, DataDir: dataDir, DataDirTrust: TestDataDirTrust(t)}
+		u, err := lookAt(p, dataDir, "", TestDataDirTrust(t))
+		if err != nil {
+			t.Fatal(err)
+		}
 		work, err := u.stagingDir()
 		if err == nil {
 			err = u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"})
@@ -71,10 +74,15 @@ func TestHoldDataRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reading: %v", err)
 		}
+		release()
+		ended, err := u.holdRunning()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err = CheckFinished(p, dataDir, u.DataDirTrust); !errors.Is(err, ErrDataInUse) {
 			t.Errorf("while it runs: %v, want ErrDataInUse", err)
 		}
-		release()
+		ended()
 	})
 }
 

@@ -12,15 +12,17 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
-// After a successful update the verb keeps a rollback point beside the data
-// directory, in a directory only it can write: the previous release's
+// After a successful update the verb keeps a rollback point in a directory only
+// it can write ([workPlace]): the previous release's
 // verified artifact and its proofs, the new release's (so a rollback that
 // fails can go forward again), and the state copy taken before the update.
 // One generation is kept; the next update replaces it. An administrator's
@@ -97,19 +99,18 @@ type hold struct {
 	Version string `json:"version"`
 }
 
-// stagingDir creates this attempt's private directory beside the data
-// directory.
+// stagingDir creates this attempt's private directory.
 func (u *Updater) stagingDir() (string, error) {
-	dir := filepath.Join(filepath.Dir(u.DataDir), u.stagingPrefix()+rand.Text())
+	dir := filepath.Join(u.place, u.stagingPrefix()+rand.Text())
 	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
 		return "", fmt.Errorf("create the staging directory: %w", err)
 	}
 	return dir, nil
 }
 
-func (u *Updater) rollbackDir() string {
-	return filepath.Join(filepath.Dir(u.DataDir), "."+u.Product.Name+"-rollback")
-}
+func (u *Updater) rollbackName() string { return "." + u.Product.Name + "-rollback" }
+
+func (u *Updater) rollbackDir() string { return filepath.Join(u.place, u.rollbackName()) }
 
 // keepRollbackPoint turns the finished update's staging directory into the
 // rollback point, replacing the last one. A failure leaves the update
@@ -176,18 +177,22 @@ func (u *Updater) step() {
 
 // revertCutShort reports a rollback that was asked for, had started and did
 // not finish.
-func (u *Updater) revertCutShort() bool {
-	dir := u.rollbackDir()
-	var point RollbackPoint
-	if readPrivate(dir, pointName, u.DataDirTrust, &point) != nil {
+func (u *Updater) revertCutShort() bool { return u.revertCutShortIn(u.rollbackDir()) }
+
+func (u *Updater) revertCutShortIn(dir string) bool {
+	folder, err := openPrivateDir(dir, u.DataDirTrust)
+	if err != nil {
 		return false
 	}
-	for _, mark := range []string{askedName, stateName + begunSuffix, forwardName} {
-		if exists(filepath.Join(dir, mark)) {
-			return true
-		}
+	defer folder.Close()
+	var point RollbackPoint
+	if readMark(folder, pointName, &point) != nil {
+		return false
 	}
-	return false
+	return slices.ContainsFunc([]string{askedName, stateName + begunSuffix, forwardName}, func(mark string) bool {
+		_, err := folder.Lstat(mark)
+		return err == nil
+	})
 }
 
 func exists(path string) bool {
@@ -313,7 +318,7 @@ func (u *Updater) forwardState(ctx context.Context, log *slog.Logger, current st
 		err = u.BeforeForward(ctx, u.DataDir, filepath.Join(filepath.Dir(current), stateName), partial)
 	}
 	if err == nil {
-		err = flushInstalled(u.DataDir)
+		err = flushInstalled(u.DataDir, u.place)
 	}
 	if err == nil {
 		err = errors.Join(rename(partial, forward), syncDirs(filepath.Dir(forward)))
@@ -379,7 +384,7 @@ func (u *Updater) goForward(
 	if err := u.install(ctx, u.Method.Apply, next, running); err != nil {
 		return restoreFailure(log, attempt, running, cause, err, true, current)
 	}
-	if err := flushInstalled(u.DataDir); err != nil {
+	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return err
 	}
 	u.forgetRollbackPoint()
@@ -414,6 +419,9 @@ func (u *Updater) prepareRevert(
 	// The operator's update choice survives the rollback, so it must be one
 	// the restored release can read.
 	if _, err = LoadSettings(u.DataDir); err != nil {
+		return "", "", err
+	}
+	if err = u.checkRoom(); err != nil {
 		return "", "", err
 	}
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
@@ -465,7 +473,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 // finishRevert ends a rollback that worked: the release it replaced is held
 // from automatic runs, and the point is used up.
 func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) error {
-	if err := flushInstalled(u.DataDir); err != nil {
+	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return err
 	}
 	dir := u.rollbackDir()
@@ -555,19 +563,34 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 // readPrivate decodes name in dir, strictly, once dir is shown to be
 // writable only by this process's user, or on Windows by administrators.
 func readPrivate(dir, name string, trust securedir.Options, v any) error {
-	if err := checkPrivateDir(dir, trust); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir)
+	root, err := openPrivateDir(dir, trust)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	return readMark(root, name, v)
+}
+
+// readMark is readIn for a file that has to be there.
+func readMark(root *os.Root, name string, v any) error {
 	found, err := readIn(root, name, v)
 	if err == nil && !found {
-		err = fmt.Errorf("%s: %w", filepath.Join(dir, name), fs.ErrNotExist)
+		err = fmt.Errorf("%s: %w", filepath.Join(root.Name(), name), fs.ErrNotExist)
 	}
 	return err
+}
+
+// openPrivateDir opens dir, one of the verb's own directories, and judges what it
+// opened: everything read through the handle is from the directory that passed.
+func openPrivateDir(dir string, trust securedir.Options) (*os.Root, error) {
+	root, err := opendir.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err = checkOpenedPrivateDir(root, dir, trust); err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	return root, nil
 }
 
 // writePrivate writes v to path, which must not exist, readable only by its

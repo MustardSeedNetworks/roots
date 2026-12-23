@@ -41,7 +41,19 @@ type Args struct {
 	// nothing else: it installs no release that was not under way and never
 	// uses the network. It is for a trigger that runs after every boot.
 	Settle bool
+	// Unfinished only asks: Run returns [ErrUnfinished] when an update or a
+	// rollback was cut off and has to be finished, or is running, and nil when
+	// none was. Any
+	// other error means that it could not tell. It changes nothing, keeps
+	// no lock and uses no network. It is for a package script, before it removes
+	// the product for good: the package scripts also run while an update is under
+	// way, which looks unfinished too.
+	Unfinished bool
 }
+
+// ExitUnfinished is the exit status for [ErrUnfinished] in answer to
+// [Args.Unfinished], the same in every product.
+const ExitUnfinished = 3
 
 // Messages are the product's own words in the verb's output.
 type Messages struct {
@@ -106,6 +118,9 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if !privileged() {
 		return ErrNotPrivileged
 	}
+	if args.Unfinished {
+		return c.sayWhatIsUnfinished()
+	}
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
@@ -126,6 +141,9 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 
 // validate checks the flags without touching the system.
 func (c CLI) validate(args Args) error {
+	if args.Unfinished && (args.Settle || args.Scheduled || args.ModeSet || args.SourceSet) {
+		return errors.New("--unfinished takes no other flag")
+	}
 	if args.Settle && (args.Scheduled || args.ModeSet || args.SourceSet) {
 		return errors.New("--settle takes no other flag")
 	}
@@ -262,7 +280,46 @@ func (c CLI) scheduled(ctx context.Context) error {
 }
 
 func (c CLI) unfinished() bool {
-	return Unfinished(c.Product, c.DataDir, c.DataDirTrust)
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	return err == nil && u.unfinished()
+}
+
+// sayWhatIsUnfinished answers Args.Unfinished from the updater's own folders. What
+// the service account can write does not count, or it could block a removal.
+func (c CLI) sayWhatIsUnfinished() error {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return err
+	}
+	if running, err := u.updateRunning(); err != nil {
+		return fmt.Errorf("could not tell whether an update is running: %w", err)
+	} else if running {
+		return errRunningNow
+	}
+	folder, err := u.unfinishedFolder()
+	if err != nil || folder == "" {
+		return err
+	}
+	return fmt.Errorf("%w. To finish it, %s.\nIts folder is %s\n"+
+		"To remove the product without finishing it, delete that folder first, after which the data may be unusable: %s",
+		ErrUnfinished, c.Product.runUpdate(), folder, removeCommand(folder))
+}
+
+// errRunningNow is the answer while an update is under way, from its download
+// on. It would put the product back after a removal.
+var errRunningNow error = runningNowError{}
+
+type runningNowError struct{}
+
+func (runningNowError) Error() string { return "an update is running; wait until it has ended" }
+func (runningNowError) Unwrap() error { return ErrUnfinished }
+
+// removeCommand is what an administrator types to delete dir.
+func removeCommand(dir string) string {
+	if runtime.GOOS == "windows" {
+		return "Remove-Item -Recurse -Force '" + strings.ReplaceAll(dir, "'", "''") + "'"
+	}
+	return "sudo rm -rf '" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
 }
 
 func (c CLI) sayUnfinished() error {
@@ -353,7 +410,10 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	if args.SourceSet {
 		source = args.Source
 	}
-	held := (&Updater{Product: c.Product, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust}).held()
+	held := ""
+	if u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); err == nil {
+		held = u.held()
+	}
 	if c.unfinished() {
 		if err = c.sayUnfinished(); err != nil {
 			return err
@@ -364,6 +424,8 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	switch {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
+	case errors.Is(err, ErrUpdateRunning):
+		return err
 	case errors.Is(err, ErrRunActive):
 		return manualBlockedError{message: c.Messages.RunActive}
 	case errors.Is(err, ErrSuperseded):
@@ -408,6 +470,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	installed, extensionErr, err := c.runUpdater(ctx, source, req)
+	if errors.Is(err, ErrUpdateRunning) {
+		return "", err // the status is that update's to write
+	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)

@@ -17,7 +17,7 @@ arch=$(go env GOARCH)
 work=$(mktemp -d)
 clean_host() {
 	sudo launchctl bootout system/com.widget 2>/dev/null || true
-	sudo rm -rf "$install_dir" /usr/local/.widget-* /usr/local/bin/widget \
+	sudo rm -rf "$install_dir" /usr/local/.widget-* /var/db/.widget-* /usr/local/bin/widget \
 		/Library/LaunchDaemons/com.widget.plist /opt/releases /var/log/widget-served
 	sudo pkgutil --forget com.widget.pkg >/dev/null 2>&1 || true
 }
@@ -28,6 +28,7 @@ fail() {
 	cat "$work"/*.log >&2 || true
 	sudo launchctl print system/com.widget >&2 || true
 	sudo find /usr/local -maxdepth 4 -path '*/.widget-*' >&2 || true
+	sudo find /var/db -maxdepth 1 -name '.widget-*' >&2 || true
 	exit 1
 }
 
@@ -130,7 +131,7 @@ for data in "$install_dir" "$install_dir/data"; do
 	[[ $(receipt) == 1.0.0 ]] || fail "macOS has $(receipt) on record"
 	schemas=$(sudo bash -c 'cat "$0"/part*/schema | sort -u | tr -d "\n"' "$data")
 	[[ $schemas == 1 ]] || fail "1.0.0 runs on state of schema $schemas"
-	left=$(sudo find /usr/local -maxdepth 3 -name '.widget-update-*')
+	left=$(sudo find /usr/local -maxdepth 3 -name '.widget-update-*' && sudo find /var/db -maxdepth 1 -name '.widget-update-*')
 	[[ -z $left ]] || fail "the attempt was left behind: $left"
 	echo "ok: with the data in $data, a release that cannot run was put right by hand"
 done
