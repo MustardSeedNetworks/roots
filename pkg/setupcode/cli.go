@@ -224,9 +224,7 @@ func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	if _, err = os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	// RemoveAll unlinks a link in place of the directory rather than
-	// following it, and walks the tree without following links inside it.
-	if err = os.RemoveAll(dir); err != nil {
+	if err = removeOwn(dir); err != nil {
 		return fmt.Errorf("setupcode: remove %s: %w", dir, err)
 	}
 	return write(w, "Removed %s; the %s service recreates it when it starts.\n", dir, c.Program)

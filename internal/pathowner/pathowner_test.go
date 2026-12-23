@@ -67,7 +67,8 @@ func TestWalkStopsAtAnotherAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := pathowner.Walk(base, func(uid int) bool { return uid == 0 })
-	if err != nil || got.Owner == nil || got.Owner.UID != os.Geteuid() || got.Shared != "" {
+	if err != nil || got.Owner == nil || got.Owner.UID != os.Geteuid() || got.Shared != "" ||
+		filepath.Join(got.Entry, got.Rest) != base {
 		t.Errorf("got %+v, %v; want it to stop at this account", got, err)
 	}
 }
