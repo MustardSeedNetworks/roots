@@ -43,19 +43,11 @@ func ownPlace(path string) (string, error) {
 	return reach.Last, err
 }
 
-// roomApart is the free space at place, and whether that is another file system
-// than dataDir's.
-func roomApart(place, dataDir string) (free uint64, separate bool, err error) {
-	var a, b unix.Stat_t
-	if err = unix.Stat(place, &a); err != nil {
-		return 0, false, &os.PathError{Op: "stat", Path: place, Err: err}
-	}
-	if err = unix.Stat(dataDir, &b); err != nil {
-		return 0, false, &os.PathError{Op: "stat", Path: dataDir, Err: err}
-	}
+// freeSpace is what this process may still write at place.
+func freeSpace(place string) (uint64, error) {
 	var fs unix.Statfs_t
-	if err = unix.Statfs(place, &fs); err != nil {
-		return 0, false, &os.PathError{Op: "statfs", Path: place, Err: err}
+	if err := unix.Statfs(place, &fs); err != nil {
+		return 0, &os.PathError{Op: "statfs", Path: place, Err: err}
 	}
-	return fs.Bavail * uint64(max(fs.Bsize, 0)), a.Dev != b.Dev, nil
+	return fs.Bavail * uint64(max(fs.Bsize, 0)), nil
 }

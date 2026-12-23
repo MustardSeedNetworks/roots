@@ -24,6 +24,14 @@ func SetVerifyDir(u *Updater, verify func(dir string) error) { u.verifyDir = ver
 // SetNoExchange makes u's file system refuse to swap two directories.
 func SetNoExchange(u *Updater) { u.noExchange = true }
 
+// SetFault makes keeping a copy at a path fail where fault says so.
+func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
+
+// SetFreeSpace is what u believes is free.
+func SetFreeSpace(u *Updater, free uint64) {
+	u.freeSpace = func(string) (uint64, error) { return free, nil }
+}
+
 // SetAfterStep calls fn after each change a rollback by u makes.
 func SetAfterStep(u *Updater, fn func()) { u.AfterStep = fn }
 

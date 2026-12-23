@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,6 +31,10 @@ const (
 	// restoredName says that the undoing got as far as putting the previous
 	// release back on its whole state.
 	restoredName = "restored.json"
+	// reinstalledName says that the previous release is back on too. From here on
+	// the state copy never replaces the data again: whatever is installed, someone
+	// may have put it there since, and it may have been saving.
+	reinstalledName = "reinstalled.json"
 	// serviceName holds the service's environment, which can hold secrets: the
 	// directory it is in is private to administrators.
 	serviceName = "service.json"
@@ -39,6 +44,68 @@ const (
 type attempt struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// restoredMark is what restoredName holds.
+type restoredMark struct {
+	// Next is the mark that follows once the previous release is back on. 0.76.1
+	// wrote none, and nobody can tell how far it got.
+	Next string `json:"next,omitempty"`
+}
+
+// wentBack reports that undoing the attempt in work put back the state and the
+// previous release, or may have. A mark that cannot be read says that as well:
+// the other answer would replace the data.
+func (u *Updater) wentBack(work string) bool {
+	var mark restoredMark
+	err := readPrivate(work, restoredName, u.DataDirTrust, &mark)
+	if errors.Is(err, fs.ErrNotExist) || u.mixed() {
+		return false
+	}
+	return err != nil || mark.Next == "" || exists(filepath.Join(work, reinstalledName))
+}
+
+// marked is apply, and then the mark that its package is on. Both the package and
+// the state that went live before it are on the disk by then. Without the mark a
+// later run may put the state back once more, but the service has to start.
+func (u *Updater) marked(
+	log *slog.Logger, mark string, apply func(context.Context, string) error,
+) func(context.Context, string) error {
+	return func(ctx context.Context, artifact string) error {
+		if err := apply(ctx, artifact); err != nil {
+			return err
+		}
+		err := flushInstalled(u.DataDir, u.place)
+		if err == nil {
+			err = atomicfile.WriteFile(mark, []byte("{}\n"), 0o600)
+		}
+		if err != nil {
+			log.ErrorContext(ctx, "that the release is back on could not be recorded",
+				"event", "update.mark_failed", "error", err)
+			return nil
+		}
+		u.step()
+		return nil
+	}
+}
+
+// forgetUndo removes from work what an undoing that was cut short left, for an
+// attempt whose release came up after all. The folder becomes the rollback point,
+// and there these would say that a rollback had begun.
+func forgetUndo(work string) error {
+	state := filepath.Join(work, stateName)
+	var problems []error
+	for _, path := range []string{
+		state + begunSuffix, state + preparedSuffix, state + replacedSuffix,
+		filepath.Join(work, currentName), filepath.Join(work, currentName) + ".partial",
+		filepath.Join(work, restoredName), filepath.Join(work, reinstalledName),
+	} {
+		problems = append(problems, os.RemoveAll(path))
+	}
+	for n := range maxSince {
+		problems = append(problems, os.RemoveAll(filepath.Join(work, since(n)+".partial")))
+	}
+	return errors.Join(errors.Join(problems...), syncDirs(work))
 }
 
 // maxServiceBytes bounds the saved environment. Windows documents 1 MiB as the
@@ -312,10 +379,10 @@ func (u *Updater) reinstall(
 // was cut short, which neither release of the attempt may replace. The state is
 // left as it is, since that release may have been saving to it, unless it is of
 // two versions: then nothing has run on it, and restore puts a whole one back.
-// A release whose version is not MAJOR.MINOR.PATCH, a development build say, is
-// never the later one ([Newer]): the attempt is then undone as ever.
+// If the release does not come up, the attempt stays open and an administrator
+// has to act: nothing here can tell what the state is worth to them.
 func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running string, restore func() error) error {
-	log.InfoContext(ctx, "a later release was installed since; it stays", "event", "update.superseded", "version", running)
+	log.InfoContext(ctx, "a release was installed since; it stays", "event", "update.superseded", "version", running)
 	if exists(filepath.Join(u.DataDir, MixedName)) {
 		if err := u.stop(ctx); err != nil {
 			return fmt.Errorf("stop the service: %w", err)
@@ -332,12 +399,12 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 		}
 	}
 	if !u.comesUp(ctx, log, running) {
-		return fmt.Errorf("%s was installed since, but does not come up", running)
+		return fmt.Errorf("%s was installed since and does not come up; check its log, or install a release that does", running)
 	}
 	return flushInstalled(u.DataDir, u.place)
 }
 
-// superseded is the outcome of an attempt that ended under a later release. If
+// superseded is the outcome of an attempt that ended under a release installed since. If
 // its folder could not be cleared away it is no longer ErrSuperseded, which counts
 // as a success: the next run finds the attempt again.
 func superseded(outcome error, folder string, closing ...error) error {
@@ -356,42 +423,48 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 
 	u.resumeService(ctx, log, work)
 
-	if running := strings.TrimPrefix(u.Running, "v"); Newer(running, a.To) {
-		state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
-		if !exists(newer) {
-			newer = "" // undo could not keep it, which AfterRestore is told this way
-		}
-		if err := u.keepLater(ctx, log, running, func() error {
-			return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
-		}); err != nil {
-			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
-		}
-		return "", superseded(
-			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running), work,
-			u.closeAttempt(work), os.RemoveAll(work))
+	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
+	// Someone put any of these on by hand. A release that is neither of the two is
+	// left on data of two versions only if it is the later one: undoing the
+	// attempt gives that data back whole.
+	neither := running != a.To && running != a.From && !u.mixed()
+	if Newer(running, a.To) || neither || back && running == a.To {
+		return "", u.endAttempt(ctx, log, work, running, a)
 	}
 
-	// Until the undoing begins the state is whole, and so it is again once the
-	// previous release goes back on. In between it may be of two versions.
-	untouched := !exists(filepath.Join(work, stateName+begunSuffix))
-	restored := exists(filepath.Join(work, restoredName))
-	switch running := strings.TrimPrefix(u.Running, "v"); {
-	case running == a.To && untouched && u.comesUp(ctx, log, a.To):
+	switch {
+	case u.mixed():
+	case running == a.To && u.comesUp(ctx, log, a.To):
 		if err := u.reinstall(ctx, work, a.To, u.Method.Apply); err != nil {
 			return "", err
 		}
-		return a.To, u.installed(ctx, log, work, a)
-	case running == a.From && (untouched || restored) && u.comesUp(ctx, log, a.From):
-		// The service has been saving since: the state copy is the older one.
-		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
+		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
+		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		if !moved {
+			return "", errAsideFailed(a.To+" is installed", work)
+		}
+		if err := errors.Join(forgetUndo(work), u.unmarkLive()); err != nil {
 			return "", err
+		}
+		if err := u.installed(ctx, log, work, a); err != nil || !older {
+			return a.To, err
+		}
+		return "", olderDataError{to: a.To, from: a.From, where: where}
+	case running == a.From && (back || u.comesUp(ctx, log, a.From)):
+		// The service has been saving since: the state copy is the older one. If it
+		// is not up, its package goes on again, and that is all there is to try.
+		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
+			return "", fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
+				"its data is left as it is, and the copy from before the update is in %s",
+				a.To, a.From, err, filepath.Join(work, stateName))
 		}
 		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return "", err
 		}
+		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
-			fmt.Errorf("%w: the update to %s was cut short, and %s is still running", ErrRolledBack, a.To, a.From),
-			u.closeAttempt(work), os.RemoveAll(work))
+			fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where),
+			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
@@ -399,3 +472,35 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	}
 	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort)
 }
+
+// endAttempt ends an attempt under running, which someone installed since.
+func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, running string, a attempt) error {
+	state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
+	if !exists(newer) {
+		newer = "" // undo could not keep it, which AfterRestore is told this way
+	}
+	if err := u.keepLater(ctx, log, running, func() error {
+		return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
+	}); err != nil {
+		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
+	}
+	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	return superseded(
+		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
+		u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+}
+
+// olderDataError is ErrSuperseded for the release of the attempt itself: undoing
+// was cut short once the data had gone back, and the release stays, because the
+// other way the data would be replaced once more.
+type olderDataError struct{ to, from, where string }
+
+func (e olderDataError) Error() string {
+	where := e.where
+	if where == "" {
+		where = " (no copy could be made of the data it was running on)"
+	}
+	return fmt.Sprintf("the update to %s failed and undoing it was cut short; %s comes up now and stays, "+
+		"but on the data from before the update, when %s was running%s", e.to, e.to, e.from, where)
+}
+func (olderDataError) Unwrap() error { return ErrSuperseded }

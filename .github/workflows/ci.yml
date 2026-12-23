@@ -311,7 +311,7 @@ jobs:
     runs-on: windows-latest
     needs: [changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci_infra == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -319,7 +319,8 @@ jobs:
       - uses: MustardSeedNetworks/.github/.github/actions/setup-go@8e8b0e42254a572bd4aefb1fbb0c271e4aa6aacf # v1.34.0
       - run: go build ./...
       - run: go vet ./...
-      - run: go test -race ./...
+      # pkg/update cuts every step off once, and each one writes access rules.
+      - run: go test -race -timeout 20m ./...
 
   # Kills a host in the middle of real package installs, and puts one right by
   # hand with the steps in docs/update-recovery.md. The step-by-step tests in

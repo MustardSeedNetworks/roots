@@ -235,6 +235,7 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 		"rollback that fails, no exchange": {unhealthy: "0.28.0", noExchange: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			steps := 1
 			for ; ; steps++ {
@@ -520,6 +521,7 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 		"update that fails, no exchange":   {start: failingUpdate, setUp: newer},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			mixed, whole, onOlder := 0, 0, 0
 			for steps := 1; ; steps++ {
@@ -560,8 +562,8 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 				_, err := f.updater.Run(t.Context())
 				if !errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), "0.30.0") {
 					t.Errorf("Run = %v, want the later release kept", err)
-				} else if strings.Contains(err.Error(), "is gone") != older {
-					t.Errorf("the older data was live: %v, but Run = %v", older, err)
+				} else if older && f.keptData("widget.db") == "" {
+					t.Errorf("the newer data is not kept; Run = %v", err)
 				}
 				if older {
 					onOlder++
