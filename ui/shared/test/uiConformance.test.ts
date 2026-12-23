@@ -1,19 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertUiConformance,
-  type ConformanceFinding,
-  conformanceCounts,
   definedClasses,
   findUiConformance,
-  formatBaseline,
   scanText,
   sharedClasses,
 } from '../src/test/uiConformance.js';
 
-const rulesIn = (file: string, text: string) => scanText(file, text).map((f) => f.rule);
+const findingsIn = (file: string, text: string) => scanText(file, text).findings;
+const rulesIn = (file: string, text: string) => findingsIn(file, text).map((f) => f.rule);
 
 describe('scanText', () => {
   it('finds raw controls but not the inputs the browser draws', () => {
@@ -29,7 +27,7 @@ describe('scanText', () => {
       '<Button>ok</Button>',
       '<tbody>',
     ].join('\n');
-    expect(scanText('a.tsx', tsx).map((f) => [f.line, f.text])).toEqual([
+    expect(findingsIn('a.tsx', tsx).map((f) => [f.line, f.text])).toEqual([
       [1, '<button'],
       [2, '<input'],
       [3, '<select'],
@@ -83,6 +81,16 @@ describe('scanText', () => {
     const aware =
       'at.toLocaleString(locale); n.toLocaleString(localeFor(lang), o); new Intl.NumberFormat(locale)';
     expect(rulesIn('a.ts', aware)).toEqual([]);
+    expect(rulesIn('a.ts', 'Intl.DateTimeFormat().resolvedOptions().timeZone')).toEqual([]);
+  });
+
+  it('reads past comments, but not past a glob or a URL', () => {
+    expect(
+      rulesIn('a.ts', '/**\n * <button>Save</button>\n */\n// a real <select> in a node\n'),
+    ).toEqual([]);
+    const code = "const pages = import.meta.glob('./pages/*Page.tsx');\n<button>\n/* end */";
+    expect(findingsIn('a.tsx', code).map((f) => f.line)).toEqual([2]);
+    expect(rulesIn('a.tsx', '<a href="https://x.test"><button>')).toEqual(['raw-control']);
   });
 
   it('finds product CSS that redefines a shared class, on its own line', () => {
@@ -96,15 +104,17 @@ describe('scanText', () => {
       '.dark { --color-brand: #000; }',
       '.panel .heading-2 { margin: 0; }',
     ].join('\n');
-    expect(scanText('index.css', css).map((f) => [f.line, f.text])).toEqual([
+    expect(findingsIn('index.css', css).map((f) => [f.line, f.text])).toEqual([
       [4, '.heading-1'],
       [4, '.stack-sm'],
     ]);
   });
 
   it('runs only the rules asked for', () => {
-    expect(scanText('a.tsx', '<button className="bg-red-500">', ['raw-colour'])).toHaveLength(1);
-    expect(scanText('a.css', '.heading-1 {}', ['raw-control'])).toEqual([]);
+    expect(
+      scanText('a.tsx', '<button className="bg-red-500">', ['raw-colour']).findings,
+    ).toHaveLength(1);
+    expect(scanText('a.css', '.heading-1 {}', ['raw-control']).findings).toEqual([]);
   });
 });
 
@@ -124,6 +134,63 @@ describe('sharedClasses', () => {
   });
 });
 
+describe('exemptions', () => {
+  const linesIn = (text: string) =>
+    findingsIn('a.tsx', text).map((f) => `${f.line} ${f.rule}: ${f.text}`);
+
+  it.each([
+    ['a line comment', '// raw-control: a whole row\n<button'],
+    ['a longer line comment', '// raw-control: a whole row,\n// in several columns\n<button'],
+    ['a JSX comment', '{/* raw-control: a whole row,\n    in several columns */}\n<button'],
+    ['a comment on the line itself', '<button // raw-control: a whole row'],
+  ])('come from %s', (_, text) => {
+    expect(linesIn(text)).toEqual([]);
+  });
+
+  it('cover the next line only', () => {
+    expect(linesIn('// raw-control: a whole row\n<button>\n<button>')).toEqual([
+      '3 raw-control: <button',
+    ]);
+  });
+
+  it('cover one line of a table, not the table', () => {
+    const table = [
+      '// raw-colour: the colours of the wires themselves',
+      'const WIRE = {',
+      "  orange: 'bg-orange-500',",
+      '  // raw-colour: the colour of the wire itself',
+      "  blue: 'bg-blue-500',",
+      '};',
+    ].join('\n');
+    expect(linesIn(table)).toEqual([
+      '3 raw-colour: bg-orange-500',
+      '1 raw-colour: this exemption covers nothing: delete it',
+    ]);
+  });
+
+  it('cover only the rule they name', () => {
+    expect(linesIn('// raw-control: a swatch\n<button className="bg-red-500">')).toEqual([
+      '2 raw-colour: bg-red-500',
+    ]);
+  });
+
+  it('are findings themselves when they cover nothing or give no reason', () => {
+    expect(linesIn('// raw-control: a whole row\n<Button>')).toEqual([
+      '1 raw-control: this exemption covers nothing: delete it',
+    ]);
+    expect(linesIn('// raw-control:\n<button>')).toEqual([
+      '1 raw-control: this exemption gives no reason',
+    ]);
+  });
+
+  it('do not exist for a date or a heading', () => {
+    expect(linesIn('// locale-blind-format: later\nat.toLocaleString()')).toEqual([
+      '2 locale-blind-format: .toLocaleString()',
+      '1 locale-blind-format: this rule has no exemptions: fix what it finds',
+    ]);
+  });
+});
+
 describe('findUiConformance', () => {
   let root = '';
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -136,9 +203,9 @@ describe('findUiConformance', () => {
     }
   };
 
-  it('walks the folders, skips tests and stories, and applies the allow-list', () => {
+  it('walks the folders, skips tests and stories, and honours an exemption', () => {
     write({
-      'src/pages/A.tsx': '<button>\n<table>',
+      'src/pages/A.tsx': '// raw-control: virtualized grid\n<table>',
       'src/pages/B.tsx': '<select>\n\n<textarea>',
       'src/pages/A.test.tsx': '<button>',
       'src/pages/A.stories.tsx': '<button>',
@@ -146,11 +213,8 @@ describe('findUiConformance', () => {
       'src/types.d.ts': 'fontSize: number',
       'e2e/x.ts': '<button>',
     });
-    const findings = findUiConformance({
-      root,
-      dirs: ['src'],
-      allow: [{ file: 'src/pages/A.tsx', rule: 'raw-control', reason: 'virtualized grid' }],
-    });
+    const { findings, exemptions } = findUiConformance({ root, dirs: ['src'] });
+    expect(exemptions).toEqual({ 'raw-control': 1 });
     expect(findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
       'src/index.css:1 shared-class-redefined',
       'src/pages/B.tsx:1 raw-control',
@@ -158,69 +222,28 @@ describe('findUiConformance', () => {
     ]);
   });
 
-  it('refuses an allow entry with no reason', () => {
-    write({ 'src/a.tsx': '' });
-    expect(() =>
-      findUiConformance({
-        root,
-        dirs: ['src'],
-        allow: [{ file: 'src/a.tsx', rule: 'raw-colour', reason: ' ' }],
-      }),
-    ).toThrow(/needs a reason/);
+  it('fails naming every finding, and passes when there is none', () => {
+    write({ 'src/a.tsx': '<button>\n\n<select>', 'lib/b.tsx': '<Button>' });
+    expect(() => assertUiConformance({ root, dirs: ['src'] })).toThrow(
+      /src\/a\.tsx:1 raw-control: <button\n {2}src\/a\.tsx:3 raw-control: <select/,
+    );
+    expect(() => assertUiConformance({ root, dirs: ['lib'] })).not.toThrow();
   });
-});
 
-describe('the baseline', () => {
-  const finding = (file: string, rule: ConformanceFinding['rule'], line = 1) => ({
-    file,
-    line,
-    rule,
-    text: '<button',
-  });
-  const findings = [
-    finding('src/b.tsx', 'raw-control'),
-    finding('src/a.tsx', 'raw-colour'),
-    finding('src/a.tsx', 'raw-control', 2),
-    finding('src/a.tsx', 'raw-control', 9),
-  ];
-
-  it('counts per file and rule and writes one sorted file per line', () => {
-    expect(conformanceCounts(findings)).toEqual({
-      'src/b.tsx': { 'raw-control': 1 },
-      'src/a.tsx': { 'raw-colour': 1, 'raw-control': 2 },
+  it('prints how many exemptions there are, and adds them to the job summary', () => {
+    write({
+      'src/a.tsx': '// raw-control: a row\n<button>\n// raw-control: a node\n<button>',
+      'src/b.ts': "// raw-colour: a wire\n'bg-blue-500'",
+      'summary.md': '',
     });
-    expect(formatBaseline(conformanceCounts(findings))).toBe(
-      '{\n  "src/a.tsx": { "raw-control": 2, "raw-colour": 1 },\n  "src/b.tsx": { "raw-control": 1 }\n}\n',
-    );
-    expect(JSON.parse(formatBaseline(conformanceCounts(findings)))).toEqual(
-      conformanceCounts(findings),
-    );
-    expect(formatBaseline({})).toBe('{}\n');
-  });
-
-  it('passes at the baseline', () => {
-    expect(() => assertUiConformance(findings, conformanceCounts(findings))).not.toThrow();
-    expect(() => assertUiConformance([], {})).not.toThrow();
-  });
-
-  it('fails above the baseline, listing every finding of that file and rule', () => {
-    expect(() =>
-      assertUiConformance(findings, {
-        'src/a.tsx': { 'raw-colour': 1, 'raw-control': 1 },
-        'src/b.tsx': { 'raw-control': 1 },
-      }),
-    ).toThrow(/src\/a\.tsx:2 raw-control: <button\n {2}src\/a\.tsx:9 raw-control/);
-    expect(() => assertUiConformance([finding('src/new.tsx', 'raw-control')], {})).toThrow(
-      /src\/new\.tsx:1/,
-    );
-  });
-
-  it('fails when the baseline is higher than the code', () => {
-    expect(() =>
-      assertUiConformance(findings, {
-        ...conformanceCounts(findings),
-        'src/gone.tsx': { 'inline-font-size': 3 },
-      }),
-    ).toThrow(/src\/gone\.tsx inline-font-size: baseline 3, now 0/);
+    const summary = join(root, 'summary.md');
+    vi.stubEnv('GITHUB_STEP_SUMMARY', summary);
+    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    assertUiConformance({ root, dirs: ['src'] });
+    const line = 'UI conformance exemptions: raw-control 2, raw-colour 1\n';
+    expect(stdout).toHaveBeenCalledWith(line);
+    expect(readFileSync(summary, 'utf8')).toBe(line);
+    stdout.mockRestore();
+    vi.unstubAllEnvs();
   });
 });

@@ -4,11 +4,17 @@
  * each rule is a pattern a reviewer would grep for, so a finding is always
  * one line a person can find and fix.
  *
- * Findings are counted per file and rule against a checked-in baseline that
- * only goes down. Debt sits in the baseline; a permanent, reasoned exception
- * sits in `allow`.
+ * There is no list of accepted findings. What has a reason to break a rule says
+ * so where it does, in a comment that names the rule and covers the one line
+ * below it:
+ *
+ *   // raw-control: the whole row is the target, with several columns in it
+ *   <button …
+ *
+ * An exemption that covers nothing is itself a finding, so none outlives its
+ * reason, and the check prints how many there are, so growth shows.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +30,12 @@ export const CONFORMANCE_RULES = [
 
 export type ConformanceRule = (typeof CONFORMANCE_RULES)[number];
 
+/**
+ * The rules a design can have a reason to break. A date in the wrong language or
+ * a heading off the scale is always a defect.
+ */
+const EXEMPTIBLE: readonly ConformanceRule[] = ['raw-control', 'raw-colour', 'inline-font-size'];
+
 export interface ConformanceFinding {
   /** Relative to `root`, with forward slashes. */
   file: string;
@@ -32,21 +44,11 @@ export interface ConformanceFinding {
   text: string;
 }
 
-export interface ConformanceAllow {
-  file: string;
-  rule: ConformanceRule;
-  reason: string;
-}
-
-/** `file → rule → count`, the debt a product has agreed to pay down. */
-export type ConformanceBaseline = Record<string, Partial<Record<ConformanceRule, number>>>;
-
 export interface ConformanceOptions {
   /** The product's ui folder; finding paths are relative to it. */
   root: string;
   /** Folders under `root` to scan, such as `['src']`. */
   dirs: readonly string[];
-  allow?: readonly ConformanceAllow[];
   /** Rules to run. Default: all of them. */
   rules?: readonly ConformanceRule[];
 }
@@ -101,6 +103,8 @@ const SOURCE_RULES: readonly {
     rule: 'locale-blind-format',
     pattern:
       /(?:\.toLocale(?:Date|Time)?String|\bIntl\.(?:DateTime|Number|RelativeTime|List)Format)\(\s*(?:\)|\[|undefined\b|['"`])/g,
+    // Reads the browser's time zone and formats nothing.
+    skip: /^Intl\.DateTimeFormat\(\)\.resolvedOptions\b/,
   },
 ];
 
@@ -133,19 +137,77 @@ export function sharedClasses(): Set<string> {
   return sharedClassCache;
 }
 
-/** Findings in one file's text. `file` only labels them. */
+const COMMENT = `\\/\\*[\\s\\S]*?\\*\\/|(?<=^|[\\s{(,;])\\/\\/[^\\n]*(?:\\n[ \\t]*\\/\\/[^\\n]*)*`;
+/** Strings come first, so the `/*` in a glob does not open a comment. */
+const STRING_OR_COMMENT = new RegExp(
+  `'(?:\\\\.|[^'\\\\\\n])*'|"(?:\\\\.|[^"\\\\\\n])*"|(${COMMENT})`,
+  'gm',
+);
+const EXEMPTION = new RegExp(`^(${CONFORMANCE_RULES.join('|')}):\\s*(.*)$`, 's');
+
+interface Exemption {
+  line: number;
+  rule: ConformanceRule;
+  reason: string;
+  /** The line it covers. */
+  covers: number;
+}
+
+/** The source with its comments blanked, line by line, and the exemptions they hold. */
+function readComments(text: string): { code: string; exemptions: Exemption[] } {
+  const comments: { index: number; end: number; body: string }[] = [];
+  const code = text.replace(STRING_OR_COMMENT, (match, comment: string | undefined, index) => {
+    if (comment === undefined) return match;
+    const body = comment.replace(/^\/\*+|\*\/$|^[ \t]*\/\/|^[ \t]*\*(?!\/)/gm, '').trim();
+    comments.push({ index, end: index + match.length, body });
+    return match.replace(/[^\n]/g, ' ');
+  });
+  const lines = code.split('\n');
+  const isCode = (line: string): boolean => /[^\s{}]/.test(line);
+  const exemptions = comments.flatMap(({ index, end, body }): Exemption[] => {
+    const [, rule, reason = ''] = EXEMPTION.exec(body) ?? [];
+    if (rule === undefined) return [];
+    const line = lineAt(text, index);
+    let covers = lineAt(text, end);
+    while (covers < lines.length && !isCode(lines[covers - 1] ?? '')) covers++;
+    return [{ line, rule: rule as ConformanceRule, reason, covers }];
+  });
+  return { code, exemptions };
+}
+
+function countByRule(
+  entries: readonly { rule: ConformanceRule }[],
+): ConformanceReport['exemptions'] {
+  const counts: ConformanceReport['exemptions'] = {};
+  for (const { rule } of entries) counts[rule] = (counts[rule] ?? 0) + 1;
+  return counts;
+}
+
+function exemptionProblem({ rule, reason }: Exemption, used: boolean): string | undefined {
+  if (!EXEMPTIBLE.includes(rule)) return 'this rule has no exemptions: fix what it finds';
+  if (!used) return 'this exemption covers nothing: delete it';
+  return reason === '' ? 'this exemption gives no reason' : undefined;
+}
+
+export interface ConformanceReport {
+  findings: ConformanceFinding[];
+  /** How many lines are exempt, by rule. */
+  exemptions: Partial<Record<ConformanceRule, number>>;
+}
+
+/** One file's text. `file` only labels the findings. */
 export function scanText(
   file: string,
   text: string,
   rules: readonly ConformanceRule[] = CONFORMANCE_RULES,
-): ConformanceFinding[] {
+): ConformanceReport {
   const wanted = new Set(rules);
   const found: ConformanceFinding[] = [];
   const add = (rule: ConformanceRule, index: number, match: string) =>
     found.push({ file, line: lineAt(text, index), rule, text: match.trim() });
 
   if (file.endsWith('.css')) {
-    if (!wanted.has('shared-class-redefined')) return found;
+    if (!wanted.has('shared-class-redefined')) return { findings: found, exemptions: {} };
     const shared = sharedClasses();
     const uncommented = text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
     for (const { 0: head, index } of uncommented.matchAll(/[^{};]+\{/g)) {
@@ -154,36 +216,42 @@ export function scanText(
         if (shared.has(name) && !SCOPES.has(name)) add('shared-class-redefined', at, `.${name}`);
       }
     }
-    return found;
+    return { findings: found, exemptions: {} };
   }
 
+  const { code, exemptions } = readComments(text);
+  const used = new Set<Exemption>();
   for (const { rule, pattern, skip } of SOURCE_RULES) {
     if (!wanted.has(rule)) continue;
-    for (const m of text.matchAll(pattern)) {
-      if (skip?.test(text.slice(m.index, m.index + 300))) continue;
-      add(rule, m.index, m[0]);
+    for (const m of code.matchAll(pattern)) {
+      if (skip?.test(code.slice(m.index, m.index + 300))) continue;
+      const line = lineAt(code, m.index);
+      const exemption = EXEMPTIBLE.includes(rule)
+        ? exemptions.find((e) => e.rule === rule && e.covers === line)
+        : undefined;
+      if (exemption) used.add(exemption);
+      else add(rule, m.index, m[0]);
     }
   }
-  return found;
+  for (const exemption of exemptions) {
+    if (!wanted.has(exemption.rule)) continue;
+    const problem = exemptionProblem(exemption, used.has(exemption));
+    if (problem) found.push({ file, line: exemption.line, rule: exemption.rule, text: problem });
+  }
+  return { findings: found, exemptions: countByRule([...used]) };
 }
 
 const SCANNED = /\.(tsx|ts|css)$/;
 const SKIPPED = /(^|\/)(node_modules|dist)\/|\.(test|spec|stories)\.tsx?$|\.d\.ts$/;
 
-/** Findings under `dirs`, less the allowed ones, sorted by file and line. */
+/** What `dirs` hold, findings sorted by file and line. */
 export function findUiConformance({
   root,
   dirs,
-  allow = [],
   rules = CONFORMANCE_RULES,
-}: ConformanceOptions): ConformanceFinding[] {
-  for (const entry of allow) {
-    if (!entry.reason.trim()) {
-      throw new Error(`Allow entry for ${entry.file} (${entry.rule}) needs a reason.`);
-    }
-  }
-  const allowed = new Set(allow.map((a) => `${a.file}\0${a.rule}`));
+}: ConformanceOptions): ConformanceReport {
   const found: ConformanceFinding[] = [];
+  const exemptions: ConformanceReport['exemptions'] = {};
   for (const dir of dirs) {
     const base = join(root, dir);
     for (const entry of readdirSync(base, {
@@ -193,77 +261,31 @@ export function findUiConformance({
       const file = relative(root, join(base, entry)).split(sep).join('/');
       if (!SCANNED.test(file) || SKIPPED.test(file)) continue;
       const text = readFileSync(join(root, file), 'utf8');
-      for (const finding of scanText(file, text, rules)) {
-        if (!allowed.has(`${finding.file}\0${finding.rule}`)) found.push(finding);
+      const report = scanText(file, text, rules);
+      found.push(...report.findings);
+      for (const rule of CONFORMANCE_RULES) {
+        const count = report.exemptions[rule];
+        if (count) exemptions[rule] = (exemptions[rule] ?? 0) + count;
       }
     }
   }
-  return found.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
-}
-
-export function conformanceCounts(findings: readonly ConformanceFinding[]): ConformanceBaseline {
-  const counts: ConformanceBaseline = {};
-  for (const { file, rule } of findings) {
-    const perFile = counts[file] ?? {};
-    perFile[rule] = (perFile[rule] ?? 0) + 1;
-    counts[file] = perFile;
-  }
-  return counts;
+  found.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+  return { findings: found, exemptions };
 }
 
 /**
- * The baseline file's text: files and rules sorted, one file per line, so two
- * branches that pay down different files do not conflict.
+ * Throws when anything under `dirs` breaks a rule with no exemption beside it.
+ * Prints the exemptions there are, and adds them to a GitHub job's summary.
  */
-export function formatBaseline(counts: ConformanceBaseline): string {
-  const files = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  const lines = files.map(([file, perFile]) => {
-    const rules = CONFORMANCE_RULES.filter((rule) => perFile[rule]);
-    const body = rules.map((rule) => `"${rule}": ${perFile[rule]}`).join(', ');
-    return `  ${JSON.stringify(file)}: { ${body} }`;
-  });
-  return lines.length ? `{\n${lines.join(',\n')}\n}\n` : '{}\n';
-}
-
-/**
- * Throws when a file breaks a rule more often than the baseline allows, and
- * when the baseline allows more than a file now does: a ratchet that is not
- * lowered lets the debt come back.
- */
-export function assertUiConformance(
-  findings: readonly ConformanceFinding[],
-  baseline: ConformanceBaseline,
-): void {
-  const counts = conformanceCounts(findings);
-  const grown: string[] = [];
-  const stale: string[] = [];
-  const files = new Set([...Object.keys(counts), ...Object.keys(baseline)]);
-  for (const file of files) {
-    for (const rule of CONFORMANCE_RULES) {
-      const now = counts[file]?.[rule] ?? 0;
-      const allowed = baseline[file]?.[rule] ?? 0;
-      if (now > allowed) {
-        grown.push(
-          ...findings
-            .filter((f) => f.file === file && f.rule === rule)
-            .map((f) => `${f.file}:${f.line} ${f.rule}: ${f.text}`),
-        );
-      } else if (now < allowed) {
-        stale.push(`${file} ${rule}: baseline ${allowed}, now ${now}`);
-      }
-    }
-  }
-  if (grown.length === 0 && stale.length === 0) return;
-  const parts: string[] = [];
-  if (grown.length) {
-    parts.push(
-      `UI conformance: findings above the baseline. Use the shared component or scale class, or add an allow entry with a reason:\n  ${grown.join('\n  ')}`,
-    );
-  }
-  if (stale.length) {
-    parts.push(
-      `UI conformance: the baseline is higher than the code. Lower it (formatBaseline writes the file):\n  ${stale.join('\n  ')}`,
-    );
-  }
-  throw new Error(parts.join('\n\n'));
+export function assertUiConformance(options: ConformanceOptions): void {
+  const { findings, exemptions } = findUiConformance(options);
+  const counts = Object.entries(exemptions).map(([rule, count]) => `${rule} ${count}`);
+  const summary = `UI conformance exemptions: ${counts.join(', ') || 'none'}\n`;
+  process.stdout.write(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+  if (findings.length === 0) return;
+  const lines = findings.map((f) => `${f.file}:${f.line} ${f.rule}: ${f.text}`);
+  throw new Error(
+    `UI conformance: use the shared component or scale class. Where the design needs otherwise, say why in a comment above the line, such as \`// raw-control: <reason>\`:\n  ${lines.join('\n  ')}`,
+  );
 }
