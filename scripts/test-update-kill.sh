@@ -208,6 +208,21 @@ check_settled() {
 	[[ -z $leftover ]] || fail "an attempt is still open: $leftover"
 }
 
+# --- one start each -------------------------------------------------------------
+# The package's script starts the service. The updater must not do it again, or
+# whoever has just come back is cut off.
+starts() { run bash -c 'journalctl -b --no-pager -o cat _PID=1 | grep -c "^Started widget.service" || true'; }
+start_host
+latest v2.0.0
+for step in "update 2.0.0" "rollback 1.0.0"; do
+	before=$(starts)
+	run /usr/bin/widget "${step% *}" >"$work/once.log" 2>&1 || { cat "$work/once.log" >&2 && fail "the ${step% *} failed"; }
+	[[ $(serving) == "${step#* }" ]] || fail "the ${step% *} did not end on ${step#* }"
+	started=$(($(starts) - before))
+	((started == 1)) || fail "the ${step% *} started the service $started times"
+	echo "ok: the ${step% *} started the service once"
+done
+
 ended_old=0 ended_new=0
 for ((n = 0; n < kills; n++)); do
 	target=$((n % 2 + 2)).0.0

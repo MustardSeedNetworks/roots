@@ -223,7 +223,7 @@ jobs:
 
       # Only root can hand a directory to another account, so these skip above.
       - name: Ownership tests, as root
-        run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore ./pkg/runas ./pkg/update
+        run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore ./pkg/runas ./pkg/update ./pkg/setupcode
 
       # A rollback leaves the credential store to the previous release, so that
       # release's own code reads one written here.

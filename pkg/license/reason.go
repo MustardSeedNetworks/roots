@@ -51,15 +51,15 @@ func (r Reason) Hint() string {
 	case ReasonMalformed:
 		return "Paste the whole key exactly as issued: it starts with MSN1. and contains two dots, with no spaces or line breaks."
 	case ReasonBadSignature:
-		return "Copy the key again from your license email or the customer portal. If it still fails, contact support with the key."
+		return "Copy the key again from your license email. If it still fails, contact support with the key."
 	case ReasonUnsupportedVersion, ReasonUnknownTier:
 		return "Upgrade to the current release, then activate the key again."
 	case ReasonWrongProduct:
-		return "Use the key issued for this product; each product has its own key in the customer portal."
+		return "Use the key issued for this product; each product has its own key."
 	case ReasonCodeMismatch:
 		return "Contact support with the key: it was issued incorrectly and needs replacing."
 	case ReasonExpired:
-		return "Renew the license in the customer portal, then activate the new key."
+		return "To renew, contact Mustard Seed Networks, then enter the new key here."
 	case ReasonWrongDevice:
 		return "Activate your license key again on this device."
 	}

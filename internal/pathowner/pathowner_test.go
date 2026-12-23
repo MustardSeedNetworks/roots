@@ -45,7 +45,7 @@ func TestWalk(t *testing.T) {
 		"up/..":         {Last: at("own")},
 		"up/../deeper":  {Last: at("own/deeper")},
 		"sticky/own/..": {Last: base},
-		"shared/any":    {Last: base, Shared: at("shared")},
+		"shared/any":    {Last: base, Shared: at("shared"), Entry: at("shared"), Rest: "any"},
 		"sticky":        {Last: base},
 		"sticky/own":    {Last: at("sticky/own")},
 	} {
@@ -67,7 +67,8 @@ func TestWalkStopsAtAnotherAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := pathowner.Walk(base, func(uid int) bool { return uid == 0 })
-	if err != nil || got.Owner == nil || got.Owner.UID != os.Geteuid() || got.Shared != "" {
+	if err != nil || got.Owner == nil || got.Owner.UID != os.Geteuid() || got.Shared != "" ||
+		filepath.Join(got.Entry, got.Rest) != base {
 		t.Errorf("got %+v, %v; want it to stop at this account", got, err)
 	}
 }
