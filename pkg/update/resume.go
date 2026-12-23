@@ -135,11 +135,15 @@ func dropService(dir string) error {
 // closeAttempt ends the attempt in work: without its mark a later run can no
 // longer undo it. The service has its environment again by now. The mark goes
 // last, so that a later run finds what could not be removed.
-func closeAttempt(work string) error {
+func (u *Updater) closeAttempt(work string) error {
 	if err := dropService(work); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(work, attemptName))
+	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+		return err
+	}
+	u.step()
+	return nil
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -277,6 +281,13 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 			return fmt.Errorf("restore the state copy: %w", err)
 		}
 	}
+	// Installing it dropped the service's environment, which only a start gives
+	// back. The service may well be up without it.
+	if keeper, ok := u.Method.(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
+		if err := u.Method.Start(ctx); err != nil {
+			return fmt.Errorf("start the service: %w", err)
+		}
+	}
 	if !u.comesUp(ctx, log, running) {
 		return fmt.Errorf("%s was installed since, but does not come up", running)
 	}
@@ -303,7 +314,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		return "", errors.Join(
 			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
-			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+			u.closeAttempt(work), os.RemoveAll(work))
 	}
 
 	// Until the undoing begins the state is whole, and so it is again once the
@@ -326,7 +337,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		return "", errors.Join(
 			fmt.Errorf("%w: the update to %s was cut short, and %s is still running", ErrRolledBack, a.To, a.From),
-			closeAttempt(work), os.RemoveAll(work))
+			u.closeAttempt(work), os.RemoveAll(work))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {

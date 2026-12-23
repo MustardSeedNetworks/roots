@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
 // droppingMethod is an install whose package registers the service again, which
@@ -112,6 +114,97 @@ func TestServiceEnvironmentSurvivesACut(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A later release that an operator installs over what was cut short drops the
+// environment too, and its service comes up without it. Settling gives it back
+// before the copy goes, also when that run is cut short itself.
+func TestALaterReleaseGetsTheServiceEnvironment(t *testing.T) {
+	for name, start := range map[string]func(*testing.T) *fixture{
+		"update that fails":   failingUpdate,
+		"rollback":            askedToRollBack,
+		"rollback that fails": failingRollback,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			copies := 0
+			for first := 1; ; first++ {
+				cut, saved, _ := settleUnderLater(t, start(t), first, 0)
+				if !cut {
+					break
+				}
+				if !saved {
+					continue
+				}
+				if copies++; copies > 1 {
+					continue
+				}
+				// Settling does the same after every cut: once is enough here.
+				second := 1
+				for again := true; again; second++ {
+					_, _, again = settleUnderLater(t, start(t), first, second)
+				}
+				if second < 4 {
+					t.Fatalf("settling was cut %d times: the test is not cutting where it thinks", second-2)
+				}
+			}
+			if copies < 3 {
+				t.Fatalf("only %d cuts left a copy: the test is not cutting where it thinks", copies)
+			}
+		})
+	}
+}
+
+// settleUnderLater cuts the run of f short at step first, installs 0.30.0 by
+// hand and cuts the run that settles it short at step second, if that is not 0.
+// It reports which of the cuts happened, and whether the first one left a copy.
+func settleUnderLater(t *testing.T, f *fixture, first, second int) (cut, saved, again bool) {
+	t.Helper()
+	want := []string{"WIDGET_KEY=secret"}
+	live := want
+	run := func(at int) bool {
+		count := 0
+		step := func() {
+			if count++; count == at {
+				panic(powerCut{})
+			}
+		}
+		f.updater.Method = &droppingMethod{steppedMethod: steppedMethod{f.method, step}, live: &live}
+		return cutAt(t, f.updater, step)
+	}
+	if !run(first) {
+		return false, false, false
+	}
+	if !update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+		return true, false, false
+	}
+	copies, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-*", "service.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved = len(copies) > 0
+	if !saved {
+		// Until there is a copy, what the operator installs is all that drops it.
+		if !slices.Equal(live, want) {
+			t.Fatalf("cut at step %d: the environment is gone and there is no copy; calls %v", first, f.method.calls)
+		}
+		want = nil
+	}
+	live = nil
+	f.updater.Running, f.updater.Source = "0.30.0", fakeSource{latest: "v0.30.0"}
+	f.updater.Health = func(context.Context, string) error { return nil }
+	again = run(second)
+	if again {
+		run(0)
+	}
+	if !slices.Equal(live, want) {
+		t.Fatalf("cuts at steps %d and %d: the service has %q, want %q; calls %v", first, second, live, want, f.method.calls)
+	}
+	if update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+		t.Fatalf("cuts at steps %d and %d: it is still unfinished", first, second)
+	}
+	assertNoServiceSettings(t, f, first)
+	return true, saved, again
 }
 
 func assertNoServiceSettings(t *testing.T, f *fixture, step int) {
