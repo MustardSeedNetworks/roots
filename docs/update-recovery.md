@@ -75,6 +75,21 @@ The log says which one the service has (`event=update.service_environment`), or
 that the saved one could not be read (`event=update.service_environment_lost`):
 then set it again.
 
+## If that command runs and fails
+
+The service stays stopped. The copy of your data that the message names is
+whole, so nothing is lost, and running the command again does no harm. A newer
+release can carry the fix. Install its package over the one you have, which
+does not touch the data, and run the command again. It starts over from the
+copy, and puts back the release that the copy belongs to. So once the service
+runs, update again.
+
+```sh
+sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
+sudo rpm -U <newer package>.rpm       # Fedora and RHEL
+sudo <product> update
+```
+
 `scripts/test-update-kill.sh` runs the Linux steps against real packages, and
 `pkg/update/updatetest` the Windows ones against each product's own MSI. The
 macOS steps are not tested.

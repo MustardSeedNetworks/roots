@@ -27,6 +27,15 @@ func tryLock(file *os.File) (bool, error) {
 	}
 }
 
+// linkCount is how many names file has.
+func linkCount(file *os.File) (uint64, error) {
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(int(file.Fd()), &stat); err != nil {
+		return 0, err
+	}
+	return uint64(stat.Nlink), nil
+}
+
 func unlock(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 }

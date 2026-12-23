@@ -44,6 +44,15 @@ func tryLock(file *os.File) (bool, error) {
 	}
 }
 
+// linkCount is how many names file has.
+func linkCount(file *os.File) (uint64, error) {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
+		return 0, err
+	}
+	return uint64(info.NumberOfLinks), nil
+}
+
 func unlock(file *os.File) error {
 	return windows.UnlockFileEx(
 		windows.Handle(file.Fd()),

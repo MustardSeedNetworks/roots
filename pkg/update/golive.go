@@ -125,8 +125,10 @@ func (u *Updater) restoreState(
 			return err
 		}
 	}
-	if u.oneByOne || u.swapWhole(prepared) != nil {
-		if err := u.swapEntries(prepared, replaced); err != nil {
+	if err := u.swapWhole(prepared); err != nil {
+		u.log().Info("the data directory cannot be swapped in one step; moving its entries",
+			"event", "update.state_moved_by_entry", "reason", err)
+		if err = u.swapEntries(prepared, replaced); err != nil {
 			return err
 		}
 	}
@@ -207,6 +209,9 @@ func copyTree(src, dst string, skip func(name string) bool, step func()) error {
 // into prepared first; the service is stopped, so nothing changes it
 // meanwhile. An error means that the data directory is as it was.
 func (u *Updater) swapWhole(prepared string) error {
+	if u.oneByOne {
+		return errors.ErrUnsupported
+	}
 	live, err := OpenDataDir(u.DataDir)
 	if err != nil {
 		return err
@@ -236,6 +241,9 @@ func (u *Updater) swapWhole(prepared string) error {
 	if err != nil {
 		return err
 	}
+	if u.noExchange {
+		return errors.ErrUnsupported
+	}
 	if err = exchangeDirs(prepared, u.DataDir); err != nil {
 		return err
 	}
@@ -257,6 +265,10 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 		return err
 	}
 	defer ready.Close()
+	incoming, outgoing, err := u.plannedMoves(ready, live)
+	if err != nil {
+		return err
+	}
 	if err = os.Mkdir(replaced, 0o700); err != nil {
 		return err
 	}
@@ -264,20 +276,7 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 		return err
 	}
 	u.step()
-	entries, err := fs.ReadDir(ready.FS(), ".")
-	if err != nil {
-		return err
-	}
-	current, err := fs.ReadDir(live.FS(), ".")
-	if err != nil {
-		return err
-	}
-	for _, entry := range current {
-		name := entry.Name()
-		// A link where a kept entry belongs is not that entry.
-		if leftAlone(name) || u.stays(name) && !isLink(entry.Type()) {
-			continue
-		}
+	for _, name := range outgoing {
 		if rename(filepath.Join(u.DataDir, name), filepath.Join(replaced, name)) != nil {
 			// The data directory is a file system of its own.
 			if err = live.RemoveAll(name); err != nil {
@@ -286,8 +285,7 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 		}
 		u.step()
 	}
-	for _, entry := range entries {
-		name := entry.Name()
+	for _, name := range incoming {
 		if rename(filepath.Join(prepared, name), filepath.Join(u.DataDir, name)) != nil {
 			err = copyEntries(ready, live, func(path string) bool {
 				return path != "." && path != name && !strings.HasPrefix(path, name+"/")
@@ -306,4 +304,37 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 	}
 	u.step()
 	return syncDir(live, ".")
+}
+
+// plannedMoves names the entries that swapEntries moves out of the data
+// directory and those of ready it moves in. It is an error, while nothing has
+// been changed, if one of those would meet an entry that is still there.
+func (u *Updater) plannedMoves(ready, live *os.Root) (incoming, outgoing []string, err error) {
+	current, err := fs.ReadDir(live.FS(), ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range current {
+		// A link where a kept entry belongs is not that entry.
+		if name := entry.Name(); !leftAlone(name) && (!u.stays(name) || isLink(entry.Type())) {
+			outgoing = append(outgoing, name)
+		}
+	}
+	entries, err := fs.ReadDir(ready.FS(), ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if u.stays(name) {
+			// It is still in the data directory. This is the copy swapWhole made
+			// before the swap failed.
+			continue
+		}
+		if _, statErr := live.Lstat(name); statErr == nil && !slices.Contains(outgoing, name) {
+			return nil, nil, fmt.Errorf("%s in the data directory would be in the way of the entry to restore", name)
+		}
+		incoming = append(incoming, name)
+	}
+	return incoming, outgoing, nil
 }
