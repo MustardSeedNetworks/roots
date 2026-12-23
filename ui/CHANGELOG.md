@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.25.0...auth-ui-v0.26.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** useActionError requires normalise, and defaultNormalise is gone.
+
+### Bug Fixes
+
+* **ui-shared:** find palette actions in the chosen language ([#770](https://github.com/MustardSeedNetworks/roots/issues/770)) ([296c70c](https://github.com/MustardSeedNetworks/roots/commit/296c70ca1027a0bfa94558aff12f6a6c7675e011))
+
 ## [0.25.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.24.0...auth-ui-v0.25.0) (2026-12-23)
 
 

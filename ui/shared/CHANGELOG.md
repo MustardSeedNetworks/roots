@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.14.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.13.0...ui-shared-v0.14.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** useActionError requires normalise, and defaultNormalise is gone.
+* **ui-shared:** assertUiConformance takes the folders to scan; the baseline and the allow list are gone.
+
+### Features
+
+* **ui-shared:** add test helpers for suites that share a worker ([#785](https://github.com/MustardSeedNetworks/roots/issues/785)) ([2c39ef7](https://github.com/MustardSeedNetworks/roots/commit/2c39ef7dc1e4b02db23b87baf8a8783a55e66510))
+* **ui-shared:** keep a design exception next to the code, not in a list ([#771](https://github.com/MustardSeedNetworks/roots/issues/771)) ([297d1e5](https://github.com/MustardSeedNetworks/roots/commit/297d1e5011e8bfab469b854ef7e7a77973dc4b15))
+
+
+### Bug Fixes
+
+* **ui-shared:** find palette actions in the chosen language ([#770](https://github.com/MustardSeedNetworks/roots/issues/770)) ([296c70c](https://github.com/MustardSeedNetworks/roots/commit/296c70ca1027a0bfa94558aff12f6a6c7675e011))
+* **ui-shared:** keep a wrapped button label off the edges ([#773](https://github.com/MustardSeedNetworks/roots/issues/773)) ([335a72f](https://github.com/MustardSeedNetworks/roots/commit/335a72fd4121bde38a3378d274a8524f8d99bf93))
+
 ## [0.13.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.12.1...ui-shared-v0.13.0) (2026-12-23)
 
 
