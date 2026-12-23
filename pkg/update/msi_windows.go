@@ -85,6 +85,8 @@ func relatedProducts(product func(index uintptr, code *uint16) windows.Errno) ([
 	}
 }
 
+func (msiPackage) Property(code, name string) (string, error) { return productInfo(code, name) }
+
 // FirewallRule reads the value the package records its rule under.
 func (p msiPackage) FirewallRule() (bool, error) {
 	installed, err := p.Installed()

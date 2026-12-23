@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,9 @@ type installer interface {
 	// Installed lists the product codes installed under the product's upgrade
 	// code.
 	Installed() ([]string, error)
+	// Property is what Windows Installer has on record for a product code, by
+	// the name MsiGetProductInfo knows it by.
+	Property(code, name string) (string, error)
 	// FirewallRule reports whether the installed package opened the firewall.
 	FirewallRule() (bool, error)
 }
@@ -55,8 +60,56 @@ func (m msiMethod) Asset(version, goarch string) (string, error) {
 
 // Apply upgrades the installed package. The package replaces the old one in
 // one transaction, and Windows Installer puts the old one back if it fails.
+//
+// A release that is on record already is repaired, and only from a file with the
+// name it was installed from: an administrator's may have had any, such as
+// "widget-1.3.0-windows-amd64 (1).msi". If that name cannot be read, the
+// installed package has to go first.
 func (m msiMethod) Apply(ctx context.Context, path string) error {
-	return m.install(ctx, path, nil)
+	name, err := m.installedFrom(path)
+	if err != nil {
+		return m.Reapply(ctx, path)
+	}
+	if strings.EqualFold(name, filepath.Base(path)) {
+		return m.install(ctx, path, nil)
+	}
+	dir := filepath.Join(filepath.Dir(path), "as-installed")
+	if err = os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if err = os.Mkdir(dir, 0o700); err != nil {
+		return err
+	}
+	renamed := filepath.Join(dir, name)
+	if err = os.Link(path, renamed); err != nil {
+		return err
+	}
+	return errors.Join(m.install(ctx, renamed, nil), os.RemoveAll(dir))
+}
+
+// installedFrom is the name of the file that the release at path was installed
+// from, and path's own if that release is not on record.
+func (m msiMethod) installedFrom(path string) (string, error) {
+	asset := filepath.Base(path)
+	codes, err := m.installer.Installed()
+	if err != nil {
+		return "", err
+	}
+	for _, code := range codes {
+		version, err := m.installer.Property(code, "VersionString")
+		if err != nil {
+			return "", err
+		}
+		if of, err := m.Asset(version, "amd64"); err != nil || of != asset {
+			continue
+		}
+		name, err := m.installer.Property(code, "PackageName")
+		if err != nil {
+			return "", err
+		}
+		return filepath.Base(name), nil
+	}
+	return asset, nil
 }
 
 // Reapply removes the installed package first, because an MSI refuses to
