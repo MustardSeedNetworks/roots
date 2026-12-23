@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -201,6 +202,42 @@ func TestPlaintextRedirectDropsASilentConnection(t *testing.T) {
 	}
 	if _, readErr := io.ReadAll(conn); readErr != nil {
 		t.Fatalf("read: %v", readErr)
+	}
+}
+
+// A server that stops waits for its listener, so a connection that never spoke
+// must not hold it until the timeout.
+func TestClosingEndsTheWaitForASilentConnection(t *testing.T) {
+	ln := httpserver.PlaintextRedirect(listenLoopback(t), httpserver.RedirectOptions{Timeout: time.Minute})
+	silent := dial(t, ln.Addr().String())
+	defer func() { _ = silent.Close() }()
+	// Connections are taken in order: once this one is through, so is the first.
+	speaking := dial(t, ln.Addr().String())
+	defer func() { _ = speaking.Close() }()
+	if _, err := speaking.Write([]byte{0x16}); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if err = ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, acceptErr := ln.Accept()
+		ended <- acceptErr
+	}()
+	select {
+	case err = <-ended:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("Accept = %v; want net.ErrClosed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Accept still waits for the silent connection")
 	}
 }
 
