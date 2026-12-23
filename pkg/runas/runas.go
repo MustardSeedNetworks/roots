@@ -10,6 +10,8 @@
 //
 // The order a command follows:
 //
+//  0. Read a file of the service's that says where its data is, such as a
+//     config, with [ReadFile].
 //  1. Open the administrator's own files, such as an archive to read or write:
 //     the service account may not reach them.
 //  2. Refuse a change while an update has to be finished (update.CheckFinished).
@@ -20,7 +22,12 @@
 //  5. Do the work.
 package runas
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+)
 
 var (
 	// ErrOwnersDiffer refuses directories that do not all belong to one account.
@@ -52,3 +59,57 @@ var (
 // After an error the process may have given up a part of its rights, and has to
 // end without doing the work.
 func OwnerOf(dirs ...string) error { return ownerOf(dirs) }
+
+// ErrNotServiceFile refuses a file that a service account could have led root to.
+var ErrNotServiceFile = errors.New("runas: not a regular file of the service's own")
+
+// ReadFile reads the file at path, of up to limit bytes, for a command that is
+// still root: a config that says where the data is, or what a running service
+// published.
+//
+// Where another account can change any part of the path, root reads only a file
+// inside that account's directory that the account could have read itself: a file
+// that only root could read is never returned or described. That goes by the
+// owner, the groups and the mode, not by access lists or SELinux. A link that
+// leads out is refused, whoever made it. Links that only root can change are
+// followed.
+//
+// It never waits for a pipe and refuses all that is not a regular file, whoever
+// calls it. On Windows, where the fleet's services are LocalSystem ([OwnerOf]),
+// that is all it does. Links and owners are not checked there, so it is not for a
+// path that a lower account can write.
+//
+// The content is whatever the owner of the file wrote. The caller checks it.
+func ReadFile(path string, limit int64) ([]byte, error) {
+	if limit < 0 {
+		return nil, fmt.Errorf("runas: read %s: a limit of %d bytes", path, limit)
+	}
+	file, err := openFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
+	}
+	return data, nil
+}
+
+// regular returns file if it is a regular one that own accepts, and closes it
+// otherwise.
+func regular(path string, file *os.File, own func(os.FileInfo) bool) (*os.File, error) {
+	info, err := file.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !own(info)) {
+		err = fmt.Errorf("%w: %s", ErrNotServiceFile, path)
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
+}
+
+func anyFile(os.FileInfo) bool { return true }
