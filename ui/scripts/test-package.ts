@@ -38,6 +38,8 @@ try {
       `dist/account/${m}.d.ts`,
       `dist/account/${m}.js`,
     ]),
+    'dist/clientMessages.d.ts',
+    'dist/clientMessages.js',
     'dist/errors.d.ts',
     'dist/errors.js',
     'dist/firstrun.d.ts',

@@ -178,12 +178,16 @@ export type GateState = 'setup' | 'signed-out' | 'signed-in';
 
 export interface AuthGateCopy {
   checking: string;
+  /** Nothing answered. */
   unreachable: string;
+  /** Too many attempts; `seconds` is the server's Retry-After, when sent. */
+  rateLimited(seconds: number | undefined): string;
   retry: string;
 }
 
 export interface AuthGateTestIds {
   checking: string;
+  /** The failed-probe message, whatever the reason. */
   unreachable: string;
   retry: string;
 }
