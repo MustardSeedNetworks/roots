@@ -400,7 +400,7 @@ func samePath(a, b string) bool {
 }
 
 // checkRoom refuses an update whose copies of the state would not fit: one to
-// go back to, and one made ready to go live. A place on the data directory's
+// go back to, one made ready to go live, and the one it replaces. A place on the data directory's
 // own file system is not asked, as the state is there already and swaps.
 func (u *Updater) checkRoom() error {
 	room, separate, err := roomApart(u.place, u.DataDir)
@@ -411,7 +411,7 @@ func (u *Updater) checkRoom() error {
 	if err != nil {
 		return err
 	}
-	const copies, megabyte = 2, 1 << 20
+	const copies, megabyte = 3, 1 << 20
 	if need := copies * size; room < need {
 		return fmt.Errorf("%s has %d MB free and the update needs %d MB there, for copies of the data to go back to",
 			u.place, room/megabyte, need/megabyte+1)

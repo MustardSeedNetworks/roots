@@ -195,7 +195,7 @@ func (f *fixture) read(t *testing.T, name string) string {
 }
 
 // leftovers lists what the update left beside the data directory, but for the
-// lock that says one is running, which stays.
+// lock that says one is running and the data an undoing replaced, which stay.
 func (f *fixture) leftovers(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Dir(f.dataDir))
@@ -204,7 +204,7 @@ func (f *fixture) leftovers(t *testing.T) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		if e.Name() != "widget" && e.Name() != ".widget-updating" {
+		if e.Name() != "widget" && e.Name() != ".widget-updating" && e.Name() != replacedData {
 			names = append(names, e.Name())
 		}
 	}

@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -71,8 +72,8 @@ const rollbackPatience = 5 * time.Minute
 var ErrRolledBack = errors.New("the update was rolled back")
 
 // ErrSuperseded reports an update or a rollback that was cut short and is over
-// because a later release was installed since. That release stays, and runs.
-var ErrSuperseded = errors.New("a later release was installed since and stays")
+// because a release was installed by hand since. That release stays, and runs.
+var ErrSuperseded = errors.New("a release installed since stays")
 
 // Fetcher downloads a release asset and every file that proves it, and
 // returns its path only once it verified; Verify checks such a download again,
@@ -372,18 +373,23 @@ func (u *Updater) undoFailed(
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
 	if restored, err := u.undo(ctx, log, work, previous, a.From); err != nil {
-		return restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
+		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
+		if restored {
+			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
+		}
+		return failure
 	}
 	u.step()
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
-	outcome := fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause)
 	if err := u.wentBackTo(a.From); err != nil {
-		return errors.Join(outcome, err)
+		return errors.Join(fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause), err)
 	}
+	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	return errors.Join(outcome, u.closeAttempt(work), os.RemoveAll(work))
+	return errors.Join(outcome, u.closeAttempt(work), discard(work, moved))
 }
 
 // stop stops the service for the rest of the run.
@@ -409,28 +415,44 @@ func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 // undo puts back the state copy in work and the release from, after a failed
 // update.
 func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string) (bool, error) {
-	restored := filepath.Join(work, restoredName)
-	if err := os.RemoveAll(restored); err != nil {
+	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
+	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
 		return false, err
 	}
-	current := ""
-	if u.AfterRestore != nil {
-		if err := u.stop(ctx); err != nil {
-			return false, fmt.Errorf("stop the service: %w", err)
+	if err := u.stop(ctx); err != nil {
+		return false, fmt.Errorf("stop the service: %w", err)
+	}
+	if !u.replacedIn(work) {
+		// A copy left by an attempt that replaced nothing is out of date.
+		if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
+			return false, err
 		}
-		if err := u.keepCurrentState(work); err != nil {
-			// Going back matters more than what the hook would carry over.
-			log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
-		} else {
-			current = filepath.Join(work, currentName)
+	} else if !u.mixed() {
+		if err := u.keepSince(ctx, log, work); err != nil {
+			return false, err
 		}
 	}
+	current := ""
+	if err := u.keepCurrentState(work); err != nil {
+		// Going back matters more than what the hook would carry over.
+		log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
+	} else {
+		current = filepath.Join(work, currentName)
+	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
-		if err := atomicfile.WriteFile(restored, []byte("{}\n"), 0o600); err != nil {
+		// The state went live just now. The mark must not reach the disk before it.
+		if err := flushInstalled(u.DataDir, u.place); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(restoredMark{Next: reinstalledName})
+		if err != nil {
+			return err
+		}
+		if err = atomicfile.WriteFile(restored, encoded, 0o600); err != nil {
 			return err
 		}
 		u.step()
-		return u.Method.Reapply(ctx, artifact)
+		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
 	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
 }
 

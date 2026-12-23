@@ -560,8 +560,8 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 				_, err := f.updater.Run(t.Context())
 				if !errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), "0.30.0") {
 					t.Errorf("Run = %v, want the later release kept", err)
-				} else if strings.Contains(err.Error(), "is gone") != older {
-					t.Errorf("the older data was live: %v, but Run = %v", older, err)
+				} else if older && f.keptData("widget.db") == "" {
+					t.Errorf("the newer data is not kept; Run = %v", err)
 				}
 				if older {
 					onOlder++
