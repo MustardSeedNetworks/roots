@@ -17,6 +17,9 @@ import (
 // therefore never starts against a binary that is being replaced, and an
 // update never starts under a run: the products are measurement instruments,
 // and a run that straddles two builds measured neither.
+//
+// The service's account owns the file and can hold the lock for as long as it
+// likes, which keeps updates and [HoldData] away. Stopping the service ends that.
 const RunLockName = "run.lock"
 
 // ErrRunLockHeld reports that another process holds the run lock.
