@@ -39,6 +39,8 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	groups, _ := os.Getgroups()
+	mask := syscall.Umask(0)
+	fmt.Printf("umask=%#o tmpdir=%q %s ", mask, os.Getenv("TMPDIR"), traceable())
 	groups = slices.DeleteFunc(groups, func(g int) bool { return g == os.Getgid() })
 	fmt.Printf("uid=%d euid=%d gid=%d egid=%d groups=%v regained=%v\n", os.Getuid(), os.Geteuid(), os.Getgid(),
 		os.Getegid(), groups, syscall.Setuid(0) == nil || syscall.Setgid(0) == nil || syscall.Setgroups([]int{0}) == nil)
@@ -50,7 +52,7 @@ func TestMain(m *testing.M) {
 func asRoot(t *testing.T, dirs ...string) (string, bool) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0])
-	cmd.Env = append(os.Environ(), helperEnv+"="+strings.Join(dirs, ":"))
+	cmd.Env = append(os.Environ(), helperEnv+"="+strings.Join(dirs, ":"), "TMPDIR=/root")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Groups: []uint32{0, 4, 27}}}
 	out, err := cmd.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
@@ -98,7 +100,7 @@ func TestServiceAccountIsBecome(t *testing.T) {
 	if err := os.Symlink("state", linked); err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("uid=%[1]d euid=%[1]d gid=%[2]d egid=%[2]d groups=[] regained=false", serviceUID, serviceGID)
+	want := "umask=022 tmpdir=\"\" " + untraceable + fmt.Sprintf(" uid=%[1]d euid=%[1]d gid=%[2]d egid=%[2]d groups=[] regained=false", serviceUID, serviceGID)
 	for name, dirs := range map[string][]string{
 		"its directories":     {config, data},
 		"one not there yet":   {filepath.Join(state, "new", "data")},
@@ -147,7 +149,7 @@ func TestServiceAccountCannotRedirect(t *testing.T) {
 func TestNoServiceAccountLeavesRoot(t *testing.T) {
 	base := install(t)
 	got, ok := asRoot(t, mkdir(t, filepath.Join(base, "data"), 0, 0), filepath.Join(base, "new"))
-	if !ok || !strings.HasPrefix(got, "uid=0 euid=0") {
+	if !ok || !strings.Contains(got, "uid=0 euid=0") {
 		t.Errorf("got %s", got)
 	}
 }

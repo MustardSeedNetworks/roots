@@ -16,7 +16,11 @@ import (
 	"github.com/MustardSeedNetworks/roots/internal/pathowner"
 )
 
-const rootUID = 0
+const (
+	rootUID = 0
+	// othersWrite is write permission for the group and for everyone.
+	othersWrite = 0o022
+)
 
 // account is an owner of files.
 type account pathowner.Account
@@ -106,6 +110,10 @@ func (a account) of(dir string) (account, error) {
 // become gives up root. Groups, then group, then user: once the user changes,
 // the rest cannot. Go applies each to every thread of the process.
 func become(owner account) error {
+	home := ""
+	if u, err := user.LookupId(strconv.Itoa(owner.UID)); err == nil {
+		home = u.HomeDir
+	}
 	// The account may have more groups than the system lets a process hold. It
 	// then keeps none, which is less than it is entitled to and never more.
 	if err := syscall.Setgroups(groupsOf(owner)); err != nil {
@@ -122,11 +130,28 @@ func become(owner account) error {
 	if syscall.Setuid(rootUID) == nil || os.Getuid() != owner.UID || os.Geteuid() != owner.UID {
 		return fmt.Errorf("runas: %s could still become root", owner)
 	}
-	return nil
+	if err := keepPrivate(); err != nil {
+		return fmt.Errorf("runas: keep other processes of %s out: %w", owner, err)
+	}
+	return useOwnEnvironment(home)
+}
+
+// useOwnEnvironment replaces what sudo left of the caller's: files that go to a
+// home or a temporary directory of root's could not be written.
+func useOwnEnvironment(home string) error {
+	syscall.Umask(syscall.Umask(othersWrite) | othersWrite)
+	if err := os.Unsetenv("TMPDIR"); err != nil {
+		return err
+	}
+	if home == "" {
+		return nil
+	}
+	return os.Setenv("HOME", home)
 }
 
 // groupsOf are the groups the account is a member of, so that the process reads
-// what the service can.
+// what the service can. A macOS build without cgo does not know the accounts of
+// a directory service; it then keeps no groups.
 func groupsOf(owner account) []int {
 	u, err := user.LookupId(strconv.Itoa(owner.UID))
 	if err != nil {

@@ -42,7 +42,8 @@ func CheckFinished(p Product, dataDir string, trust securedir.Options) error {
 // off while it replaced the data. It comes before the instance lock.
 //
 // It is the run lock, and may create that file, so a command calls it as the
-// account that owns the data.
+// account that owns the data. That account can also hold it for as long as it
+// likes, which keeps updates and commands away: stopping the service ends that.
 //
 // An update runs the commands of the product's own package scripts while it holds
 // this lock. Those must not call it.

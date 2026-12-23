@@ -40,6 +40,15 @@ var (
 // owner of what the path leads to: that account could put a link to anyone's
 // directory there. OwnerOf refuses dirs that lead to different accounts.
 //
+// The process also gets the account's groups and home directory, no TMPDIR, and
+// a umask that keeps others from writing. PATH stays the caller's.
+//
 // It changes nothing when only root can write the whole path, when the caller is
-// the account already, and on Windows, where services run as SYSTEM.
+// the account already, and on Windows, where the fleet's MSI installs every
+// service as LocalSystem (.github/actions/windows-msi/product.wxs in
+// MustardSeedNetworks/.github). A service with an account of its own there would
+// need its own version.
+//
+// After an error the process may have given up a part of its rights, and has to
+// end without doing the work.
 func OwnerOf(dirs ...string) error { return ownerOf(dirs) }

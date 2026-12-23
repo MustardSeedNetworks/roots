@@ -21,7 +21,7 @@ func TestWalk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := func(name string) string { return filepath.Join(base, name) }
+	at := func(name string) string { return base + "/" + name }
 	for name, mode := range map[string]os.FileMode{
 		"own": 0o700, "own/deeper": 0o700, "shared": 0o770, "sticky": 0o777 | os.ModeSticky, "sticky/own": 0o700,
 	} {
@@ -30,7 +30,7 @@ func TestWalk(t *testing.T) {
 		}
 	}
 	for link, target := range map[string]string{
-		"absolute": at("own"), "relative": "own/../own", "loop": "loop",
+		"absolute": at("own"), "relative": "own/../own", "loop": "loop", "up": "own/deeper",
 	} {
 		if err := os.Symlink(target, at(link)); err != nil {
 			t.Fatal(err)
@@ -41,9 +41,13 @@ func TestWalk(t *testing.T) {
 		"own/missing/under": {Last: at("own")},
 		"absolute/deeper":   {Last: at("own/deeper")},
 		"relative/deeper":   {Last: at("own/deeper")},
-		"shared/any":        {Last: base, Shared: at("shared")},
-		"sticky":            {Last: base},
-		"sticky/own":        {Last: at("sticky/own")},
+		// The directory above where the link leads, not above the link.
+		"up/..":         {Last: at("own")},
+		"up/../deeper":  {Last: at("own/deeper")},
+		"sticky/own/..": {Last: base},
+		"shared/any":    {Last: base, Shared: at("shared")},
+		"sticky":        {Last: base},
+		"sticky/own":    {Last: at("sticky/own")},
 	} {
 		if got, err := pathowner.Walk(at(path), trusted); err != nil || got != want {
 			t.Errorf("%s: %+v, %v; want %+v", path, got, err, want)

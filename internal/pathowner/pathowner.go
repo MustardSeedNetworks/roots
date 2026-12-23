@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -40,18 +41,32 @@ const othersWrite = 0o022
 // Walk follows path from the root directory while trusted accounts own what is
 // on it, and through their links. It ends early at a name that does not exist.
 func Walk(path string, trusted func(uid int) bool) (Reach, error) {
-	path, err := filepath.Abs(path)
-	if err != nil {
-		return Reach{}, err
+	if !filepath.IsAbs(path) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return Reach{}, err
+		}
+		path = dir + "/" + path
 	}
-	reach := Reach{Last: "/"}
 	at, rest := "/", parts(path)
+	safe := []string{"/"} // the directories down to at that others cannot write
+	reach := func(owner *Account, shared string) (Reach, error) {
+		return Reach{Last: safe[len(safe)-1], Owner: owner, Shared: shared}, nil
+	}
 	for links := 0; len(rest) > 0; {
-		next := filepath.Join(at, rest[0])
+		name := rest[0]
 		rest = rest[1:]
+		if name == ".." { // of the resolved directory, as the kernel does it
+			at = filepath.Dir(at)
+			for len(safe[len(safe)-1]) > len(at) {
+				safe = safe[:len(safe)-1]
+			}
+			continue
+		}
+		next := filepath.Join(at, name)
 		info, err := os.Lstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
-			return reach, nil
+			return reach(nil, "")
 		}
 		if err != nil {
 			return Reach{}, err
@@ -63,8 +78,7 @@ func Walk(path string, trusted func(uid int) bool) (Reach, error) {
 		writable := info.Mode().Perm()&othersWrite != 0
 		switch {
 		case !trusted(owner.UID):
-			reach.Owner = &owner
-			return reach, nil
+			return reach(&owner, "")
 		case info.Mode()&fs.ModeSymlink != 0:
 			if links++; links > maxLinks {
 				return Reach{}, &os.PathError{Op: "resolve", Path: path, Err: syscall.ELOOP}
@@ -73,25 +87,24 @@ func Walk(path string, trusted func(uid int) bool) (Reach, error) {
 			if err != nil {
 				return Reach{}, err
 			}
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(at, target)
+			if filepath.IsAbs(target) {
+				at, safe = "/", safe[:1]
 			}
-			at, rest = "/", append(parts(target), rest...)
+			rest = append(parts(target), rest...)
 		case writable && info.Mode()&fs.ModeSticky == 0:
-			reach.Shared = next
-			return reach, nil
+			return reach(nil, next)
 		default:
 			at = next
 			if info.IsDir() && !writable {
-				reach.Last = next
+				safe = append(safe, next)
 			}
 		}
 	}
-	return reach, nil
+	return reach(nil, "")
 }
 
 func parts(path string) []string {
-	return strings.FieldsFunc(filepath.Clean(path), func(r rune) bool { return r == '/' })
+	return slices.DeleteFunc(strings.Split(path, "/"), func(name string) bool { return name == "" || name == "." })
 }
 
 // Of is the owner of the file that info, from path, describes.
