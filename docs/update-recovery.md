@@ -71,9 +71,8 @@ If the web interface was open to the network, use `FIREWALL=1`.
 The service stays stopped. The copy of your data that the message names is
 whole, so nothing is lost, and running the command again does no harm. A newer
 release can carry the fix. Install its package over the one you have, which
-does not touch the data, and run the command again. It starts over from the
-copy, and puts back the release that the copy belongs to. So once the service
-runs, update again.
+does not touch the data, and run the command again. It puts your data back if
+that is needed, keeps the release you have just installed, and says so.
 
 ```sh
 sudo dpkg -i <newer package>.deb      # Debian and Ubuntu

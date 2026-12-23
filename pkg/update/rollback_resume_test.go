@@ -484,3 +484,108 @@ func TestARestoreThatWouldMeetAKeptEntryMovesNothing(t *testing.T) {
 		t.Errorf("planned to move %v in and %v out", incoming, outgoing)
 	}
 }
+
+// noInstall is the package manager of a host where nothing may be installed.
+type noInstall struct {
+	*fakeMethod
+
+	t *testing.T
+}
+
+func (m noInstall) Apply(context.Context, string) error {
+	m.t.Error("a package was installed over the later release")
+	return nil
+}
+
+func (m noInstall) Reapply(ctx context.Context, path string) error { return m.Apply(ctx, path) }
+
+// An operator may install a later release over an update or a rollback that got
+// stuck, at any point of it. That release stays. If its service could start, it
+// may have been saving since, and nothing replaces what it has saved; if not,
+// it gets state of one version.
+func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
+	newer := func(f *fixture) { update.SetNoExchange(f.updater) }
+	for name, tc := range map[string]struct {
+		start func(*testing.T) *fixture
+		setUp func(*fixture)
+	}{
+		"rollback":                         {start: askedToRollBack, setUp: func(*fixture) {}},
+		"rollback, no exchange":            {start: askedToRollBack, setUp: newer},
+		"rollback that fails":              {start: failingRollback, setUp: func(*fixture) {}},
+		"rollback that fails, no exchange": {start: failingRollback, setUp: newer},
+		"update that fails":                {start: failingUpdate, setUp: func(*fixture) {}},
+		"update that fails, no exchange":   {start: failingUpdate, setUp: newer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mixed, whole := 0, 0
+			for steps := 1; ; steps++ {
+				f := tc.start(t)
+				tc.setUp(f)
+				count := 0
+				stepped := steppedMethod{fakeMethod: f.method}
+				stepped.step = func() {
+					if count++; count == steps {
+						panic(powerCut{})
+					}
+				}
+				f.updater.Method = stepped
+				if !cutAt(t, f.updater, stepped.step) {
+					break
+				}
+				f.updater.Method = noInstall{f.method, t}
+				f.updater.Running = "0.30.0"
+				f.updater.Source = fakeSource{latest: "v0.30.0"}
+				f.updater.Health = func(_ context.Context, version string) error {
+					if version != "0.30.0" {
+						return errors.New("0.30.0 is installed")
+					}
+					return nil
+				}
+				if !update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+					continue
+				}
+				runs := update.CheckState(f.updater.Product, f.dataDir) == nil
+				if runs {
+					whole++
+					writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved by the later release")
+				} else {
+					mixed++
+				}
+				if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "0.30.0 was installed since and stays") {
+					t.Errorf("Run = %v, want the later release kept", err)
+				}
+				got := f.read(t, "widget.db")
+				if runs && got != "saved by the later release" || !runs && got != "migrated" && got != "results" {
+					t.Errorf("the service could start: %v; widget.db = %q", runs, got)
+				}
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
+					t.Error(err)
+				}
+				if update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+					t.Error("it is still unfinished")
+				}
+				if t.Failed() {
+					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
+				}
+			}
+			if whole == 0 || mixed == 0 && strings.Contains(name, "no exchange") {
+				t.Fatalf("%d cuts left whole state and %d mixed: the test is not cutting where it thinks", whole, mixed)
+			}
+		})
+	}
+}
+
+func askedToRollBack(t *testing.T) *fixture {
+	t.Helper()
+	f := keeping(t)
+	requestRollback(t, f.dataDir)
+	return f
+}
+
+func failingUpdate(t *testing.T) *fixture {
+	t.Helper()
+	f := beforeUpdate(t)
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	return f
+}
