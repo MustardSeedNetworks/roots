@@ -313,15 +313,22 @@ func (u *Updater) showUndone() error {
 	if undone, found := u.undone(); found {
 		return writeFile(u.DataDir, UndoneName, undone)
 	}
+	return u.dropShown(UndoneName, UndoneLogName)
+}
+
+// dropShown removes files that are there for the UI, or whatever has their names.
+func (u *Updater) dropShown(names ...string) error {
 	root, err := OpenDataDir(u.DataDir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if err = root.Remove(UndoneName); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	for _, name := range names {
+		if err = root.RemoveAll(name); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 // tellUndone is showUndone where a failure changes nothing about the outcome.

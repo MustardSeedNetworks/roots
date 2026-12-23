@@ -42,6 +42,10 @@ type Product struct {
 	// leaves them out, so no old version of them stays on disk. The release a
 	// rollback restores must cope with a newer version of them.
 	KeepOnRollback []string
+	// ServiceLog is the file the service writes its log to on macOS, an absolute
+	// path, so that a failed update can say what the new release wrote last. Where
+	// the service leaves that to launchd it can be empty.
+	ServiceLog string
 }
 
 // WindowsPackage is what the fleet windows-msi action was given for the
@@ -83,7 +87,7 @@ func checkKept(names []string) error {
 		}
 		switch name {
 		case RunLockName, instance.LockFileName, SettingsName, RequestName, StatusName, RollbackName,
-			UndoneName, MixedName, LiveName:
+			UndoneName, UndoneLogName, MixedName, LiveName:
 			return fmt.Errorf("update: %q cannot be kept on rollback: the update manages it", name)
 		}
 	}

@@ -120,6 +120,25 @@ A status that is `held`, `rolled_back` or `failed` names in `To` the release tha
 not on. If that is the one `LoadUndoneUpdate` names, it failed here; one that is held
 otherwise was rolled back by an administrator.
 
+The last lines the new release wrote to its log are kept too: from the systemd
+journal of the unit, or on macOS from the product's log file (`Product.ServiceLog`)
+and what launchd catches. They are what was written between the stop of the previous
+release and the failure, and are added once the previous release is back, so going
+back does not wait for them. An update that was cut off has none. Neither has
+Windows, where a product's log can be in the data directory that going back
+replaces.
+
+They are plain text without control characters, and pass the product's redactor
+(`CLI.Redact`) and stricter rules. No redaction is certain: a passphrase of words
+gets through, and so can a line of a private key. What protects those is who sees
+them. So the lines are not in the error, in the updater's log, in
+`update-status.json` or in what `LoadUndoneUpdate` returns, which everybody who is
+signed in may read. They have a file and a function of their own, `LoadUndoneLog`,
+and a product answers with it only to somebody who may install updates. The file is
+in the data directory because the service cannot read the record, which only root
+can. `NeverExported` names it for a product's backups and support bundles, which
+leave it out.
+
 **A rollback never waits (2026-12-23).** It discards what was saved since the
 update, so it must not run later, when nobody is looking. One asked for while a
 run or another update is active, or that nothing took for five minutes, is dropped

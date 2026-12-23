@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -96,8 +97,10 @@ type CLI struct {
 	// binary's `version --json` instead.
 	DaemonHealth func(ctx context.Context, want string) error
 	Log          *slog.Logger
-	Out          io.Writer
-	Messages     Messages
+	// Redact is [Updater.Redact].
+	Redact   *redact.Redactor
+	Out      io.Writer
+	Messages Messages
 	// Extend adds the product's own work to an update, such as a second package
 	// that follows the binary's: it wraps the Verifier and Method of the
 	// Updater built for this run. What it returns is called when the run ends
@@ -551,6 +554,7 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		GOARCH:       runtime.GOARCH,
 		Health:       health,
 		Log:          c.Log,
+		Redact:       c.Redact,
 	}, nil
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -130,6 +131,9 @@ type Updater struct {
 	// HealthTimeout overrides the package default, for tests.
 	HealthTimeout time.Duration
 	Log           *slog.Logger
+	// Redact removes the product's secrets from the lines of the service's log
+	// that a failed update carries. Without one only the usual ones go.
+	Redact *redact.Redactor
 	// AfterRestore carries something from the newer state into an older one
 	// that is about to go live, for what a whole kept file
 	// ([Product.KeepOnRollback]) is too coarse for. It runs with the service
@@ -391,8 +395,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
+	failed := u.markLog(ctx)
 	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
-		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err)
+		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err, failed())
 	}
 	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
 }
@@ -425,7 +430,7 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 // undoFailed puts back the state and the release from before an update that
 // failed with cause.
 func (u *Updater) undoFailed(
-	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
+	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error, written readLog,
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
 	if err := u.holdUndone(ctx, a.To, cause); err != nil {
@@ -450,7 +455,9 @@ func (u *Updater) undoFailed(
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	return errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+	outcome = errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+	u.keepLog(ctx, written)
+	return outcome
 }
 
 // stop stops the service for the rest of the run.
