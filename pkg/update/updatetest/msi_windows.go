@@ -89,6 +89,9 @@ func (h host) recoverByHand() {
 		h.Fatal(err)
 	}
 	h.Cleanup(func() { _ = os.Remove(kept) })
+	// Windows can give the file to the account the test runs as, and a service
+	// refuses to start on a data directory that holds another account's files.
+	h.run("icacls.exe", kept, "/setowner", "*S-1-5-32-544")
 	h.run("powershell.exe", "-NoProfile", "-Command", `$ErrorActionPreference = 'Stop'
 $code = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -eq '`+h.msi.ProductName+`').PSChildName
