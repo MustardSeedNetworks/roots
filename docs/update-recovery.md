@@ -30,8 +30,16 @@ first: it holds the only whole copy of your data from before the update.
 directories in there; the other is the release that does not run. `<product>` is
 the product's command: `seed`, `stem`, `niac` or `trellisd`.
 
-The steps are for a release that refuses to start while an update is unsettled.
-An older one would start on data the update may have changed already.
+**Look for `attempt.json` in that directory first.** The steps assume that the
+release you put back can finish a cut-off update, and that it refuses to start
+on data that is half replaced. Releases built with roots v0.76.0 or later do
+both, and leave that file. After the package is in, such a release may start on
+data the new one changed; `update` then puts back the data from before.
+
+If there is no `attempt.json`, the release you had is older. Its `update` cannot
+finish this, and would look for a newer release instead. Leave out `update` and
+the `&&` before it, and stop the service as soon as the package is in. Your data
+from before the update is in `state` in that directory.
 
 Each block stops at the first step that fails, and installs nothing unless it
 finds exactly one package. If it stops, do not go on with the rest: look at the
@@ -57,8 +65,8 @@ sudo test -f "$old" &&
   sudo <product> update
 ```
 
-**macOS**, as the user who runs the product and not in a root shell: `~` must be
-that user's home.
+**macOS**, as the user who runs the product: `~` must be your own home. In a root
+shell (`sudo -i`) it is root's.
 
 ```sh
 old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 \
@@ -94,5 +102,8 @@ if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
 If the web interface was open to the network, use `FIREWALL=1`.
 
 CI runs the Linux and macOS steps as they are written here, against real packages
-(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`).
-`pkg/update/updatetest` runs the Windows ones against each product's own MSI.
+(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`). That
+shows that they install the old package and settle the update, not that they
+recover data a new release has changed: the one in the test never ran.
+`pkg/update/updatetest` runs the Windows removal and installation against each
+product's own MSI, without looking for the package or settling.
