@@ -117,8 +117,9 @@ type Config struct {
 	// AuthAgain is Auth for a request Auth has already admitted, run once its
 	// body has been read. It reads the session's or token's state afresh and
 	// puts on the context what Auth does, but does nothing meant to happen once
-	// per request, such as counting it. Required by any state-changing
-	// Route.Auth.
+	// per request, such as counting it. The handler runs on the context from
+	// before Auth plus what AuthAgain and Scope add: a value a Feature hook
+	// stores does not reach it. Required by any state-changing Route.Auth.
 	AuthAgain Middleware
 
 	// CSRF holds the per-session tokens. Required by any Route.CSRF.

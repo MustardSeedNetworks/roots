@@ -20,10 +20,12 @@ type admissionKey struct{}
 
 // admission is what checking a request's caller again takes: the context the
 // request had before Auth, so nothing the first check stored is reused, and
-// the route's AuthAgain and Scope. checked says that [Recheck] ran.
+// the route's AuthAgain and Scope. read and checked follow a
+// [Route.SelfRecheck] handler: the body was read, and [Recheck] ran after that.
 type admission struct {
 	before  context.Context
 	again   Middleware
+	read    bool
 	checked bool
 }
 
@@ -74,7 +76,7 @@ func Recheck(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	if !found {
 		panic("route: Recheck called outside an Auth route")
 	}
-	a.checked = true
+	a.checked = a.read
 	passed := false
 	a.again(http.HandlerFunc(func(_ http.ResponseWriter, admitted *http.Request) {
 		passed = true
@@ -93,26 +95,25 @@ func reportUnchecked(logger *slog.Logger, next http.Handler) http.HandlerFunc {
 			return
 		}
 		tw := track(w)
-		body := &notedBody{ReadCloser: r.Body}
-		r.Body = body
-		next.ServeHTTP(tw, r)
 		a, _ := r.Context().Value(admissionKey{}).(*admission)
-		if body.read && !a.checked && tw.statusOrOK() < http.StatusBadRequest {
+		r.Body = notedBody{ReadCloser: r.Body, admission: a}
+		next.ServeHTTP(tw, r)
+		if a.read && !a.checked && tw.statusOrOK() < http.StatusBadRequest {
 			logger.ErrorContext(r.Context(), "handler did not check the caller again after reading the body",
 				"method", r.Method, "pattern", r.Pattern, "request_id", RequestID(r.Context()))
 		}
 	}
 }
 
-// notedBody records that it was read.
+// notedBody records on its request's admission that it was read.
 type notedBody struct {
 	io.ReadCloser
 
-	read bool
+	admission *admission
 }
 
-func (b *notedBody) Read(p []byte) (int, error) {
-	b.read = true
+func (b notedBody) Read(p []byte) (int, error) {
+	b.admission.read = true
 	return b.ReadCloser.Read(p)
 }
 

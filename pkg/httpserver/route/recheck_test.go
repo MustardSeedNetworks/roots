@@ -355,6 +355,10 @@ func TestHandlerWithoutItsRecheckIsReported(t *testing.T) {
 	}{
 		{"accepted unchecked", http.MethodPost, func(_ http.ResponseWriter, r *http.Request) { read(r) }, true},
 		{"checked", http.MethodPost, func(w http.ResponseWriter, r *http.Request) { read(r); route.Recheck(w, r) }, false},
+		{"checked before the body", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+			r, _ = route.Recheck(w, r)
+			read(r)
+		}, true},
 		{"refused", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			read(r)
 			w.WriteHeader(http.StatusBadRequest)
