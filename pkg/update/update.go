@@ -244,7 +244,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
-	if err = u.markAttempt(work, attempt{From: from, To: to}); err != nil {
+	if err = u.markAttempt(work, attempt{From: from, To: to}); err == nil {
+		err = u.saveService(work)
+	}
+	if err != nil {
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -259,8 +262,7 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	if err := flushInstalled(u.DataDir); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
-	// Without its mark the attempt can no longer be undone by a later run.
-	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+	if err := u.closeAttempt(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
 	u.step()
@@ -285,7 +287,7 @@ func (u *Updater) undoFailed(
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
 	return errors.Join(
 		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),
-		os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+		u.closeAttempt(work), os.RemoveAll(work))
 }
 
 // stop stops the service for the rest of the run.

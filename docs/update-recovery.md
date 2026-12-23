@@ -66,6 +66,15 @@ Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 T
 
 If the web interface was open to the network, use `FIREWALL=1`.
 
+The last command also gives the service back the environment you set on it,
+which putting a package on by hand drops. The update saved it, readable only by
+administrators, until it is settled. If you set any environment on the service
+in the meantime, that whole set is kept and the saved one is dropped, so set
+every variable the service needs. If you cleared it, the saved one comes back.
+The log says which one the service has (`event=update.service_environment`), or
+that the saved one could not be read (`event=update.service_environment_lost`):
+then set it again.
+
 ## If that command runs and fails
 
 The service stays stopped. The copy of your data that the message names is

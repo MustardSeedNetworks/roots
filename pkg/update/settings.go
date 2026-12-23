@@ -395,6 +395,11 @@ func readFile(dataDir, name string, v any) (bool, error) {
 
 // readIn decodes name in the opened data directory into v, strictly.
 func readIn(root *os.Root, name string, v any) (bool, error) {
+	return readCapped(root, name, maxFileBytes, v)
+}
+
+// readCapped is readIn for a file of up to limit bytes.
+func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	file, err := root.Open(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -403,13 +408,13 @@ func readIn(root *os.Root, name string, v any) (bool, error) {
 		return false, fmt.Errorf("read %s: %w", name, err)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", name, err)
 	}
 	path := filepath.Join(root.Name(), name)
-	if len(data) > maxFileBytes {
-		return false, fmt.Errorf("%s is larger than %d bytes", path, maxFileBytes)
+	if int64(len(data)) > limit {
+		return false, fmt.Errorf("%s is larger than %d bytes", path, limit)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

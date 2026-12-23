@@ -214,7 +214,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {
-		resumeService(u.Method)
+		u.resumeService(ctx, log, dir)
 	}
 	if Newer(running, point.ReplacedBy) && u.revertCutShort() {
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
@@ -231,7 +231,12 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	}
 	previous, next, err := u.prepareRevert(ctx, log, point, running)
 	if err != nil {
-		return "", errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
+		// Once a run has begun to replace things, only the copy may have it.
+		if !exists(filepath.Join(dir, stateName+begunSuffix)) {
+			err = errors.Join(err, dropService(dir))
+		}
+		return "", err
 	}
 	ctx = context.WithoutCancel(ctx)
 	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, liveOlder,
@@ -423,7 +428,7 @@ func (u *Updater) prepareRevert(
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
-		err = errors.Join(os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
+		err = errors.Join(u.saveService(dir), os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
 	}
 	if err == nil {
 		err = u.keepCurrentState(dir)
@@ -483,9 +488,13 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	return err
 }
 
-// dropPoint removes the rollback point in dir and then the rest: without the
+// dropPoint removes the copy of the service's environment, which the service has
+// again, then the rollback point in dir, and then the rest: without the
 // point nothing left behind can be mistaken for a rollback to run or finish.
 func (u *Updater) dropPoint(dir string, rest ...string) error {
+	if err := dropService(dir); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {
 		return err
 	}
