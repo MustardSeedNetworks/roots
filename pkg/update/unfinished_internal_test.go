@@ -173,3 +173,145 @@ func TestTheQuestionIsAnsweredInTime(t *testing.T) {
 		close(stuck)
 	})
 }
+
+// commandIn is the path that the command in an answer deletes, or empty.
+func commandIn(answer string) string {
+	start, quoted := "sudo rm -rf '", `'\''`
+	if runtime.GOOS == "windows" {
+		start, quoted = "Remove-Item -Recurse -Force -LiteralPath '", "''"
+	}
+	_, path, found := strings.Cut(answer, start)
+	if !found {
+		return ""
+	}
+	return strings.ReplaceAll(strings.TrimSuffix(path, "'"), quoted, "'")
+}
+
+// Whatever is found, a command in the answer deletes a folder the updater made, and
+// never one it works in. An empty want is an answer without a command.
+func TestNoAnswerDeletesMoreThanTheUpdaterMade(t *testing.T) {
+	const wholeAttempt = `{"from":"1.2.0","to":"1.3.0"}`
+	named := func(t *testing.T, u *Updater, suffix, mark string) {
+		t.Helper()
+		dir := filepath.Join(u.place, u.stagingPrefix()+suffix)
+		if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(dir, attemptName), mark)
+	}
+	for name, tc := range map[string]struct {
+		leave   func(*testing.T, *Updater) (want string)
+		is      error
+		mention string
+	}{
+		"an update that was cut off": {func(t *testing.T, u *Updater) string {
+			dir := staging(t, u)
+			put(t, filepath.Join(dir, attemptName), wholeAttempt)
+			return dir
+		}, ErrUnfinished, "To finish it"},
+		"one with the name an older release gave": {func(t *testing.T, u *Updater) string {
+			named(t, u, "4294967295", wholeAttempt)
+			return filepath.Join(u.place, u.stagingPrefix()+"4294967295")
+		}, ErrUnfinished, "To finish it"},
+		"a damaged one": {func(t *testing.T, u *Updater) string {
+			dir := staging(t, u)
+			put(t, filepath.Join(dir, attemptName), "{")
+			return dir
+		}, ErrCannotTell, "only whole copy"},
+		"a rollback that had begun from a damaged point": {func(t *testing.T, u *Updater) string {
+			return rollbackWith(t, u, "{", askedName)
+		}, ErrCannotTell, "only whole copy"},
+		"something else where the running one is told": {func(t *testing.T, u *Updater) string {
+			if err := os.RemoveAll(u.runningDir()); err != nil {
+				t.Fatal(err)
+			}
+			put(t, u.runningDir(), "")
+			return u.runningDir()
+		}, ErrCannotTell, "If you know that none is"},
+		"a whole mark under another name": {func(t *testing.T, u *Updater) string {
+			named(t, u, "of-last-week", wholeAttempt)
+			return ""
+		}, ErrUnfinished, "move it elsewhere"},
+		"a damaged mark under another name": {func(t *testing.T, u *Updater) string {
+			named(t, u, "of-last-week", "{")
+			return ""
+		}, ErrCannotTell, "move it elsewhere"},
+		"a place that cannot be read": {func(t *testing.T, u *Updater) string {
+			u.place = filepath.Join(u.DataDir, SettingsName) // a file, on every system
+			return ""
+		}, ErrCannotTell, "have its disk checked"},
+		"a place that is gone": {func(_ *testing.T, u *Updater) string {
+			u.place = filepath.Join(u.place, "gone")
+			return ""
+		}, ErrCannotTell, "have its disk checked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, u := asked(t)
+			want := tc.leave(t, u)
+			err := u.whatIsUnfinished()
+			if !errors.Is(err, tc.is) || !strings.Contains(err.Error(), tc.mention) {
+				t.Fatalf("it answers %v, want %v that says %q", err, tc.is, tc.mention)
+			}
+			got := commandIn(err.Error())
+			if got != want {
+				t.Errorf("the command deletes %q, want %q", got, want)
+			}
+			if got != "" && (u.worksIn(got) || !u.madeByUpdater(got)) {
+				t.Errorf("the command deletes %q, which the updater did not make", got)
+			}
+		})
+	}
+}
+
+// A directory may become unreadable while the question is being answered.
+func TestDamagedNamesNoSharedDirectory(t *testing.T) {
+	_, u := asked(t)
+	u.place += "\x00" // no system can read that, and none says it does not exist
+	if path, err := u.damaged(); err == nil || path != "" {
+		t.Errorf("damaged = %q, %v; want an error and no path", path, err)
+	}
+}
+
+func TestAPlaceWithoutPermission(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the mode does not keep this account out")
+	}
+	_, u := asked(t)
+	before, err := os.Stat(u.place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(u.place, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(u.place, before.Mode()) })
+	err = u.whatIsUnfinished()
+	if !errors.Is(err, ErrCannotTell) || commandIn(err.Error()) != "" || !strings.Contains(err.Error(), u.place) {
+		t.Errorf("it answers %v, want ErrCannotTell that names %s and no command", err, u.place)
+	}
+}
+
+func TestSuggestRefusesWhatTheUpdaterWorksIn(t *testing.T) {
+	_, u := asked(t)
+	link := filepath.Join(u.place, u.rollbackName())
+	if err := os.Symlink(u.place, link); err != nil {
+		t.Logf("no link here: %v", err)
+		link = u.place
+	}
+	for _, path := range []string{
+		u.place, u.place + string(filepath.Separator), filepath.Join(u.DataDir, ".."), link,
+		u.DataDir, filepath.Dir(u.place), filepath.VolumeName(u.place) + string(filepath.Separator),
+	} {
+		if got := u.suggest("delete it", path); got != "" {
+			t.Errorf("for %s it suggests %q", path, got)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(u.DataDir, u.rollbackName()), filepath.Join(u.place, "other"),
+		filepath.Join(u.place, u.stagingPrefix()), filepath.Join(u.place, u.stagingPrefix()+"*"), u.rollbackName(), "",
+	} {
+		if got := u.suggest("delete it", path); commandIn(got) != "" {
+			t.Errorf("for %q it suggests %q", path, got)
+		}
+	}
+}
