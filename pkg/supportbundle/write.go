@@ -205,7 +205,7 @@ func readSecretFile(path string) (string, error) {
 	return string(content), nil
 }
 
-// Close scrubs every member and writes the archive in the order the members
+// Close scrubs every member, a JSON document value by value, and writes the archive in the order the members
 // were added. It does not close the underlying writer.
 func (b *Bundle) Close() error {
 	var secrets []string
@@ -214,7 +214,7 @@ func (b *Bundle) Close() error {
 	}
 	a := newArchiveWriter(b.w)
 	for _, m := range b.members {
-		if err := a.add(m.name, []byte(b.r.String(redact.Values(m.text, secrets)))); err != nil {
+		if err := a.add(m.name, []byte(b.r.Document(m.text, secrets))); err != nil {
 			return err
 		}
 	}

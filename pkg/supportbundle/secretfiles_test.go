@@ -49,3 +49,24 @@ func TestSecretFilesLeaveEveryMember(t *testing.T) {
 		t.Errorf("log = %q, %v", log, err)
 	}
 }
+
+func TestBundleKeepsAConfigWhole(t *testing.T) {
+	t.Parallel()
+	var archive bytes.Buffer
+	bundle := supportbundle.NewBundle(&archive, nil)
+	if err := bundle.Add("config.json", `{"tokenTTL": 3600, "tokens": [], "password": "hunter2"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := bundle.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var config []byte
+	err := supportbundle.Read(&archive, supportbundle.Limits{Entries: 1, EntryBytes: 1 << 10, TotalBytes: 1 << 10},
+		func(e supportbundle.Entry) (err error) {
+			config, err = io.ReadAll(e.Body)
+			return err
+		})
+	if want := `{"tokenTTL": 3600, "tokens": [], "password": "[REDACTED]"}`; err != nil || string(config) != want {
+		t.Errorf("config = %s, %v", config, err)
+	}
+}
