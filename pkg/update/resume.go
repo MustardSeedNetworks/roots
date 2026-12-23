@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -339,14 +340,16 @@ func (u *Updater) cutShortIn(dir string) bool {
 // it is not up yet. One that is up is given its time first: it may be busy with
 // its data, and stopping it then could cost a release that is in order.
 func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
+	limit := time.Now().Add(StartLimit)
 	err := u.Health(ctx, version)
 	if err != nil {
-		err = u.startHealthy(ctx, version)
+		err = u.startHealthy(ctx, version, limit)
 	}
-	if err != nil {
+	again := !errors.Is(err, errStartSilent) && time.Until(limit) >= cmp.Or(u.HealthTimeout, HealthTimeout)
+	if err != nil && again {
 		// It may run and never answer, and Start leaves one that runs alone.
 		if err = u.stop(ctx); err == nil {
-			err = u.startHealthy(ctx, version)
+			err = u.startHealthy(ctx, version, limit)
 		}
 	}
 	if err != nil {

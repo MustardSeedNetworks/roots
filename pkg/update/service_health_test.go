@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -162,6 +163,23 @@ func TestServiceHealthRefusesWhatIsNotTheRelease(t *testing.T) {
 	})
 }
 
+// elsewhere is the first of the documentation addresses that this host does not
+// have: a lab may use one.
+func elsewhere(t *testing.T, addrs ...string) netip.Addr {
+	t.Helper()
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range addrs {
+		if !slices.ContainsFunc(own, func(a net.Addr) bool { return strings.HasPrefix(a.String(), addr+"/") }) {
+			return netip.MustParseAddr(addr)
+		}
+	}
+	t.Fatalf("this host has all of %v", addrs)
+	return netip.Addr{}
+}
+
 // The service's account writes the lock, and root dials what it says.
 func TestServiceHealthAsksOnlyThisHost(t *testing.T) {
 	devices, err := net.Interfaces()
@@ -169,8 +187,8 @@ func TestServiceHealthAsksOnlyThisHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused := map[string]string{
-		"another host":              "192.0.2.1:443",
-		"another host, IPv6":        "[2001:db8::7]:443",
+		"another host":              netip.AddrPortFrom(elsewhere(t, "192.0.2.1", "198.51.100.1", "203.0.113.1"), 443).String(),
+		"another host, IPv6":        netip.AddrPortFrom(elsewhere(t, "2001:db8::7", "2001:db8:1::7", "3fff::7"), 443).String(),
 		"an interface that is none": "[fe80::1%nonesuch0]:443",
 	}
 	for _, device := range devices {
