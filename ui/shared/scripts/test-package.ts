@@ -116,6 +116,8 @@ try {
     'test/i18nParity',
     'test/palette',
     'test/renderWithToasts',
+    'test/storybookRun',
+    'test/storybookStall',
     'test/tooltipTestUtils',
     'test/uiConformance',
   ];
