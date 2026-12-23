@@ -83,6 +83,7 @@ export function CommandPalette({
   bindShortcut = true,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
+  const themeLabel = isDark ? labels.switchToLight : labels.switchToDark;
 
   // Every close goes through here, so the next open starts with an empty query.
   const change = (next: boolean): void => {
@@ -171,7 +172,7 @@ export function CommandPalette({
           <Command.Group heading={labels.actions} className={GROUP}>
             {onOpenSettings ? (
               <Command.Item
-                value="open settings"
+                value={labels.openSettings}
                 onSelect={() => select(onOpenSettings)}
                 className={ITEM}
               >
@@ -180,14 +181,19 @@ export function CommandPalette({
               </Command.Item>
             ) : null}
             {onOpenHelp ? (
-              <Command.Item value="open help" onSelect={() => select(onOpenHelp)} className={ITEM}>
+              <Command.Item
+                value={labels.openHelp}
+                onSelect={() => select(onOpenHelp)}
+                className={ITEM}
+              >
                 <CircleHelp className={ICON} aria-hidden="true" />
                 <span>{labels.openHelp}</span>
               </Command.Item>
             ) : null}
             {onToggleTheme ? (
               <Command.Item
-                value="toggle theme dark light mode"
+                value={themeLabel}
+                keywords={[labels.switchToLight, labels.switchToDark]}
                 onSelect={() => select(onToggleTheme)}
                 className={ITEM}
               >
@@ -196,7 +202,7 @@ export function CommandPalette({
                 ) : (
                   <Moon className={ICON} aria-hidden="true" />
                 )}
-                <span>{isDark ? labels.switchToLight : labels.switchToDark}</span>
+                <span>{themeLabel}</span>
               </Command.Item>
             ) : null}
             {extraActions.map((action) => {
