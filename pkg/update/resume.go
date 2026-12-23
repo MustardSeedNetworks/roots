@@ -29,12 +29,64 @@ const (
 	// restoredName says that the undoing got as far as putting the previous
 	// release back on its whole state.
 	restoredName = "restored.json"
+	// serviceName holds the service's environment, which can hold secrets: the
+	// directory it is in is private to administrators.
+	serviceName = "service.json"
 )
 
 // attempt is the update a staging directory belongs to.
 type attempt struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// serviceSettings is what a package that registers the service again drops.
+type serviceSettings struct {
+	Environment []string `json:"environment"`
+}
+
+// saveService keeps the stopped service's environment in dir until the attempt
+// has ended.
+func (u *Updater) saveService(dir string) error {
+	keeper, ok := u.Method.(serviceKeeper)
+	if !ok {
+		return nil
+	}
+	environment := keeper.ServiceEnvironment()
+	if len(environment) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(serviceSettings{Environment: environment})
+	if err != nil {
+		return err
+	}
+	if err = atomicfile.WriteFile(filepath.Join(dir, serviceName), encoded, 0o600); err != nil {
+		return fmt.Errorf("save the service's environment: %w", err)
+	}
+	u.step()
+	return nil
+}
+
+// resumeService tells the method that a run that was cut short had stopped the
+// service, and what that run saved in dir.
+func (u *Updater) resumeService(dir string) error {
+	keeper, ok := u.Method.(serviceKeeper)
+	if !ok {
+		return nil
+	}
+	var saved serviceSettings
+	if err := readPrivate(dir, serviceName, u.DataDirTrust, &saved); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read the service's saved environment: %w", err)
+	}
+	keeper.ResumeService(saved.Environment)
+	return u.saveService(dir)
+}
+
+// closeAttempt ends the attempt in work: without its mark a later run can no
+// longer undo it. The service has its environment again by now, and the copy
+// goes first, so that no cut leaves it behind.
+func closeAttempt(work string) error {
+	return errors.Join(os.RemoveAll(filepath.Join(work, serviceName)), os.Remove(filepath.Join(work, attemptName)))
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -162,7 +214,9 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
-	resumeService(u.Method)
+	if err := u.resumeService(work); err != nil {
+		return "", err
+	}
 
 	// Until the undoing begins the state is whole, and so it is again once the
 	// previous release goes back on. In between it may be of two versions.
@@ -184,7 +238,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		return "", errors.Join(
 			fmt.Errorf("%w: the update to %s was cut short, and %s is still running", ErrRolledBack, a.To, a.From),
-			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+			closeAttempt(work), os.RemoveAll(work))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {

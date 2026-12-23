@@ -66,6 +66,11 @@ Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 T
 
 If the web interface was open to the network, use `FIREWALL=1`.
 
+The last command also gives the service back the environment you set on it,
+which putting a package on by hand drops. The update saved it, readable only by
+administrators, until it is settled. An environment you set on the service in
+the meantime is kept instead.
+
 `scripts/test-update-kill.sh` runs the Linux steps against real packages, and
 `pkg/update/updatetest` the Windows ones against each product's own MSI. The
 macOS steps are not tested.
