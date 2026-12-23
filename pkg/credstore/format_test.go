@@ -3,6 +3,7 @@
 package credstore
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -187,10 +188,12 @@ func TestThePreviousReleasesCodeReadsThisStore(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "read", s.dir)
 	cmd.Dir = previous
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
-	out, err := cmd.CombinedOutput()
+	var said bytes.Buffer // go names what it downloads there too
+	cmd.Stderr = &said
+	out, err := cmd.Output()
 	want := "admin $argon2id$not-a-real-hash TOTP-OF-NOBODY 32\n" +
 		"laptop 2026-12-01T09:00:00Z 2026-12-01T10:00:00Z passkey-of-nobody 2\n"
 	if err != nil || string(out) != want {
-		t.Errorf("the previous release finds\n%s(%v)\nwant\n%s", out, err, want)
+		t.Errorf("the previous release finds\n%s(%v)\nwant\n%s\nand it said\n%s", out, err, want, said.String())
 	}
 }
