@@ -12,6 +12,21 @@ describe('Button', () => {
     expect(button.getAttribute('data-variant')).toBe('secondary');
   });
 
+  it('leaves room above and below a label that wraps', () => {
+    render(
+      <>
+        <Button size="xs">X</Button>
+        <Button size="sm">S</Button>
+        <Button size="md">M</Button>
+        <Button variant="link">L</Button>
+      </>,
+    );
+    expect(screen.getByText('X').className).toMatch(/\bpy-0\.5\b/);
+    expect(screen.getByText('S').className).toMatch(/\bpy-1\b/);
+    expect(screen.getByText('M').className).toMatch(/\bpy-2\b/);
+    expect(screen.getByText('L').className).not.toMatch(/\bpy-/);
+  });
+
   it('exposes the variant so one-primary-per-page is queryable', () => {
     render(
       <>

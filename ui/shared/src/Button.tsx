@@ -128,11 +128,15 @@ const heights: Record<ButtonSize, string> = {
   md: 'min-h-10 text-sm pointer-coarse:min-h-11',
 };
 
-/** A link has no box, so it takes its size's height and type but no padding. */
+/**
+ * The vertical padding fits inside the size's height, so it shows only when a
+ * long label wraps, and keeps the text off the edges then. A link has no box,
+ * so it takes its size's height and type but no padding.
+ */
 const paddings: Record<ButtonSize, string> = {
-  xs: 'px-2',
-  sm: 'px-3',
-  md: 'px-4',
+  xs: 'px-2 py-0.5',
+  sm: 'px-3 py-1',
+  md: 'px-4 py-2',
 };
 
 const iconOnlySizes: Record<ButtonSize, string> = {
