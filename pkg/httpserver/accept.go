@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -43,8 +44,7 @@ type retryingListener struct {
 func (l *retryingListener) Accept() (net.Conn, error) {
 	for pause := acceptPauseMin; ; pause = min(2*pause, acceptPauseMax) {
 		conn, err := l.Listener.Accept()
-		var passing interface{ Temporary() bool }
-		if err == nil || !errors.As(err, &passing) || !passing.Temporary() {
+		if err == nil || !passes(err) {
 			return conn, err
 		}
 		l.warn(err)
@@ -54,6 +54,14 @@ func (l *retryingListener) Accept() (net.Conn, error) {
 		case <-time.After(pause):
 		}
 	}
+}
+
+// passes is whether err may be gone at the next Accept. Go calls only some of
+// those errors temporary.
+func passes(err error) bool {
+	var temporary interface{ Temporary() bool }
+	return errors.As(err, &temporary) && temporary.Temporary() ||
+		slices.ContainsFunc(outOfSockets, func(e syscall.Errno) bool { return errors.Is(err, e) })
 }
 
 func (l *retryingListener) warn(err error) {
