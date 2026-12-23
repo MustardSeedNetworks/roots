@@ -70,9 +70,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # What a host killed in the middle of an update runs, and the release
-      # manifest, so a release PR always runs it. A PR's checkout is its merge
-      # commit, so HEAD^1 is the base it merges into.
+      # What a host killed in the middle of an update runs. In the queue also
+      # the release manifest, so the commit a release is cut from always ran it;
+      # not on the release PR itself, which is rebuilt after every merge (16
+      # times in 8 hours on 2026-12-23). A PR's checkout is its merge commit, so
+      # HEAD^1 is the base it merges into.
       - name: Did Update Cut Off's inputs change
         id: update
         env:
@@ -81,11 +83,13 @@ jobs:
         run: |
           run=true
           if [ "$EVENT_NAME" != schedule ]; then
+            release=()
+            [ "$EVENT_NAME" != merge_group ] || release=(.github/.release-please-manifest.json)
             changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
               pkg/update pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
               go.mod go.sum scripts/test-update-kill.sh docs/update-recovery.md \
               scripts/test-update-recovery-macos.sh scripts/recovery-steps.sh \
-              .github/workflows/ci.yml .github/.release-please-manifest.json)
+              .github/workflows/ci.yml "${release[@]}")
             [ -n "$changed" ] || run=false
             echo "Changed inputs: ${changed:-none}"
           fi
