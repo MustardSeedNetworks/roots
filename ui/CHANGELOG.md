@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.25.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.24.0...auth-ui-v0.25.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth-ui:** AuthGateCopy needs rateLimited(seconds), the same copy the sign-in form takes.
+
+### Features
+
+* **auth-ui:** say why the sign-in gate failed, in the page's language ([#743](https://github.com/MustardSeedNetworks/roots/issues/743)) ([c81e2b6](https://github.com/MustardSeedNetworks/roots/commit/c81e2b633cfe58aece6640e7349c1a3113994899)), closes [#727](https://github.com/MustardSeedNetworks/roots/issues/727)
+
 ## [0.24.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.23.0...auth-ui-v0.24.0) (2026-12-22)
 
 
