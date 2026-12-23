@@ -115,6 +115,8 @@ try {
     'test/i18nMissingKeyGate',
     'test/i18nParity',
     'test/palette',
+    'test/processGuard',
+    'test/renderSettled',
     'test/renderWithToasts',
     'test/storybookRun',
     'test/storybookStall',
