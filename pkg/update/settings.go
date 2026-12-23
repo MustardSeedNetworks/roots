@@ -400,7 +400,7 @@ func readIn(root *os.Root, name string, v any) (bool, error) {
 
 // readCapped is readIn for a file of up to limit bytes.
 func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
-	file, err := root.Open(name)
+	file, err := openRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -422,6 +422,36 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 		return false, fmt.Errorf("%s is not valid: %w", path, err)
 	}
 	return true, nil
+}
+
+// errNotRegular is something else where an update file belongs.
+var errNotRegular = errors.New("it is a link or not a regular file; remove it")
+
+// openRegular opens the regular file name in the opened data directory to read
+// it. The service's account owns the directory and root reads there too, so what
+// the name leads to is judged first: a pipe would hold up whoever opens it.
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	listed, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !listed.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	// Another file may have taken its place since, as writeFile does. So the open
+	// must not wait either, and what it gave is judged again.
+	file, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err == nil && !opened.Mode().IsRegular() {
+		err = errNotRegular
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return file, nil
 }
 
 // writeFile replaces name in dataDir atomically and gives it the data

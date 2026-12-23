@@ -146,9 +146,8 @@ func (u *Updater) liveState() string {
 		return ""
 	}
 	defer data.Close()
-	raw, err := data.ReadFile(LiveName)
 	var mark liveMark
-	if err != nil || json.Unmarshal(raw, &mark) != nil {
+	if _, err = readIn(data, LiveName, &mark); err != nil {
 		return ""
 	}
 	return mark.State
