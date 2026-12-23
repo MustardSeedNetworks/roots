@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,7 +85,13 @@ func (m msiMethod) Apply(ctx context.Context, path string) error {
 	if err = os.Link(path, renamed); err != nil {
 		return err
 	}
-	return errors.Join(m.install(ctx, renamed, nil), os.RemoveAll(dir))
+	err = m.install(ctx, renamed, nil)
+	// A scanner may still be reading the file. The next repair, or the end of
+	// the attempt, removes it.
+	if left := os.RemoveAll(dir); left != nil {
+		slog.WarnContext(ctx, "the renamed package could not be removed", "event", "update.leftover", "dir", dir, "error", left)
+	}
+	return err
 }
 
 // installedFrom is the name of the file that the release at path was installed

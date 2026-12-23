@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,6 +178,42 @@ func TestMSIApplyUsesTheNameTheReleaseWasInstalledFrom(t *testing.T) {
 				t.Error("the renamed package is left behind")
 			}
 		})
+	}
+}
+
+// What cannot be cleared away after a repair does not make the repair a failure.
+func TestMSIApplySucceedsWhenTheRenamedPackageStays(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, fakeMSIPath)
+	if err := os.WriteFile(path, []byte("package"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, properties: map[string]string{
+		"VersionString": "1.3.0", "PackageName": "renamed.msi",
+	}}, msiRun{exe: "new"})
+	run := m.run
+	m.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		// Windows deletes no file that is open, others none in a closed folder.
+		held, err := os.Open(args[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		chmod := func(perm fs.FileMode) error { return os.Chmod(filepath.Dir(args[1]), perm) }
+		if err = chmod(0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = chmod(0o700) })
+		return run(ctx, name, args...)
+	}
+	if err := m.Apply(t.Context(), path); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !exists(filepath.Join(dir, "as-installed")) {
+		t.Skip("nothing holds the renamed package here")
+	}
+	if got := installedExe(t, m); got != "new" {
+		t.Errorf("installed %q, want the package's", got)
 	}
 }
 
