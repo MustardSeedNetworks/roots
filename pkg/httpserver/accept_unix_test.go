@@ -129,3 +129,42 @@ func TestAProcessThatRanOutOfFilesAnswersAgain(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// The connections of a unix socket have no address, and are not all one sender.
+func TestAUnixSocketHasNoLimitForOneSender(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "roots") // t.TempDir is too long for a socket's name
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s")
+	raw, err := new(net.ListenConfig).Listen(t.Context(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := httpserver.PlaintextRedirect(raw, httpserver.RedirectOptions{Timeout: time.Minute})
+	defer func() { _ = ln.Close() }()
+	dialOne := func() net.Conn {
+		conn, dialErr := new(net.Dialer).DialContext(t.Context(), "unix", path)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		return conn
+	}
+	open := silentAndOpen(t, 100, dialOne, func() {
+		speaking := dialOne()
+		defer func() { _ = speaking.Close() }()
+		if _, writeErr := speaking.Write([]byte{0x16}); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			t.Fatal(acceptErr)
+		}
+		_ = conn.Close()
+	})
+	if open != 100 {
+		t.Fatalf("%d of 100 silent connections are still open", open)
+	}
+}

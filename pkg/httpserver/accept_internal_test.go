@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"testing"
 )
 
@@ -32,56 +31,73 @@ func open(conns []*fakeConn) int {
 	return n
 }
 
-func TestPendingConnsMakeRoom(t *testing.T) {
-	t.Parallel()
-	add := func(p *pendingConns, n int, from func(i int) string) []*fakeConn {
-		conns := make([]*fakeConn, n)
-		for i := range conns {
-			conns[i] = &fakeConn{from: from(i)}
-			p.add(conns[i])
-		}
-		return conns
+func addConns(p *pendingConns, n int, from func(i int) string) ([]*fakeConn, []*pendingConn) {
+	conns, places := make([]*fakeConn, n), make([]*pendingConn, n)
+	for i := range conns {
+		conns[i] = &fakeConn{from: from(i)}
+		places[i] = p.add(conns[i])
 	}
-	one := func(address string) func(int) string { return func(int) string { return address } }
+	return conns, places
+}
 
-	t.Run("one sender takes only its own places", func(t *testing.T) {
-		t.Parallel()
-		for name, from := range map[string]func(int) string{
-			"ipv4":             one("192.0.2.1"),
-			"one ipv6 network": func(i int) string { return fmt.Sprintf("2001:db8::%x", i+1) },
-		} {
-			var p pendingConns
-			other := add(&p, 1, one("192.0.2.9"))
-			flood := add(&p, 1000, from)
-			if open(flood) != maxPendingPerSender || !flood[0].closed || flood[999].closed || other[0].closed {
-				t.Errorf("%s: %d open, the other sender's closed: %t", name, open(flood), other[0].closed)
-			}
-		}
-	})
-	t.Run("the sender with the most makes room", func(t *testing.T) {
-		t.Parallel()
+func one(address string) func(int) string { return func(int) string { return address } }
+
+func TestOneSenderTakesOnlyItsOwnPlaces(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		from func(int) string
+		want int
+	}{
+		"ipv4":             {one("192.0.2.1"), maxPendingPerSender},
+		"one ipv6 network": {func(i int) string { return fmt.Sprintf("2001:db8::%x", i+1) }, maxPendingPerSender},
+		"loopback":         {one("127.0.0.1"), maxPending - 1},
+		"ipv6 loopback":    {one("::1"), maxPending - 1},
+	} {
 		var p pendingConns
-		add(&p, 3, one("192.0.2.9"))
-		many := add(&p, maxPendingPerSender, one("192.0.2.1"))
-		add(&p, 1000, func(i int) string { return fmt.Sprintf("198.51.%d.%d", i/250, i%250) })
-		if len(p.conns) != maxPending || open(many) >= maxPendingPerSender {
-			t.Fatalf("%d pending, %d of the busiest sender", len(p.conns), open(many))
+		other, _ := addConns(&p, 1, one("192.0.2.9"))
+		flood, _ := addConns(&p, 1000, tt.from)
+		if open(flood) != tt.want || !flood[0].closed || flood[999].closed || other[0].closed {
+			t.Errorf("%s: %d open, want %d; the other sender's closed: %t", name, open(flood), tt.want, other[0].closed)
 		}
-		last := add(&p, 1, one("192.0.2.77"))
-		if last[0].closed || slices.IndexFunc(p.conns, func(c pendingConn) bool { return c.Conn == last[0] }) < 0 {
-			t.Fatal("the newest connection got no place")
+	}
+}
+
+func TestTheSenderWithTheMostMakesRoom(t *testing.T) {
+	t.Parallel()
+	var p pendingConns
+	few, _ := addConns(&p, 3, one("192.0.2.9"))
+	many, _ := addConns(&p, maxPendingPerSender, one("192.0.2.1"))
+	addConns(&p, maxPending-maxPendingPerSender, func(i int) string { return fmt.Sprintf("198.51.100.%d", i) })
+	if len(p.conns) != maxPending || open(many) != maxPendingPerSender-3 || open(few) != 3 {
+		t.Fatalf("%d pending, %d of the busiest sender, %d of the other", len(p.conns), open(many), open(few))
+	}
+}
+
+// Those that speak give up their place, however many come from one address.
+func TestConnectionsThatSpeakAreNeverDropped(t *testing.T) {
+	t.Parallel()
+	var p pendingConns
+	silent, _ := addConns(&p, maxPendingPerSender-1, one("192.0.2.1"))
+	for range 100 {
+		conns, places := addConns(&p, 1, one("192.0.2.1"))
+		if !p.remove(places[0]) || conns[0].closed {
+			t.Fatal("a connection that spoke was dropped")
 		}
-	})
-	t.Run("a place is given up once", func(t *testing.T) {
-		t.Parallel()
-		var p pendingConns
-		conns := add(&p, 2, one("192.0.2.1"))
-		if !p.remove(conns[0]) || p.remove(conns[0]) {
-			t.Fatal("remove does not say whether the place was held")
-		}
-		p.closeAll()
-		if conns[0].closed || !conns[1].closed || p.remove(conns[1]) {
-			t.Fatal("closeAll closes what is pending, and only that")
-		}
-	})
+	}
+	if open(silent) != maxPendingPerSender-1 || p.held[senderOf(silent[0].RemoteAddr())] != maxPendingPerSender-1 {
+		t.Fatalf("%d open, held %v", open(silent), p.held)
+	}
+}
+
+func TestAPlaceIsGivenUpOnce(t *testing.T) {
+	t.Parallel()
+	var p pendingConns
+	conns, places := addConns(&p, 2, one("192.0.2.1"))
+	if !p.remove(places[0]) || p.remove(places[0]) {
+		t.Fatal("remove does not say whether the place was held")
+	}
+	p.closeAll()
+	if conns[0].closed || !conns[1].closed || p.remove(places[1]) || len(p.held) != 0 {
+		t.Fatal("closeAll closes what is pending, and only that")
+	}
 }

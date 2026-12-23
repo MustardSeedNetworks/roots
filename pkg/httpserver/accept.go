@@ -24,6 +24,9 @@ const (
 // does. What Accept still returns is final, a closed listener included. It is
 // for a loop of a product's own over Accept; [Listen] has it built in.
 //
+// A deadline set on ln is such an error too, so it does not end the loop. Close
+// does, also during a pause.
+//
 // logger, when non-nil, gets a warning about such errors, at most one a minute.
 func RetryAccept(ln net.Listener, logger *slog.Logger) net.Listener {
 	return &retryingListener{Listener: ln, logger: logger, closed: make(chan struct{})}
@@ -87,61 +90,83 @@ const (
 // timeout, while a client that speaks gives up its place at once.
 type pendingConns struct {
 	mu    sync.Mutex
-	conns []pendingConn // oldest first
+	conns []*pendingConn // oldest first
+	held  map[netip.Prefix]int
 }
 
 type pendingConn struct {
 	net.Conn
-	sender netip.Prefix
+	sender netip.Prefix // not valid for anything but TCP
 }
 
-func (p *pendingConns) add(conn net.Conn) {
-	sender := senderOf(conn.RemoteAddr())
+// limited is whether the places of c's sender are limited. A local proxy has all
+// its clients at the loopback address, and another kind of socket has no address
+// to tell senders apart.
+func (c *pendingConn) limited() bool { return c.sender.IsValid() && !c.sender.Addr().IsLoopback() }
+
+func (p *pendingConns) add(conn net.Conn) *pendingConn {
+	c := &pendingConn{conn, senderOf(conn.RemoteAddr())}
+	if old := p.place(c); old != nil {
+		_ = old.Close()
+	}
+	return c
+}
+
+// place gives c a place, and returns the connection that lost its own for it.
+func (p *pendingConns) place(c *pendingConn) *pendingConn {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	held := map[netip.Prefix]int{}
-	for _, c := range p.conns {
-		held[c.sender]++
-	}
-	drop := -1
+	var old *pendingConn
 	switch {
-	case held[sender] >= maxPendingPerSender:
-		drop = slices.IndexFunc(p.conns, func(c pendingConn) bool { return c.sender == sender })
+	case c.limited() && p.held[c.sender] >= maxPendingPerSender:
+		old = p.conns[slices.IndexFunc(p.conns, func(o *pendingConn) bool { return o.sender == c.sender })]
 	case len(p.conns) >= maxPending:
-		most := 0
-		for i, c := range p.conns {
-			if held[c.sender] > most {
-				most, drop = held[c.sender], i
+		old = p.conns[0]
+		for _, o := range p.conns {
+			if p.held[o.sender] > p.held[old.sender] {
+				old = o
 			}
 		}
 	}
-	if drop >= 0 {
-		_ = p.conns[drop].Close()
-		p.conns = slices.Delete(p.conns, drop, drop+1)
+	if old != nil {
+		p.drop(old)
 	}
-	p.conns = append(p.conns, pendingConn{conn, sender})
+	if p.held == nil {
+		p.held = map[netip.Prefix]int{}
+	}
+	p.conns = append(p.conns, c)
+	p.held[c.sender]++
+	return old
 }
 
-// remove gives up conn's place. It is false if conn had to make room, or was
-// closed with the listener.
-func (p *pendingConns) remove(conn net.Conn) bool {
+// remove gives up c's place. It is false if c had to make room, or was closed
+// with the listener.
+func (p *pendingConns) remove(c *pendingConn) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	i := slices.IndexFunc(p.conns, func(c pendingConn) bool { return c.Conn == conn })
+	return p.drop(c)
+}
+
+func (p *pendingConns) drop(c *pendingConn) bool {
+	i := slices.Index(p.conns, c)
 	if i < 0 {
 		return false
 	}
 	p.conns = slices.Delete(p.conns, i, i+1)
+	if p.held[c.sender]--; p.held[c.sender] == 0 {
+		delete(p.held, c.sender)
+	}
 	return true
 }
 
 func (p *pendingConns) closeAll() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, c := range p.conns {
+	conns := p.conns
+	p.conns, p.held = nil, nil
+	p.mu.Unlock()
+	for _, c := range conns {
 		_ = c.Close()
 	}
-	p.conns = nil
 }
 
 func senderOf(remote net.Addr) netip.Prefix {
@@ -151,7 +176,7 @@ func senderOf(remote net.Addr) netip.Prefix {
 	}
 	addr := tcp.AddrPort().Addr().Unmap()
 	bits := addr.BitLen()
-	if addr.Is6() {
+	if addr.Is6() && !addr.IsLoopback() {
 		bits = ipv6SenderBits
 	}
 	sender, _ := addr.Prefix(bits)

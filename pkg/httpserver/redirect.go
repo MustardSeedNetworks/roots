@@ -62,7 +62,9 @@ type RedirectOptions struct {
 // The peek runs per connection in its own goroutine, so a silent plaintext
 // connection cannot stall the TLS clients queued behind it. The number of
 // connections waiting for that is bounded, in all and for one sender, and an
-// error of Accept that passes is retried ([RetryAccept]).
+// error of Accept that passes is retried ([RetryAccept]). A sender is an address,
+// or an IPv6 /64, so everybody behind one load balancer or NAT counts as one.
+// Loopback and sockets other than TCP have only the bound for all.
 func PlaintextRedirect(ln net.Listener, opts RedirectOptions) net.Listener {
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultRedirectTimeout
@@ -106,19 +108,20 @@ func (r *redirectListener) pump() {
 			r.wg.Wait()
 			return
 		}
-		r.pending.add(conn)
+		pending := r.pending.add(conn)
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
-			r.classify(conn)
+			r.classify(pending)
 		}()
 	}
 }
 
 // classify peeks the first byte and either delivers the connection to Accept
 // or answers the redirect and closes it.
-func (r *redirectListener) classify(conn net.Conn) {
-	defer r.pending.remove(conn)
+func (r *redirectListener) classify(pending *pendingConn) {
+	defer r.pending.remove(pending)
+	conn := pending.Conn
 
 	if deadlineErr := conn.SetReadDeadline(time.Now().Add(r.opts.Timeout)); deadlineErr != nil {
 		_ = conn.Close()
@@ -137,7 +140,7 @@ func (r *redirectListener) classify(conn net.Conn) {
 			_ = conn.Close()
 			return
 		}
-		if !r.pending.remove(conn) {
+		if !r.pending.remove(pending) {
 			return
 		}
 		select {

@@ -82,27 +82,33 @@ func TestClosingEndsTheWaitAfterATemporaryError(t *testing.T) {
 	}
 }
 
-// One sender that opens connections and says nothing keeps a bounded number of
-// them, and a client that speaks still gets through.
-func TestAFloodOfSilentConnectionsIsBounded(t *testing.T) {
-	addr, client := wrapped(t, httpserver.RedirectOptions{Timeout: time.Minute})
-	const flood = 200
-	silent := make([]net.Conn, flood)
-	for i := range silent {
-		silent[i] = dial(t, addr)
-		defer func() { _ = silent[i].Close() }()
+// silentAndOpen dials the listener that many times, says nothing, lets a client
+// that speaks through, and counts the silent connections that are left.
+func silentAndOpen(t *testing.T, silent int, dialOne func() net.Conn, speak func()) int {
+	t.Helper()
+	conns := make([]net.Conn, silent)
+	for i := range conns {
+		conns[i] = dialOne()
+		defer func() { _ = conns[i].Close() }()
 	}
-	resp := get(t, client, "https://localhost:"+portOf(t, addr)+"/ping")
-	_ = resp.Body.Close()
-
+	speak()
 	open := 0
-	for _, conn := range silent {
-		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+	for _, conn := range conns {
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
 		if _, err := conn.Read(make([]byte, 1)); errors.Is(err, os.ErrDeadlineExceeded) {
 			open++
 		}
 	}
-	if open == 0 || open > 64 {
-		t.Fatalf("%d of %d silent connections are still open; want some, and at most 64", open, flood)
+	return open
+}
+
+// Loopback has no limit of its own, and the limit for all holds.
+func TestAFloodOfSilentConnectionsIsBounded(t *testing.T) {
+	addr, client := wrapped(t, httpserver.RedirectOptions{Timeout: time.Minute})
+	open := silentAndOpen(t, 400, func() net.Conn { return dial(t, addr) }, func() {
+		_ = get(t, client, "https://localhost:"+portOf(t, addr)+"/ping").Body.Close()
+	})
+	if open < 200 || open > 256 {
+		t.Fatalf("%d of 400 silent connections are still open; want at most 256, and not far fewer", open)
 	}
 }
