@@ -109,9 +109,19 @@ type Updater struct {
 	// oneByOne makes a restore move entries where it could swap directories,
 	// for tests.
 	oneByOne bool
+	// noExchange makes the swap itself fail, once everything for it is ready, as
+	// on a file system that has none. It is for tests.
+	noExchange bool
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
+}
+
+func (u *Updater) log() *slog.Logger {
+	if u.Log != nil {
+		return u.Log
+	}
+	return slog.Default()
 }
 
 // Run answers the waiting request, or the automatic install mode when none is
@@ -128,10 +138,7 @@ type Updater struct {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	base := u.Log
-	if base == nil {
-		base = slog.Default()
-	}
+	base := u.log()
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
 	if u.request != nil {

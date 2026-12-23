@@ -217,16 +217,19 @@ func TestKeptNames(t *testing.T) {
 // is asked for, it ends with the state and the release of one version.
 func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 	for name, tc := range map[string]struct {
-		unhealthy string // a release that never comes up, so the rollback goes forward again
-		install   bool   // the second run is an install request, not a rollback
-		oneByOne  bool   // the data directory cannot be swapped in one step
+		unhealthy  string // a release that never comes up, so the rollback goes forward again
+		install    bool   // the second run is an install request, not a rollback
+		oneByOne   bool   // the data directory cannot be swapped in one step
+		noExchange bool   // nor can it, which only the attempt shows
 	}{
-		"rollback":                        {},
-		"asked to install":                {install: true},
-		"rollback that fails":             {unhealthy: "0.28.0"},
-		"fails, then an install":          {unhealthy: "0.28.0", install: true},
-		"rollback, one by one":            {oneByOne: true},
-		"rollback that fails, one by one": {unhealthy: "0.28.0", oneByOne: true},
+		"rollback":                         {},
+		"asked to install":                 {install: true},
+		"rollback that fails":              {unhealthy: "0.28.0"},
+		"fails, then an install":           {unhealthy: "0.28.0", install: true},
+		"rollback, one by one":             {oneByOne: true},
+		"rollback that fails, one by one":  {unhealthy: "0.28.0", oneByOne: true},
+		"rollback, no exchange":            {noExchange: true},
+		"rollback that fails, no exchange": {unhealthy: "0.28.0", noExchange: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -236,6 +239,9 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 				f.healthy = func(version string) bool { return version != tc.unhealthy }
 				if tc.oneByOne {
 					update.SetOneByOne(f.updater)
+				}
+				if tc.noExchange {
+					update.SetNoExchange(f.updater)
 				}
 				f.updater.AfterRestore = adapting(t, f)
 				requestRollback(t, f.dataDir)
@@ -254,7 +260,7 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 					break
 				}
 				f.assertLive(t, true)
-				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && runtime.GOOS != "windows" {
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && !tc.noExchange && runtime.GOOS != "windows" {
 					t.Errorf("step %d: the data directory was not swapped in one step: %v", steps, err)
 				}
 				assertSecondRun(t, f, steps, tc.install, tc.unhealthy)
@@ -452,5 +458,29 @@ func TestAfterRestoreOnAFailedUpdate(t *testing.T) {
 	}
 	if left := f.leftovers(t); len(left) != 0 {
 		t.Errorf("left behind %v", left)
+	}
+}
+
+// On a disk that takes Lists and lists for the same name, a restored Lists would
+// land on the kept lists. That is refused while nothing has been moved.
+func TestARestoreThatWouldMeetAKeptEntryMovesNothing(t *testing.T) {
+	f := keeping(t)
+	prepared := t.TempDir()
+	writeFile(t, filepath.Join(prepared, "Lists"), "restored")
+	if _, err := os.Lstat(filepath.Join(f.dataDir, "Lists")); err != nil {
+		t.Skip("this disk tells Lists from lists")
+	}
+	ready, err := os.OpenRoot(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	live, err := os.OpenRoot(f.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if incoming, outgoing, planErr := update.PlannedMoves(f.updater, ready, live); planErr == nil {
+		t.Errorf("planned to move %v in and %v out", incoming, outgoing)
 	}
 }
