@@ -491,6 +491,9 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	if err == nil {
 		err = atomicfile.WriteFile(filepath.Join(dir, holdName), append(held, '\n'), 0o600)
 	}
+	if err == nil {
+		err = u.wentBackTo(point.Version)
+	}
 	if err != nil {
 		return err
 	}

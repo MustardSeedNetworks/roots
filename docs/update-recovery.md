@@ -30,9 +30,11 @@ product's own directory in there, `/var/db` where other accounts can write to
 v0.76.1 or earlier keep it beside the data directory instead. The steps below
 look in all of these places.
 
-The first run of a later version moves such an older directory, once. If the log
-says `event=update.old_folder_ignored` and the directory is one you know, move it
-to the place the log names and run the update again.
+The first run of a later version moves such an older directory. After that it is
+moved only when a rollback, or an update that was undone, went back to the
+version that made it. If the log says `event=update.old_folder_ignored` and the
+directory is one you know, move it to the place the log names and run the update
+again.
 
 Do not remove that directory, and do not uninstall the product the ordinary way
 first: it holds the only whole copy of your data from before the update.
