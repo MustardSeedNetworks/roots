@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -51,24 +52,35 @@ func (msiPackage) Command() (string, error) {
 	return filepath.Join(system, "msiexec.exe"), nil
 }
 
+// Installed lists the product's packages.
 func (p msiPackage) Installed() ([]string, error) {
 	upgrade, err := windows.UTF16PtrFromString(p.upgradeCode)
 	if err != nil {
 		return nil, err
 	}
 	related := msiProc("MsiEnumRelatedProductsW")
+	return relatedProducts(func(index uintptr, code *uint16) windows.Errno {
+		status, _, _ := related.Call(uintptr(unsafe.Pointer(upgrade)), 0, index, uintptr(unsafe.Pointer(code)))
+		return windows.Errno(status)
+	})
+}
+
+// relatedProducts asks product for one code after another. Windows Installer
+// keeps its place in the list per thread: a goroutine that moved to another one
+// between two calls would be told that the parameter is incorrect.
+func relatedProducts(product func(index uintptr, code *uint16) windows.Errno) ([]string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	var codes []string
 	for index := uintptr(0); ; index++ {
 		var code [productCodeLength]uint16
-		status, _, _ := related.Call(
-			uintptr(unsafe.Pointer(upgrade)), 0, index, uintptr(unsafe.Pointer(&code[0])))
-		switch windows.Errno(status) {
+		switch status := product(index, &code[0]); status {
 		case windows.ERROR_SUCCESS:
 			codes = append(codes, windows.UTF16ToString(code[:]))
 		case windows.ERROR_NO_MORE_ITEMS:
 			return codes, nil
 		default:
-			return nil, fmt.Errorf("list the installed packages: %w", windows.Errno(status))
+			return nil, fmt.Errorf("list the installed packages: %w", status)
 		}
 	}
 }
