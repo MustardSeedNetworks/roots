@@ -24,9 +24,9 @@ func flushTree(dst *os.Root, _ []string) error { return syncFS(dst.Name()) }
 // update must not be called finished while its program could still turn out
 // empty after a power cut. It names the file systems, because a plain sync also
 // waits for every other one on the host, a network mount that is down included.
-func flushInstalled(dataDir string) error {
+func flushInstalled(dataDir, place string) error {
 	var problems []error
-	for _, path := range []string{filepath.Dir(dataDir), "/var/lib", "/usr", "/etc"} {
+	for _, path := range []string{filepath.Dir(dataDir), place, "/var/lib", "/usr", "/etc"} {
 		if err := syncFS(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			problems = append(problems, err)
 		}

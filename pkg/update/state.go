@@ -17,7 +17,7 @@ import (
 
 // The state copy makes a database migration by the new version undoable
 // along with the binary (niac-go#2092). It is taken with the service stopped
-// and lives beside the data directory. The instance lock is left out of the copy, because a daemon
+// and lives in the verb's own place ([workPlace]). The instance lock is left out of the copy, because a daemon
 // holds it (a held lock cannot be read on Windows). The run lock is left out both ways: the update holds it
 // on the open file, and swapping the file underneath would let the restarted
 // daemon lock a different inode. Every path is resolved through an os.Root,

@@ -101,10 +101,7 @@ func (u *Updater) resumeService(ctx context.Context, log *slog.Logger, dir strin
 }
 
 func (u *Updater) savedEnvironment(dir string) ([]string, error) {
-	if err := checkPrivateDir(dir, u.DataDirTrust); err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(dir)
+	root, err := openPrivateDir(dir, u.DataDirTrust)
 	if err != nil {
 		return nil, err
 	}
@@ -198,12 +195,11 @@ func (u *Updater) saveUnsettled(from, to string) error {
 	return nil
 }
 
-// cutShortUpdate finds a marked attempt beside the data directory. Only a
+// cutShortUpdate finds a marked attempt in the verb's place. Only a
 // directory that is the verb's own counts: anyone may be able to create one
 // there.
 func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
-	parent := filepath.Dir(u.DataDir)
-	entries, err := os.ReadDir(parent)
+	entries, err := os.ReadDir(u.place)
 	if err != nil {
 		return "", attempt{}, false
 	}
@@ -211,7 +207,7 @@ func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), u.stagingPrefix()) {
 			continue
 		}
-		dir := filepath.Join(parent, entry.Name())
+		dir := filepath.Join(u.place, entry.Name())
 		if readPrivate(dir, attemptName, u.DataDirTrust, &a) == nil {
 			return dir, a, true
 		}
@@ -223,13 +219,53 @@ func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
 // decides itself whether its scheduled run has anything to do ([Due]) asks this
 // first: such a run has, whatever the mode is and with no request waiting.
 func Unfinished(product Product, dataDir string, trust securedir.Options) bool {
-	return (&Updater{Product: product, DataDir: dataDir, DataDirTrust: trust}).unfinished()
+	u, err := lookAt(product, dataDir, "", trust)
+	return err == nil && u.unfinished()
+}
+
+// lookAt is an Updater that only answers what earlier runs left behind. running
+// may be empty where it is not known.
+func lookAt(product Product, dataDir, running string, trust securedir.Options) (*Updater, error) {
+	u := &Updater{Product: product, DataDir: dataDir, DataDirTrust: trust, Running: running}
+	return u, u.findPlace()
 }
 
 // unfinished reports an update or a rollback that was cut short.
 func (u *Updater) unfinished() bool {
-	_, _, found := u.cutShortUpdate()
-	return found || u.revertCutShort()
+	dir, _ := u.unfinishedFolder()
+	return dir != ""
+}
+
+// unfinishedFolder is the folder an update or a rollback that was cut short is
+// finished from, or empty. Only the verb's own folders count, never what the
+// service account can write.
+func (u *Updater) unfinishedFolder() (string, error) {
+	if _, err := os.ReadDir(u.place); err != nil {
+		return "", err
+	}
+	if work, _, found := u.cutShortUpdate(); found {
+		return work, nil
+	}
+	if u.revertCutShort() {
+		return u.rollbackDir(), nil
+	}
+	old, err := u.oldFolders()
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range old {
+		if u.mayTake(dir) && (u.cutShortIn(dir) || u.revertCutShortIn(dir)) {
+			return dir, nil
+		}
+	}
+	return "", nil
+}
+
+// cutShortIn reports a marked attempt in dir.
+func (u *Updater) cutShortIn(dir string) bool {
+	var a attempt
+	return strings.HasPrefix(filepath.Base(dir), u.stagingPrefix()) &&
+		readPrivate(dir, attemptName, u.DataDirTrust, &a) == nil
 }
 
 // comesUp reports whether version is running healthy, starting the service if
@@ -291,7 +327,7 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	if !u.comesUp(ctx, log, running) {
 		return fmt.Errorf("%s was installed since, but does not come up", running)
 	}
-	return flushInstalled(u.DataDir)
+	return flushInstalled(u.DataDir, u.place)
 }
 
 // resume settles the attempt in work. It runs under the run lock.
@@ -332,7 +368,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
 			return "", err
 		}
-		if err := flushInstalled(u.DataDir); err != nil {
+		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return "", err
 		}
 		return "", errors.Join(

@@ -118,12 +118,10 @@ func makePrivateDir(path string, trust securedir.Options) error {
 	return securedir.Ensure(canonical, trust)
 }
 
-// checkPrivateDir refuses dir unless it, and everything in it, is owned and
-// writable by trusted principals only.
-func checkPrivateDir(dir string, trust securedir.Options) error {
-	if _, err := os.Lstat(dir); err != nil {
-		return err
-	}
+// checkOpenedPrivateDir refuses dir unless it, and everything in it, is owned and
+// writable by trusted principals only. It goes by the path: only
+// administrators can replace a directory that securedir made.
+func checkOpenedPrivateDir(_ *os.Root, dir string, trust securedir.Options) error {
 	parent, err := securedir.Canonical(filepath.Dir(dir), trust)
 	if err == nil {
 		err = securedir.Verify(filepath.Join(parent, filepath.Base(dir)), trust)

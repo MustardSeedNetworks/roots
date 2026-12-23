@@ -27,11 +27,18 @@ var (
 // a command run as root calls it before it gives root up (pkg/runas), and
 // [HoldData] after.
 func CheckFinished(p Product, dataDir string, trust securedir.Options) error {
+	if u, err := lookAt(p, dataDir, "", trust); err == nil {
+		switch running, err := u.updateRunning(); {
+		case running:
+			return ErrDataInUse
+		case err != nil && (Privileged() || !errors.Is(err, fs.ErrPermission)):
+			// Only the service's own account cannot look. HoldData still finds the
+			// run lock held.
+			return fmt.Errorf("see whether an update is running: %w", err)
+		}
+	}
 	if !Unfinished(p, dataDir, trust) {
 		return nil
-	}
-	if runLockIsHeld(dataDir) {
-		return ErrDataInUse
 	}
 	return fmt.Errorf("%w: %s to finish it, then run this command again", ErrUnfinished, p.runUpdate())
 }
@@ -63,23 +70,4 @@ func HoldData(p Product, dataDir string) (release func(), err error) {
 		return nil, err
 	}
 	return release, nil
-}
-
-// runLockIsHeld asks without creating the lock file.
-func runLockIsHeld(dataDir string) bool {
-	root, err := OpenDataDir(dataDir)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	file, err := openExistingRunLock(root)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	locked, err := tryLock(file)
-	if locked {
-		_ = unlock(file)
-	}
-	return err == nil && !locked
 }

@@ -21,7 +21,18 @@ service.
 The new release's program may not run at all, and then it cannot settle
 anything. The package of the release you had is still on the host, already
 verified, in a hidden directory named `.<product>-update-` and some letters,
-beside the data directory. Put it back by hand, then let it settle the rest.
+which only root can open. Put it back by hand, then let it settle the rest.
+
+That directory is in the nearest one above the data directory that only root can
+change: `/var/lib` for the Linux packages. On macOS it is `/usr/local` or the
+product's own directory in there, `/var/db` where other accounts can write to
+`/usr/local`, or `/Users` for data in your home. Releases built with roots
+v0.76.1 or earlier keep it beside the data directory instead. The steps below
+look in all of these places.
+
+The first run of a later version moves such an older directory, once. If the log
+says `event=update.old_folder_ignored` and the directory is one you know, move it
+to the place the log names and run the update again.
 
 Do not remove that directory, and do not uninstall the product the ordinary way
 first: it holds the only whole copy of your data from before the update.
@@ -69,7 +80,8 @@ sudo test -f "$old" &&
 shell (`sudo -i`) it is root's.
 
 ```sh
-old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 \
+old=$(sudo find /usr/local ~/Library/Application\ Support \
+  $(sudo find /Users /var/db -maxdepth 1 -name '.<product>-update-*') -maxdepth 4 \
   -path '*/.<product>-update-*/<version>/*.pkg' -user root -type f)
 sudo test -f "$old" &&
   sudo installer -target / -pkg "$old" &&
