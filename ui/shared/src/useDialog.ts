@@ -6,6 +6,11 @@
  * It folds in stem's and niac's `useFocusTrap` so these files import no product
  * code.
  *
+ * A browser drops focus from an element that is disabled or removed, and gives
+ * it to the page, where neither Tab nor Escape reaches the panel. A button that
+ * is disabled while it works does that, so the panel takes the focus instead;
+ * with one dialog over another, the top one's panel.
+ *
  * Focus moves in a layout effect, so it is inside the dialog from the commit
  * that shows it: no frame, and no passive-effect gap an e2e can land in.
  *
@@ -65,6 +70,16 @@ function rememberActivation(event: Event) {
 if (typeof document !== 'undefined') {
   document.addEventListener('click', rememberActivation, true);
   document.addEventListener('keydown', rememberActivation, true);
+}
+
+/** The panels of the open dialogs, the top one last. */
+const openPanels: HTMLElement[] = [];
+
+function keepFocus() {
+  const { activeElement } = document;
+  if (!activeElement || activeElement === document.body || activeElement.matches(':disabled')) {
+    openPanels.at(-1)?.focus();
+  }
 }
 
 /** Elements Tab can reach inside `root`, in document order; hidden subtrees do not count. */
@@ -131,10 +146,27 @@ export function useDialog(
       (panel ? tabbables(panel)[0] : undefined) ??
       panel;
     target?.focus();
+    const observer = new MutationObserver(keepFocus);
+    if (panel) {
+      openPanels.push(panel);
+      observer.observe(panel, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['disabled'],
+      });
+    }
     return () => {
+      observer.disconnect();
+      if (panel) {
+        openPanels.splice(openPanels.indexOf(panel), 1);
+      }
       document.body.style.overflow = overflow;
       if (opener?.isConnected) {
         opener.focus();
+      }
+      if (document.activeElement !== opener) {
+        openPanels.at(-1)?.focus();
       }
     };
   }, [open, returnFocusRef]);

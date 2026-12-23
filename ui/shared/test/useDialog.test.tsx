@@ -392,6 +392,119 @@ function Timed() {
   );
 }
 
+type Loss = 'disable' | 'disable its group' | 'remove';
+
+/** A button that is disabled, or goes, when it is pressed. */
+function Lossy({ how, name = 'work' }: { how: Loss; name?: string }) {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <fieldset disabled={pressed && how === 'disable its group'}>
+      {pressed && how === 'remove' ? null : (
+        <button
+          type="button"
+          disabled={pressed && how === 'disable'}
+          onClick={() => setPressed(true)}
+        >
+          {name}
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
+/** Focuses and presses a button, as a keyboard or a Chromium click does. */
+async function press(name: string) {
+  const button = screen.getByRole('button', { name });
+  await act(async () => {
+    button.focus();
+    button.click();
+  });
+}
+
+function Stacked({ openerGoes }: { openerGoes: boolean }) {
+  const [isOpen, setOpen] = useState(false);
+  const [gone, setGone] = useState(false);
+  const inner = useDialog(isOpen, () => setOpen(false));
+  return (
+    <>
+      <Host>
+        {gone ? null : (
+          <button type="button" onClick={() => setOpen(true)}>
+            ask
+          </button>
+        )}
+      </Host>
+      {isOpen ? (
+        <div
+          ref={inner.panelRef}
+          role="alertdialog"
+          aria-label="inner"
+          tabIndex={-1}
+          onKeyDown={inner.onKeyDown}
+        >
+          <Lossy how="disable" name="confirm" />
+          <button type="button" onClick={() => setGone(openerGoes)}>
+            apply
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+describe('useDialog when the focused element is lost', () => {
+  it.each<Loss>(['disable', 'disable its group', 'remove'])(
+    'keeps focus on the panel and Escape working (%s)',
+    async (how) => {
+      render(
+        <Host>
+          <Lossy how={how} />
+        </Host>,
+      );
+      open();
+      await press('work');
+      expect(document.activeElement).toBe(panel());
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    },
+  );
+
+  it('leaves focus alone when another element is disabled', async () => {
+    render(
+      <Host>
+        <input aria-label="name" />
+        <Lossy how="disable" />
+      </Host>,
+    );
+    open();
+    const field = screen.getByLabelText('name');
+    await act(async () => screen.getByRole('button', { name: 'work' }).click());
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'work' }).disabled).toBe(true);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('gives focus to the top dialog, not the one under it', async () => {
+    render(<Stacked openerGoes={false} />);
+    open();
+    await press('ask');
+    await press('confirm');
+    expect(document.activeElement).toBe(screen.getByRole('alertdialog'));
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement?.textContent).toBe('ask');
+  });
+
+  it('gives focus to the dialog under it when the top one closes and its opener is gone', async () => {
+    render(<Stacked openerGoes />);
+    open();
+    await press('ask');
+    await press('apply');
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(panel());
+  });
+});
+
 describe('useDialog opener for a dialog that mounts on click', () => {
   it('returns focus to the opener when the click did not focus it (WebKit)', () => {
     render(<MountOnClick />);
