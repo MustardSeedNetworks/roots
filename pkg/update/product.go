@@ -91,12 +91,13 @@ func checkKept(names []string) error {
 }
 
 // Policy is the product's release identity: every bundle must be signed by
-// its repository's release workflow at the target tag.
+// its repository's release workflow at the target tag. That workflow uploads the
+// provenance under the name given here: the two change together.
 func (p Product) Policy() release.Policy {
 	return release.Policy{
 		Repository:      p.Repository,
 		Workflow:        ReleaseWorkflow,
-		ProvenanceAsset: p.Name + "-slsa-provenance.intoto.jsonl",
+		ProvenanceAsset: p.Name + "-provenance.intoto.jsonl",
 	}
 }
 
