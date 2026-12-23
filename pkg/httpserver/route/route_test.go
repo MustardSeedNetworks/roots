@@ -74,6 +74,7 @@ func tracedConfig(tr *trace, mgr *csrf.Manager) route.Config {
 		MaxBodyBytes: defaultBody,
 		Logger:       slog.New(slog.DiscardHandler),
 		Auth:         tr.layer("auth"),
+		AuthAgain:    tr.layer("auth again"),
 		CSRF:         mgr,
 		Scope:        func(s string) route.Middleware { return tr.layer("scope:" + s) },
 		Feature:      func(f string) route.Middleware { return tr.layer("feature:" + f) },
@@ -359,7 +360,7 @@ func TestManifest(t *testing.T) {
 		{Path: "/api/v1/topology", Handler: ok(tr), Methods: []string{http.MethodGet}, Auth: true},
 		{
 			Path: "/api/v1/config/import", Handler: ok(tr), Methods: []string{http.MethodPost},
-			MaxBodyBytes: 4 << 20, Auth: true, CSRF: true, Scope: "admin", Limiter: "write",
+			MaxBodyBytes: 4 << 20, Auth: true, SelfRecheck: true, CSRF: true, Scope: "admin", Limiter: "write",
 		},
 		{Path: "GET /api/v1/reports", Handler: ok(tr), Auth: true, Feature: "reports"},
 		{Path: "/api/", Handler: ok(tr), Auth: true, Hidden: true},
@@ -379,7 +380,7 @@ func TestManifest(t *testing.T) {
 		{Path: "/api/v1/topology", Methods: []string{"GET"}, MaxBodyBytes: defaultBody, Auth: true},
 		{
 			Path: "/api/v1/config/import", Methods: []string{"POST"}, MaxBodyBytes: 4 << 20,
-			Auth: true, CSRF: true, Scope: "admin", RateLimited: true,
+			Auth: true, SelfRecheck: true, CSRF: true, Scope: "admin", RateLimited: true,
 		},
 		{Path: "/api/v1/reports", Methods: []string{"GET"}, MaxBodyBytes: defaultBody, Auth: true, Feature: "reports"},
 		{Path: "/api/", MaxBodyBytes: defaultBody, Auth: true, Hidden: true},
@@ -395,7 +396,6 @@ func TestManifest(t *testing.T) {
 	if !slices.EqualFunc(got, g.Policies(), policyEqual) {
 		t.Error("ServeManifest and Policies disagree")
 	}
-
 }
 
 // TestMethodPrefixIsEnforcedByTheMux: a method-prefixed pattern gets no method
@@ -416,7 +416,7 @@ func TestMethodPrefixIsEnforcedByTheMux(t *testing.T) {
 
 func policyEqual(a, b route.Policy) bool {
 	return a.Path == b.Path && slices.Equal(a.Methods, b.Methods) && a.MaxBodyBytes == b.MaxBodyBytes &&
-		a.Auth == b.Auth && a.CSRF == b.CSRF && a.Scope == b.Scope && a.Feature == b.Feature &&
+		a.Auth == b.Auth && a.SelfRecheck == b.SelfRecheck && a.CSRF == b.CSRF && a.Scope == b.Scope && a.Feature == b.Feature &&
 		a.RateLimited == b.RateLimited && a.Hidden == b.Hidden
 }
 
@@ -441,6 +441,7 @@ func TestRegisterRefusesUnservableRoutes(t *testing.T) {
 		{"methods on a prefixed pattern", route.Route{Path: "GET /a", Handler: h, Methods: []string{"GET"}}, "method-prefixed"},
 		{"unknown method prefix", route.Route{Path: "FETCH /a", Handler: h}, "unknown method prefix"},
 		{"relative path", route.Route{Path: "a", Handler: h}, "must start with /"},
+		{"self-recheck without auth", route.Route{Path: "/a", Handler: h, SelfRecheck: true}, "SelfRecheck set without Auth"},
 		{"negative body cap", route.Route{Path: "/a", Handler: h, MaxBodyBytes: -1}, "negative MaxBodyBytes"},
 	}
 	for _, tt := range tests {

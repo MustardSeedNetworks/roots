@@ -12,12 +12,17 @@
 //
 // Per route, outermost first:
 //
-//	limiter → auth → method gate → CSRF → feature → scope → body cap → handler
+//	limiter → auth → method gate → CSRF → feature → scope → body cap →
+//	auth and scope again → handler
 //
 // The cheapest refusal runs first: a flood is refused before the token is
 // parsed, an unauthenticated caller learns nothing about which methods a route
 // takes, a wrong method answers 405 before a CSRF token is demanded, and the
 // body cap sits closest to the handler so the body is capped before any read.
+// On a state-changing Auth route the body is read before the handler runs, and
+// auth and scope are then checked again, so the handler acts for a caller who
+// is admitted now. A body too large to hold is the handler's to check
+// ([Route.SelfRecheck]).
 // Around the whole mux, [Registrar.Handler] adds a request ID, an access log
 // line and panic recovery.
 //
@@ -26,6 +31,7 @@
 package route
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -67,6 +73,10 @@ type Route struct {
 	// CSRF requires a valid per-session token on state-changing methods.
 	CSRF bool
 
+	// SelfRecheck leaves the body to the handler, which must call [Recheck]
+	// once it has read it. A state-changing Auth route needs it when its body
+	// cap is over [MaxBufferedBody].
+	SelfRecheck bool
 	// Scope is the minimum role or token scope the route requires, as
 	// Config.Scope interprets it. Empty means none.
 	Scope string
@@ -102,6 +112,13 @@ type Config struct {
 	// Auth admits authenticated requests. Required by any Route.Auth.
 	Auth Middleware
 
+	// AuthAgain is Auth for a request Auth has already admitted, run once its
+	// body has been read. It reads the session's or token's state afresh and
+	// puts on the context what Auth does, but does nothing meant to happen once
+	// per request, such as counting it. Required by any state-changing
+	// Route.Auth.
+	AuthAgain Middleware
+
 	// CSRF holds the per-session tokens. Required by any Route.CSRF.
 	CSRF *csrf.Manager
 
@@ -132,6 +149,7 @@ type Policy struct {
 	// MaxBodyBytes is the effective cap, default applied.
 	MaxBodyBytes int64  `json:"maxBodyBytes,omitempty"`
 	Auth         bool   `json:"auth"`
+	SelfRecheck  bool   `json:"selfRecheck,omitempty"`
 	CSRF         bool   `json:"csrf"`
 	Scope        string `json:"scope,omitempty"`
 	Feature      string `json:"feature,omitempty"`
@@ -182,6 +200,7 @@ func (g *Registrar) Register(rt Route) {
 		Methods:      methods,
 		MaxBodyBytes: rt.MaxBodyBytes,
 		Auth:         rt.Auth,
+		SelfRecheck:  rt.SelfRecheck,
 		CSRF:         rt.CSRF,
 		Scope:        rt.Scope,
 		Feature:      rt.Feature,
@@ -190,10 +209,17 @@ func (g *Registrar) Register(rt Route) {
 	})
 
 	// Built innermost first.
-	h := bodyLimited(rt.MaxBodyBytes, rt.Handler)
+	guarded := rt.Auth && mayChangeState(methods)
+	scope := func(next http.Handler) http.Handler { return next }
 	if rt.Scope != "" {
-		h = g.cfg.Scope(rt.Scope)(h)
+		scope = g.cfg.Scope(rt.Scope)
 	}
+	again := func(next http.Handler) http.Handler { return g.cfg.AuthAgain(scope(next)) }
+	handler := rt.Handler
+	if guarded && !rt.SelfRecheck {
+		handler = recheckAfterBody(again, handler)
+	}
+	h := scope(bodyLimited(rt.MaxBodyBytes, handler))
 	if rt.Feature != "" {
 		h = g.cfg.Feature(rt.Feature)(h)
 	}
@@ -208,7 +234,7 @@ func (g *Registrar) Register(rt Route) {
 		h = methodGate(rt.Methods, g.cfg.Error, h)
 	}
 	if rt.Auth {
-		h = g.cfg.Auth(h)
+		h = admit(g.cfg.Auth, again, h)
 	}
 	if rt.Limiter != "" {
 		h = g.cfg.Limiters[rt.Limiter](h)
@@ -253,6 +279,9 @@ func (g *Registrar) validate(rt Route) (path string, methods []string) {
 		fail("unknown Limiter %q", rt.Limiter)
 	}
 
+	if rt.SelfRecheck && !rt.Auth {
+		fail("SelfRecheck set without Auth")
+	}
 	path, methods = rt.Path, rt.Methods
 	if m, rest, ok := strings.Cut(rt.Path, " "); ok {
 		if !slices.Contains(knownMethods, m) {
@@ -265,6 +294,15 @@ func (g *Registrar) validate(rt Route) (path string, methods []string) {
 	}
 	if !strings.HasPrefix(path, "/") {
 		fail("path must start with /")
+	}
+	if !rt.Auth || !mayChangeState(methods) {
+		return path, methods
+	}
+	if g.cfg.AuthAgain == nil {
+		fail("Auth set on a state-changing route but Config.AuthAgain is nil")
+	}
+	if limit := cmp.Or(rt.MaxBodyBytes, g.cfg.MaxBodyBytes); !rt.SelfRecheck && limit > MaxBufferedBody {
+		fail("MaxBodyBytes %d is over %d: set SelfRecheck and call Recheck in the handler", limit, MaxBufferedBody)
 	}
 	return path, methods
 }
@@ -311,7 +349,9 @@ func methodGate(allowed []string, writeErr ErrorFunc, next http.Handler) http.Ha
 // still writes through w.
 func bodyLimited(limit int64, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(innermost(w), r.Body, limit)
+		if r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(innermost(w), r.Body, limit)
+		}
 		next(w, r)
 	})
 }
