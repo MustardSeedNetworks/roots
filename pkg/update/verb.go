@@ -90,6 +90,8 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 	case err == nil:
 	case errors.Is(err, ErrNotNewer):
 		st.Outcome = OutcomeUpToDate
+	case errors.Is(err, ErrRollbackRefused):
+		st.Outcome = OutcomeRollbackRefused
 	case errors.Is(err, ErrRunActive):
 		st.Outcome = OutcomeRunActive
 	case errors.Is(err, ErrRolledBack):

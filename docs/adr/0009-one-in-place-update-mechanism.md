@@ -64,6 +64,13 @@ callout gate says. The release it replaced is then held: an automatic run
 skips it (`ErrHeld`) and only an administrator's install request reinstalls
 it.
 
+**A rollback never waits (2026-12-23).** It discards what was saved since the
+update, so it must not run later, when nobody is looking. One asked for while a
+run is active, or that nothing took for five minutes, is dropped and recorded as
+`rollback_refused`, which the UI shows. An install request still waits. A rollback
+that was cut off is finished all the same. A service calls
+`RaiseRequest` when its run ends, which raises only an install.
+
 **What a rollback keeps, and one that is cut short (2026-12-22).** A product
 names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and

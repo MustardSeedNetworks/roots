@@ -186,7 +186,7 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 				}
 				t.Cleanup(unlock)
 			},
-			wantIs: update.ErrRunActive,
+			wantIs: update.ErrRollbackRefused,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,6 +203,89 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 			}
 			if got := f.read(t, "widget.db"); got != "migrated" {
 				t.Fatalf("widget.db = %q; want it untouched", got)
+			}
+		})
+	}
+}
+
+// An install that waited for a run is raised as it was asked for.
+func TestRaiseRequestRaisesAnInstall(t *testing.T) {
+	dir := t.TempDir()
+	if _, raised, err := update.RaiseRequest(dir, "1.2.0"); raised || err != nil {
+		t.Fatalf("with none waiting = %v, %v", raised, err)
+	}
+	asked := time.Now().Add(-time.Hour).UTC()
+	want := update.Request{
+		Action: update.ActionInstall, Trigger: update.TriggerAutomatic, RequestedAt: asked, By: "x", Version: "1.3.0",
+	}
+	if err := update.SaveRequest(dir, want); err != nil {
+		t.Fatal(err)
+	}
+	req, raised, err := update.RaiseRequest(dir, "1.2.0")
+	saved, _, loadErr := update.PendingRequest(dir)
+	if err != nil || loadErr != nil || !raised || !req.RequestedAt.After(asked) || saved != req {
+		t.Fatalf("RaiseRequest = %+v, %v, %v; saved %+v (%v)", req, raised, err, saved, loadErr)
+	}
+	want.RequestedAt = req.RequestedAt
+	if req != want {
+		t.Errorf("request = %+v; want only the time changed from %+v", req, want)
+	}
+}
+
+// A rollback discards what was saved since the update, so one that could not run
+// when it was asked for must not run later, when nobody is looking.
+func TestRollbackNeverWaits(t *testing.T) {
+	for name, block := range map[string]func(*testing.T, *fixture){
+		"a run was active": func(t *testing.T, f *fixture) {
+			requestRollback(t, f.dataDir)
+			stop, err := update.NewRunGuard(f.dataDir).Acquire()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			_, err = f.updater.Run(t.Context())
+			if !errors.Is(err, update.ErrRollbackRefused) {
+				t.Fatalf("Run during a run = %v; want ErrRollbackRefused", err)
+			}
+			if st := update.StatusFor(time.Now(), "0.29.0", "", err); st.Outcome != update.OutcomeRollbackRefused {
+				t.Errorf("outcome = %q", st.Outcome)
+			}
+		},
+		"a run started and ended first": func(t *testing.T, f *fixture) {
+			requestRollback(t, f.dataDir)
+			_, raised, err := update.RaiseRequest(f.dataDir, "0.29.0") // as the service does then
+			if raised || !errors.Is(err, update.ErrRollbackRefused) {
+				t.Fatalf("RaiseRequest = %v, %v; want ErrRollbackRefused", raised, err)
+			}
+			st, _, err := update.LoadStatus(f.dataDir)
+			if err != nil || st.Outcome != update.OutcomeRollbackRefused || st.From != "0.29.0" {
+				t.Errorf("status = %+v, %v", st, err)
+			}
+		},
+		"nothing took the request": func(t *testing.T, f *fixture) {
+			old := time.Now().Add(-time.Hour)
+			if err := update.SaveRequest(f.dataDir, update.Request{
+				Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: old, By: "admin",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRollbackRefused) {
+				t.Fatalf("Run = %v; want ErrRollbackRefused", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := updated(t)
+			block(t, f)
+			if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+				t.Fatalf("the request still waits: %v, %v", found, err)
+			}
+			// The next run of the verb, after the run has ended.
+			if got, err := f.updater.Run(t.Context()); err == nil {
+				t.Errorf("a later run went to %q", got)
+			}
+			if len(f.method.calls) != 0 || f.read(t, "widget.db") != "migrated" {
+				t.Errorf("calls = %v, widget.db = %q; want nothing done", f.method.calls, f.read(t, "widget.db"))
 			}
 		})
 	}

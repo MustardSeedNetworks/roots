@@ -49,6 +49,14 @@ type updateRunningError struct{}
 func (updateRunningError) Error() string { return "another update is running; wait for it to end" }
 func (updateRunningError) Unwrap() error { return ErrRunActive }
 
+// ErrRollbackRefused reports a rollback an administrator asked for that could not
+// run at once. It never waits: it would run unattended later, and discard what
+// was saved in the meantime. The request is gone, and they can ask again.
+var ErrRollbackRefused = errors.New("nothing was rolled back")
+
+// rollbackPatience is longer than a trigger takes to start the verb.
+const rollbackPatience = 5 * time.Minute
+
 // ErrRolledBack reports an update that failed after the service stopped and
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
@@ -199,8 +207,18 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		}
 	}
 
+	// A rollback that was cut short is finished instead, and may wait.
+	asked := !unfinished && waiting && pending.Action == ActionRollback
+	if asked && time.Since(pending.RequestedAt) > rollbackPatience {
+		return "", u.refuseRollback(pending, "the request is from "+pending.RequestedAt.Format(time.RFC3339)+"; ask again")
+	}
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
+		// Looked up again, since it may have been asked for meanwhile.
+		now, found, _ := PendingRequest(u.DataDir)
+		if u.request == nil && !unfinished && found && now.Action == ActionRollback {
+			return "", u.refuseRollback(now, "a run is active; ask again after it finishes")
+		}
 		if resolved {
 			return "", runActiveError{version: tgt.to}
 		}
@@ -230,6 +248,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if asked && !requested {
+		return "", fmt.Errorf("%w: the request was withdrawn", ErrRollbackRefused) // never install instead
 	}
 	if updateCut {
 		return u.resume(ctx, base, work, cut)
@@ -290,6 +311,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err)
 	}
 	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
+}
+
+func (u *Updater) refuseRollback(req Request, why string) error {
+	return errors.Join(fmt.Errorf("%w: %s", ErrRollbackRefused, why), dropRequest(u.DataDir, req))
 }
 
 // installed ends an update that came up healthy.

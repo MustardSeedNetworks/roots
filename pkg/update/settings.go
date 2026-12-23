@@ -173,7 +173,8 @@ const (
 	// ActionInstall installs the newest release now.
 	ActionInstall Action = "install"
 	// ActionRollback restores the release, and the state, from before the
-	// last update ([RollbackPoint]). It makes no network request.
+	// last update ([RollbackPoint]). It makes no network request and never
+	// waits ([ErrRollbackRefused]).
 	ActionRollback Action = "rollback"
 )
 
@@ -191,8 +192,7 @@ var ErrTrigger = errors.New(
 // only the point the verb itself kept. Admin scope, step-up and CSRF on the
 // route that writes it are the product's.
 //
-// A daemon that raises a waiting request again must save the request it read,
-// changing at most RequestedAt: Trigger decides what the request may do.
+// A daemon raises a waiting request again with [RaiseRequest].
 type Request struct {
 	Action Action `json:"action"`
 	// Trigger is [TriggerRequest] for an administrator's request, which
@@ -297,6 +297,27 @@ func dropRequest(dataDir string, answered Request) error {
 	return err
 }
 
+// RaiseRequest is what a service calls when its last run has ended: it writes a
+// waiting install again, so the trigger that watches the file takes it now. Only
+// the time changes, since the rest decides what the request may do. raised is
+// false when none was waiting.
+//
+// A rollback is not raised. A run overtook it, so it is dropped, recorded as the
+// last attempt of running, and returned as [ErrRollbackRefused].
+func RaiseRequest(dataDir, running string) (req Request, raised bool, err error) {
+	req, found, err := PendingRequest(dataDir)
+	if err != nil || !found {
+		return Request{}, false, err
+	}
+	if req.Action == ActionRollback {
+		err = fmt.Errorf("%w: a run started first; ask again", ErrRollbackRefused)
+		return Request{}, false, errors.Join(err, dropRequest(dataDir, req),
+			SaveStatus(dataDir, StatusFor(time.Now(), running, "", err)))
+	}
+	req.RequestedAt = time.Now().UTC()
+	return req, true, SaveRequest(dataDir, req)
+}
+
 // dropInstallRequest removes a saved install request, which an install asked
 // for on the command line answers. A rollback request waits for its own run.
 func dropInstallRequest(dataDir string) error {
@@ -325,14 +346,17 @@ const (
 	OutcomeUpToDate   Outcome = "up_to_date"
 	OutcomeRolledBack Outcome = "rolled_back"
 	OutcomeFailed     Outcome = "failed"
-	// OutcomeRunActive is an update that waits for a run to end: a request
-	// waits too, and [Request].Version names the release an automatic one is
+	// OutcomeRunActive is an update that waits for a run to end: a request to
+	// install waits too, and [Request].Version names the release an automatic one is
 	// waiting to install. An automatic run with nothing to install during a run
 	// records OutcomeUpToDate or OutcomeHeld instead.
 	OutcomeRunActive Outcome = "run_active"
 	// OutcomeReverted is a rollback an administrator asked for. A failed
 	// update that undid itself is OutcomeRolledBack.
 	OutcomeReverted Outcome = "reverted"
+	// OutcomeRollbackRefused is a rollback an administrator asked for that did
+	// not run and does not wait ([ErrRollbackRefused]).
+	OutcomeRollbackRefused Outcome = "rollback_refused"
 	// OutcomeHeld is an automatic run that found only the release an
 	// administrator rolled back.
 	OutcomeHeld Outcome = "held"
