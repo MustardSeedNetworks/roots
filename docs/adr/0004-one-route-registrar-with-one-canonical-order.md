@@ -47,7 +47,10 @@ handler, so the handler acts for a caller who is admitted now. Auth stays in
 front of the body: nobody without a session makes a product hold one. A body
 the cap refuses reaches the handler as the same read error as before. A route
 whose cap is over `MaxBufferedBody` (1 MiB) sets `Route.SelfRecheck` and calls
-`route.Recheck` once it has read the body; registration panics otherwise.
+`route.Recheck` once it has read the body; registration panics otherwise, and a
+handler that accepts a body without that call is logged as an error. Only what
+is registered here is covered: a product that serves requests another way, an
+RPC server for instance, checks its callers itself.
 `AuthAgain` is a hook of its own so that a product whose `Auth` counts or logs
 each request does not do so twice.
 

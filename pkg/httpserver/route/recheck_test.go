@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver/route"
@@ -105,8 +106,10 @@ func TestCallerIsCheckedAgainAfterTheBody(t *testing.T) {
 						if err != nil {
 							t.Errorf("read the body: %v", err)
 						}
-						if self && !route.Recheck(w, r) {
-							return
+						if self {
+							if _, admitted := route.Recheck(w, r); !admitted {
+								return
+							}
 						}
 						wrote = string(got)
 						w.WriteHeader(http.StatusNoContent)
@@ -296,4 +299,151 @@ func TestRecheckOutsideAnAuthRoutePanics(t *testing.T) {
 		}
 	}()
 	route.Recheck(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil))
+}
+
+// TestRecheckHandsOverWhatItRead: the handler goes on with the role of the
+// second check, and keeps the request's path values and ID.
+func TestRecheckHandsOverWhatItRead(t *testing.T) {
+	c := &caller{signedIn: true, role: "viewer"}
+	g := route.New(c.config())
+	var role any
+	var id, before, after string
+	g.Register(route.Route{
+		Path: "/x/{id}", Methods: []string{http.MethodPost}, Auth: true, SelfRecheck: true,
+		Handler: func(w http.ResponseWriter, r *http.Request) {
+			before = route.RequestID(r.Context())
+			c.role = "admin"
+			r, _ = route.Recheck(w, r)
+			role, id, after = r.Context().Value(roleKey{}), r.PathValue("id"), route.RequestID(r.Context())
+		},
+	})
+
+	serve(g.Handler(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x/7", strings.NewReader("payload")))
+
+	if role != "admin" || id != "7" || after == "" || after != before {
+		t.Errorf("after the check: role %v, id %q, request ID %q (was %q)", role, id, after, before)
+	}
+}
+
+// TestRequestWithoutABodyReader: a handler chain may be driven with a request
+// built by hand, whose body is nil.
+func TestRequestWithoutABodyReader(t *testing.T) {
+	for _, self := range []bool{false, true} {
+		g := route.New((&caller{signedIn: true}).config())
+		g.Register(route.Route{Path: "/x", Auth: true, SelfRecheck: self, Handler: func(_ http.ResponseWriter, r *http.Request) {
+			if b, err := io.ReadAll(r.Body); len(b) != 0 || err != nil {
+				t.Errorf("body = %q, %v; want none", b, err)
+			}
+		}})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil)
+		req.Body = nil
+		if rec := serve(g.Handler(), req); rec.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200", rec.Code)
+		}
+	}
+}
+
+// TestHandlerWithoutItsRecheckIsReported: a SelfRecheck handler that accepts a
+// body without calling Recheck leaves an error in the log.
+func TestHandlerWithoutItsRecheckIsReported(t *testing.T) {
+	read := func(r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) }
+	tests := []struct {
+		name    string
+		method  string
+		handler http.HandlerFunc
+		want    bool
+	}{
+		{"accepted unchecked", http.MethodPost, func(_ http.ResponseWriter, r *http.Request) { read(r) }, true},
+		{"checked", http.MethodPost, func(w http.ResponseWriter, r *http.Request) { read(r); route.Recheck(w, r) }, false},
+		{"refused", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+			read(r)
+			w.WriteHeader(http.StatusBadRequest)
+		}, false},
+		{"body left unread", http.MethodPost, func(http.ResponseWriter, *http.Request) {}, false},
+		{"read request", http.MethodGet, func(_ http.ResponseWriter, r *http.Request) { read(r) }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged strings.Builder
+			cfg := (&caller{signedIn: true}).config()
+			cfg.Logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError}))
+			g := route.New(cfg)
+			g.Register(route.Route{Path: "/x", Auth: true, SelfRecheck: true, Handler: tt.handler})
+
+			serve(g.Handler(), httptest.NewRequestWithContext(t.Context(), tt.method, "/x", strings.NewReader("payload")))
+
+			if got := strings.Contains(logged.String(), "did not check the caller again"); got != tt.want {
+				t.Errorf("logged %q, want a report: %v", logged.String(), tt.want)
+			}
+		})
+	}
+}
+
+// TestCallerIsCheckedAgainOnARealConnection: the headers arrive, the session
+// ends, then the body arrives.
+func TestCallerIsCheckedAgainOnARealConnection(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		http2  bool
+		expect string
+	}{
+		{"HTTP/1.1", false, ""},
+		{"HTTP/1.1 with 100-continue", false, "100-continue"},
+		{"HTTP/2", true, ""},
+		{"HTTP/2 with 100-continue", true, "100-continue"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var signedIn atomic.Bool
+			signedIn.Store(true)
+			admitted := make(chan struct{}, 1)
+			check := func(done func()) route.Middleware {
+				return func(next http.Handler) http.Handler {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if !signedIn.Load() {
+							jsonError(w, r, http.StatusUnauthorized, "unauthenticated", "sign in")
+							return
+						}
+						done()
+						next.ServeHTTP(w, r)
+					})
+				}
+			}
+			cfg := (&caller{}).config()
+			cfg.Auth, cfg.AuthAgain = check(func() { admitted <- struct{}{} }), check(func() {})
+			var ran atomic.Bool
+			g := route.New(cfg)
+			g.Register(route.Route{Path: "/x", Auth: true, Handler: func(http.ResponseWriter, *http.Request) { ran.Store(true) }})
+			srv := httptest.NewUnstartedServer(g.Handler())
+			srv.EnableHTTP2 = tt.http2
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			sent, send := io.Pipe()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/x", sent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.expect != "" {
+				req.Header.Set("Expect", tt.expect)
+			}
+			go func() {
+				<-admitted
+				signedIn.Store(false)
+				_, _ = send.Write([]byte("payload"))
+				_ = send.Close()
+			}()
+
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+
+			if resp.StatusCode != http.StatusUnauthorized || ran.Load() {
+				t.Errorf("status %d, handler ran %v; want 401 and no handler", resp.StatusCode, ran.Load())
+			}
+			if (resp.ProtoMajor == 2) != tt.http2 {
+				t.Errorf("spoke %s", resp.Proto)
+			}
+		})
+	}
 }

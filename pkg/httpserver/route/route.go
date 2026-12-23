@@ -74,9 +74,11 @@ type Route struct {
 	CSRF bool
 
 	// SelfRecheck leaves the body to the handler, which must call [Recheck]
-	// once it has read it. A state-changing Auth route needs it when its body
-	// cap is over [MaxBufferedBody].
+	// once it has read it; one that does not is logged as an error. A
+	// state-changing Auth route needs it when its body cap is over
+	// [MaxBufferedBody].
 	SelfRecheck bool
+
 	// Scope is the minimum role or token scope the route requires, as
 	// Config.Scope interprets it. Empty means none.
 	Scope string
@@ -216,7 +218,11 @@ func (g *Registrar) Register(rt Route) {
 	}
 	again := func(next http.Handler) http.Handler { return g.cfg.AuthAgain(scope(next)) }
 	handler := rt.Handler
-	if guarded && !rt.SelfRecheck {
+	switch {
+	case !guarded:
+	case rt.SelfRecheck:
+		handler = reportUnchecked(g.cfg.Logger, handler)
+	default:
 		handler = recheckAfterBody(again, handler)
 	}
 	h := scope(bodyLimited(rt.MaxBodyBytes, handler))
@@ -349,6 +355,9 @@ func methodGate(allowed []string, writeErr ErrorFunc, next http.Handler) http.Ha
 // still writes through w.
 func bodyLimited(limit int64, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body == nil {
+			r.Body = http.NoBody
+		}
 		if r.Body != http.NoBody {
 			r.Body = http.MaxBytesReader(innermost(w), r.Body, limit)
 		}
