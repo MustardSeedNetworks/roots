@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 )
 
@@ -75,7 +76,12 @@ type Settings struct {
 // setup wizard records the operator's choice ([SaveSetupChoice]).
 func DefaultSettings() Settings { return Settings{Mode: ModeCheck} }
 
-// SourceSpec returns the source to update from.
+// ShownSource is [Settings.SourceSpec] without the credentials a mirror's address
+// can carry, for a log line, an API answer or the terminal.
+func (s Settings) ShownSource() string { return redact.Address(s.SourceSpec()) }
+
+// SourceSpec returns the source to update from. Only what downloads uses it; see
+// [Settings.ShownSource].
 func (s Settings) SourceSpec() string {
 	if s.Source == "" {
 		return DefaultSource
