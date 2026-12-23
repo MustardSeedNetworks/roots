@@ -65,4 +65,11 @@ describe('CopyButton', () => {
     render(<CopyButton text="x" labels={labels} />);
     expect(button().getAttribute('aria-live')).toBe('off');
   });
+
+  // jsdom has no layout. Measured in Chromium and WebKit, 500 rows in a 200px
+  // list: a 14,970px page when the text is absolute, no change when it is fixed.
+  it('takes the hidden status out of the page height', () => {
+    render(<CopyButton text="x" labels={labels} />);
+    expect(screen.getByRole('status').className).toContain('fixed!');
+  });
 });

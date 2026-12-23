@@ -27,27 +27,48 @@ func Fingerprint(der []byte) string {
 	return strings.Join(pairs, ":")
 }
 
-// FingerprintPEM fingerprints the first CERTIFICATE block in pemData, after
-// confirming it parses as an X.509 certificate.
+// FingerprintChain is the [Fingerprint] of the certificate a person trusts and
+// compares for a served chain ([Anchor]), given as DER, server certificate
+// first. A chain that does not parse gives its first certificate's.
+func FingerprintChain(chain [][]byte) string {
+	certs := make([]*x509.Certificate, len(chain))
+	for i, der := range chain {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return Fingerprint(chain[0])
+		}
+		certs[i] = cert
+	}
+	return Fingerprint(Anchor(certs).Raw)
+}
+
+// FingerprintPEM is [FingerprintChain] for the CERTIFICATE blocks in pemData,
+// after confirming each parses as an X.509 certificate.
 func FingerprintPEM(pemData []byte) (string, error) {
+	var certs []*x509.Certificate
 	for rest := pemData; ; {
 		var block *pem.Block
 		block, rest = pem.Decode(rest)
 		if block == nil {
-			return "", errNoCertificateBlock
+			break
 		}
 		if block.Type != "CERTIFICATE" {
 			continue
 		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
 			return "", fmt.Errorf("parse certificate: %w", err)
 		}
-		return Fingerprint(block.Bytes), nil
+		certs = append(certs, cert)
 	}
+	if len(certs) == 0 {
+		return "", errNoCertificateBlock
+	}
+	return Fingerprint(Anchor(certs).Raw), nil
 }
 
-// FingerprintFile fingerprints the first certificate in the PEM file at path,
-// the certificate a listener built from that file serves.
+// FingerprintFile is [FingerprintPEM] for the file at path: the fingerprint a
+// listener built from that file reports.
 func FingerprintFile(path string) (string, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {

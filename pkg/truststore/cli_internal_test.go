@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,12 +51,14 @@ func TestCLIRunCommandLine(t *testing.T) {
 		wantUsage bool
 		wantOut   []string
 	}{
-		{name: "help", args: []string{"-h"}, wantOut: []string{"Trusts seed's certificate.", "-print-fingerprint", "-uninstall", "-cert"}},
+		{name: "help", args: []string{"-h"}, wantOut: []string{"Trusts seed's certificate.", "-print-fingerprint", "-uninstall", "-cert", "-new-certificate"}},
 		{name: "long help", args: []string{"--help"}, wantOut: []string{"Usage: seed install-ca"}},
 		{name: "unknown flag", args: []string{"--force"}, wantUsage: true},
 		{name: "stray argument", args: []string{"now"}, wantUsage: true},
 		{name: "stray argument after a flag", args: []string{"--uninstall", "now"}, wantUsage: true},
 		{name: "two actions", args: []string{"--uninstall", "--print-fingerprint"}, wantUsage: true},
+		{name: "new certificate and another action", args: []string{"--new-certificate", "--uninstall"}, wantUsage: true},
+		{name: "new certificate for a named file", args: []string{"--new-certificate", "--cert", "x.crt"}, wantUsage: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,6 +110,61 @@ func TestCLIRunPrintFingerprint(t *testing.T) {
 	}
 }
 
+// --new-certificate deletes only a certificate the service generated, never the
+// key or an operator's certificate, and leaves the trust store alone.
+func TestCLINewCertificate(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, dir string) (string, error) {
+		t.Helper()
+		var gotCert string
+		var out bytes.Buffer
+		fb := &fakeBackend{}
+		err := testCLI(dir, &gotCert).exec(t.Context(), &out, Flags{NewCertificate: true}, testEnv(fb, "linux", 0))
+		if len(fb.installed)+len(fb.uninstalled) > 0 {
+			t.Errorf("changed the trust store: installed %q, uninstalled %q", fb.installed, fb.uninstalled)
+		}
+		return out.String(), err
+	}
+
+	t.Run("generated", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		authority := writeCertWith(t, dir, opts(dir).Cert)
+		key := filepath.Join(dir, "server.key")
+		if err := os.WriteFile(key, []byte("key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := run(t, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, fingerprintOf(t, authority)) || !strings.Contains(out, "restart seed") ||
+			!strings.Contains(out, "trust the new one again") {
+			t.Errorf("output does not name the old certificate and the next steps:\n%s", out)
+		}
+		if _, err = os.Stat(filepath.Join(dir, "server.crt")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the certificate is still there: %v", err)
+		}
+		if _, err = os.Stat(key); err != nil {
+			t.Errorf("the key is gone: %v", err)
+		}
+	})
+	t.Run("an operator's", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "server.crt")
+		if err := os.WriteFile(path, oldShapeCert(t, "someone-else", true).pem, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(t, dir); !errors.Is(err, httpserver.ErrNotTrustable) {
+			t.Errorf("err = %v, want a refusal; output:\n%s", err, out)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the operator's certificate is gone: %v", err)
+		}
+	})
+}
+
 func TestCLIExecChoosesTheAction(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -147,6 +206,10 @@ func TestCLIExecChoosesTheAction(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("output does not carry %q:\n%s", want, out.String())
+			}
+			waits := tt.goos == "darwin" && (tt.wantInstall || tt.wantUninstall)
+			if got := strings.Contains(out.String(), "administrator's password"); got != waits {
+				t.Errorf("password window announced = %v, want %v:\n%s", got, waits, out.String())
 			}
 			if got := len(fb.installed) == 1; got != tt.wantInstall {
 				t.Errorf("installed = %q, want install %v", fb.installed, tt.wantInstall)

@@ -70,7 +70,8 @@ export function Checkbox({
         onChange={(event) => onChange(event.target.checked)}
         className={checkboxControlClass}
       />
-      <div className="min-w-0">
+      {/* Holds a hidden label, which is absolute, inside a scrolling list. */}
+      <div className="relative min-w-0">
         <label
           htmlFor={id}
           className={cx(

@@ -14,18 +14,15 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
-// generated is what SelfSignedCertificate makes for opts, parsed.
+// generated is the authority SelfSignedCertificate makes for opts, parsed.
 func generated(t *testing.T, opts httpserver.CertOptions) *x509.Certificate {
 	t.Helper()
 	pair, err := httpserver.SelfSignedCertificate(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cert
+	_, authority := chain(t, pair)
+	return authority
 }
 
 func TestCheckTrustAnchor(t *testing.T) {
@@ -35,6 +32,19 @@ func TestCheckTrustAnchor(t *testing.T) {
 		c := *generated(t, opts)
 		f(&c)
 		return &c
+	}
+	// combined is the single certificate earlier releases generated: its own
+	// authority, naming what it permits.
+	combined := func(f func(c *x509.Certificate)) *x509.Certificate {
+		return mutate(func(c *x509.Certificate) {
+			c.KeyUsage |= x509.KeyUsageDigitalSignature
+			c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+			c.DNSNames = slices.Clone(c.PermittedDNSDomains)
+			for _, r := range c.PermittedIPRanges {
+				c.IPAddresses = append(c.IPAddresses, r.IP)
+			}
+			f(c)
+		})
 	}
 	wideIP := &net.IPNet{IP: net.IPv4(10, 0, 0, 0).To4(), Mask: net.CIDRMask(8, 32)}
 	tests := []struct {
@@ -48,9 +58,11 @@ func TestCheckTrustAnchor(t *testing.T) {
 		{"generated under another hostname", generated(t, httpserver.CertOptions{
 			CommonName: "trellisd", DNSNames: []string{"localhost", "old-name.local"},
 		}), true, false, "still the product's own for removal; not this host's to trust"},
-		{"a leaf", mutate(func(c *x509.Certificate) {
+		{"an earlier release's single certificate", combined(func(*x509.Certificate) {}), true, true, "it stays in use until it is replaced"},
+		{"an authority that may also sign CRLs", mutate(func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageCRLSign }), false, false, ""},
+		{"a server certificate", mutate(func(c *x509.Certificate) {
 			c.IsCA, c.KeyUsage = false, x509.KeyUsageDigitalSignature
-		}), false, false, "only the generated CA is ever trusted"},
+		}), false, false, "only the generated authority is ever trusted"},
 		{"an X.509 v1 certificate", mutate(func(c *x509.Certificate) { c.Version = 1 }), false, false, ""},
 		{"no basic constraints", mutate(func(c *x509.Certificate) { c.BasicConstraintsValid = false }), false, false, ""},
 		{"a Netscape cert type extension", mutate(func(c *x509.Certificate) {
@@ -59,25 +71,22 @@ func TestCheckTrustAnchor(t *testing.T) {
 			})
 		}), false, false, ""},
 		{"wrong common name", mutate(func(c *x509.Certificate) { c.Subject.CommonName = "trellis" }), false, false, ""},
-		{"an extra SAN, constrained to match", mutate(func(c *x509.Certificate) {
-			c.DNSNames = append(slices.Clone(c.DNSNames), "bank.example")
-			c.PermittedDNSDomains = slices.Clone(c.DNSNames)
+		{"permits another site", mutate(func(c *x509.Certificate) {
+			c.PermittedDNSDomains = append(slices.Clone(c.PermittedDNSDomains), "bank.example")
 		}), true, false, "the shape holds, but the names are not this host's"},
-		{"an extra SAN, unconstrained", mutate(func(c *x509.Certificate) {
+		{"an extra SAN, unconstrained", combined(func(c *x509.Certificate) {
 			c.DNSNames = append(slices.Clone(c.DNSNames), "bank.example")
 		}), false, false, ""},
-		{"a non-loopback IP SAN, unconstrained", mutate(func(c *x509.Certificate) {
+		{"a non-loopback IP SAN, unconstrained", combined(func(c *x509.Certificate) {
 			c.IPAddresses = append(slices.Clone(c.IPAddresses), net.IPv4(10, 0, 0, 1))
 		}), false, false, ""},
-		{"a non-loopback IP SAN, constrained to match", mutate(func(c *x509.Certificate) {
-			c.IPAddresses = append(slices.Clone(c.IPAddresses), net.IPv4(10, 0, 0, 1))
+		{"permits another address", mutate(func(c *x509.Certificate) {
 			c.PermittedIPRanges = append(slices.Clone(c.PermittedIPRanges), &net.IPNet{IP: net.IPv4(10, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)})
 		}), true, false, "the shape holds, but this host did not ask for that address"},
 		{"generated for another bind address", generated(t, httpserver.CertOptions{
 			CommonName: "trellisd", DNSNames: opts.DNSNames, IPAddresses: []net.IP{net.IPv4(192, 0, 2, 10)},
 		}), true, false, "still the product's own for removal; not this host's to trust"},
 		{"no IPv6 loopback", mutate(func(c *x509.Certificate) {
-			c.IPAddresses = c.IPAddresses[:1:1]
 			c.PermittedIPRanges = c.PermittedIPRanges[:1:1]
 		}), false, false, ""},
 		{"a client-auth key usage", mutate(func(c *x509.Certificate) {
@@ -86,9 +95,10 @@ func TestCheckTrustAnchor(t *testing.T) {
 		{"another product's", mutate(func(c *x509.Certificate) { c.Subject.CommonName = "seed" }), false, false, ""},
 		{"unconstrained", mutate(func(c *x509.Certificate) { c.PermittedDNSDomainsCritical = false }), false, false, ""},
 		{"any path length", mutate(func(c *x509.Certificate) { c.MaxPathLenZero, c.MaxPathLen = false, -1 }), false, false, ""},
-		{"permits another site", mutate(func(c *x509.Certificate) {
+		{"its own certificate permits more than it names", combined(func(c *x509.Certificate) {
 			c.PermittedDNSDomains = append([]string{"bank.example"}, c.PermittedDNSDomains...)
 		}), false, false, ""},
+		{"no DNS constraint", mutate(func(c *x509.Certificate) { c.PermittedDNSDomains = nil }), false, false, ""},
 		{"no IP constraint", mutate(func(c *x509.Certificate) { c.PermittedIPRanges = nil }), false, false, ""},
 		{"a network range", mutate(func(c *x509.Certificate) {
 			c.PermittedIPRanges = append(c.PermittedIPRanges[:1:1], wideIP)

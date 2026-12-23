@@ -179,7 +179,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
 			return "", err
 		}
-		if err := flushInstalled(); err != nil {
+		if err := flushInstalled(u.DataDir); err != nil {
 			return "", err
 		}
 		return "", errors.Join(

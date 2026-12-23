@@ -50,13 +50,16 @@ type Flags struct {
 	Cert             string
 	Uninstall        bool
 	PrintFingerprint bool
+	// NewCertificate discards the generated certificate, so the service makes
+	// another when it next starts.
+	NewCertificate bool
 	// Wait is how long an install waits for the service to write its
 	// certificate: an installer starts the service and trusts its
 	// certificate in one step.
 	Wait time.Duration
 }
 
-// Register binds --cert, --uninstall and --print-fingerprint on fs. A product
+// Register binds the install-ca flags on fs. A product
 // with install-ca flags of its own registers them on the same set, parses it
 // itself and calls [CLI.Exec].
 func (f *Flags) Register(fs *flag.FlagSet) {
@@ -65,6 +68,9 @@ func (f *Flags) Register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.Uninstall, "uninstall", false, "remove the certificate from the trust store")
 	fs.BoolVar(&f.PrintFingerprint, "print-fingerprint", false,
 		"print the certificate's SHA-256 fingerprint and change nothing")
+	fs.BoolVar(&f.NewCertificate, "new-certificate", false,
+		"delete the certificate the service generated, so it makes a new one when it restarts; "+
+			"every computer then has to trust the new one")
 	fs.DurationVar(&f.Wait, "wait", 0,
 		"how long to wait for the service to write its certificate before trusting it")
 }
@@ -122,8 +128,17 @@ func hostEnv() env {
 }
 
 func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
-	if f.Uninstall && f.PrintFingerprint {
-		return c.usageError("give at most one of --uninstall and --print-fingerprint")
+	actions := 0
+	for _, chosen := range []bool{f.Uninstall, f.PrintFingerprint, f.NewCertificate} {
+		if chosen {
+			actions++
+		}
+	}
+	if actions > 1 {
+		return c.usageError("give at most one of --uninstall, --print-fingerprint and --new-certificate")
+	}
+	if f.NewCertificate && f.Cert != "" {
+		return c.usageError("--new-certificate replaces the certificate the service generated; it does not take --cert")
 	}
 	opts, err := c.Options(f.Cert)
 	if err != nil {
@@ -132,15 +147,27 @@ func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
 	switch {
 	case f.PrintFingerprint:
 		return PrintFingerprint(w, opts)
+	case f.NewCertificate:
+		return discardCertificate(w, opts)
 	case c.AdminCommand && e.goos != "windows" && e.euid != 0 && f.Cert == "":
 		return c.printAdminCommand(w, opts, f.Uninstall, e.executable)
 	case f.Uninstall:
+		announcePasswordWindow(w, e.goos)
 		return uninstallCA(ctx, w, opts, e.backend)
 	default:
 		if err = waitForCert(ctx, opts, f.Wait, e); err != nil {
 			return err
 		}
+		announcePasswordWindow(w, e.goos)
 		return installCA(ctx, w, opts, e.backend, e.now)
+	}
+}
+
+// announcePasswordWindow says why the command may stand still on macOS, which
+// asks for an administrator's password in a window even under sudo.
+func announcePasswordWindow(w io.Writer, goos string) {
+	if goos == "darwin" {
+		write(w, "macOS may open a window asking for an administrator's password; this command waits for it.\n")
 	}
 }
 

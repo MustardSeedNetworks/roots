@@ -453,8 +453,16 @@ func writeFile(path string, data []byte, trust trustSet) error {
 		_ = unix.Unlinkat(fd, tmp, 0)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
+	// Until the directory is on the disk too, a power cut can bring the old file
+	// back: a password or a revocation that was reported as saved would be undone.
+	if err = flushDir(fd); err != nil {
+		return fmt.Errorf("flush the directory of %s: %w", path, err)
+	}
 	return nil
 }
+
+// flushDir is [unix.Fsync], replaced by a test.
+var flushDir = unix.Fsync
 
 func createFile(path string) (*os.File, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))

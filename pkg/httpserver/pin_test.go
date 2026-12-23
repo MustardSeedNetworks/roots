@@ -14,30 +14,38 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
-func TestPinnedLeaf(t *testing.T) {
+func TestPinnedPeer(t *testing.T) {
 	cert, err := httpserver.SelfSignedCertificate(httpserver.CertOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	server, authority := chain(t, cert)
+	other, err := httpserver.SelfSignedCertificate(httpserver.CertOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}}
+	stranger, _ := chain(t, other)
+	served := tls.ConnectionState{PeerCertificates: []*x509.Certificate{server, authority}}
+	// The authority is public, so anyone can send it along.
+	borrowed := tls.ConnectionState{PeerCertificates: []*x509.Certificate{stranger, authority}}
+	alone := tls.ConnectionState{PeerCertificates: []*x509.Certificate{server}}
+	pin := httpserver.Fingerprint(authority.Raw)
 	tests := []struct {
 		name    string
 		pin     string
 		state   tls.ConnectionState
 		wantErr bool
 	}{
-		{name: "match", pin: httpserver.Fingerprint(leaf.Raw), state: served},
+		{name: "authority", pin: pin, state: served},
+		{name: "certificate without its authority", pin: httpserver.Fingerprint(server.Raw), state: alone},
+		{name: "authority beside a certificate it did not sign", pin: pin, state: borrowed, wantErr: true},
 		{name: "mismatch", pin: httpserver.Fingerprint([]byte("another certificate")), state: served, wantErr: true},
 		{name: "empty pin", pin: "", state: served, wantErr: true},
-		{name: "no certificates", pin: httpserver.Fingerprint(leaf.Raw), wantErr: true},
+		{name: "no certificates", pin: pin, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := httpserver.PinnedLeaf(tt.pin)(tt.state)
+			err := httpserver.PinnedPeer(tt.pin)(tt.state)
 			if tt.wantErr != errors.Is(err, httpserver.ErrPinMismatch) || (!tt.wantErr && err != nil) {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

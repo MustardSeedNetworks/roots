@@ -90,6 +90,8 @@ export function CollapsibleSection({
         type="button"
         aria-expanded={open}
         aria-controls={regionId}
+        // A heading row, not a control: it grows with a title of several lines.
+        data-control-scale-exempt=""
         onClick={() => {
           setOwnOpen(!open);
           onOpenChange?.(!open);
@@ -107,18 +109,21 @@ export function CollapsibleSection({
           aria-hidden="true"
         />
         {status === undefined ? null : <StatusIndicator tone={status} label={statusLabel ?? ''} />}
-        <span className="min-w-0 flex-1">
-          {title}
-          {count === undefined ? null : (
-            <>
-              {' '}
-              <span className="font-normal text-text-muted">({count})</span>
-            </>
-          )}
+        {/* The note drops under the title when the two do not fit on one line. */}
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+          <span className="min-w-0 grow">
+            {title}
+            {count === undefined ? null : (
+              <>
+                {' '}
+                <span className="font-normal text-text-muted">({count})</span>
+              </>
+            )}
+          </span>
+          {readOnly ? (
+            <span className="min-w-0 text-xs font-normal text-text-muted">{readOnlyReason}</span>
+          ) : null}
         </span>
-        {readOnly ? (
-          <span className="shrink-0 text-xs font-normal text-text-muted">{readOnlyReason}</span>
-        ) : null}
       </button>
       <section
         id={regionId}
