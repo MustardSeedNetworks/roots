@@ -68,7 +68,10 @@ it.
 names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and
 a rollback, or the undoing of a failed update, leaves them as they are. The
-restored release has to cope with a newer version of them. For what a whole
+restored release has to cope with a newer version of them. So a release that
+writes one of them in a format the previous release cannot read does not keep it,
+but carries the changes over instead. For the credential store a test compares
+the format with a file the previous release wrote. For that, and for what a whole
 file is too coarse for, `Updater.AfterRestore` changes the older state, with the
 newer one to read, before it goes live.
 

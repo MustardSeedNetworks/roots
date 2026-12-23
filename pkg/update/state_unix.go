@@ -13,6 +13,10 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
+// openNonblock makes opening a pipe return at once instead of waiting for its
+// other end.
+const openNonblock = syscall.O_NONBLOCK
+
 // ShareWithDataDir gives path the owner of the data directory.
 func ShareWithDataDir(path, dataDir string) error {
 	info, err := os.Lstat(dataDir)

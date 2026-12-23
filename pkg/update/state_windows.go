@@ -15,6 +15,9 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
+// openNonblock is nothing on Windows, which has no pipes in directories.
+const openNonblock = 0
+
 // ShareWithDataDir does nothing on Windows: the lock file inherits the data
 // directory's ACL.
 func ShareWithDataDir(string, string) error { return nil }

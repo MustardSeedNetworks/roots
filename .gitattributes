@@ -3,3 +3,5 @@ pkg/httpserver/route/openapi/testdata/** -text
 ui/** text eol=lf
 # Signed release fixtures: the signature covers the exact bytes.
 pkg/release/testdata/** -text
+# A store the previous release wrote: sealed, so every byte counts.
+pkg/credstore/testdata/** -text
