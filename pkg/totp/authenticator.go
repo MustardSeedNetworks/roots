@@ -92,8 +92,10 @@ func (a *Authenticator) BeginEnrolment(session string) (Enrolment, error) {
 // ConfirmEnrolment stores the staged secret if session began it and code is
 // valid for it. The enrolment is spent by the confirmation, and the code that
 // confirms is spent like any other. Another session's confirmation is refused
-// and leaves the enrolment in place.
-func (a *Authenticator) ConfirmEnrolment(session, code string) error {
+// and leaves the enrolment in place. epoch is that of the session that asks
+// (session.Claims): once the account's has moved on, the confirmation is
+// credstore.ErrSessionEnded and nothing is stored.
+func (a *Authenticator) ConfirmEnrolment(session string, epoch uint64, code string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.staged != "" && a.now().Sub(a.stagedAt) > enrolmentTTL {
@@ -107,6 +109,9 @@ func (a *Authenticator) ConfirmEnrolment(session, code string) error {
 	}
 	staged := a.staged
 	err := a.store.Update(func(acct *credstore.Account) error {
+		if err := acct.InSession(epoch); err != nil {
+			return err
+		}
 		if acct.TOTPSecret != "" {
 			return ErrAlreadyEnrolled
 		}
@@ -134,9 +139,12 @@ func (a *Authenticator) Verify(code string) error {
 }
 
 // Disable removes the stored secret. The product must have re-proved the
-// password (and a code) first; this package does not know who is asking.
-func (a *Authenticator) Disable() error {
+// password (and a code) first. epoch is as in [Authenticator.ConfirmEnrolment].
+func (a *Authenticator) Disable(epoch uint64) error {
 	return a.store.Update(func(acct *credstore.Account) error {
+		if err := acct.InSession(epoch); err != nil {
+			return err
+		}
 		acct.TOTPSecret = ""
 		return nil
 	})

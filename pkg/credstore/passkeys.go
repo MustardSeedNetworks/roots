@@ -87,14 +87,32 @@ func (s *Store) ResolvePasskey(rawID, userHandle []byte) (webauthn.User, error) 
 	return acct.WebAuthnUser(), nil
 }
 
+// InSession is ErrSessionEnded when the account's epoch is no longer the one a
+// session was issued under. Called first in an [Store.Update], it lets a
+// session change the account only while it is in force: the epoch cannot move
+// between the check and the write.
+func (a *Account) InSession(epoch uint64) error {
+	if a.Epoch != epoch {
+		return ErrSessionEnded
+	}
+	return nil
+}
+
 // AddPasskey stores a credential that a registration ceremony verified, under
 // the name the operator gave it. A credential the account already holds is
-// refused: the authenticator was told to exclude it.
-func (s *Store) AddPasskey(name string, credential webauthn.Credential, now time.Time) (Passkey, error) {
+// refused: the authenticator was told to exclude it. Here, in RenamePasskey and
+// in RemovePasskey, epoch is that of the session that asks (session.Claims),
+// and the change is ErrSessionEnded once the account's has moved on.
+func (s *Store) AddPasskey(
+	epoch uint64, name string, credential webauthn.Credential, now time.Time,
+) (Passkey, error) {
 	added := Passkey{Name: name, CreatedAt: now, Credential: credential}
 	err := s.Update(func(a *Account) error {
 		if a.PasswordHash == "" {
 			return ErrUnclaimed
+		}
+		if err := a.InSession(epoch); err != nil {
+			return err
 		}
 		if _, found := passkeyIndex(a.Passkeys, added.ID()); found {
 			return fmt.Errorf("%w: duplicate passkey", ErrInvalid)
@@ -124,8 +142,11 @@ func (s *Store) UsePasskey(credential webauthn.Credential, now time.Time) error 
 }
 
 // RenamePasskey changes the name of the passkey with the given ID.
-func (s *Store) RenamePasskey(id, name string) error {
+func (s *Store) RenamePasskey(epoch uint64, id, name string) error {
 	return s.Update(func(a *Account) error {
+		if err := a.InSession(epoch); err != nil {
+			return err
+		}
 		i, found := passkeyIndex(a.Passkeys, id)
 		if !found {
 			return ErrPasskeyUnknown
@@ -137,8 +158,11 @@ func (s *Store) RenamePasskey(id, name string) error {
 
 // RemovePasskey deletes the passkey with the given ID. Removing the last one
 // is allowed: the password always remains a way in.
-func (s *Store) RemovePasskey(id string) error {
+func (s *Store) RemovePasskey(epoch uint64, id string) error {
 	return s.Update(func(a *Account) error {
+		if err := a.InSession(epoch); err != nil {
+			return err
+		}
 		i, found := passkeyIndex(a.Passkeys, id)
 		if !found {
 			return ErrPasskeyUnknown

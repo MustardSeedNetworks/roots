@@ -5,6 +5,7 @@ package credstore
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,9 @@ import (
 var usedAt = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 
 func passkeyID(raw string) string { return passkeyFor(raw, 0).ID() }
+
+// claimedEpoch is the epoch claim leaves the account at.
+const claimedEpoch = 1
 
 func TestPasskeyID(t *testing.T) {
 	t.Parallel()
@@ -84,7 +88,7 @@ func TestAddPasskey(t *testing.T) {
 		dir := newDir(t)
 		s := openAt(t, dir)
 		claim(t, s)
-		added, err := s.AddPasskey("Phone", passkeyFor("three", 0).Credential, usedAt)
+		added, err := s.AddPasskey(claimedEpoch, "Phone", passkeyFor("three", 0).Credential, usedAt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +115,7 @@ func TestAddPasskey(t *testing.T) {
 			t.Parallel()
 			s := openAt(t, newDir(t))
 			claim(t, s)
-			if _, err := s.AddPasskey(tc.label, passkeyFor(tc.passkey, 0).Credential, usedAt); !errors.Is(err, tc.want) {
+			if _, err := s.AddPasskey(claimedEpoch, tc.label, passkeyFor(tc.passkey, 0).Credential, usedAt); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			if n := len(mustAccount(t, s).Passkeys); n != 2 {
@@ -123,14 +127,14 @@ func TestAddPasskey(t *testing.T) {
 		t.Parallel()
 		s := openAt(t, newDir(t))
 		claim(t, s)
-		if _, err := s.AddPasskey(strings.Repeat("é", MaxPasskeyNameRunes), passkeyFor("three", 0).Credential, usedAt); err != nil {
+		if _, err := s.AddPasskey(claimedEpoch, strings.Repeat("é", MaxPasskeyNameRunes), passkeyFor("three", 0).Credential, usedAt); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Run("unclaimed", func(t *testing.T) {
 		t.Parallel()
 		s := openAt(t, newDir(t))
-		if _, err := s.AddPasskey("Phone", passkeyFor("one", 0).Credential, usedAt); !errors.Is(err, ErrUnclaimed) {
+		if _, err := s.AddPasskey(claimedEpoch, "Phone", passkeyFor("one", 0).Credential, usedAt); !errors.Is(err, ErrUnclaimed) {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -170,7 +174,7 @@ func TestRenamePasskey(t *testing.T) {
 			t.Parallel()
 			s := openAt(t, newDir(t))
 			claim(t, s)
-			if err := s.RenamePasskey(tc.id, tc.label); !errors.Is(err, tc.want) {
+			if err := s.RenamePasskey(claimedEpoch, tc.id, tc.label); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			want := "laptop one"
@@ -188,11 +192,11 @@ func TestRemovePasskey(t *testing.T) {
 	t.Parallel()
 	s := openAt(t, newDir(t))
 	claim(t, s)
-	if err := s.RemovePasskey(passkeyID("three")); !errors.Is(err, ErrPasskeyUnknown) {
+	if err := s.RemovePasskey(claimedEpoch, passkeyID("three")); !errors.Is(err, ErrPasskeyUnknown) {
 		t.Fatalf("unknown id: got %v", err)
 	}
 	for _, id := range []string{passkeyID("one"), passkeyID("two")} {
-		if err := s.RemovePasskey(id); err != nil {
+		if err := s.RemovePasskey(claimedEpoch, id); err != nil {
 			t.Fatalf("remove %s: %v", id, err)
 		}
 	}
@@ -200,7 +204,45 @@ func TestRemovePasskey(t *testing.T) {
 	if len(acct.Passkeys) != 0 || acct.PasswordHash != testHash {
 		t.Fatal("removing every passkey must leave the password")
 	}
-	if err := s.RemovePasskey(passkeyID("one")); !errors.Is(err, ErrPasskeyUnknown) {
+	if err := s.RemovePasskey(claimedEpoch, passkeyID("one")); !errors.Is(err, ErrPasskeyUnknown) {
 		t.Fatalf("removed twice: got %v", err)
+	}
+}
+
+// TestPasskeyChangesNeedTheirSession: once a new password or a recovery has
+// moved the epoch, a passkey change asked for from an older session is refused.
+func TestPasskeyChangesNeedTheirSession(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(*Store) error{
+		"new password": func(s *Store) error {
+			return s.Update(func(a *Account) error { a.PasswordHash = secondHash; return nil })
+		},
+		"recovery": func(s *Store) error { return s.ResetPassword(testHash) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := openAt(t, newDir(t))
+			claim(t, s)
+			if err := end(s); err != nil {
+				t.Fatal(err)
+			}
+			before := mustAccount(t, s)
+			_, addErr := s.AddPasskey(claimedEpoch, "Phone", passkeyFor("three", 0).Credential, usedAt)
+			for change, err := range map[string]error{
+				"add":    addErr,
+				"rename": s.RenamePasskey(claimedEpoch, passkeyID("one"), "Phone"),
+				"remove": s.RemovePasskey(claimedEpoch, passkeyID("one")),
+			} {
+				if !errors.Is(err, ErrSessionEnded) {
+					t.Errorf("%s: got %v, want ErrSessionEnded", change, err)
+				}
+			}
+			if after := mustAccount(t, s); !reflect.DeepEqual(after, before) {
+				t.Errorf("a refused change was stored: %+v", after)
+			}
+			if _, err := s.AddPasskey(before.Epoch, "Phone", passkeyFor("three", 0).Credential, usedAt); err != nil {
+				t.Errorf("from a session in force: %v", err)
+			}
+		})
 	}
 }
