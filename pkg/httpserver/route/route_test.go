@@ -134,6 +134,30 @@ func TestCanonicalOrder(t *testing.T) {
 	}
 }
 
+// TestCanonicalOrderWithABody: a request with a body passes AuthAgain and scope
+// after the body and before the handler.
+func TestCanonicalOrderWithABody(t *testing.T) {
+	tr := &trace{}
+	mgr := csrf.NewManager()
+	t.Cleanup(mgr.Stop)
+	g := route.New(tracedConfig(tr, mgr))
+	g.Register(route.Route{
+		Path: "/api/v1/config/import", Handler: ok(tr), Methods: []string{http.MethodPost},
+		Auth: true, CSRF: true, Scope: "admin", Feature: "import", Limiter: "write",
+	})
+	req := csrfRequest(t, mgr, http.MethodPost, "/api/v1/config/import", true)
+	req.Body = io.NopCloser(&body{Reader: strings.NewReader("x"), onRead: func() { tr.add("body") }})
+
+	serve(g.Handler(), req)
+
+	want := []string{
+		"limiter:write", "auth", "feature:import", "scope:admin", "body", "auth again", "scope:admin", "handler",
+	}
+	if got := tr.get(); !slices.Equal(got, want) {
+		t.Errorf("layers = %v, want %v", got, want)
+	}
+}
+
 // TestRefusalPrecedence proves each layer's position by what runs before a
 // refusal: the cheapest refusal wins, and nothing inside it runs.
 func TestRefusalPrecedence(t *testing.T) {
