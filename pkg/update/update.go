@@ -78,8 +78,12 @@ type Updater struct {
 	// point, which sit there, against it.
 	DataDirTrust securedir.Options
 	// ServiceDirs are the directories the product's Windows service verifies
-	// when it starts, if they are more than DataDir. They are verified before
-	// the service is stopped.
+	// with [securedir.Verify] when it starts, and empty means DataDir alone. An
+	// update or a rollback that the service would not start after is refused
+	// while the service still runs. That holds only if this is the same list,
+	// the certificate directory included if the service verifies it, and if the
+	// service verifies with the zero [securedir.Options] as LocalSystem: one
+	// that trusts more accounts would be refused updates for their files.
 	ServiceDirs []string
 	// Running is the running version, with or without the leading v.
 	Running string
@@ -260,6 +264,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if err = u.checkRoom(); err != nil {
 		return "", err
 	}
+	// Before the download, which an automatic update would repeat every day.
+	if err = u.checkServiceDirs(ctx); err != nil {
+		return "", err
+	}
 	work, err = u.stagingDir()
 	if err != nil {
 		return "", err
@@ -271,9 +279,6 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	next, previous := artifacts[0], artifacts[1]
 	log.InfoContext(ctx, "update verified", "event", "update.verified")
 
-	if err = u.checkServiceDirs(ctx); err != nil {
-		return "", errors.Join(err, os.RemoveAll(work))
-	}
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
 	// deadline.

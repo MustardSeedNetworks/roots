@@ -3,11 +3,13 @@
 package update_test
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -69,5 +71,42 @@ func TestAFileThatGoesAwayRefusesNoUpdate(t *testing.T) {
 	})
 	if _, err := f.updater.Run(t.Context()); err != nil || tries != 2 {
 		t.Fatalf("Run = %v after %d checks", err, tries)
+	}
+}
+
+type countingFetcher struct {
+	fakeFetcher
+	fetched *int
+}
+
+func (c countingFetcher) Fetch(ctx context.Context, src release.Source, tag, asset, dir string) (string, error) {
+	*c.fetched++
+	return c.fakeFetcher.Fetch(ctx, src, tag, asset, dir)
+}
+
+// An automatic update is tried every day, so it is refused before the download.
+// A check that itself fails says so, and not that the service would not start.
+func TestAFailedServiceDirCheckDownloadsNothing(t *testing.T) {
+	for name, tt := range map[string]struct {
+		err     error
+		refused bool
+	}{
+		"refused":   {securedir.ErrUntrustedOwner, true},
+		"unchecked": {errors.New("the disk does not answer"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			fetched := 0
+			f.updater.Verifier = countingFetcher{fetched: &fetched}
+			update.SetVerifyDir(f.updater, func(string) error { return tt.err })
+			_, err := f.updater.Run(t.Context())
+			if !errors.Is(err, tt.err) || errors.Is(err, update.ErrServiceDir) != tt.refused {
+				t.Fatalf("Run = %v; want a refusal: %t", err, tt.refused)
+			}
+			if fetched > 0 || len(f.method.calls) > 0 {
+				t.Fatalf("%d downloads, service calls %v", fetched, f.method.calls)
+			}
+		})
 	}
 }

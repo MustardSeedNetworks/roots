@@ -266,7 +266,8 @@ func Ensure(path string, opts Options) error {
 // directory with a trusted owner and no untrusted write, delete or
 // change-permissions grant. Options.Files are then required to exist.
 //
-// Verify never modifies anything. The path must be absolute.
+// Verify never modifies anything. The path must be absolute. Unusual characters
+// in the names it reports are escaped.
 func Verify(path string, opts Options) error {
 	trust, err := newTrustSet(opts)
 	if err != nil {
@@ -278,7 +279,10 @@ func Verify(path string, opts Options) error {
 	if err := checkFiles(opts.Files); err != nil {
 		return err
 	}
-	return verify(filepath.Clean(path), opts.Files, trust)
+	if err := verify(filepath.Clean(path), opts.Files, trust); err != nil {
+		return &printableError{err}
+	}
+	return nil
 }
 
 // WriteFile atomically writes data to path, which must be a plain file name

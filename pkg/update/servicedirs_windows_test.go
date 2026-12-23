@@ -67,21 +67,31 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		writeFile(t, path, "v0.28.0")
 		own(path, admins)
 	}
-	own(database, user)
+	powershell := func(command string) {
+		t.Helper()
+		out, runErr := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-Command",
+			command+"; exit $LASTEXITCODE").CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("%s: %v: %s", command, runErr, out)
+		}
+	}
 
-	_, err = f.updater.Run(t.Context())
-	if !errors.Is(err, update.ErrServiceDir) || len(f.method.calls) > 0 {
-		t.Fatalf("Run = %v, calls %v; want a refusal and a service left alone", err, f.method.calls)
-	}
-	_, command, ok := strings.Cut(err.Error(), "try again: ")
-	if !ok || !strings.Contains(command, database) {
-		t.Fatalf("the refusal has no repair for %s: %v", database, err)
-	}
-	if out, runErr := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-Command", command).
-		CombinedOutput(); runErr != nil {
-		t.Fatalf("%s: %v: %s", command, runErr, out)
-	}
-	if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
-		t.Fatalf("after %s: %v", command, err)
+	for name, spoil := range map[string]func(){
+		"owner":  func() { own(database, user) },
+		"access": func() { powershell("icacls '" + database + "' /grant '*S-1-1-0:(M)'") },
+	} {
+		spoil()
+		_, err = f.updater.Run(t.Context())
+		if !errors.Is(err, update.ErrServiceDir) || len(f.method.calls) > 0 {
+			t.Fatalf("%s: Run = %v, calls %v; want a refusal and a service left alone", name, err, f.method.calls)
+		}
+		_, command, ok := strings.Cut(err.Error(), "try again: ")
+		if !ok || !strings.Contains(command, database) {
+			t.Fatalf("%s: the refusal has no repair for %s: %v", name, database, err)
+		}
+		powershell(command)
+		if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
+			t.Fatalf("%s: after %s: %v", name, command, err)
+		}
 	}
 }

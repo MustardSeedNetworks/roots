@@ -80,8 +80,9 @@ type CLI struct {
 	// missing DataDir can be created under it. A directory that exists is
 	// never re-permissioned.
 	DataDirTrust securedir.Options
-	// ServiceDirs are the directories the product's Windows service verifies
-	// when it starts, if they are more than DataDir ([Updater.ServiceDirs]).
+	// ServiceDirs are all the directories the product's Windows service verifies
+	// when it starts. Every product with one sets it; see [Updater.ServiceDirs]
+	// for what has to match.
 	ServiceDirs []string
 	// SetupComplete reports the install claimed. It is read on every call, so
 	// a claim the service makes after the verb starts opens the update gate.

@@ -4,6 +4,7 @@ package securedir
 
 import (
 	"errors"
+	"fmt"
 	"os/user"
 	"runtime"
 	"strings"
@@ -65,28 +66,65 @@ type entryError struct {
 func (e *entryError) Error() string { return e.path + ": " + e.err.Error() }
 func (e *entryError) Unwrap() error { return e.err }
 
-// RepairStep is the step that makes [Verify] accept the file or directory it
-// refused with err on Windows: Administrators own it, or it has its directory's
-// access again. ok is false for anything else, such as a link, which no command
-// makes safe. The step trusts what is in the file, so it is for one that the
-// administrator knows to belong there. Verify stops at the first entry it
-// refuses, so another can follow.
-func RepairStep(err error) (step HostStep, ok bool) {
+// RepairAdvice says how an administrator makes [Verify] accept the file or
+// directory it refused with err on Windows: Administrators own it, or it has its
+// directory's access again. It gives the command only for a path of plain
+// characters, and words otherwise. It is empty for a refusal that no such repair
+// makes safe, such as a link. Verify stops at the first entry it refuses, so
+// another can follow.
+func RepairAdvice(err error) string {
 	entry, ok := errors.AsType[*entryError](err)
 	if !ok {
-		return HostStep{}, false
+		return ""
 	}
-	step = HostStep{File: entry.path, Shell: ShellPowerShellAdmin}
+	var command, words string
 	switch path := powershellQuote(entry.path); {
 	case errors.Is(entry.err, ErrUntrustedOwner):
-		step.Command = "takeown /A /F " + path
+		command = "takeown /A /F " + path
+		words = "make the Administrators group its owner"
 	case errors.Is(entry.err, ErrUnsafeAccess):
-		step.Command = "icacls " + path + " /reset"
+		command = "icacls " + path + " /reset /L"
+		words = "remove the access entries of its own, so that it only inherits its folder's"
 	default:
-		return HostStep{}, false
+		return ""
 	}
-	return step, true
+	advice := "The repair makes the service trust what is in " + printable(entry.path) +
+		". If you are not sure where it came from, restore it from a backup instead.\n"
+	if !plainPath(entry.path) {
+		return advice + "Its name has unusual characters, so there is no command to copy. " +
+			"In its Properties, under Security and Advanced, " + words + ", then try again."
+	}
+	return advice + "To repair it, run this in PowerShell as administrator, then try again: " + command
 }
+
+// plainPath reports a Windows path that reads as what it is and means nothing
+// to a shell.
+func plainPath(path string) bool {
+	return strings.IndexFunc(path, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune(` \:._-()`, r)
+	}) < 0
+}
+
+// printable is s with everything but printable ASCII and line breaks written as
+// <U+202E>, so that no name can change how the text around it reads. No Windows
+// name holds a < or a >.
+func printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\n' || r >= ' ' && r <= '~' {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "<%U>", r)
+		}
+	}
+	return b.String()
+}
+
+// printableError is err with a printable text.
+type printableError struct{ err error }
+
+func (e *printableError) Error() string { return printable(e.err.Error()) }
+func (e *printableError) Unwrap() error { return e.err }
 
 func (c hostCommands) readStep(path string) HostStep {
 	return HostStep{File: path, Command: c.read(path), Shell: c.shell()}
@@ -150,6 +188,17 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// powershellQuote quotes s for PowerShell, which takes the typographic single
+// quotes for the plain one.
 func powershellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	var b strings.Builder
+	b.WriteByte('\'')
+	for _, r := range s {
+		if strings.ContainsRune("'\u2018\u2019\u201a\u201b", r) {
+			b.WriteRune(r)
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('\'')
+	return b.String()
 }

@@ -40,10 +40,12 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 	}
 	for _, dir := range dirs {
 		if err := verifyLive(ctx, verify, dir); err != nil {
+			if !refused(err) {
+				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
+			}
 			err = fmt.Errorf("%w: %w", ErrServiceDir, err)
-			if step, ok := securedir.RepairStep(err); ok {
-				err = fmt.Errorf("%w\nIf %s belongs there, repair it in PowerShell as administrator and try again: %s",
-					err, step.File, step.Command)
+			if advice := securedir.RepairAdvice(err); advice != "" {
+				err = fmt.Errorf("%w\n%s", err, advice)
 			}
 			return err
 		}
@@ -56,8 +58,7 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 func verifyLive(ctx context.Context, verify func(string) error, dir string) error {
 	for try := 1; ; try++ {
 		err := verify(dir)
-		if err == nil || try == serviceDirTries || errors.Is(err, securedir.ErrUntrustedOwner) ||
-			errors.Is(err, securedir.ErrUnsafeAccess) || errors.Is(err, securedir.ErrReparsePoint) {
+		if err == nil || try == serviceDirTries || refused(err) {
 			return err
 		}
 		select {
@@ -66,6 +67,13 @@ func verifyLive(ctx context.Context, verify func(string) error, dir string) erro
 		case <-time.After(serviceDirPause):
 		}
 	}
+}
+
+// refused reports a verdict on what is in the directory, and not a failure to
+// look at it.
+func refused(err error) bool {
+	return errors.Is(err, securedir.ErrUntrustedOwner) || errors.Is(err, securedir.ErrUnsafeAccess) ||
+		errors.Is(err, securedir.ErrReparsePoint)
 }
 
 // verifyServiceDir judges dir as a service does, which runs as LocalSystem: it

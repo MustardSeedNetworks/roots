@@ -5,6 +5,7 @@ package securedir
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -96,20 +97,52 @@ func TestHostStepJSON(t *testing.T) {
 	}
 }
 
-func TestRepairStep(t *testing.T) {
+func TestRepairAdvice(t *testing.T) {
 	t.Parallel()
-	const path = `C:\ProgramData\Widget\it's.db`
+	const dir = `C:\ProgramData\Widget (1)\`
 	for name, tt := range map[string]struct {
 		err  error
-		want string
+		want string // the end of the advice
 	}{
-		"owner":  {&entryError{path, fmt.Errorf("%w: owned by x", ErrUntrustedOwner)}, `takeown /A /F 'C:\ProgramData\Widget\it''s.db'`},
-		"access": {&entryError{path, ErrUnsafeAccess}, `icacls 'C:\ProgramData\Widget\it''s.db' /reset`},
-		"link":   {fmt.Errorf("%w: %s", ErrReparsePoint, path), ""},
+		"owner":  {&entryError{dir + "a_b-1.db", fmt.Errorf("%w: owned by x", ErrUntrustedOwner)}, `try again: takeown /A /F 'C:\ProgramData\Widget (1)\a_b-1.db'`},
+		"access": {&entryError{dir + "a.db", ErrUnsafeAccess}, `try again: icacls 'C:\ProgramData\Widget (1)\a.db' /reset /L`},
 	} {
-		step, ok := RepairStep(fmt.Errorf("verify: %w", tt.err))
-		if ok != (tt.want != "") || step.Command != tt.want || ok && (step.File != path || step.Shell != ShellPowerShellAdmin) {
-			t.Errorf("%s: RepairStep = %+v, %t; want %q", name, step, ok, tt.want)
+		if got := RepairAdvice(&printableError{fmt.Errorf("verify: %w", tt.err)}); !strings.HasSuffix(got, tt.want) || !strings.Contains(got, "backup") {
+			t.Errorf("%s: RepairAdvice = %q; want it to end in %q", name, got, tt.want)
 		}
+	}
+	if got := RepairAdvice(fmt.Errorf("%w: %s", ErrReparsePoint, dir)); got != "" {
+		t.Errorf("a link has the advice %q", got)
+	}
+}
+
+// Only a path of plain characters is put into a command, and the others are
+// shown with their unusual characters escaped.
+func TestRepairAdviceForAnUnusualName(t *testing.T) {
+	t.Parallel()
+	for _, special := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b", ";", "&", "$", "`", "\u202e", "\u05d0", "\u00a0", "\u0430"} {
+		for _, cause := range []error{ErrUntrustedOwner, ErrUnsafeAccess} {
+			err := &printableError{&entryError{`C:\ProgramData\Widget\a` + special + "b.db", cause}}
+			got := RepairAdvice(err)
+			if got == "" || strings.Contains(got, "takeown") || strings.Contains(got, "icacls") {
+				t.Errorf("%+q: RepairAdvice = %q; want words without a command", special, got)
+			}
+			for _, text := range []string{got, err.Error()} {
+				if strings.IndexFunc(text, func(r rune) bool { return r > '~' }) >= 0 {
+					t.Errorf("%+q is not escaped in %q", special, text)
+				}
+			}
+		}
+	}
+	if got := printable("a\u202eb"); got != "a<U+202E>b" {
+		t.Errorf("printable = %q", got)
+	}
+}
+
+func TestPowershellQuote(t *testing.T) {
+	t.Parallel()
+	const in, want = "it's \u2018a\u2019 \u201ab\u201b; c & d", "'it''s \u2018\u2018a\u2019\u2019 \u201a\u201ab\u201b\u201b; c & d'"
+	if got := powershellQuote(in); got != want {
+		t.Errorf("powershellQuote = %q, want %q", got, want)
 	}
 }
