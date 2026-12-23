@@ -147,7 +147,7 @@ func (u *Updater) reinstall(
 	if err != nil {
 		return err
 	}
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {

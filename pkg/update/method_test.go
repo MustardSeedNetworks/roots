@@ -90,6 +90,7 @@ type launchd struct {
 	interval        time.Duration // between two starts of a failing daemon
 	exit            time.Duration // how long the daemon takes to end
 	stuck           bool          // bootout does not get rid of it
+	installFails    bool
 	starts          int
 	calls           []string
 	pending         *time.Timer
@@ -153,6 +154,9 @@ func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, e
 		if !l.running {
 			l.start()
 		}
+	}
+	if name == "installer" && l.installFails {
+		return nil, errors.New("exit status 1")
 	}
 	return nil, nil
 }
@@ -313,6 +317,56 @@ func TestDarwinStopKeepsAFailingDaemonDown(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A daemon can take its time to end, and nothing of its may be touched before.
+func TestDarwinStopWaitsForTheDaemonToEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &launchd{loaded: true, running: true, exit: 45 * time.Second}
+		if err := l.method(t).Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if l.running {
+			t.Error("Stop returned while the daemon runs")
+		}
+	})
+}
+
+// An update that fails before it starts a release leaves launchd with the
+// daemon all the same, and one that cannot stop it leaves the data alone.
+func TestDarwinFailedUpdateLeavesTheDaemonLoaded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		launchd   *launchd
+		wantErr   string
+		installed bool // whether the installer ran
+	}{
+		"it does not stop":    {&launchd{stuck: true}, "launchctl bootstrap system", false},
+		"nothing can go on":   {&launchd{installFails: true}, "exit status 1", true},
+		"it stops in a while": {&launchd{installFails: true, exit: 45 * time.Second}, "exit status 1", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			synctest.Test(t, func(t *testing.T) {
+				l := tc.launchd
+				l.loaded, l.running = true, true
+				f.updater.Method = l.method(t)
+				_, err := f.updater.Run(t.Context())
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Run = %v, want an error with %q", err, tc.wantErr)
+				}
+				if !l.loaded || !l.running {
+					t.Errorf("loaded = %v, running = %v after the failure, want both", l.loaded, l.running)
+				}
+				ran := slices.ContainsFunc(l.calls, func(call string) bool { return strings.HasPrefix(call, "installer") })
+				if ran != tc.installed {
+					t.Errorf("calls = %q, want an install: %v", l.calls, tc.installed)
+				}
+				if got := f.read(t, "widget.db"); got != "results" {
+					t.Errorf("widget.db = %q, want it as it was", got)
+				}
+			})
+		})
 	}
 }
 

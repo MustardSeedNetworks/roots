@@ -335,7 +335,7 @@ func (u *Updater) goForward(
 		}
 		u.step()
 	}
-	if err := u.Method.Stop(ctx); err != nil {
+	if err := u.stop(ctx); err != nil {
 		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
 	}
 	// Once the newer release runs on its state again, that state is ahead of
@@ -393,7 +393,7 @@ func (u *Updater) prepareRevert(
 	u.step()
 
 	ctx = context.WithoutCancel(ctx)
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", "", fmt.Errorf("stop the service: %w", err)
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
@@ -422,7 +422,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 	if err != nil {
 		return "", err
 	}
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, u.Method.Reapply, previous, point.Version); err != nil {
@@ -494,7 +494,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, "", adapt); err != nil {

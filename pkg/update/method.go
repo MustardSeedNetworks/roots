@@ -222,7 +222,8 @@ func (m darwinMethod) Stop(ctx context.Context) error {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(fmt.Errorf("launchd still runs %s after %s", m.target, darwinStopTimeout), bootoutErr)
+			return errors.Join(fmt.Errorf("launchd still runs %s after %s; once it has ended, load it again with"+
+				" `launchctl bootstrap system %s`", m.target, darwinStopTimeout, m.plist), bootoutErr)
 		}
 		select {
 		case <-ctx.Done():
@@ -244,16 +245,20 @@ func (m darwinMethod) loaded(ctx context.Context) (bool, error) {
 // Start gives launchd the daemon back after Stop, unless the package that was
 // installed in between has done so.
 func (m darwinMethod) Start(ctx context.Context) error {
-	loaded, err := m.loaded(ctx)
-	if err != nil {
+	if err := m.load(ctx); err != nil {
 		return err
 	}
-	if !loaded {
-		if _, err = m.run(ctx, "launchctl", "bootstrap", "system", m.plist); err != nil {
-			return err
-		}
+	_, err := m.run(ctx, "launchctl", "kickstart", m.target)
+	return err
+}
+
+// load gives launchd the daemon, which starts it, unless launchd has it.
+func (m darwinMethod) load(ctx context.Context) error {
+	loaded, err := m.loaded(ctx)
+	if err != nil || loaded {
+		return err
 	}
-	_, err = m.run(ctx, "launchctl", "kickstart", m.target)
+	_, err = m.run(ctx, "launchctl", "bootstrap", "system", m.plist)
 	return err
 }
 
