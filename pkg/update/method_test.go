@@ -267,7 +267,7 @@ func TestSystemdStartClearsTheStartLimit(t *testing.T) {
 	if err = m.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"systemctl reset-failed widget", "systemctl restart widget"}
+	want := []string{"systemctl reset-failed widget", "systemctl start widget"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("Start ran %v; want %v", calls, want)
 	}

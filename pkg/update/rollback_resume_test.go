@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -642,3 +643,35 @@ func TestALaterReleaseWithoutTheNewerStateTellsTheHook(t *testing.T) {
 		return
 	}
 }
+
+// What is left of the attempt is found again by the next run, so this one has not
+// succeeded.
+func TestALaterReleaseThatCannotClearTheRollbackAwayFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory its owner may not write to")
+	}
+	f := askedToRollBack(t)
+	count := 0
+	if !cutAt(t, f.updater, func() {
+		if count++; count == 2 {
+			panic(powerCut{})
+		}
+	}) {
+		t.Fatal("the rollback was not cut short")
+	}
+	f.updater.Running, f.updater.Method = "0.30.0", noInstall{f.method, t}
+	f.updater.Health = func(context.Context, string) error { return chmod(rollbackDir(f), 0o500) }
+	_, err := f.updater.Run(t.Context())
+	if chmodErr := chmod(rollbackDir(f), 0o700); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil || errors.Is(err, update.ErrSuperseded) || !pointExists(f) {
+		t.Errorf("Run = %v, the point is there: %v; want the failure", err, pointExists(f))
+	}
+	f.updater.Health = func(context.Context, string) error { return nil }
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || pointExists(f) {
+		t.Errorf("the next run = %v, the point is there: %v; want it over", err, pointExists(f))
+	}
+}
+
+func chmod(path string, perm fs.FileMode) error { return os.Chmod(path, perm) }

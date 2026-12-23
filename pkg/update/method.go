@@ -61,7 +61,7 @@ type Method interface {
 	Apply(ctx context.Context, path string) error
 	// Reapply reinstalls the previous version's verified artifact at path.
 	Reapply(ctx context.Context, path string) error
-	// Stop stops the service; Start starts it again.
+	// Stop stops the service; Start starts it, unless it runs already.
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
 	// Restarts is the number of times the service manager has restarted the
@@ -115,16 +115,19 @@ func (s systemd) Stop(ctx context.Context) error {
 	return err
 }
 
-// Start clears the unit's start-rate counter first. A unit that allows a few
-// starts a minute, so a refused start cannot respin forever, sees four starts
-// in an update that rolls back (the package's postinst and this restart,
-// twice). These starts are deliberate; a crash loop is still caught by the
-// restart count.
+// Start leaves a service that runs alone. The updater stops it before a package
+// goes on, so one that runs afterwards was started by the package's own script,
+// and a restart would cut off whoever has just come back to it.
+//
+// It clears the unit's start-rate counter first: a unit may allow only a few
+// starts a minute, so that a refused start cannot respin forever, and an update
+// that rolls back starts it several times on purpose. A crash loop is still
+// caught by the restart count.
 func (s systemd) Start(ctx context.Context) error {
 	if _, err := s.run(ctx, "systemctl", "reset-failed", s.unit); err != nil {
 		return err
 	}
-	_, err := s.run(ctx, "systemctl", "restart", s.unit)
+	_, err := s.run(ctx, "systemctl", "start", s.unit)
 	return err
 }
 

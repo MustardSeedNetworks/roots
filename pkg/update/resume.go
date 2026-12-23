@@ -273,7 +273,10 @@ func (u *Updater) cutShortIn(dir string) bool {
 func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
 	err := u.Health(ctx, version)
 	if err != nil {
-		err = u.startHealthy(ctx, version)
+		// It may run and not answer, and Start leaves one that runs alone.
+		if err = u.stop(ctx); err == nil {
+			err = u.startHealthy(ctx, version)
+		}
 	}
 	if err != nil {
 		log.WarnContext(ctx, "the installed release does not come up", "event", "update.not_healthy",
@@ -330,6 +333,16 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	return flushInstalled(u.DataDir, u.place)
 }
 
+// superseded is the outcome of an attempt that ended under a later release. If
+// the attempt could not be closed it is no longer ErrSuperseded, which counts as
+// a success: the next run finds it again.
+func superseded(outcome error, closing ...error) error {
+	if err := errors.Join(closing...); err != nil {
+		return fmt.Errorf("%s, but the attempt could not be cleared away: %w", outcome.Error(), err)
+	}
+	return outcome
+}
+
 // resume settles the attempt in work. It runs under the run lock.
 func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a attempt) (string, error) {
 	log = log.With("from", a.From, "to", a.To, "method", u.Method.Name())
@@ -348,7 +361,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}); err != nil {
 			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
 		}
-		return "", errors.Join(
+		return "", superseded(
 			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
 			u.closeAttempt(work), os.RemoveAll(work))
 	}
