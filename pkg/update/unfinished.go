@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -47,27 +48,44 @@ func (c CLI) sayWhatIsUnfinished() error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCannotTell, err)
 	}
+	return u.whatIsUnfinished()
+}
+
+func (u *Updater) whatIsUnfinished() error {
+	if _, err := os.ReadDir(u.place); err != nil {
+		return cannotRead(err)
+	}
 	if running, err := u.updateRunning(); err != nil {
-		return fmt.Errorf("%w: see whether one is running: %w\n"+
-			"If you know that none is, delete this and try again: %s", ErrCannotTell, err, removeCommand(u.runningDir()))
+		return fmt.Errorf("%w: see whether one is running: %w%s", ErrCannotTell, err,
+			u.suggest("If you know that none is, delete this and try again", u.runningDir()))
 	} else if running {
 		return errRunningNow
 	}
 	folder, err := u.unfinishedFolder()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCannotTell, err)
+		return cannotRead(err)
 	}
 	if folder != "" {
-		return fmt.Errorf("%w. To finish it, %s.\nIts folder is %s\n"+
-			"To remove the product without finishing it, delete that folder first, after which the data may be unusable: %s",
-			ErrUnfinished, c.Product.runUpdate(), folder, removeCommand(folder))
+		return fmt.Errorf("%w. To finish it, %s.\nIts folder is %s%s", ErrUnfinished, u.Product.runUpdate(), folder,
+			u.suggest("To remove the product without finishing it, delete that folder first, "+
+				"after which the data may be unusable", folder))
 	}
-	if damaged, err := u.damaged(); err != nil {
+	damaged, err := u.damaged()
+	if err != nil && damaged == "" {
+		return cannotRead(err)
+	}
+	if err != nil {
 		return fmt.Errorf("%w: %w\nWhat cannot be read is in %s\n"+
-			"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data. To remove the product all the same, delete it first: %s",
-			ErrCannotTell, err, damaged, removeCommand(damaged))
+			"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data.%s",
+			ErrCannotTell, err, damaged, u.suggest("To remove the product all the same, delete it first", damaged))
 	}
 	return nil
+}
+
+// cannotRead is the answer when a directory that others use too cannot be read.
+// There is nothing in it to delete then.
+func cannotRead(err error) error {
+	return fmt.Errorf("%w: %w\nTry again. If that does not help, restart the host, and have its disk checked", ErrCannotTell, err)
 }
 
 // errRunningNow is the answer while an update is under way, from its download
@@ -79,17 +97,64 @@ type runningNowError struct{}
 func (runningNowError) Error() string { return "an update is running; wait until it has ended" }
 func (runningNowError) Unwrap() error { return ErrUnfinished }
 
-// removeCommand is what an administrator types to delete path.
+// suggest is a line that says why and gives the command that deletes path. Only what
+// the updater made itself may be in such a command, so for anything else the line
+// says to move it away instead, and it is empty for a directory the updater works in.
+func (u *Updater) suggest(why, path string) string {
+	switch {
+	case u.worksIn(path):
+		return ""
+	case !u.madeByUpdater(path):
+		return "\nAn update does not give a folder this name. If you know what it is, move it elsewhere and try again"
+	default:
+		return "\n" + why + ": " + removeCommand(path)
+	}
+}
+
+// worksIn reports whether path is the place, the data directory or a directory above
+// either, by whatever name.
+func (u *Updater) worksIn(path string) bool {
+	path = filepath.Clean(path)
+	for _, dir := range []string{u.place, u.DataDir} {
+		for dir = filepath.Clean(dir); ; dir = filepath.Dir(dir) {
+			if dir == path || samePath(dir, path) {
+				return true
+			}
+			if dir == filepath.Dir(dir) {
+				break
+			}
+		}
+	}
+	return false
+}
+
+// madeByUpdater reports whether path has exactly a name the updater gives, where it
+// gives it. Up to v0.70 a staging directory had a number for a suffix.
+func (u *Updater) madeByUpdater(path string) bool {
+	if dir := filepath.Dir(path); !filepath.IsAbs(path) || dir != filepath.Clean(u.place) && dir != filepath.Dir(u.DataDir) {
+		return false
+	}
+	name := filepath.Base(path)
+	if suffix, staging := strings.CutPrefix(name, u.stagingPrefix()); staging {
+		return stagingSuffix.MatchString(suffix)
+	}
+	return name == u.rollbackName() || name == filepath.Base(u.runningDir()) || name == filepath.Base(u.takenMark())
+}
+
+var stagingSuffix = regexp.MustCompile(`^([A-Z2-7]{26}|[0-9]{1,10})$`)
+
+// removeCommand is what an administrator types to delete path. Only suggest uses it.
 func removeCommand(path string) string {
 	if runtime.GOOS == "windows" {
-		return "Remove-Item -Recurse -Force '" + strings.ReplaceAll(path, "'", "''") + "'"
+		return "Remove-Item -Recurse -Force -LiteralPath '" + strings.ReplaceAll(path, "'", "''") + "'"
 	}
 	return "sudo rm -rf '" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
 // damaged is what the updater left that may say that an update or a rollback was
 // cut short and cannot be read, with the reason. A run passes over it, as it can
-// finish nothing from it. That is no reason to delete it with the product.
+// finish nothing from it. That is no reason to delete it with the product. path is
+// empty when a directory that others use too is what cannot be read.
 func (u *Updater) damaged() (path string, err error) {
 	places := []string{u.place}
 	if beside := filepath.Dir(u.DataDir); !samePath(beside, u.place) {
@@ -104,7 +169,7 @@ func (u *Updater) damaged() (path string, err error) {
 	for _, place := range places {
 		entries, err := os.ReadDir(place)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return place, err
+			return "", err
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() { // nor is a link; opendir follows none put there since
