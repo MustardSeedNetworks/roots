@@ -20,33 +20,37 @@ service.
 
 The new release's program may not run at all, and then it cannot settle
 anything. The package of the release you had is still on the host, already
-verified, in a hidden directory beside the data directory. Put it back by hand,
-then let it settle the rest.
+verified, in a hidden directory named `.<product>-update-` and some letters,
+beside the data directory. Put it back by hand, then let it settle the rest.
 
 Do not remove that directory, and do not uninstall the product the ordinary way
 first: it holds the only whole copy of your data from before the update.
 
 `<version>` below is the release you had. It is the name of one of the two
-directories in there; the other is the release that does not run.
+directories in there; the other is the release that does not run. `<product>` is
+the product's command: `seed`, `stem`, `niac` or `trellisd`.
 
 **Debian and Ubuntu**
 
 ```sh
-sudo dpkg -i /var/lib/.<product>-update-*/<version>/*.deb
+old=$(sudo find /var/lib -maxdepth 4 -path '*/.<product>-update-*/<version>/*.deb')
+sudo dpkg -i "$old"
 sudo <product> update
 ```
 
 **Fedora and RHEL**
 
 ```sh
-sudo rpm -U --oldpackage --replacepkgs /var/lib/.<product>-update-*/<version>/*.rpm
+old=$(sudo find /var/lib -maxdepth 4 -path '*/.<product>-update-*/<version>/*.rpm')
+sudo rpm -U --oldpackage --replacepkgs "$old"
 sudo <product> update
 ```
 
-**macOS** (`/usr/local/<product>` is the data directory)
+**macOS**
 
 ```sh
-sudo installer -target / -pkg /usr/local/.<product>-update-*/<version>/*.pkg
+old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 -path '*/.<product>-update-*/<version>/*.pkg')
+sudo installer -target / -pkg "$old"
 sudo <product> update
 ```
 
@@ -58,7 +62,8 @@ removal an upgrade does, which leaves your data alone. Do not leave it out.
 $name = '<Product name in Settings > Apps>'
 $code = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -eq $name).PSChildName
-$old = Get-ChildItem -Force "$env:ProgramData\.<product>-update-*\<version>\*.msi"
+$old = Get-ChildItem -Force "$env:ProgramData\.<product>-update-*\<version>\*.msi",
+  "$env:ProgramData\*\.<product>-update-*\<version>\*.msi"
 Start-Process -Wait msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
 Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"
 & "$env:ProgramFiles\<Product>\<product>.exe" update
@@ -66,6 +71,6 @@ Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 T
 
 If the web interface was open to the network, use `FIREWALL=1`.
 
-`scripts/test-update-kill.sh` runs the Linux steps against real packages, and
-`pkg/update/updatetest` the Windows ones against each product's own MSI. The
-macOS steps are not tested.
+CI runs the Linux and macOS steps as they are written here, against real packages
+(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`).
+`pkg/update/updatetest` runs the Windows ones against each product's own MSI.

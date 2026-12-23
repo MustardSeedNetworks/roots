@@ -244,12 +244,9 @@ target=4.0.0 delay=6
 start_host
 cut_update
 run /usr/bin/widget update >/dev/null 2>&1 && fail "the program that cannot run settled the update"
-if [[ $kind == deb ]]; then
-	run bash -c 'dpkg -i /var/lib/.widget-update-*/1.0.0/*.deb' >"$work/hand.log" 2>&1 || { cat "$work/hand.log" >&2 && fail "dpkg refused the kept package"; }
-else
-	run bash -c 'rpm -U --oldpackage --replacepkgs /var/lib/.widget-update-*/1.0.0/*.rpm' >"$work/hand.log" 2>&1 || { cat "$work/hand.log" >&2 && fail "rpm refused the kept package"; }
-fi
-run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "the release put back could not settle it"; }
+steps=$(./scripts/recovery-steps.sh "$([[ $kind == deb ]] && echo 'Debian and Ubuntu' || echo 'Fedora and RHEL')" widget 1.0.0)
+# The host's only account is root, and it has no sudo.
+run bash -ec "sudo() { \"\$@\"; }; $steps" >"$work/hand.log" 2>&1 || { cat "$work/hand.log" >&2 && fail "the steps failed"; }
 check_settled
 [[ $version == 1.0.0 ]] || fail "$version is running after the recovery by hand"
 echo "ok: a release that cannot run was put right by hand"
