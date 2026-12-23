@@ -91,7 +91,12 @@ func Acquire(dir string) (*Lock, error) {
 	}
 
 	path := filepath.Join(dir, LockFileName)
-	file, openErr := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	root, rootErr := os.OpenRoot(dir)
+	if rootErr != nil {
+		return nil, fmt.Errorf("open data directory %s: %w", dir, rootErr)
+	}
+	defer func() { _ = root.Close() }()
+	file, openErr := openLockFile(root, os.O_RDWR|os.O_CREATE)
 	if openErr != nil {
 		return nil, fmt.Errorf("open instance lock %s: %w", path, openErr)
 	}
@@ -110,7 +115,7 @@ func Acquire(dir string) (*Lock, error) {
 	lock := &Lock{file: file, dir: dir}
 	writeErr := lock.write(Info{PID: os.Getpid()})
 	if writeErr == nil {
-		writeErr = handToService(dir)
+		writeErr = handToService(root)
 	}
 	if writeErr != nil {
 		_ = unlock(file)
@@ -123,16 +128,47 @@ func Acquire(dir string) (*Lock, error) {
 // handToService gives a lock file root created to the directory's owner. Root
 // takes the lock on the service account's directory to back it up or set it
 // up, and the service could not open a file of root's.
-func handToService(dir string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return fmt.Errorf("open data directory %s: %w", dir, err)
-	}
-	defer root.Close()
-	if err = securedir.HandToDirOwner(root, LockFileName); err != nil {
+func handToService(root *os.Root) error {
+	if err := securedir.HandToDirOwner(root, LockFileName); err != nil {
 		return fmt.Errorf("give the instance lock to the service account: %w", err)
 	}
 	return nil
+}
+
+// ErrNotLockFile is something else in the lock file's place: a link, a file that
+// has a second name, or no regular file.
+var ErrNotLockFile = errors.New("it is a link or not a file of its own; remove it and try again")
+
+// openLockFile opens the lock file in the data directory and refuses anything
+// else in its place, before a byte is written. The service's account owns the
+// directory and root takes the lock there too, so what the name leads to is not
+// to be trusted. root keeps the open inside the directory; the rest is judged on
+// the file that was opened.
+func openLockFile(root *os.Root, flag int) (*os.File, error) {
+	file, err := root.OpenFile(LockFileName, flag, 0o600)
+	if err != nil {
+		// A link that leads out of the directory ends here.
+		if info, statErr := root.Lstat(LockFileName); statErr == nil && !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: %w", ErrNotLockFile, err)
+		}
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	listed, err := root.Lstat(LockFileName)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	names, err := linkCount(file)
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(opened, listed) || names != 1 {
+		return nil, errors.Join(ErrNotLockFile, file.Close())
+	}
+	return file, nil
 }
 
 // SetPort records the port the holder ended up listening on. The +1..+9
@@ -181,9 +217,17 @@ func (l *Lock) Release() error {
 // and the operating system already knows the answer.
 func Probe(dir string) (Info, bool, error) {
 	path := filepath.Join(dir, LockFileName)
-	file, openErr := os.OpenFile(path, os.O_RDWR, 0o600)
+	root, rootErr := os.OpenRoot(dir)
+	if errors.Is(rootErr, os.ErrNotExist) {
+		return Info{}, false, nil
+	}
+	if rootErr != nil {
+		return Info{}, false, fmt.Errorf("open data directory %s: %w", dir, rootErr)
+	}
+	defer func() { _ = root.Close() }()
+	file, openErr := openLockFile(root, os.O_RDWR)
 	if openErr != nil {
-		if errors.Is(openErr, os.ErrNotExist) {
+		if errors.Is(openErr, os.ErrNotExist) && !errors.Is(openErr, ErrNotLockFile) {
 			return Info{}, false, nil
 		}
 		return Info{}, false, fmt.Errorf("open instance lock %s: %w", path, openErr)
