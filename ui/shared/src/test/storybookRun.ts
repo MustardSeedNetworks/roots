@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { RERUN_LIST_ENV } from './storybookStall.js';
 
 const VITEST = 'node_modules/vitest/vitest.mjs';
@@ -34,7 +34,8 @@ export function runStorybook(args: readonly string[], vitest = VITEST): number {
 
     const files = readFileSync(rerunList, 'utf8')
       .split('\n')
-      .map((file) => relative(process.cwd(), file));
+      // Forward slashes on Windows too, as Vitest names its files.
+      .map((file) => relative(process.cwd(), file).replaceAll(sep, '/'));
     const note = `Storybook stall: rerunning once, because the test page never loaded (vitest-dev/vitest#11243): ${files.join(' ')}\n`;
     process.stdout.write(`::warning title=Storybook stall::${note}`);
     const summary = process.env.GITHUB_STEP_SUMMARY;
