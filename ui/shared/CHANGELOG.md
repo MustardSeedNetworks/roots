@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.12.0...ui-shared-v0.12.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ui-shared:** drop a long read-only note under its section title ([#738](https://github.com/MustardSeedNetworks/roots/issues/738)) ([68ef674](https://github.com/MustardSeedNetworks/roots/commit/68ef6749f6d210b5aa0fbb9f47333dd7a41ca02e))
+* **ui-shared:** stop a copy button's hidden status from lengthening the page ([#731](https://github.com/MustardSeedNetworks/roots/issues/731)) ([570a2c4](https://github.com/MustardSeedNetworks/roots/commit/570a2c4d68dbc7b814257d9e52ad34aba0983fa7))
+
 ## [0.12.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.11.0...ui-shared-v0.12.0) (2026-12-22)
 
 
