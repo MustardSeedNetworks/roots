@@ -80,7 +80,8 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 }
 
 // StatusFor is the record of an attempt from running to the version it
-// installed, given the updater's result. Run installs only a newer release,
+// installed, given the updater's result. One that failed or was held names the
+// release it was for, if it got as far as knowing that. Run installs only a newer release,
 // or an older one on a rollback request, so the versions tell them apart.
 func StatusFor(at time.Time, running, installed string, err error) Status {
 	st := Status{At: at.UTC(), From: running, To: installed, Outcome: OutcomeInstalled}
@@ -101,8 +102,14 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 	default:
 		st.Outcome = OutcomeFailed
 	}
+	if attempt, ok := errors.AsType[*attemptError](err); ok && (st.hasCause() || st.Outcome == OutcomeHeld) {
+		st.To = attempt.to
+	}
 	if err != nil {
 		st.Error = err.Error()
+	}
+	if st.hasCause() {
+		st.Cause = causeOf(err)
 	}
 	return st
 }

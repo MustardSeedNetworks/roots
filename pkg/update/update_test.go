@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -141,6 +142,10 @@ type fixture struct {
 
 func newFixture(t *testing.T, running, latest string) *fixture {
 	t.Helper()
+	// The command listens for an interrupt. What the first listener in a process sets
+	// up must not belong to a synctest bubble, which a fixture is made outside of.
+	_, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+	stop()
 	dataDir := filepath.Join(t.TempDir(), "widget")
 	if err := os.Mkdir(dataDir, 0o750); err != nil {
 		t.Fatal(err)

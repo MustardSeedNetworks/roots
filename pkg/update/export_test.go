@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -59,6 +60,18 @@ func (u *Updater) UpdateRunning() (bool, error) {
 func (c CLI) RunPrivileged(ctx context.Context, args Args) error {
 	c.privileged = func() bool { return true }
 	return c.Run(ctx, args)
+}
+
+// RunScheduled is what the timer runs, around u.
+func RunScheduled(ctx context.Context, u *Updater) error {
+	if err := SaveSettings(u.DataDir, Settings{Mode: ModeAutomatic}); err != nil {
+		return err
+	}
+	return CLI{
+		Product: u.Product, Running: u.Running, DataDir: u.DataDir, DataDirTrust: u.DataDirTrust,
+		SetupComplete: func() (bool, error) { return true, nil }, Log: u.log(), Out: io.Discard,
+		updater: func(context.Context, string) (*Updater, error) { return u, nil },
+	}.RunPrivileged(ctx, Args{Scheduled: true})
 }
 
 // CheckKeptState is checkKeptState.

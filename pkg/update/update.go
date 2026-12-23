@@ -186,6 +186,8 @@ type Updater struct {
 	// stopped records that this run stopped the service, or that one that was
 	// cut off may have.
 	stopped bool
+	// to is the release this run is about to install, or to settle an update to.
+	to string
 	// answered records that a release answered in this run.
 	answered bool
 	// AfterStep is called after each change that putting a state back makes. It
@@ -214,6 +216,15 @@ func (u *Updater) log() *slog.Logger {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
+	u.to = ""
+	installed, err := u.run(ctx)
+	if err != nil && u.to != "" {
+		err = &attemptError{error: err, to: u.to}
+	}
+	return installed, err
+}
+
+func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
 	if err := u.findPlace(); err != nil {
 		return "", err
@@ -301,6 +312,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	}
 	switch {
 	case updateCut:
+		u.to = cut.To
 		return u.resume(ctx, base, work, cut)
 	case unfinished:
 		return u.revert(ctx, base, nil)
@@ -406,6 +418,7 @@ func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
+	cause = &undoneError{error: cause, cause: causeOf(cause)}
 	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 		if restored {
@@ -687,5 +700,6 @@ func (u *Updater) resolve(ctx context.Context) (target, error) {
 	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {
 		return target{}, fmt.Errorf("%w: the source's latest is %s and this is %s", ErrNotNewer, latest, from)
 	}
+	u.to = to
 	return target{from: from, to: to}, nil
 }
