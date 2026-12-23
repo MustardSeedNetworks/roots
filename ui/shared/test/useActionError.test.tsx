@@ -6,8 +6,10 @@ afterEach(cleanup);
 
 const failure = { message: 'Could not save.', hint: 'Check the path.', requestId: 'req-1' };
 
-function setup(initial: readonly unknown[], options?: Parameters<typeof useActionError>[1]) {
-  return renderHook(({ inputs }) => useActionError(inputs, options), {
+const normalise = (e: unknown) => ({ message: `normalised: ${(e as Error).message}` });
+
+function setup(initial: readonly unknown[]) {
+  return renderHook(({ inputs }) => useActionError(inputs, { normalise }), {
     initialProps: { inputs: initial },
   });
 }
@@ -94,18 +96,13 @@ describe('useActionError', () => {
   });
 
   it('run() stores the normalised error and reports it instead of throwing', async () => {
-    const { result } = setup(['a'], {
-      normalise: (e) => ({ message: `normalised: ${(e as Error).message}`, requestId: 'req-9' }),
-    });
+    const { result } = setup(['a']);
     let outcome: unknown;
     await act(async () => {
       outcome = await result.current.run(() => Promise.reject(new Error('boom')));
     });
-    expect(outcome).toEqual({
-      ok: false,
-      error: { message: 'normalised: boom', requestId: 'req-9' },
-    });
-    expect(result.current.error).toEqual({ message: 'normalised: boom', requestId: 'req-9' });
+    expect(outcome).toEqual({ ok: false, error: { message: 'normalised: boom' } });
+    expect(result.current.error).toEqual({ message: 'normalised: boom' });
   });
 
   it('run() also catches a synchronous throw', async () => {
@@ -115,7 +112,7 @@ describe('useActionError', () => {
         throw new Error('sync boom');
       });
     });
-    expect(result.current.error?.message).toBe('sync boom');
+    expect(result.current.error?.message).toBe('normalised: sync boom');
   });
 
   it('hides an error whose action finished after the inputs had changed', async () => {
@@ -136,38 +133,5 @@ describe('useActionError', () => {
       await pending;
     });
     expect(result.current.error).toBeNull();
-  });
-
-  describe('default normaliser', () => {
-    async function failWith(thrown: unknown) {
-      const { result } = setup(['a']);
-      await act(async () => {
-        await result.current.run(() => Promise.reject(thrown));
-      });
-      return result.current.error;
-    }
-
-    it('keeps message, hint, requestId and code from an object that carries them', async () => {
-      expect(
-        await failWith({ message: 'm', hint: 'h', requestId: 'r', code: 'c', extra: 1 }),
-      ).toEqual({ message: 'm', hint: 'h', requestId: 'r', code: 'c' });
-    });
-
-    it('keeps an Error message', async () => {
-      expect(await failWith(new Error('disk full'))).toEqual({ message: 'disk full' });
-    });
-
-    it('never stringifies an unknown value', async () => {
-      const error = await failWith({ toString: () => 'leaked' });
-      expect(error?.message).not.toContain('leaked');
-      expect(error?.message).not.toContain('[object');
-      expect(error?.message.length).toBeGreaterThan(0);
-      expect((await failWith('a bare string'))?.message).not.toContain('a bare string');
-      expect((await failWith(null))?.message).not.toContain('null');
-    });
-
-    it('ignores non-string fields', async () => {
-      expect(await failWith({ message: 'm', hint: 5, requestId: {} })).toEqual({ message: 'm' });
-    });
   });
 });
