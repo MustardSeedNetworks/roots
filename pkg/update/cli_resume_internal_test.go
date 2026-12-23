@@ -305,11 +305,11 @@ func runningIn(t *testing.T, c CLI) (release func(), err error) {
 func listing(t *testing.T, dir string) string {
 	t.Helper()
 	var lines strings.Builder
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		info, err := os.Lstat(path) // a listing on Windows has old times of directories
 		if err == nil {
 			_, _ = fmt.Fprintln(&lines, path, info.Size(), info.Mode(), info.ModTime())
 		}
