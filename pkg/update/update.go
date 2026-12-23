@@ -49,6 +49,23 @@ type updateRunningError struct{}
 func (updateRunningError) Error() string { return "another update is running; wait for it to end" }
 func (updateRunningError) Unwrap() error { return ErrRunActive }
 
+// ErrRollbackRefused reports a rollback an administrator asked for that could not
+// run at once. It never waits: it would run unattended later, and discard what
+// was saved in the meantime. The request is gone, and they can ask again.
+var ErrRollbackRefused = errors.New("nothing was rolled back")
+
+// refusedError is an ErrRollbackRefused and what the attempt ran into.
+type refusedError struct {
+	why   string
+	cause error
+}
+
+func (e refusedError) Error() string   { return ErrRollbackRefused.Error() + ": " + e.why }
+func (e refusedError) Unwrap() []error { return []error{ErrRollbackRefused, e.cause} }
+
+// rollbackPatience is longer than a trigger takes to start the verb.
+const rollbackPatience = 5 * time.Minute
+
 // ErrRolledBack reports an update that failed after the service stopped and
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
@@ -163,7 +180,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	ended, err := u.holdRunning()
 	switch {
 	case errors.Is(err, ErrUpdateRunning):
-		return "", err
+		return "", u.refuseWaiting(err, "an update is running; ask again after it finishes")
 	case err != nil:
 		// Somebody else's under that name must not stop updates.
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
@@ -199,12 +216,22 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		}
 	}
 
+	// A rollback that was cut short is finished instead, and may wait.
+	asked := !unfinished && waiting && pending.Action == ActionRollback
+	if age := time.Since(pending.RequestedAt); asked && (age > rollbackPatience || age < -time.Minute) {
+		return "", u.refuseWaiting(ErrRollbackRefused,
+			"the request is from "+pending.RequestedAt.Format(time.RFC3339)+"; ask again")
+	}
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
-		if resolved {
-			return "", runActiveError{version: tgt.to}
+		if unfinished {
+			return "", ErrRunActive
 		}
-		return "", ErrRunActive
+		blocked := ErrRunActive
+		if resolved {
+			blocked = runActiveError{version: tgt.to}
+		}
+		return "", u.refuseWaiting(blocked, "a run is active; ask again after it finishes")
 	}
 	if err != nil {
 		return "", err
@@ -231,11 +258,16 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if updateCut {
+	switch {
+	case updateCut:
 		return u.resume(ctx, base, work, cut)
-	}
-	if unfinished || requested && req.Action == ActionRollback {
-		return u.revert(ctx, base)
+	case unfinished:
+		return u.revert(ctx, base, nil)
+	case requested && req.Action == ActionRollback:
+		return u.revert(ctx, base, &req)
+	case asked && !requested:
+		// Never install instead.
+		return "", refusedError{why: "the request was withdrawn", cause: ErrRollbackRefused}
 	}
 	if !resolved {
 		if tgt, err = u.resolve(ctx); err != nil {
@@ -290,6 +322,15 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err)
 	}
 	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
+}
+
+// refuseWaiting returns cause. If a rollback waits, it drops that and says so.
+func (u *Updater) refuseWaiting(cause error, why string) error {
+	req, found, err := PendingRequest(u.DataDir)
+	if err != nil || !found || req.Action != ActionRollback {
+		return cause
+	}
+	return errors.Join(refusedError{why: why, cause: cause}, dropRequest(u.DataDir, req))
 }
 
 // installed ends an update that came up healthy.

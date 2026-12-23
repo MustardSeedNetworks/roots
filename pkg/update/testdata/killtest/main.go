@@ -51,9 +51,13 @@ func main() {
 	case len(os.Args) == 2 && os.Args[1] == "update":
 		err = selfUpdate()
 	case len(os.Args) == 2 && os.Args[1] == "rollback":
-		err = update.SaveRequest(dataDir, update.Request{
-			Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "test",
-		})
+		var point update.RollbackPoint
+		if point, _, err = update.LoadRollbackPoint(dataDir); err == nil {
+			err = update.SaveRequest(dataDir, update.Request{
+				Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "test",
+				Version: point.Version,
+			})
+		}
 		if err == nil {
 			err = selfUpdate()
 		}

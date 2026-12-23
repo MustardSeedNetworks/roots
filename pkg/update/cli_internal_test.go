@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 var cliProduct = Product{
@@ -392,6 +393,40 @@ func TestCLIKeptInstallIsJudgedAgainAfterTheRun(t *testing.T) {
 			wantOutcome(t, dataDir, tc.want)
 			wantNoRequest(t, dataDir)
 		})
+	}
+}
+
+// A rollback that a run blocks is over: the scheduled run says so in the status
+// and is no failed unit. That goes for one asked for during the lookup too.
+func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
+	t.Parallel()
+	for _, meanwhile := range []bool{false, true} {
+		dataDir, _ := automaticDuringRun(t)
+		ask := func() error {
+			return SaveRequest(dataDir, Request{
+				Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: time.Now(), By: "admin", Version: "1.1.0",
+			})
+		}
+		c, _, _ := testCLI(t, dataDir)
+		src := meanwhileSource{latestSource{tag: "v1.3.0"}, ask}
+		if !meanwhile {
+			src.meanwhile = func() error { return errors.New("a rollback looks nothing up") }
+			if err := ask(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.updater = func(context.Context, string) (*Updater, error) {
+			return &Updater{Product: c.Product, Source: src, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+			t.Fatalf("meanwhile %v: Run: %v", meanwhile, err)
+		}
+		if req, found, err := PendingRequest(dataDir); err != nil || found {
+			t.Errorf("meanwhile %v: %+v still waits (%v)", meanwhile, req, err)
+		}
+		if st, _, err := LoadStatus(dataDir); err != nil || st.Outcome != OutcomeRollbackRefused {
+			t.Errorf("meanwhile %v: status = %+v (%v)", meanwhile, st, err)
+		}
 	}
 }
 

@@ -177,6 +177,34 @@ func TestCLISettle(t *testing.T) {
 		}
 		wantOutcome(t, dataDir, OutcomeUnsettled) // the other run's to replace
 	})
+	// One left behind would undo the update that is just being made.
+	for name, args := range map[string]Args{"scheduled": {Scheduled: true}, "by hand": {}} {
+		t.Run("a rollback asked for during another run, "+name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+			c, _, _ := testCLI(t, dataDir)
+			c.updater = func(context.Context, string) (*Updater, error) {
+				return &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running}, nil
+			}
+			release, err := runningIn(t, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			if err = SaveRequest(dataDir, Request{
+				Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: time.Now(), By: "admin", Version: "1.1.0",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err = c.Run(t.Context(), args); (err != nil) != (name == "by hand") {
+				t.Errorf("Run = %v", err)
+			}
+			if _, found, err := PendingRequest(dataDir); found || err != nil {
+				t.Errorf("the rollback still waits (%v)", err)
+			}
+			wantOutcome(t, dataDir, OutcomeRollbackRefused)
+		})
+	}
 	t.Run("with another flag", func(t *testing.T) {
 		c, _, _ := testCLI(t, t.TempDir())
 		if err := c.Run(t.Context(), Args{Settle: true, Scheduled: true}); err == nil {

@@ -207,7 +207,7 @@ func exists(path string) bool {
 // before the rollback and the state it restores both stay whole in the rollback
 // directory until the end, so a second run starts over, and a rollback that
 // failed and was going forward again keeps going forward.
-func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) {
+func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (string, error) {
 	running := strings.TrimPrefix(u.Running, "v")
 	dir := u.rollbackDir()
 	var point RollbackPoint
@@ -216,6 +216,13 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 			return "", ErrNoRollbackPoint
 		}
 		return "", fmt.Errorf("read the rollback point: %w", err)
+	}
+	if req != nil && req.Version != point.Version {
+		// An update since then has made another one, which nobody approved.
+		return "", refusedError{
+			why:   fmt.Sprintf("it was asked for version %q, and the one kept is %s", req.Version, point.Version),
+			cause: ErrRollbackRefused,
+		}
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {

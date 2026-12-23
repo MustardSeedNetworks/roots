@@ -169,6 +169,7 @@ func TestStatusRecordsTheOutcome(t *testing.T) {
 		{nil, update.OutcomeInstalled},
 		{fmt.Errorf("%w: latest is v0.28.0", update.ErrNotNewer), update.OutcomeUpToDate},
 		{update.ErrRunActive, update.OutcomeRunActive},
+		{update.ErrRollbackRefused, update.OutcomeRollbackRefused},
 		{fmt.Errorf("%w: health check", update.ErrRolledBack), update.OutcomeRolledBack},
 		{errors.New("verify: signature"), update.OutcomeFailed},
 	} {

@@ -165,7 +165,7 @@ func TestCLIManualAnswersOnlyAKeptInstall(t *testing.T) {
 		kept  bool
 	}{
 		"install":  {saved: Request{Action: ActionInstall, Trigger: TriggerAutomatic, By: "widget (scheduled)"}},
-		"rollback": {saved: Request{Action: ActionRollback, Trigger: TriggerRequest, By: "admin"}, kept: true},
+		"rollback": {saved: Request{Action: ActionRollback, Trigger: TriggerRequest, By: "admin", Version: "1.1.0"}, kept: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "data")

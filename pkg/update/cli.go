@@ -219,7 +219,7 @@ func (c CLI) configure(args Args) error {
 
 // scheduled is what the update timer and the Install trigger run. It decides
 // from the data directory alone, before any network call, whether anything is
-// due. An administrator's request made during a run is left in place, also
+// due. An administrator's request to install made during a run is left in place, also
 // before any network call, and the service raises it again when the run ends.
 // An automatic install looks up the release first, and only one that has a
 // release to install is kept the same way ([CLI.keepAutomatic]), so it does
@@ -245,7 +245,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
 		return nil
 	}
-	if trigger != TriggerAutomatic {
+	if trigger == TriggerRequest {
 		active, lockErr := runLockHeld(c.DataDir)
 		if lockErr != nil {
 			return lockErr
@@ -265,6 +265,8 @@ func (c CLI) scheduled(ctx context.Context) error {
 		c.Log.InfoContext(ctx, "the newest release was rolled back; it installs again only on request",
 			"event", "update.skipped", "reason", "held")
 		return nil
+	case errors.Is(err, ErrRollbackRefused):
+		return nil // logged and recorded by install
 	case errors.Is(err, ErrRunActive):
 		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
@@ -380,7 +382,7 @@ func (c CLI) settle(ctx context.Context) error {
 func (c CLI) keepAutomatic(blocked error) error {
 	active, ok := errors.AsType[runActiveError](blocked)
 	if !ok {
-		return nil // a rollback request arrived; it waits as it is
+		return nil // an update that was cut short waits as it is
 	}
 	pending, found, err := PendingRequest(c.DataDir)
 	if err != nil {
@@ -425,7 +427,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
 	case errors.Is(err, ErrUpdateRunning):
-		return err
+		return ErrUpdateRunning
 	case errors.Is(err, ErrRunActive):
 		return manualBlockedError{message: c.Messages.RunActive}
 	case errors.Is(err, ErrSuperseded):
@@ -470,8 +472,15 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	installed, extensionErr, err := c.runUpdater(ctx, source, req)
+	if errors.Is(err, ErrRollbackRefused) {
+		c.Log.WarnContext(ctx, "a rollback was refused, and does not wait",
+			"event", "update.rollback_refused", "reason", err)
+	}
 	if errors.Is(err, ErrUpdateRunning) {
-		return "", err // the status is that update's to write
+		last, _, loadErr := LoadStatus(c.DataDir)
+		if !errors.Is(err, ErrRollbackRefused) || loadErr != nil || last.Outcome == OutcomeUnsettled {
+			return "", err // the status is that update's to write
+		}
 	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
