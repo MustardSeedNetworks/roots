@@ -12,9 +12,11 @@
 //
 //  1. Open the administrator's own files, such as an archive to read or write:
 //     the service account may not reach them.
-//  2. Refuse an update that still has to be finished. Its record is root's.
-//  3. Call [OwnerOf].
-//  4. Take the instance lock, then look again for data that is half replaced.
+//  2. Refuse a change while an update has to be finished (update.CheckFinished).
+//     Its record is root's.
+//  3. Call [OwnerOf]. Until then the command only reads, since the paths may
+//     come from a file the account can write.
+//  4. Keep updates away (update.HoldData), then take the instance lock.
 //  5. Do the work.
 package runas
 

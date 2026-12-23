@@ -10,6 +10,9 @@ import (
 	"syscall"
 )
 
+// openNoWait keeps a pipe in the lock's place from blocking the open.
+const openNoWait = syscall.O_NONBLOCK | syscall.O_NOFOLLOW
+
 // flock, not fcntl(F_SETLK): a POSIX record lock belongs to the process, so
 // it could not keep two holders in one process apart, and the guard would be
 // untestable in-process. flock belongs to the open file description.
