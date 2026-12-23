@@ -72,8 +72,8 @@ func PlaintextRedirect(ln net.Listener, opts RedirectOptions) net.Listener {
 		Listener: ln,
 		opts:     opts,
 		accepted: make(chan net.Conn),
-		done:     make(chan struct{}),
 	}
+	r.open, r.closed = context.WithCancel(context.Background())
 	go r.pump()
 	return r
 }
@@ -82,9 +82,9 @@ type redirectListener struct {
 	net.Listener
 	opts     RedirectOptions
 	accepted chan net.Conn
-	done     chan struct{}
+	open     context.Context // ends when the listener is closed
+	closed   context.CancelFunc
 	closeErr error
-	once     sync.Once
 	wg       sync.WaitGroup
 }
 
@@ -95,10 +95,8 @@ func (r *redirectListener) pump() {
 	for {
 		conn, err := r.Listener.Accept()
 		if err != nil {
-			r.once.Do(func() {
-				r.closeErr = err
-				close(r.done)
-			})
+			r.closeErr = err
+			r.closed()
 			r.wg.Wait()
 			return
 		}
@@ -113,6 +111,11 @@ func (r *redirectListener) pump() {
 // classify peeks the first byte and either delivers the connection to Accept
 // or answers the redirect and closes it.
 func (r *redirectListener) classify(conn net.Conn) {
+	// Without this, one that says nothing holds up a stopping server until its
+	// timeout: Accept fails only once every connection is classified.
+	keep := context.AfterFunc(r.open, func() { _ = conn.Close() })
+	defer keep()
+
 	if deadlineErr := conn.SetReadDeadline(time.Now().Add(r.opts.Timeout)); deadlineErr != nil {
 		_ = conn.Close()
 		return
@@ -130,9 +133,12 @@ func (r *redirectListener) classify(conn net.Conn) {
 			_ = conn.Close()
 			return
 		}
+		if !keep() {
+			return
+		}
 		select {
 		case r.accepted <- &bufferedConn{Conn: conn, reader: reader}:
-		case <-r.done:
+		case <-r.open.Done():
 			_ = conn.Close()
 		}
 		return
