@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -527,7 +528,7 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if err != nil {
 		return nil, err
 	}
-	src, err := release.ParseSource(source, c.Product.Repository, &http.Client{Transport: gate.Transport(nil)})
+	src, err := release.ParseSource(source, c.Product.Repository, &http.Client{Transport: gate.Transport(downloadTransport())})
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +553,24 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		Health:       health,
 		Log:          c.Log,
 	}, nil
+}
+
+// answerTimeout is how long each step up to a download's first byte may take:
+// connecting, the TLS handshake, and the wait for the answer's headers.
+const answerTimeout = 30 * time.Second
+
+// downloadTransport is what the updater downloads with. Without its limits, a
+// source that takes the connection and says nothing would hold the updater, and
+// with it every later update. The body has a limit in [release.ErrStalled].
+func downloadTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: answerTimeout}).DialContext,
+		TLSHandshakeTimeout:   answerTimeout,
+		ResponseHeaderTimeout: answerTimeout,
+		ForceAttemptHTTP2:     true,
+		IdleConnTimeout:       90 * time.Second,
+	}
 }
 
 func thisBinary() (string, error) {
