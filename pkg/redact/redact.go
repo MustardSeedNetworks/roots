@@ -38,8 +38,19 @@ var (
 	basic = regexp.MustCompile(`(?i)\b(basic)\s+([A-Za-z0-9+/]+={0,2})`)
 
 	// authority is a URL's scheme and authority, up to the path, query,
-	// fragment or whitespace; redactUserinfo finds the password in it.
-	authority = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#]+`)
+	// fragment, whitespace or the end of a JSON string.
+	authority = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#"\\]+`)
+
+	// encodedUserinfo is the user name and password of a URL that is itself
+	// percent-encoded, as in another one's query.
+	encodedUserinfo = regexp.MustCompile(`(?i)(%3A%2F%2F)(?:[^\s/?#&"'%]|%(?:[0145-9a-f][0-9a-f]|2[0-24-9a-e]|3[0-9a-e]))+(%40)`)
+
+	// queryParameter is one parameter of a URL, whose & JSON writes as \u0026.
+	queryParameter = regexp.MustCompile(`((?:[?&]|\\u0026)([\w.-]+)=)[^\s&#"'\\]+`)
+
+	// queryCredential names the parameters that carry a credential under a name
+	// too common to be one elsewhere.
+	queryCredential = regexp.MustCompile(`(?i)^(?:key|sig|x-amz-signature|x-goog-signature)$`)
 
 	// privateKeyBlock is a PEM private key of any type, to the END line or,
 	// when the text was cut short, to the end of the text.
@@ -67,7 +78,7 @@ var (
 )
 
 // String removes credentials from free text: bearer and basic credentials,
-// the password in a URL, a value assigned to a credential name (key=value,
+// the user name and password in a URL, a value assigned to a credential name (key=value,
 // key: value, "key": "value"), private keys, licence keys, password hashes,
 // JWTs, cloud and forge tokens, Social Security numbers, email addresses and
 // payment card numbers.
@@ -84,6 +95,14 @@ func (r *Redactor) String(s string) string {
 		return parts[1] + " " + Placeholder
 	})
 	s = authority.ReplaceAllStringFunc(s, redactUserinfo)
+	s = encodedUserinfo.ReplaceAllString(s, "${1}"+Placeholder+"${2}")
+	s = queryParameter.ReplaceAllStringFunc(s, func(m string) string {
+		parts := queryParameter.FindStringSubmatch(m)
+		if !queryCredential.MatchString(parts[2]) && !r.Key(parts[2]) {
+			return m
+		}
+		return parts[1] + Placeholder
+	})
 	// A private key block goes first and whole: after "key:" it must not
 	// lose only its BEGIN line to the name=value rule. The other shapes come
 	// after the pairs, so one (an email, a host) cannot swallow the name of a
@@ -107,20 +126,33 @@ func (r *Redactor) Cause(s string) string {
 	return spoken.ReplaceAllString(r.String(s), "${1}${2}"+Placeholder)
 }
 
-// redactUserinfo replaces the password in a URL's authority: everything
-// between the first ':' after the user name and the last '@', so a password
-// holding '@' or ':' is removed whole.
+// Address returns a web address without its user name and password, for a log
+// line, an error or an answer that says which address is in use. What follows
+// the host stays: where that is a credential, as in a webhook's path, name the
+// host alone.
+func Address(address string) string {
+	return authority.ReplaceAllStringFunc(address, func(auth string) string {
+		start, at := userinfo(auth)
+		return auth[:start] + auth[at+1:]
+	})
+}
+
+// redactUserinfo replaces the user name and the password in a URL's authority. A
+// token stands in either.
 func redactUserinfo(auth string) string {
-	start := strings.Index(auth, "://") + len("://")
-	at := strings.LastIndexByte(auth, '@')
+	start, at := userinfo(auth)
 	if at < start {
 		return auth
 	}
-	colon := strings.IndexByte(auth[start:at], ':')
-	if colon < 0 {
-		return auth
-	}
-	return auth[:start+colon+1] + Placeholder + auth[at:]
+	return auth[:start] + Placeholder + auth[at:]
+}
+
+// userinfo returns where the user name in a URL's authority starts and the '@'
+// that ends the password: the last one, so a password that holds '@' is found
+// whole. Without an '@' the second is start-1.
+func userinfo(auth string) (int, int) {
+	start := strings.Index(auth, "://") + len("://")
+	return start, start + strings.LastIndexByte(auth[start:], '@')
 }
 
 // schemeAlreadyRedacted reports whether an assigned value is an
