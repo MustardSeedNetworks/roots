@@ -160,10 +160,12 @@ func (u *Updater) reinstall(
 // was cut short, which neither release of the attempt may replace. The state is
 // left as it is, since that release may have been saving to it, unless it is of
 // two versions: then nothing has run on it, and restore puts a whole one back.
+// A release whose version is not MAJOR.MINOR.PATCH, a development build say, is
+// never the later one ([Newer]): the attempt is then undone as ever.
 func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running string, restore func() error) error {
 	log.InfoContext(ctx, "a later release was installed since; it stays", "event", "update.superseded", "version", running)
 	if exists(filepath.Join(u.DataDir, MixedName)) {
-		if err := u.Method.Stop(ctx); err != nil {
+		if err := u.stop(ctx); err != nil {
 			return fmt.Errorf("stop the service: %w", err)
 		}
 		if err := restore(); err != nil {
@@ -185,14 +187,17 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	resumeService(u.Method)
 
 	if running := strings.TrimPrefix(u.Running, "v"); Newer(running, a.To) {
-		state := filepath.Join(work, stateName)
+		state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
+		if !exists(newer) {
+			newer = "" // undo could not keep it, which AfterRestore is told this way
+		}
 		if err := u.keepLater(ctx, log, running, func() error {
-			return u.restoreState(state, running, a.From, "", u.adapt(ctx, filepath.Join(work, currentName)))
+			return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
 		}); err != nil {
 			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
 		}
 		return "", errors.Join(
-			fmt.Errorf("the update to %s was cut short; %s was installed since and stays", a.To, running),
+			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
 			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
 	}
 

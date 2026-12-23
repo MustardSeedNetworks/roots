@@ -249,7 +249,11 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 // endUnderLater ends a rollback that was cut short under a release installed
 // since. State of two versions is replaced by the one from before the rollback.
 func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point RollbackPoint, running string) error {
-	dir := u.rollbackDir()
+	dir, data := u.rollbackDir(), ""
+	if u.liveState() == liveOlder {
+		data = fmt.Sprintf(", on the data %s had; what was saved after the update from %s is gone",
+			point.Version, point.Version)
+	}
 	err := u.keepLater(ctx, log, running, func() error {
 		state := u.forwardState(ctx, log, filepath.Join(dir, currentName))
 		return u.restoreState(state, point.Version, running, liveNewer, nil)
@@ -260,7 +264,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	u.forgetRollbackPoint()
 	u.step()
 	return errors.Join(
-		fmt.Errorf("the rollback to %s was cut short; %s was installed since and stays", point.Version, running),
+		fmt.Errorf("the rollback to %s was cut short; %w: %s%s", point.Version, ErrSuperseded, running, data),
 		u.dropPoint(dir, dir), u.unmarkLive())
 }
 

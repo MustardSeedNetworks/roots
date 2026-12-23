@@ -518,7 +518,7 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			mixed, whole := 0, 0
+			mixed, whole, onOlder := 0, 0, 0
 			for steps := 1; ; steps++ {
 				f := tc.start(t)
 				tc.setUp(f)
@@ -552,8 +552,16 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 				} else {
 					mixed++
 				}
-				if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "0.30.0 was installed since and stays") {
+				mark, _ := os.ReadFile(filepath.Join(f.dataDir, update.LiveName))
+				older := runs && strings.Contains(string(mark), "older")
+				_, err := f.updater.Run(t.Context())
+				if !errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), "0.30.0") {
 					t.Errorf("Run = %v, want the later release kept", err)
+				} else if strings.Contains(err.Error(), "is gone") != older {
+					t.Errorf("the older data was live: %v, but Run = %v", older, err)
+				}
+				if older {
+					onOlder++
 				}
 				got := f.read(t, "widget.db")
 				if runs && got != "saved by the later release" || !runs && got != "migrated" && got != "results" {
@@ -572,6 +580,9 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 			if whole == 0 || mixed == 0 && strings.Contains(name, "no exchange") {
 				t.Fatalf("%d cuts left whole state and %d mixed: the test is not cutting where it thinks", whole, mixed)
 			}
+			if onOlder == 0 && strings.HasPrefix(name, "rollback") {
+				t.Error("no cut left the older data live")
+			}
 		})
 	}
 }
@@ -588,4 +599,46 @@ func failingUpdate(t *testing.T) *fixture {
 	f := beforeUpdate(t)
 	f.healthy = func(version string) bool { return version != "0.29.0" }
 	return f
+}
+
+// The undoing of an update goes on when it could not keep the newer state. The
+// hook is then told so, also by the run that settles it under a later release.
+func TestALaterReleaseWithoutTheNewerStateTellsTheHook(t *testing.T) {
+	for steps := 1; ; steps++ {
+		f := failingUpdate(t)
+		update.SetNoExchange(f.updater)
+		f.updater.AfterRestore = func(context.Context, string, string) error { return nil }
+		count := 0
+		if !cutAt(t, f.updater, func() {
+			if count++; count == steps {
+				panic(powerCut{})
+			}
+		}) {
+			t.Fatal("no cut left the state mixed")
+		}
+		if update.CheckState(f.updater.Product, f.dataDir) == nil {
+			continue
+		}
+		kept, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "current"))
+		if err != nil || len(kept) != 1 {
+			t.Fatalf("the newer state is kept in %v, %v", kept, err)
+		}
+		if err = os.RemoveAll(kept[0]); err != nil {
+			t.Fatal(err)
+		}
+		var given []string
+		f.updater.AfterRestore = func(_ context.Context, newer, _ string) error {
+			given = append(given, newer)
+			return nil
+		}
+		f.updater.Running, f.updater.Method = "0.30.0", noInstall{f.method, t}
+		f.updater.Health = func(context.Context, string) error { return nil }
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) {
+			t.Errorf("Run = %v, want the later release kept", err)
+		}
+		if !slices.Equal(given, []string{""}) {
+			t.Errorf("the hook was given %q, want to be told once that there is no newer state", given)
+		}
+		return
+	}
 }
