@@ -20,34 +20,60 @@ service.
 
 The new release's program may not run at all, and then it cannot settle
 anything. The package of the release you had is still on the host, already
-verified, in a hidden directory beside the data directory. Put it back by hand,
-then let it settle the rest.
+verified, in a hidden directory named `.<product>-update-` and some letters,
+beside the data directory. Put it back by hand, then let it settle the rest.
 
 Do not remove that directory, and do not uninstall the product the ordinary way
 first: it holds the only whole copy of your data from before the update.
 
 `<version>` below is the release you had. It is the name of one of the two
-directories in there; the other is the release that does not run.
+directories in there; the other is the release that does not run. `<product>` is
+the product's command: `seed`, `stem`, `niac` or `trellisd`.
+
+**Look for `attempt.json` in that directory first.** The steps assume that the
+release you put back can finish a cut-off update, and that it refuses to start
+on data that is half replaced. Releases built with roots v0.76.0 or later do
+both, and leave that file. After the package is in, such a release may start on
+data the new one changed; `update` then puts back the data from before.
+
+If there is no `attempt.json`, the release you had is older. Its `update` cannot
+finish this, and would look for a newer release instead. Leave out `update` and
+the `&&` before it, and stop the service as soon as the package is in. Your data
+from before the update is in `state` in that directory.
+
+Each block stops at the first step that fails, and installs nothing unless it
+finds exactly one package. If it stops, do not go on with the rest: look at the
+hidden directories first.
 
 **Debian and Ubuntu**
 
 ```sh
-sudo dpkg -i /var/lib/.<product>-update-*/<version>/*.deb
-sudo <product> update
+old=$(sudo find /var/lib -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.deb' -user root -type f)
+sudo test -f "$old" &&
+  sudo dpkg -i "$old" &&
+  sudo <product> update
 ```
 
 **Fedora and RHEL**
 
 ```sh
-sudo rpm -U --oldpackage --replacepkgs /var/lib/.<product>-update-*/<version>/*.rpm
-sudo <product> update
+old=$(sudo find /var/lib -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.rpm' -user root -type f)
+sudo test -f "$old" &&
+  sudo rpm -U --oldpackage --replacepkgs "$old" &&
+  sudo <product> update
 ```
 
-**macOS** (`/usr/local/<product>` is the data directory)
+**macOS**, as the user who runs the product: `~` must be your own home. In a root
+shell (`sudo -i`) it is root's.
 
 ```sh
-sudo installer -target / -pkg /usr/local/.<product>-update-*/<version>/*.pkg
-sudo <product> update
+old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.pkg' -user root -type f)
+sudo test -f "$old" &&
+  sudo installer -target / -pkg "$old" &&
+  sudo <product> update
 ```
 
 **Windows**, in an elevated PowerShell. An MSI does not replace a newer one, so
@@ -58,10 +84,19 @@ removal an upgrade does, which leaves your data alone. Do not leave it out.
 $name = '<Product name in Settings > Apps>'
 $code = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -eq $name).PSChildName
-$old = Get-ChildItem -Force "$env:ProgramData\.<product>-update-*\<version>\*.msi"
-Start-Process -Wait msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
-Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"
-& "$env:ProgramFiles\<Product>\<product>.exe" update
+$old = Get-ChildItem -Force "$env:ProgramData\.<product>-update-*\<version>\*.msi",
+  "$env:ProgramData\*\.<product>-update-*\<version>\*.msi"
+if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
+  "Stopped: found $(@($old).Count) packages and $(@($code).Count) installed products, not one of each."
+} else {
+  $off = Start-Process -Wait -PassThru msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
+  if ($off.ExitCode -notin 0, 3010) { "Stopped: the removal failed with $($off.ExitCode)." } else {
+    $on = Start-Process -Wait -PassThru msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"
+    if ($on.ExitCode -notin 0, 3010) { "Stopped: the installation failed with $($on.ExitCode)." } else {
+      & "$env:ProgramFiles\<Product>\<product>.exe" update
+    }
+  }
+}
 ```
 
 If the web interface was open to the network, use `FIREWALL=1`.
@@ -74,6 +109,13 @@ every variable the service needs. If you cleared it, the saved one comes back.
 The log says which one the service has (`event=update.service_environment`), or
 that the saved one could not be read (`event=update.service_environment_lost`):
 then set it again.
+
+CI runs the Linux and macOS steps as they are written here, against real packages
+(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`). That
+shows that they install the old package and settle the update, not that they
+recover data a new release has changed: the one in the test never ran.
+`pkg/update/updatetest` runs the Windows removal and installation against each
+product's own MSI, without looking for the package or settling.
 
 ## If that command runs and fails
 
@@ -88,7 +130,3 @@ sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
 sudo rpm -U <newer package>.rpm       # Fedora and RHEL
 sudo <product> update
 ```
-
-`scripts/test-update-kill.sh` runs the Linux steps against real packages, and
-`pkg/update/updatetest` the Windows ones against each product's own MSI. The
-macOS steps are not tested.

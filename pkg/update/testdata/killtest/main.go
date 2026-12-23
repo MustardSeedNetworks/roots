@@ -2,7 +2,8 @@
 
 // widget is a packaged service that exists to be killed while it updates
 // itself: scripts/test-update-kill.sh installs it from a real .deb or .rpm in
-// a container running systemd and cuts the container off mid-update.
+// a container running systemd and cuts the container off mid-update, and
+// scripts/test-update-recovery-macos.sh installs it from a real .pkg.
 //
 // Its state has a schema. A release raises an older schema to its own and
 // refuses a newer one, which is what makes an old release on new state, or the
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -31,10 +33,10 @@ import (
 var (
 	version = "0.0.0"
 	broken  = ""
+	dataDir = "/var/lib/widget"
 )
 
 const (
-	dataDir = "/var/lib/widget"
 	// served is where a release writes down whose access rules it came up on.
 	served   = "/var/log/widget-served"
 	releases = "/opt/releases"
@@ -148,21 +150,24 @@ func keepAccess(_ context.Context, newer, prepared string) error {
 }
 
 func product() update.Product {
-	return update.Product{Name: "widget", Repository: "example/widget", LaunchdLabel: "com.widget", DarwinBinary: "/widget"}
+	return update.Product{Name: "widget", Repository: "example/widget", LaunchdLabel: "com.widget", DarwinBinary: "/usr/local/widget/widget"}
 }
 
 func selfUpdate() error {
 	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
 	if err != nil {
 		return err
 	}
-	method, err := update.Detect(context.Background(), update.ExecRunner, product(), "linux", exe)
+	method, err := update.Detect(context.Background(), update.ExecRunner, product(), runtime.GOOS, exe)
 	if err != nil {
 		return err
 	}
 	installed, err := (&update.Updater{
 		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir,
-		Running: version, GOARCH: "amd64", Health: healthy, HealthTimeout: 8 * time.Second,
+		Running: version, GOARCH: runtime.GOARCH, Health: healthy, HealthTimeout: 8 * time.Second,
 		AfterRestore: keepAccess,
 	}).Run(context.Background())
 	slog.Info("update ended", "installed", installed, "error", err)

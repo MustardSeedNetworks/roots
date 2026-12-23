@@ -84,6 +84,7 @@ jobs:
             changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
               pkg/update pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
               go.mod go.sum scripts/test-update-kill.sh docs/update-recovery.md \
+              scripts/test-update-recovery-macos.sh scripts/recovery-steps.sh \
               .github/workflows/ci.yml .github/.release-please-manifest.json)
             [ -n "$changed" ] || run=false
             echo "Changed inputs: ${changed:-none}"
@@ -340,6 +341,20 @@ jobs:
           KIND: ${{ matrix.kind }}
         run: ./scripts/test-update-kill.sh "$KIND" 6
 
+  # The same recovery by hand on macOS, with a real package and launchd.
+  update-recovery-darwin:
+    name: Update Recovery (macOS)
+    runs-on: macos-latest
+    needs: [changes]
+    if: needs.changes.outputs.update == 'true'
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@8e8b0e42254a572bd4aefb1fbb0c271e4aa6aacf # v1.34.0
+      - run: ./scripts/test-update-recovery-macos.sh
+
   # The fleet's security gate (G-50): govulncheck, npm audit over every
   # lockfile, and Trivy. No path filter: an advisory is published without a
   # change to this repo.
@@ -516,6 +531,7 @@ jobs:
       - build-test-darwin
       - build-test-windows
       - update-kill
+      - update-recovery-darwin
       - security
       - lint
       - lint-cross
