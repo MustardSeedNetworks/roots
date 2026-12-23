@@ -11,6 +11,10 @@ on:
   # it must report on merge_group events too. Without this the queue accepts a
   # PR and then waits forever for a check that never fires.
   merge_group:
+  # Update Cut Off only: it runs on a PR or in the queue when its own inputs
+  # changed, and every night whatever changed.
+  schedule:
+    - cron: '23 7 * * *'
 
 permissions:
   contents: read
@@ -52,21 +56,42 @@ jobs:
       # workflow token is contents:read, which is not enough for that call.
       pull-requests: read
     outputs:
-      # merge_group has no PR base to diff against, and the queue exists to
-      # test the merged result — so every filter reports true there and the
-      # full suite runs. Path filtering stays in effect for pull_request/push.
+      # In the merge queue every filter reports true, so the full suite runs on
+      # the merged result. `update` is the exception: four jobs, two of them
+      # virtual machines, that took 13.8 runner hours in one 8-hour window
+      # (2026-12-22), so the queue runs them only for their own inputs.
       backend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.backend }}
       frontend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.frontend }}
-      update: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.update }}
+      update: ${{ steps.update.outputs.run }}
       docs: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.docs }}
       ci_infra: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.ci_infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # What a host killed in the middle of an update runs, and the release
+      # manifest, so a release PR always runs it. A PR's checkout is its merge
+      # commit, so HEAD^1 is the base it merges into.
+      - name: Did Update Cut Off's inputs change
+        id: update
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT_NAME" != schedule ]; then
+            changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
+              pkg/update pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
+              go.mod go.sum scripts/test-update-kill.sh docs/update-recovery.md \
+              .github/workflows/ci.yml .github/.release-please-manifest.json)
+            [ -n "$changed" ] || run=false
+            echo "Changed inputs: ${changed:-none}"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: github.event_name != 'merge_group'
+        if: github.event_name == 'pull_request'
         with:
           filters: |
             backend:
@@ -83,14 +108,6 @@ jobs:
               # setup-node reads .nvmrc. A pin bump with no other UI edit
               # must still run the package job.
               - '.nvmrc'
-            # What a host killed in the middle of an update runs.
-            update:
-              - 'pkg/update/**'
-              - 'pkg/instance/**'
-              - 'pkg/atomicfile/**'
-              - 'pkg/securedir/**'
-              - 'scripts/test-update-kill.sh'
-              - 'docs/update-recovery.md'
             docs:
               - '**/*.md'
             # Everything that *implements* a gate, not just the workflow that
@@ -304,7 +321,7 @@ jobs:
         host: [container, vm]
     runs-on: ubuntu-latest
     needs: [changes]
-    if: needs.changes.outputs.update == 'true' || needs.changes.outputs.ci_infra == 'true'
+    if: needs.changes.outputs.update == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

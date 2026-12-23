@@ -1,12 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>MustardSeedNetworks/.github"],
-  "rebaseWhen": "behind-base-branch",
-  "packageRules": [
-    {
-      "description": "main requires up-to-date branches and has no merge queue, so an auto-merging update must be rebased when it falls behind. Majors wait for a human (the fleet preset does not auto-merge them): rebasing those on every release merge ran full CI ~118 times on one PR (#208, G-27), so they rebase only on conflict.",
-      "matchUpdateTypes": ["major"],
-      "rebaseWhen": "conflicted"
-    }
-  ]
+  "extends": ["github>MustardSeedNetworks/.github"]
 }
