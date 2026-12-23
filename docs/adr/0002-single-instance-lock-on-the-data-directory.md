@@ -46,15 +46,15 @@ PID parsed out of a file.
 
 Two further consequences fall out of the daemon's own startup order. The lock
 is taken *before* the listener binds, so the port is not known yet: `Acquire`
-records the PID and `SetPort` adds the port once the fallback has settled,
-and it is repeatable. And because a second process can lose the race against
+records the PID and `SetAddr` adds the address and port once the fallback has
+settled, and it is repeatable. And because a second process can lose the race against
 that record write, the reader is total — an empty or half-written record
 yields PID 0, and the error says "another instance is already running" without
 inventing a number.
 
 ## Consequences
 
-- Products call `Acquire(dataDir)` before anything else and `SetPort` after
+- Products call `Acquire(dataDir)` before anything else and `SetAddr` after
   binding. Mapping `*HeldError` onto an exit code stays per-product: niac's
   `--once` exits 2 with "daemon running, use `niac simulation start`", while a
   daemon start exits 1.
