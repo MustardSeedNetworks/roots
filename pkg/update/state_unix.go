@@ -75,3 +75,14 @@ func checkOpenedPrivateDir(root *os.Root, dir string, _ securedir.Options) error
 	}
 	return nil
 }
+
+// ownDir reports whether this process's user owns the directory, whoever else may
+// use it.
+func ownDir(root *os.Root, _ string, _ securedir.Options) bool {
+	info, err := root.Stat(".")
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
+}

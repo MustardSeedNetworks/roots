@@ -317,7 +317,7 @@ func TestCLIUnfinished(t *testing.T) {
 			t.Errorf("Run = %v: a test run blocks a removal", err)
 		}
 	})
-	t.Run("cannot tell", func(t *testing.T) {
+	t.Run("without the rights", func(t *testing.T) {
 		c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
 		c.privileged = func() bool { return false }
 		if err := ask(t, c); !errors.Is(err, ErrNotPrivileged) || errors.Is(err, ErrUnfinished) {

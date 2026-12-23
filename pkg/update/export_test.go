@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"os"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // TestDataDirTrust lets the black-box tests trust their own temporary
@@ -53,3 +55,6 @@ func (c CLI) RunPrivileged(ctx context.Context, args Args) error {
 
 // CheckKeptState is checkKeptState.
 var CheckKeptState = checkKeptState
+
+// MakePrivateDir creates a directory as the updater does.
+func MakePrivateDir(path string, trust securedir.Options) error { return makePrivateDir(path, trust) }

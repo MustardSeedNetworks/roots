@@ -479,8 +479,8 @@ func TestSquattedRunningMark(t *testing.T) {
 			}
 			err := update.CLI{Product: f.updater.Product, DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust}.
 				RunPrivileged(t.Context(), update.Args{Unfinished: true})
-			if err == nil || errors.Is(err, update.ErrUnfinished) {
-				t.Errorf("--unfinished = %v; want an error that is not ErrUnfinished", err)
+			if !errors.Is(err, update.ErrCannotTell) || errors.Is(err, update.ErrUnfinished) {
+				t.Errorf("--unfinished = %v; want ErrCannotTell", err)
 			}
 
 			during := false

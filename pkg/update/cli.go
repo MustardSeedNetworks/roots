@@ -42,18 +42,21 @@ type Args struct {
 	// uses the network. It is for a trigger that runs after every boot.
 	Settle bool
 	// Unfinished only asks: Run returns [ErrUnfinished] when an update or a
-	// rollback was cut off and has to be finished, or is running, and nil when
-	// none was. Any
-	// other error means that it could not tell. It changes nothing, keeps
-	// no lock and uses no network. It is for a package script, before it removes
-	// the product for good: the package scripts also run while an update is under
-	// way, which looks unfinished too.
+	// rollback was cut off and has to be finished, or is running, nil when none
+	// was, and [ErrCannotTell] when it cannot tell, or not within half a minute.
+	// It changes nothing, keeps no lock and uses no network. It is for a package
+	// script, before it removes the product for good: the package scripts also run
+	// while an update is under way, which looks unfinished too.
 	Unfinished bool
 }
 
-// ExitUnfinished is the exit status for [ErrUnfinished] in answer to
-// [Args.Unfinished], the same in every product.
-const ExitUnfinished = 3
+// The exit statuses for [ErrUnfinished] and [ErrCannotTell] in answer to
+// [Args.Unfinished], the same in every product. A package script removes nothing
+// on either.
+const (
+	ExitUnfinished = 3
+	ExitCannotTell = 4
+)
 
 // Messages are the product's own words in the verb's output.
 type Messages struct {
@@ -123,7 +126,7 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 		return ErrNotPrivileged
 	}
 	if args.Unfinished {
-		return c.sayWhatIsUnfinished()
+		return inTime(ctx, c.sayWhatIsUnfinished)
 	}
 	if c.Log == nil {
 		c.Log = slog.Default()
@@ -291,44 +294,6 @@ func (c CLI) scheduled(ctx context.Context) error {
 func (c CLI) unfinished() bool {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	return err == nil && u.unfinished()
-}
-
-// sayWhatIsUnfinished answers Args.Unfinished from the updater's own folders. What
-// the service account can write does not count, or it could block a removal.
-func (c CLI) sayWhatIsUnfinished() error {
-	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
-	if err != nil {
-		return err
-	}
-	if running, err := u.updateRunning(); err != nil {
-		return fmt.Errorf("could not tell whether an update is running: %w", err)
-	} else if running {
-		return errRunningNow
-	}
-	folder, err := u.unfinishedFolder()
-	if err != nil || folder == "" {
-		return err
-	}
-	return fmt.Errorf("%w. To finish it, %s.\nIts folder is %s\n"+
-		"To remove the product without finishing it, delete that folder first, after which the data may be unusable: %s",
-		ErrUnfinished, c.Product.runUpdate(), folder, removeCommand(folder))
-}
-
-// errRunningNow is the answer while an update is under way, from its download
-// on. It would put the product back after a removal.
-var errRunningNow error = runningNowError{}
-
-type runningNowError struct{}
-
-func (runningNowError) Error() string { return "an update is running; wait until it has ended" }
-func (runningNowError) Unwrap() error { return ErrUnfinished }
-
-// removeCommand is what an administrator types to delete dir.
-func removeCommand(dir string) string {
-	if runtime.GOOS == "windows" {
-		return "Remove-Item -Recurse -Force '" + strings.ReplaceAll(dir, "'", "''") + "'"
-	}
-	return "sudo rm -rf '" + strings.ReplaceAll(dir, "'", `'\''`) + "'"
 }
 
 func (c CLI) sayUnfinished() error {
