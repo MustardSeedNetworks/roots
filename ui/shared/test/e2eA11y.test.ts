@@ -96,6 +96,33 @@ describe('keyboardReport', () => {
     expect(report.unreached).toEqual([expect.stringContaining('id="skipped"')]);
   });
 
+  it('judges a control that arrives during the walk by its own ring', async () => {
+    document.body.innerHTML = `${style}<button id="first" class="ring">First</button>`;
+    const page = keyboardPage(['first', 'late', 'bare']);
+    const { press } = page.keyboard;
+    page.keyboard.press = async (key) => {
+      await press(key);
+      if (document.activeElement?.id !== 'first') return;
+      const loaded = document.createElement('section');
+      loaded.innerHTML = `<button id="late" class="ring">Late</button><i></i>
+        <button id="bare" style="outline: none">Bare</button>`;
+      document.body.append(loaded);
+    };
+    const report = await keyboardReport(page);
+    expect(report.reached).toBe(3);
+    expect(report.withoutRing).toEqual([expect.stringContaining('id="bare"')]);
+  });
+
+  it('does not take a tooltip that focus adds for a ring', async () => {
+    document.body.innerHTML = `${style}<button id="tip" style="outline: none">Tip</button>`;
+    document.getElementById('tip')?.addEventListener('focus', ({ target }) => {
+      const tooltip = document.createElement('div');
+      tooltip.style.boxShadow = '0 0 0 2px red';
+      (target as HTMLElement).after(tooltip);
+    });
+    expect((await keyboardReport(keyboardPage(['tip']))).withoutRing).toHaveLength(1);
+  });
+
   it('stops when focus comes round again, or at the limit', async () => {
     document.body.innerHTML = `${style}<button id="a" class="ring">A</button><button id="b" class="ring">B</button>`;
     expect((await keyboardReport(keyboardPage(['a', 'b', 'a', 'b']))).reached).toBe(2);
