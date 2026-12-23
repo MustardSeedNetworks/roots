@@ -95,6 +95,20 @@ func TestCLISettle(t *testing.T) {
 			t.Errorf("output %q, log %q; want both to say what happened", out, logged)
 		}
 	})
+	t.Run("under a later release", func(t *testing.T) {
+		for _, args := range []Args{{Settle: true}, {Scheduled: true}, {}} {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+			c, out, _ := testCLI(t, dataDir)
+			cutOff(t, &c, dataDir, "1.4.0", errors.New("nothing may be installed"))
+			if err := c.Run(t.Context(), args); err != nil || c.unfinished() {
+				t.Errorf("%+v: Run = %v, still unfinished: %v; want success", args, err, c.unfinished())
+			}
+			if !strings.Contains(out.String(), "1.4.0") {
+				t.Errorf("%+v: output %q does not name the release that stays", args, out)
+			}
+		}
+	})
 	t.Run("cannot finish it", func(t *testing.T) {
 		dataDir := filepath.Join(t.TempDir(), "data")
 		writeSettingsFile(t, dataDir, `{"mode":"off"}`)

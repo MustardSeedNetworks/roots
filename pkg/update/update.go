@@ -44,6 +44,10 @@ func (runActiveError) Unwrap() error { return ErrRunActive }
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
 
+// ErrSuperseded reports an update or a rollback that was cut short and is over
+// because a later release was installed since. That release stays, and runs.
+var ErrSuperseded = errors.New("a later release was installed since and stays")
+
 // Fetcher downloads a release asset and every file that proves it, and
 // returns its path only once it verified; Verify checks such a download again,
 // offline. *release.Verifier is the real one.

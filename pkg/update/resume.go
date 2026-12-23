@@ -261,6 +261,28 @@ func (u *Updater) reinstall(
 	return nil
 }
 
+// keepLater settles an attempt under a release that someone installed since it
+// was cut short, which neither release of the attempt may replace. The state is
+// left as it is, since that release may have been saving to it, unless it is of
+// two versions: then nothing has run on it, and restore puts a whole one back.
+// A release whose version is not MAJOR.MINOR.PATCH, a development build say, is
+// never the later one ([Newer]): the attempt is then undone as ever.
+func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running string, restore func() error) error {
+	log.InfoContext(ctx, "a later release was installed since; it stays", "event", "update.superseded", "version", running)
+	if exists(filepath.Join(u.DataDir, MixedName)) {
+		if err := u.stop(ctx); err != nil {
+			return fmt.Errorf("stop the service: %w", err)
+		}
+		if err := restore(); err != nil {
+			return fmt.Errorf("restore the state copy: %w", err)
+		}
+	}
+	if !u.comesUp(ctx, log, running) {
+		return fmt.Errorf("%s was installed since, but does not come up", running)
+	}
+	return flushInstalled(u.DataDir)
+}
+
 // resume settles the attempt in work. It runs under the run lock.
 func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a attempt) (string, error) {
 	log = log.With("from", a.From, "to", a.To, "method", u.Method.Name())
@@ -268,6 +290,21 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	ctx = context.WithoutCancel(ctx)
 
 	u.resumeService(ctx, log, work)
+
+	if running := strings.TrimPrefix(u.Running, "v"); Newer(running, a.To) {
+		state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
+		if !exists(newer) {
+			newer = "" // undo could not keep it, which AfterRestore is told this way
+		}
+		if err := u.keepLater(ctx, log, running, func() error {
+			return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
+		}); err != nil {
+			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
+		}
+		return "", errors.Join(
+			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
+			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+	}
 
 	// Until the undoing begins the state is whole, and so it is again once the
 	// previous release goes back on. In between it may be of two versions.

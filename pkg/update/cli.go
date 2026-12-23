@@ -303,6 +303,10 @@ func (c CLI) settle(ctx context.Context) error {
 		c.Log.InfoContext(ctx, "a run is active; the update that was cut short waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
 		return nil
+	case errors.Is(err, ErrSuperseded):
+		// Nothing is left to do, and the release that is installed runs.
+		_, err = fmt.Fprintln(c.Out, err)
+		return err
 	case err != nil:
 		return err
 	}
@@ -362,6 +366,9 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 		return c.upToDate(err)
 	case errors.Is(err, ErrRunActive):
 		return manualBlockedError{message: c.Messages.RunActive}
+	case errors.Is(err, ErrSuperseded):
+		_, err = fmt.Fprintln(c.Out, err)
+		return err
 	case err != nil:
 		return err
 	}
