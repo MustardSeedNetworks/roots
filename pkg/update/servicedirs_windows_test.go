@@ -28,6 +28,9 @@ func (serviceMethod) HasService() bool { return true }
 // by the updater, and must not be here.
 func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI must run this elevated: nothing else covers the check on real files")
+		}
 		t.Skip("needs an elevated administrator")
 	}
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
