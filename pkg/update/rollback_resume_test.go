@@ -217,16 +217,19 @@ func TestKeptNames(t *testing.T) {
 // is asked for, it ends with the state and the release of one version.
 func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 	for name, tc := range map[string]struct {
-		unhealthy string // a release that never comes up, so the rollback goes forward again
-		install   bool   // the second run is an install request, not a rollback
-		oneByOne  bool   // the data directory cannot be swapped in one step
+		unhealthy  string // a release that never comes up, so the rollback goes forward again
+		install    bool   // the second run is an install request, not a rollback
+		oneByOne   bool   // the data directory cannot be swapped in one step
+		noExchange bool   // nor can it, which only the attempt shows
 	}{
-		"rollback":                        {},
-		"asked to install":                {install: true},
-		"rollback that fails":             {unhealthy: "0.28.0"},
-		"fails, then an install":          {unhealthy: "0.28.0", install: true},
-		"rollback, one by one":            {oneByOne: true},
-		"rollback that fails, one by one": {unhealthy: "0.28.0", oneByOne: true},
+		"rollback":                         {},
+		"asked to install":                 {install: true},
+		"rollback that fails":              {unhealthy: "0.28.0"},
+		"fails, then an install":           {unhealthy: "0.28.0", install: true},
+		"rollback, one by one":             {oneByOne: true},
+		"rollback that fails, one by one":  {unhealthy: "0.28.0", oneByOne: true},
+		"rollback, no exchange":            {noExchange: true},
+		"rollback that fails, no exchange": {unhealthy: "0.28.0", noExchange: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -236,6 +239,9 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 				f.healthy = func(version string) bool { return version != tc.unhealthy }
 				if tc.oneByOne {
 					update.SetOneByOne(f.updater)
+				}
+				if tc.noExchange {
+					update.SetNoExchange(f.updater)
 				}
 				f.updater.AfterRestore = adapting(t, f)
 				requestRollback(t, f.dataDir)
@@ -254,7 +260,7 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 					break
 				}
 				f.assertLive(t, true)
-				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && runtime.GOOS != "windows" {
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && !tc.noExchange && runtime.GOOS != "windows" {
 					t.Errorf("step %d: the data directory was not swapped in one step: %v", steps, err)
 				}
 				assertSecondRun(t, f, steps, tc.install, tc.unhealthy)
@@ -452,5 +458,187 @@ func TestAfterRestoreOnAFailedUpdate(t *testing.T) {
 	}
 	if left := f.leftovers(t); len(left) != 0 {
 		t.Errorf("left behind %v", left)
+	}
+}
+
+// On a disk that takes Lists and lists for the same name, a restored Lists would
+// land on the kept lists. That is refused while nothing has been moved.
+func TestARestoreThatWouldMeetAKeptEntryMovesNothing(t *testing.T) {
+	f := keeping(t)
+	prepared := t.TempDir()
+	writeFile(t, filepath.Join(prepared, "Lists"), "restored")
+	if _, err := os.Lstat(filepath.Join(f.dataDir, "Lists")); err != nil {
+		t.Skip("this disk tells Lists from lists")
+	}
+	ready, err := os.OpenRoot(prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
+	live, err := os.OpenRoot(f.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	if incoming, outgoing, planErr := update.PlannedMoves(f.updater, ready, live); planErr == nil {
+		t.Errorf("planned to move %v in and %v out", incoming, outgoing)
+	}
+}
+
+// noInstall is the package manager of a host where nothing may be installed.
+type noInstall struct {
+	*fakeMethod
+
+	t *testing.T
+}
+
+func (m noInstall) Apply(context.Context, string) error {
+	m.t.Error("a package was installed over the later release")
+	return nil
+}
+
+func (m noInstall) Reapply(ctx context.Context, path string) error { return m.Apply(ctx, path) }
+
+// An operator may install a later release over an update or a rollback that got
+// stuck, at any point of it. That release stays. If its service could start, it
+// may have been saving since, and nothing replaces what it has saved; if not,
+// it gets state of one version.
+func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
+	newer := func(f *fixture) { update.SetNoExchange(f.updater) }
+	for name, tc := range map[string]struct {
+		start func(*testing.T) *fixture
+		setUp func(*fixture)
+	}{
+		"rollback":                         {start: askedToRollBack, setUp: func(*fixture) {}},
+		"rollback, no exchange":            {start: askedToRollBack, setUp: newer},
+		"rollback that fails":              {start: failingRollback, setUp: func(*fixture) {}},
+		"rollback that fails, no exchange": {start: failingRollback, setUp: newer},
+		"update that fails":                {start: failingUpdate, setUp: func(*fixture) {}},
+		"update that fails, no exchange":   {start: failingUpdate, setUp: newer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mixed, whole, onOlder := 0, 0, 0
+			for steps := 1; ; steps++ {
+				f := tc.start(t)
+				tc.setUp(f)
+				count := 0
+				stepped := steppedMethod{fakeMethod: f.method}
+				stepped.step = func() {
+					if count++; count == steps {
+						panic(powerCut{})
+					}
+				}
+				f.updater.Method = stepped
+				if !cutAt(t, f.updater, stepped.step) {
+					break
+				}
+				f.updater.Method = noInstall{f.method, t}
+				f.updater.Running = "0.30.0"
+				f.updater.Source = fakeSource{latest: "v0.30.0"}
+				f.updater.Health = func(_ context.Context, version string) error {
+					if version != "0.30.0" {
+						return errors.New("0.30.0 is installed")
+					}
+					return nil
+				}
+				if !update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+					continue
+				}
+				runs := update.CheckState(f.updater.Product, f.dataDir) == nil
+				if runs {
+					whole++
+					writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved by the later release")
+				} else {
+					mixed++
+				}
+				mark, _ := os.ReadFile(filepath.Join(f.dataDir, update.LiveName))
+				older := runs && strings.Contains(string(mark), "older")
+				_, err := f.updater.Run(t.Context())
+				if !errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), "0.30.0") {
+					t.Errorf("Run = %v, want the later release kept", err)
+				} else if strings.Contains(err.Error(), "is gone") != older {
+					t.Errorf("the older data was live: %v, but Run = %v", older, err)
+				}
+				if older {
+					onOlder++
+				}
+				got := f.read(t, "widget.db")
+				if runs && got != "saved by the later release" || !runs && got != "migrated" && got != "results" {
+					t.Errorf("the service could start: %v; widget.db = %q", runs, got)
+				}
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
+					t.Error(err)
+				}
+				if update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+					t.Error("it is still unfinished")
+				}
+				if t.Failed() {
+					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
+				}
+			}
+			if whole == 0 || mixed == 0 && strings.Contains(name, "no exchange") {
+				t.Fatalf("%d cuts left whole state and %d mixed: the test is not cutting where it thinks", whole, mixed)
+			}
+			if onOlder == 0 && strings.HasPrefix(name, "rollback") {
+				t.Error("no cut left the older data live")
+			}
+		})
+	}
+}
+
+func askedToRollBack(t *testing.T) *fixture {
+	t.Helper()
+	f := keeping(t)
+	requestRollback(t, f.dataDir)
+	return f
+}
+
+func failingUpdate(t *testing.T) *fixture {
+	t.Helper()
+	f := beforeUpdate(t)
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	return f
+}
+
+// The undoing of an update goes on when it could not keep the newer state. The
+// hook is then told so, also by the run that settles it under a later release.
+func TestALaterReleaseWithoutTheNewerStateTellsTheHook(t *testing.T) {
+	for steps := 1; ; steps++ {
+		f := failingUpdate(t)
+		update.SetNoExchange(f.updater)
+		f.updater.AfterRestore = func(context.Context, string, string) error { return nil }
+		count := 0
+		if !cutAt(t, f.updater, func() {
+			if count++; count == steps {
+				panic(powerCut{})
+			}
+		}) {
+			t.Fatal("no cut left the state mixed")
+		}
+		if update.CheckState(f.updater.Product, f.dataDir) == nil {
+			continue
+		}
+		kept, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "current"))
+		if err != nil || len(kept) != 1 {
+			t.Fatalf("the newer state is kept in %v, %v", kept, err)
+		}
+		if err = os.RemoveAll(kept[0]); err != nil {
+			t.Fatal(err)
+		}
+		var given []string
+		f.updater.AfterRestore = func(_ context.Context, newer, _ string) error {
+			given = append(given, newer)
+			return nil
+		}
+		f.updater.Running, f.updater.Method = "0.30.0", noInstall{f.method, t}
+		f.updater.Health = func(context.Context, string) error { return nil }
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) {
+			t.Errorf("Run = %v, want the later release kept", err)
+		}
+		if !slices.Equal(given, []string{""}) {
+			t.Errorf("the hook was given %q, want to be told once that there is no newer state", given)
+		}
+		return
 	}
 }

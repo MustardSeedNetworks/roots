@@ -77,9 +77,18 @@ export async function keyboardReport(
       return `${outline}${shadow}${width > 1 && height > 1 ? '' : 'hidden'}`;
     };
     const unfocused = new Map<Element, string>();
-    for (const element of document.querySelectorAll('*')) {
-      unfocused.set(element, ring(element));
-    }
+    const record = (elements: Iterable<Element>): void => {
+      for (const element of elements) {
+        if (!unfocused.has(element)) unfocused.set(element, ring(element));
+      }
+    };
+    record(document.querySelectorAll('*'));
+    // A control that arrives with its data mid-walk is recorded as it arrives.
+    new MutationObserver((mutations) => {
+      for (const node of mutations.flatMap(({ addedNodes }) => [...addedNodes])) {
+        if (node instanceof Element) record([node, ...node.querySelectorAll('*')]);
+      }
+    }).observe(document, { childList: true, subtree: true });
     Object.assign(window, {
       keyboardWalk: { ring, unfocused, reached: new Set<Element>(), withoutRing: [] },
     });
@@ -99,7 +108,8 @@ export async function keyboardReport(
       const focused = document.activeElement;
       if (!focused || focused === document.body || walk.reached.has(focused)) return false;
       walk.reached.add(focused);
-      // An element focus itself added, such as a tooltip, is not a ring.
+      // An element focus itself added, such as a tooltip, looks as it did when
+      // it arrived, so it is not a ring.
       const shown = [focused, focused.parentElement, focused.nextElementSibling].some((element) => {
         const before = element ? walk.unfocused.get(element) : undefined;
         if (!element || before === undefined) return false;

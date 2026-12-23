@@ -66,6 +66,20 @@ Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 T
 
 If the web interface was open to the network, use `FIREWALL=1`.
 
+## If that command runs and fails
+
+The service stays stopped. The copy of your data that the message names is
+whole, so nothing is lost, and running the command again does no harm. A newer
+release can carry the fix. Install its package over the one you have, which
+does not touch the data, and run the command again. It puts your data back if
+that is needed, keeps the release you have just installed, and says so.
+
+```sh
+sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
+sudo rpm -U <newer package>.rpm       # Fedora and RHEL
+sudo <product> update
+```
+
 `scripts/test-update-kill.sh` runs the Linux steps against real packages, and
 `pkg/update/updatetest` the Windows ones against each product's own MSI. The
 macOS steps are not tested.

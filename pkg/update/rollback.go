@@ -216,6 +216,9 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	if u.revertCutShort() {
 		resumeService(u.Method)
 	}
+	if Newer(running, point.ReplacedBy) && u.revertCutShort() {
+		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
+	}
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
 		if err != nil {
@@ -241,6 +244,28 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", u.goForward(ctx, log, point, next, err)
 	}
 	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// endUnderLater ends a rollback that was cut short under a release installed
+// since. State of two versions is replaced by the one from before the rollback.
+func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point RollbackPoint, running string) error {
+	dir, data := u.rollbackDir(), ""
+	if u.liveState() == liveOlder {
+		data = fmt.Sprintf(", on the data %s had; what was saved after the update from %s is gone",
+			point.Version, point.Version)
+	}
+	err := u.keepLater(ctx, log, running, func() error {
+		state := u.forwardState(ctx, log, filepath.Join(dir, currentName))
+		return u.restoreState(state, point.Version, running, liveNewer, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("the rollback to %s was cut short: %w", point.Version, err)
+	}
+	u.forgetRollbackPoint()
+	u.step()
+	return errors.Join(
+		fmt.Errorf("the rollback to %s was cut short; %w: %s%s", point.Version, ErrSuperseded, running, data),
+		u.dropPoint(dir, dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -335,7 +360,7 @@ func (u *Updater) goForward(
 		}
 		u.step()
 	}
-	if err := u.Method.Stop(ctx); err != nil {
+	if err := u.stop(ctx); err != nil {
 		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
 	}
 	// Once the newer release runs on its state again, that state is ahead of
@@ -400,7 +425,7 @@ func (u *Updater) prepareRevert(
 	u.step()
 
 	ctx = context.WithoutCancel(ctx)
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", "", fmt.Errorf("stop the service: %w", err)
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
@@ -429,7 +454,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 	if err != nil {
 		return "", err
 	}
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, u.Method.Reapply, previous, point.Version); err != nil {
@@ -501,7 +526,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, "", adapt); err != nil {

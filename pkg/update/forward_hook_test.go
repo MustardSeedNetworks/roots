@@ -58,15 +58,15 @@ func has(dataDir, name string) bool {
 // What was changed on the older release is in the newer state at the end, and
 // so is what the newer release saved if the cut came after it was back.
 func TestBeforeForwardSurvivesACut(t *testing.T) {
-	for name, oneByOne := range map[string]bool{"swapped": false, "one by one": true} {
+	for name, slower := range map[string]func(*update.Updater){
+		"swapped": func(*update.Updater) {}, "one by one": update.SetOneByOne, "no exchange": update.SetNoExchange,
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			steps, forwarded := 1, 0
 			for ; ; steps++ {
 				f := failingRollback(t)
-				if oneByOne {
-					update.SetOneByOne(f.updater)
-				}
+				slower(f.updater)
 				count := 0
 				stepped := steppedMethod{fakeMethod: f.method}
 				stepped.step = func() {
