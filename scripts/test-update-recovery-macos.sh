@@ -115,9 +115,17 @@ for data in "$install_dir" "$install_dir/data"; do
 	# An operator's shell: zsh, not as root.
 	steps=$(./scripts/recovery-steps.sh macOS widget 1.0.0)
 	echo "$steps"
+	# A second package that root owns stops them; one that anybody else left does not.
+	planted=/usr/local/.widget-update-planted
+	sudo mkdir -p "$planted/1.0.0"
+	echo 'not a package' | sudo tee "$planted/1.0.0/planted.pkg" >/dev/null
+	zsh -ec "$steps" >"$work/two.log" 2>&1 && fail "the steps went on with two packages"
+	[[ $(receipt) == 4.0.0 ]] || fail "the steps installed one of two packages"
+	sudo chown nobody "$planted/1.0.0/planted.pkg"
 	zsh -ec "$steps" >"$work/hand.log" 2>&1 || fail "the steps failed"
 
 	version=$(serving) || fail "the service is down"
+	sudo rm -rf /usr/local/.widget-update-planted
 	[[ $version == 1.0.0 ]] || fail "$version is running after the recovery by hand"
 	[[ $(receipt) == 1.0.0 ]] || fail "macOS has $(receipt) on record"
 	schemas=$(sudo bash -c 'cat "$0"/part*/schema | sort -u | tr -d "\n"' "$data")

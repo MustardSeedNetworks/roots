@@ -30,28 +30,42 @@ first: it holds the only whole copy of your data from before the update.
 directories in there; the other is the release that does not run. `<product>` is
 the product's command: `seed`, `stem`, `niac` or `trellisd`.
 
+The steps are for a release that refuses to start while an update is unsettled.
+An older one would start on data the update may have changed already.
+
+Each block stops at the first step that fails, and installs nothing unless it
+finds exactly one package. If it stops, do not go on with the rest: look at the
+hidden directories first.
+
 **Debian and Ubuntu**
 
 ```sh
-old=$(sudo find /var/lib -maxdepth 4 -path '*/.<product>-update-*/<version>/*.deb')
-sudo dpkg -i "$old"
-sudo <product> update
+old=$(sudo find /var/lib -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.deb' -user root -type f)
+sudo test -f "$old" &&
+  sudo dpkg -i "$old" &&
+  sudo <product> update
 ```
 
 **Fedora and RHEL**
 
 ```sh
-old=$(sudo find /var/lib -maxdepth 4 -path '*/.<product>-update-*/<version>/*.rpm')
-sudo rpm -U --oldpackage --replacepkgs "$old"
-sudo <product> update
+old=$(sudo find /var/lib -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.rpm' -user root -type f)
+sudo test -f "$old" &&
+  sudo rpm -U --oldpackage --replacepkgs "$old" &&
+  sudo <product> update
 ```
 
-**macOS**
+**macOS**, as the user who runs the product and not in a root shell: `~` must be
+that user's home.
 
 ```sh
-old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 -path '*/.<product>-update-*/<version>/*.pkg')
-sudo installer -target / -pkg "$old"
-sudo <product> update
+old=$(sudo find /usr/local ~/Library/Application\ Support -maxdepth 4 \
+  -path '*/.<product>-update-*/<version>/*.pkg' -user root -type f)
+sudo test -f "$old" &&
+  sudo installer -target / -pkg "$old" &&
+  sudo <product> update
 ```
 
 **Windows**, in an elevated PowerShell. An MSI does not replace a newer one, so
@@ -64,9 +78,17 @@ $code = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Unins
   Where-Object DisplayName -eq $name).PSChildName
 $old = Get-ChildItem -Force "$env:ProgramData\.<product>-update-*\<version>\*.msi",
   "$env:ProgramData\*\.<product>-update-*\<version>\*.msi"
-Start-Process -Wait msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
-Start-Process -Wait msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"
-& "$env:ProgramFiles\<Product>\<product>.exe" update
+if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
+  "Stopped: found $(@($old).Count) packages and $(@($code).Count) installed products, not one of each."
+} else {
+  $off = Start-Process -Wait -PassThru msiexec "/x $code /qn /norestart UPGRADINGPRODUCTCODE=$code"
+  if ($off.ExitCode -notin 0, 3010) { "Stopped: the removal failed with $($off.ExitCode)." } else {
+    $on = Start-Process -Wait -PassThru msiexec "/i `"$($old.FullName)`" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0"
+    if ($on.ExitCode -notin 0, 3010) { "Stopped: the installation failed with $($on.ExitCode)." } else {
+      & "$env:ProgramFiles\<Product>\<product>.exe" update
+    }
+  }
+}
 ```
 
 If the web interface was open to the network, use `FIREWALL=1`.
