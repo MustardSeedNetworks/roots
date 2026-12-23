@@ -17,6 +17,7 @@ package redact
 import (
 	"encoding/base64"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -41,16 +42,21 @@ var (
 	// fragment, whitespace or the end of a JSON string.
 	authority = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#"\\]+`)
 
+	// rawUserinfo is a user name and a password that holds a /, ? or # it should
+	// have escaped. What follows the colon is no port, so it is no host either.
+	rawUserinfo = regexp.MustCompile(
+		`(://)[^\s/?#"\\\[@]*:[0-9]*[^\s/?#"\\@0-9][^\s/?#"\\@]*[/?#][^\s"\\]*@`)
+
 	// encodedUserinfo is the user name and password of a URL that is itself
 	// percent-encoded, as in another one's query.
 	encodedUserinfo = regexp.MustCompile(`(?i)(%3A%2F%2F)(?:[^\s/?#&"'%]|%(?:[0145-9a-f][0-9a-f]|2[0-24-9a-e]|3[0-9a-e]))+(%40)`)
 
 	// queryParameter is one parameter of a URL, whose & JSON writes as \u0026.
-	queryParameter = regexp.MustCompile(`((?:[?&]|\\u0026)([\w.-]+)=)[^\s&#"'\\]+`)
+	queryParameter = regexp.MustCompile(`((?:[?&](?:amp;)?|\\u0026)([\w.-]+)=)[^\s&#"'\\]+`)
 
 	// queryCredential names the parameters that carry a credential under a name
 	// too common to be one elsewhere.
-	queryCredential = regexp.MustCompile(`(?i)^(?:key|sig|x-amz-signature|x-goog-signature)$`)
+	queryCredential = regexp.MustCompile(`(?i)^(?:key|sig|signature|code|x-amz-signature|x-goog-signature)$`)
 
 	// privateKeyBlock is a PEM private key of any type, to the END line or,
 	// when the text was cut short, to the end of the text.
@@ -82,6 +88,10 @@ var (
 // key: value, "key": "value"), private keys, licence keys, password hashes,
 // JWTs, cloud and forge tokens, Social Security numbers, email addresses and
 // payment card numbers.
+//
+// A password in a URL that holds a /, ? or # must be escaped. Where it is not,
+// it is found only after a user name, and only if it does not start with digits
+// up to that character: "https://h:80/a@b" is an address without one.
 func String(s string) string { return std.String(s) }
 
 // String is [String] with the redactor's extra names.
@@ -94,6 +104,7 @@ func (r *Redactor) String(s string) string {
 		}
 		return parts[1] + " " + Placeholder
 	})
+	s = rawUserinfo.ReplaceAllString(s, "${1}"+Placeholder+"@")
 	s = authority.ReplaceAllStringFunc(s, redactUserinfo)
 	s = encodedUserinfo.ReplaceAllString(s, "${1}"+Placeholder+"${2}")
 	s = queryParameter.ReplaceAllStringFunc(s, func(m string) string {
@@ -126,15 +137,40 @@ func (r *Redactor) Cause(s string) string {
 	return spoken.ReplaceAllString(r.String(s), "${1}${2}"+Placeholder)
 }
 
-// Address returns a web address without its user name and password, for a log
-// line, an error or an answer that says which address is in use. What follows
-// the host stays: where that is a credential, as in a webhook's path, name the
-// host alone.
+// NotAnAddress is what [Address] returns for a web address that it cannot take
+// apart for certain.
+const NotAnAddress = "(an address that is not valid)"
+
+// Address returns a web address without its user name, its password, the values
+// in its query and its fragment, for a log line, an error or an answer that says
+// which address is in use. A path stays: where that is a credential, as in a
+// webhook's, name the host alone. One that may hold a password in the wrong
+// place becomes [NotAnAddress], and text that is no web address stays.
 func Address(address string) string {
-	return authority.ReplaceAllStringFunc(address, func(auth string) string {
-		start, at := userinfo(auth)
-		return auth[:start] + auth[at+1:]
-	})
+	if !strings.Contains(address, "://") {
+		return address
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return NotAnAddress
+	}
+	shown := u.Scheme + "://" + u.Host + u.EscapedPath()
+	// A password with a raw /, ? or # ends the host too early.
+	if u.User == nil && strings.Contains(address, "@") {
+		return NotAnAddress
+	}
+	if u.RawQuery == "" {
+		return shown
+	}
+	parameters := strings.Split(u.RawQuery, "&")
+	for i, parameter := range parameters {
+		name, _, named := strings.Cut(parameter, "=")
+		parameters[i] = Placeholder
+		if named {
+			parameters[i] = name + "=" + Placeholder
+		}
+	}
+	return shown + "?" + strings.Join(parameters, "&")
 }
 
 // redactUserinfo replaces the user name and the password in a URL's authority. A

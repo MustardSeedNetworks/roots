@@ -9,13 +9,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/mod/semver"
 
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 )
 
@@ -56,7 +56,8 @@ func ParseSource(spec, repository string, client *http.Client) (Source, error) {
 	case filepath.IsAbs(spec):
 		return dirSource(filepath.Clean(spec)), nil
 	default:
-		return nil, fmt.Errorf("release: source %q is not \"github\", an https:// URL or an absolute directory", spec)
+		return nil, fmt.Errorf("release: source %q is not \"github\", an https:// URL or an absolute directory",
+			redact.Address(spec))
 	}
 }
 
@@ -75,7 +76,7 @@ func (s *httpSource) Latest(ctx context.Context) (string, error) {
 	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, maxMetadataBytes))
 	if err != nil {
-		return "", fmt.Errorf("release: read %s: %w", redact.Address(s.latestURL), err)
+		return "", fmt.Errorf("release: read %s: %w", redact.Address(s.latestURL), &requestError{err})
 	}
 	tag := strings.TrimSpace(string(data))
 	if s.githubAPI {
@@ -111,12 +112,7 @@ func (s *httpSource) get(ctx context.Context, url string) (io.ReadCloser, error)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		// net/http quotes the address with its user name, or the one a redirect
-		// led to, which can be signed.
-		if quoted, ok := errors.AsType[*neturl.Error](err); ok {
-			err = quoted.Err
-		}
-		return nil, fmt.Errorf("release: GET %s: %w", redact.Address(url), err)
+		return nil, fmt.Errorf("release: GET %s: %w", redact.Address(url), &requestError{err})
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
@@ -124,6 +120,15 @@ func (s *httpSource) get(ctx context.Context, url string) (io.ReadCloser, error)
 	}
 	return resp.Body, nil
 }
+
+// requestError says only what [redact.RequestError] passes on. What the client
+// said stays reachable, to tell a time-out from an unknown host.
+type requestError struct{ cause error }
+
+func (e *requestError) Error() string {
+	return redact.RequestError(e.cause, callout.ErrOff, callout.ErrSetupPending)
+}
+func (e *requestError) Unwrap() error { return e.cause }
 
 type dirSource string
 
