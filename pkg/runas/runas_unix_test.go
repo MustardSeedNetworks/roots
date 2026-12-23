@@ -169,3 +169,31 @@ func TestOwnerOfWithoutRoot(t *testing.T) {
 		t.Errorf("no directories: %v", err)
 	}
 }
+
+// The first account on the path decides, whatever its directory leads to.
+func TestControllerNamesTheServiceAccount(t *testing.T) {
+	base := install(t)
+	state := mkdir(t, filepath.Join(base, "state"), serviceUID, serviceGID)
+	roots := mkdir(t, filepath.Join(base, "roots"), 0, 0)
+	shared := share(t, mkdir(t, filepath.Join(base, "shared"), 0, 0), 0o777)
+	link := filepath.Join(state, "to-root")
+	if err := errors.Join(os.Symlink(roots, link), os.Lchown(link, serviceUID, serviceGID),
+		os.Symlink(state, filepath.Join(roots, "to-state"))); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		roots:                            "",
+		filepath.Join(roots, "missing"):  "",
+		state:                            fmt.Sprintf("user id %d", serviceUID),
+		filepath.Join(state, "missing"):  fmt.Sprintf("user id %d", serviceUID),
+		link:                             fmt.Sprintf("user id %d", serviceUID),
+		filepath.Join(roots, "to-state"): fmt.Sprintf("user id %d", serviceUID),
+	} {
+		if got, err := runas.Controller(path); err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", path, got, err, want)
+		}
+	}
+	if _, err := runas.Controller(shared); !errors.Is(err, runas.ErrUnsafePath) {
+		t.Errorf("a shared directory: %v, want ErrUnsafePath", err)
+	}
+}

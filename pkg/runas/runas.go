@@ -60,6 +60,13 @@ var (
 // end without doing the work.
 func OwnerOf(dirs ...string) error { return ownerOf(dirs) }
 
+// Controller names the account other than root that can change what path leads to.
+// It is empty when only root can, and always on Windows, as for [OwnerOf]. A
+// directory of root's that others may write is [ErrUnsafePath]. A daemon that
+// belongs to a service account asks it before it starts as root, and stays root
+// only where that account has no say.
+func Controller(path string) (account string, err error) { return controllerOf(path) }
+
 // ErrNotServiceFile refuses a file that a service account could have led root to.
 var ErrNotServiceFile = errors.New("runas: not a regular file of the service's own")
 

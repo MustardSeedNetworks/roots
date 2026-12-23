@@ -70,16 +70,31 @@ func commonOwner(dirs []string) (account, error) {
 // controller is the first account but root that can change what is on the path
 // to dir, or root when there is none.
 func controller(dir string) (account, error) {
-	reach, err := pathowner.Walk(dir, func(uid int) bool { return uid == rootUID })
+	first, err := firstBesideRoot(dir)
+	if err != nil || first == nil {
+		return account{}, err
+	}
+	return first.of(dir)
+}
+
+func controllerOf(path string) (string, error) {
+	first, err := firstBesideRoot(path)
+	if err != nil || first == nil {
+		return "", err
+	}
+	return first.String(), nil
+}
+
+// firstBesideRoot is the first account but root on path, or nil.
+func firstBesideRoot(path string) (*account, error) {
+	reach, err := pathowner.Walk(path, func(uid int) bool { return uid == rootUID })
 	switch {
 	case err != nil:
-		return account{}, err
+		return nil, err
 	case reach.Shared != "":
-		return account{}, fmt.Errorf("%w: %s", ErrUnsafePath, reach.Shared)
-	case reach.Owner == nil:
-		return account{}, nil
+		return nil, fmt.Errorf("%w: %s", ErrUnsafePath, reach.Shared)
 	}
-	return account(*reach.Owner).of(dir)
+	return (*account)(reach.Owner), nil
 }
 
 // of returns a, with the group it logs in with, if dir is a's directory or does
