@@ -222,7 +222,7 @@ func (c CLI) configure(args Args) error {
 		return err
 	}
 	c.Log.Info("update settings changed", "event", "update.settings_changed", "user", "cli",
-		"mode", string(settings.Mode), "previous_mode", string(previous), "source", settings.SourceSpec())
+		"mode", string(settings.Mode), "previous_mode", string(previous), "source", settings.ShownSource())
 	_, err = fmt.Fprintln(c.Out, c.Messages.Describe(settings))
 	return err
 }

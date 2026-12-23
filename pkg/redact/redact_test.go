@@ -165,12 +165,12 @@ func TestString(t *testing.T) {
 		{"date and time", "at 2026/12/08 19:07:01.123", "at 2026/12/08 19:07:01.123"},
 
 		// URL credentials.
-		{"url password", "dial postgres://admin:s3cret@db:5432/x failed", "dial postgres://admin:[REDACTED]@db:5432/x failed"},
-		{"url password, no user", "https://:tok@host/", "https://:[REDACTED]@host/"},
-		{"url password with @", "ftp://u:p@ss@word@host/f", "ftp://u:[REDACTED]@host/f"},
-		{"url password with :", "ssh://u:a:b:c@host", "ssh://u:[REDACTED]@host"},
-		{"url password percent-encoded", "https://u:p%40ss@host?x=1", "https://u:[REDACTED]@host?x=1"},
-		{"url without a password", "https://user@host/path", "https://user@host/path"},
+		{"url password", "dial postgres://admin:s3cret@db:5432/x failed", "dial postgres://[REDACTED]@db:5432/x failed"},
+		{"url password, no user", "https://:tok@host/", "https://[REDACTED]@host/"},
+		{"url password with @", "ftp://u:p@ss@word@host/f", "ftp://[REDACTED]@host/f"},
+		{"url password with :", "ssh://u:a:b:c@host", "ssh://[REDACTED]@host"},
+		{"url password percent-encoded", "https://u:p%40ss@host?x=1", "https://[REDACTED]@host?x=1"},
+		{"url without a password", "https://user@host/path", "https://[REDACTED]@host/path"},
 
 		// Left alone.
 		{"empty", "", ""},

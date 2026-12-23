@@ -5,14 +5,18 @@ package release
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 )
 
 // maxAssetBytes bounds any single download, so a hostile source cannot fill
@@ -71,7 +75,7 @@ func (s *httpSource) Latest(ctx context.Context) (string, error) {
 	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, maxMetadataBytes))
 	if err != nil {
-		return "", fmt.Errorf("release: read %s: %w", s.latestURL, err)
+		return "", fmt.Errorf("release: read %s: %w", redact.Address(s.latestURL), err)
 	}
 	tag := strings.TrimSpace(string(data))
 	if s.githubAPI {
@@ -102,15 +106,21 @@ func (s *httpSource) Open(ctx context.Context, tag, asset string) (io.ReadCloser
 func (s *httpSource) get(ctx context.Context, url string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("release: %w", err)
+		// The error quotes the part that is wrong, which can be of a password.
+		return nil, errors.New("release: the source's address is not valid")
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("release: GET %s: %w", url, err)
+		// net/http quotes the address with its user name, or the one a redirect
+		// led to, which can be signed.
+		if quoted, ok := errors.AsType[*neturl.Error](err); ok {
+			err = quoted.Err
+		}
+		return nil, fmt.Errorf("release: GET %s: %w", redact.Address(url), err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("release: GET %s: %s", url, resp.Status)
+		return nil, fmt.Errorf("release: GET %s: %s", redact.Address(url), resp.Status)
 	}
 	return resp.Body, nil
 }

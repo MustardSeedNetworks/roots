@@ -204,3 +204,14 @@ func TestSaveSetupChoice(t *testing.T) {
 		})
 	}
 }
+
+func TestShownSourceHasNoCredentials(t *testing.T) {
+	t.Parallel()
+	for source, want := range map[string]string{
+		"": update.DefaultSource, "/srv/widget": "/srv/widget", "https://t0ken@192.0.2.1/w": "https://192.0.2.1/w",
+	} {
+		if got := (update.Settings{Source: source}).ShownSource(); got != want {
+			t.Errorf("ShownSource(%q) = %q, want %q", source, got, want)
+		}
+	}
+}
