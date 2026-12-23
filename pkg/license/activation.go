@@ -438,7 +438,11 @@ func daysUntil(t time.Time) int {
 	if t.IsZero() {
 		return 0
 	}
-	remaining := time.Until(t)
+	return daysBetween(time.Now(), t)
+}
+
+func daysBetween(now, end time.Time) int {
+	remaining := end.Sub(now)
 	if remaining <= 0 {
 		return 0
 	}
