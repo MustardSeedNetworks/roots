@@ -235,6 +235,7 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 		"rollback that fails, no exchange": {unhealthy: "0.28.0", noExchange: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			steps := 1
 			for ; ; steps++ {
@@ -520,6 +521,7 @@ func TestALaterReleaseEndsWhatWasCutShort(t *testing.T) {
 		"update that fails, no exchange":   {start: failingUpdate, setUp: newer},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			mixed, whole, onOlder := 0, 0, 0
 			for steps := 1; ; steps++ {

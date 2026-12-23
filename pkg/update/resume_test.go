@@ -55,6 +55,15 @@ func beforeUpdate(t *testing.T) *fixture {
 	return f
 }
 
+// sameOnWindows skips a case about a data directory that cannot be swapped in one
+// step. On Windows none can be, so there the plain case is this one already.
+func sameOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" && (strings.Contains(t.Name(), "one_by_one") || strings.Contains(t.Name(), "no_exchange")) {
+		t.Skip("the plain case takes the same path here")
+	}
+}
+
 // The power can fail anywhere in an update, or while a failed one is undone.
 // The next run, with no release to offer and no network, leaves one version's
 // state and release, and a service that was started on them. An update that was
@@ -65,6 +74,7 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 		"update that fails": "0.29.0", "update that fails, one by one": "0.29.0", "update that fails, no exchange": "0.29.0",
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			steps, rolledBack := 1, 0
 			for ; ; steps++ {

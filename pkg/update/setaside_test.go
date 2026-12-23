@@ -153,6 +153,7 @@ func TestAReleaseInstalledDuringAnUndoingLosesNothing(t *testing.T) {
 		"it does not, and no exchange": {noExchange: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			kept, undone, left := 0, 0, 0
 			for steps := 1; ; steps++ {

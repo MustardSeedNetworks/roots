@@ -62,6 +62,7 @@ func TestBeforeForwardSurvivesACut(t *testing.T) {
 		"swapped": func(*update.Updater) {}, "one by one": update.SetOneByOne, "no exchange": update.SetNoExchange,
 	} {
 		t.Run(name, func(t *testing.T) {
+			sameOnWindows(t)
 			t.Parallel()
 			steps, forwarded := 1, 0
 			for ; ; steps++ {
