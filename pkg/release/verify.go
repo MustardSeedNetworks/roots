@@ -68,7 +68,7 @@ type Policy struct {
 	// signs every bundle, e.g. ".github/workflows/release.yml".
 	Workflow string
 	// ProvenanceAsset is the release asset holding the SLSA provenance bundle,
-	// e.g. "stem-slsa-provenance.intoto.jsonl".
+	// e.g. "stem-provenance.intoto.jsonl".
 	ProvenanceAsset string
 }
 
