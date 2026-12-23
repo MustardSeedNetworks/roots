@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.76.1](https://github.com/MustardSeedNetworks/roots/compare/v0.76.0...v0.76.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **instance:** open the lock through its directory, and only a file of its own ([#753](https://github.com/MustardSeedNetworks/roots/issues/753)) ([1dcdc3f](https://github.com/MustardSeedNetworks/roots/commit/1dcdc3f46ae445a5ff0000f5f6fe27d9e3a3d75b))
+* **update:** keep a release that was installed over a stuck update ([#761](https://github.com/MustardSeedNetworks/roots/issues/761)) ([485f11d](https://github.com/MustardSeedNetworks/roots/commit/485f11d5a257648fbe9304a22caf6517dc73ce3c))
+* **update:** let the service start in the recovery test on windows ([#747](https://github.com/MustardSeedNetworks/roots/issues/747)) ([cb70757](https://github.com/MustardSeedNetworks/roots/commit/cb707570fff7988b1b83e6cd71989654f7803956))
+* **update:** put the data back where it cannot be swapped in one step ([#758](https://github.com/MustardSeedNetworks/roots/issues/758)) ([21a74a2](https://github.com/MustardSeedNetworks/roots/commit/21a74a2b58d883b80d000ae27a94ee2d7634e758))
+* **update:** save what an addition could not do when the update is undone ([#730](https://github.com/MustardSeedNetworks/roots/issues/730)) ([b478a26](https://github.com/MustardSeedNetworks/roots/commit/b478a261594cd1941a18bc6fba7c6c65f8e1b356))
+* **update:** take the macos service out of launchd while updating ([#755](https://github.com/MustardSeedNetworks/roots/issues/755)) ([2384328](https://github.com/MustardSeedNetworks/roots/commit/2384328f8af122aa2cc1d6d8fb81288389910756))
+
+
+### Continuous Integration
+
+* run the update cut-off tests only for their own inputs ([#745](https://github.com/MustardSeedNetworks/roots/issues/745)) ([9c032d7](https://github.com/MustardSeedNetworks/roots/commit/9c032d7cb84bf869619eccabdf43748bee316ca1))
+
 ## [0.76.0](https://github.com/MustardSeedNetworks/roots/compare/v0.75.0...v0.76.0) (2026-12-23)
 
 
