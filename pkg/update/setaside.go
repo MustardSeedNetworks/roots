@@ -51,37 +51,49 @@ func (u *Updater) replacedDir() string {
 // can be cut short anywhere and run again.
 func (u *Updater) setAside(dir, release string) (string, error) {
 	kept, next := u.replacedDir(), u.replacedDir()+".new"
+	want := aboutReplaced{At: replacedAt(dir), Release: release}
+	// Only what this very attempt left there is gone on with.
+	ours := func(place string) bool {
+		var about aboutReplaced
+		return readPrivate(place, aboutName, u.DataDirTrust, &about) == nil &&
+			about.Release == want.Release && about.At.Equal(want.At)
+	}
 	copies := map[string]string{currentName: dataName}
 	for n := range maxSince {
 		copies[since(n)] = since(n)
 	}
 	maps.DeleteFunc(copies, func(from, _ string) bool { return !exists(filepath.Join(dir, from)) })
-	if len(copies) > 0 && u.replacedIn(dir) {
-		if !exists(next) {
-			if err := makePrivateDir(next, u.DataDirTrust); err != nil {
-				return "", err
-			}
-		}
-		// What a cut has moved already stays: next is this very attempt's.
-		about := filepath.Join(next, aboutName)
-		if err := errors.Join(os.RemoveAll(about),
-			writePrivate(about, aboutReplaced{At: replacedAt(dir), Release: release})); err != nil {
-			return "", err
-		}
-		for from, to := range copies {
-			if err := rename(filepath.Join(dir, from), filepath.Join(next, to)); err != nil {
-				return "", err
-			}
-			u.step()
-		}
-		if err := syncDirs(next, u.place); err != nil {
-			return "", err
-		}
-	}
-	if !exists(next) {
+	if !u.replacedIn(dir) {
 		return "", nil
 	}
-	if err := os.RemoveAll(kept); err != nil {
+	if err := u.failing(next); err != nil {
+		return "", err
+	}
+	if !ours(next) {
+		if err := os.RemoveAll(next); err != nil {
+			return "", err
+		}
+		if len(copies) == 0 {
+			if ours(kept) {
+				return kept, nil // a run that was cut short moved it
+			}
+			return "", nil
+		}
+		if err := makePrivateDir(next, u.DataDirTrust); err != nil {
+			return "", err
+		}
+		if err := errors.Join(writePrivate(filepath.Join(next, aboutName), want), syncDirs(next)); err != nil {
+			return "", err
+		}
+		u.step()
+	}
+	for from, to := range copies {
+		if err := rename(filepath.Join(dir, from), filepath.Join(next, to)); err != nil {
+			return "", err
+		}
+		u.step()
+	}
+	if err := errors.Join(syncDirs(next, u.place), os.RemoveAll(kept)); err != nil {
 		return "", err
 	}
 	u.step()
@@ -90,6 +102,13 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 	}
 	u.step()
 	return kept, nil
+}
+
+func (u *Updater) failing(path string) error {
+	if u.fault == nil {
+		return nil
+	}
+	return u.fault(path)
 }
 
 func since(n int) string { return sinceName + strconv.Itoa(n+1) }
@@ -136,19 +155,29 @@ func discard(dir string, moved bool) error {
 	return os.RemoveAll(dir)
 }
 
+// errAsideFailed says that the copies of the replaced data in dir stay there, and
+// the undoing open, until a run can move them.
+func errAsideFailed(outcome, dir string) error {
+	return fmt.Errorf("%s, but the data that was replaced could not be moved and is still in %s; "+
+		"free some space or check that folder, and run the update again", outcome, dir)
+}
+
 // keepSince copies the live data to dir before an undoing that was cut short
-// replaces it once more. An error says that this has happened too often.
-func (u *Updater) keepSince(ctx context.Context, log *slog.Logger, dir string) error {
+// replaces it once more. Without that copy the data must not be replaced. After
+// maxSince copies an administrator has to look: the product stays stopped until
+// one of them is removed and the update is run again.
+func (u *Updater) keepSince(dir string) error {
 	for n := range maxSince {
 		name := filepath.Join(dir, since(n))
 		if exists(name) {
 			continue
 		}
 		if err := u.keepLive(name); err != nil {
-			// Ending on one release that runs matters more.
-			log.ErrorContext(ctx, "what was saved since could not be kept", "event", "update.current_copy_failed", "error", err)
+			return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
 		}
 		return nil
 	}
-	return fmt.Errorf("it was cut short %d times, and the data is not replaced again", maxSince+1)
+	return fmt.Errorf("it was cut short %d times, and the data is not replaced again. %s holds a copy from each time, "+
+		"%s to %s: save what you need from them, remove one, which deletes that copy for good, and %s. "+
+		"The service stays stopped until then", maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
 }

@@ -257,7 +257,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	}
 	ctx = context.WithoutCancel(ctx)
 	if u.replacedIn(dir) && !u.mixed() {
-		if err = u.keepSince(ctx, log, dir); err != nil {
+		if err = u.keepSince(dir); err != nil {
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
@@ -315,9 +315,12 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 		}
 	}
 	where, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy)
+	if !moved {
+		return errAsideFailed("the rollback to "+point.Version+" was cut short; "+running+" stays"+data, dir)
+	}
 	return superseded(
 		fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), dir,
-		u.dropPoint(dir), discard(dir, moved), u.unmarkLive())
+		u.dropPoint(dir), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -388,7 +391,7 @@ func (u *Updater) keepLive(current string) error {
 		return nil
 	}
 	partial := current + ".partial"
-	if err := os.RemoveAll(partial); err != nil {
+	if err := errors.Join(u.failing(current), os.RemoveAll(partial)); err != nil {
 		return err
 	}
 	if err := CopyState(u.DataDir, partial, u.Product.KeepOnRollback...); err != nil {
@@ -424,7 +427,7 @@ func (u *Updater) goForward(
 	nextOn := filepath.Join(dir, nextOnName)
 	if !exists(nextOn) && (u.liveState() != liveNewer || strings.TrimPrefix(u.Running, "v") != running) {
 		if !u.mixed() {
-			if err := u.keepSince(ctx, log, dir); err != nil {
+			if err := u.keepSince(dir); err != nil {
 				return restoreFailure(log, attempt, running, cause, err, false, current)
 			}
 		}
@@ -442,12 +445,15 @@ func (u *Updater) goForward(
 	u.forgetRollbackPoint()
 	u.step()
 	// That one is live again. What the older release saved is not.
-	where, moved, err := "", true, os.RemoveAll(current)
-	if err == nil {
-		where, moved = u.keepReplaced(ctx, log, dir, point.Version)
+	if err := os.RemoveAll(current); err != nil {
+		return err
 	}
-	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause), err,
-		u.dropPoint(dir), discard(dir, moved), u.unmarkLive())
+	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
+	if !moved {
+		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
+	}
+	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
+		u.dropPoint(dir), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // prepareRevert does what comes before the state is replaced, and returns the
@@ -478,12 +484,16 @@ func (u *Updater) prepareRevert(
 	if _, err = LoadSettings(u.DataDir); err != nil {
 		return "", "", err
 	}
-	if err = u.checkRoom(); err != nil {
-		return "", "", err
-	}
-	// One that was cut short has the service stopped already, and only
-	// finishing it starts the service again.
+	// One that was cut short has the service stopped already and its copies made,
+	// and only finishing it starts the service again.
 	if !u.revertCutShort() {
+		copies := uint64(rollbackCopies)
+		if u.BeforeForward != nil {
+			copies++
+		}
+		if err = u.checkRoom(copies); err != nil {
+			return "", "", err
+		}
 		if err = u.checkServiceDirs(ctx); err != nil {
 			return "", "", err
 		}
@@ -568,8 +578,10 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 		return err
 	}
 	u.step()
-	// If it cannot be moved it stays here, without the point.
-	_, _ = u.keepReplaced(ctx, log, dir, point.ReplacedBy)
+	// The point goes last: a later rollback would take a copy left here for its own.
+	if _, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy); !moved {
+		return errAsideFailed("rolled back to "+point.Version, dir)
+	}
 	err = u.dropPoint(dir, filepath.Join(dir, previousName), filepath.Join(dir, nextName),
 		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix),
 		filepath.Join(dir, askedName), filepath.Join(dir, previousOnName))
@@ -618,7 +630,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, "", adapt); err != nil {
+	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, liveOlder, adapt); err != nil {
 		return false, fmt.Errorf("restore the state copy: %w", err)
 	}
 	return true, u.install(ctx, apply, artifact, version)

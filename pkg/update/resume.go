@@ -438,13 +438,18 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		if err := u.reinstall(ctx, work, a.To, u.Method.Apply); err != nil {
 			return "", err
 		}
-		if _, moved := u.keepReplaced(ctx, log, work, a.To); !moved {
-			return "", fmt.Errorf("%s is installed, but the update could not be closed: what it replaced is still in %s", a.To, work)
+		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
+		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		if !moved {
+			return "", errAsideFailed(a.To+" is installed", work)
 		}
-		if err := forgetUndo(work); err != nil {
+		if err := errors.Join(forgetUndo(work), u.unmarkLive()); err != nil {
 			return "", err
 		}
-		return a.To, u.installed(ctx, log, work, a)
+		if err := u.installed(ctx, log, work, a); err != nil || !older {
+			return a.To, err
+		}
+		return "", olderDataError{to: a.To, from: a.From, where: where}
 	case running == a.From && (back || u.comesUp(ctx, log, a.From)):
 		// The service has been saving since: the state copy is the older one. If it
 		// is not up, its package goes on again, and that is all there is to try.
@@ -459,7 +464,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
 			fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where),
-			u.closeAttempt(work), discard(work, moved))
+			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
@@ -482,5 +487,20 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
-		u.closeAttempt(work), discard(work, moved))
+		u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 }
+
+// olderDataError is ErrSuperseded for the release of the attempt itself: undoing
+// was cut short once the data had gone back, and the release stays, because the
+// other way the data would be replaced once more.
+type olderDataError struct{ to, from, where string }
+
+func (e olderDataError) Error() string {
+	where := e.where
+	if where == "" {
+		where = " (no copy could be made of the data it was running on)"
+	}
+	return fmt.Sprintf("the update to %s failed and undoing it was cut short; %s comes up now and stays, "+
+		"but on the data from before the update, when %s was running%s", e.to, e.to, e.from, where)
+}
+func (olderDataError) Unwrap() error { return ErrSuperseded }

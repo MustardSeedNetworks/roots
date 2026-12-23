@@ -27,14 +27,14 @@ import (
 // by one. A service that finds it must not start ([CheckState]).
 const MixedName = "update-mixed.json"
 
-// LiveName is in the data directory from the moment a rollback replaced its
-// entries until the rollback is over, and says which state they are. It goes
+// LiveName is in the data directory from the moment a rollback, or the undoing of
+// an update, replaced its entries until that is over, and says which state they are. It goes
 // live with them, so it can be relied on unless MixedName is there too.
 const LiveName = "update-live.json"
 
 // The states LiveName tells apart.
 const (
-	liveOlder = "older" // what the rollback put back
+	liveOlder = "older" // what the rollback or the undoing put back
 	liveNewer = "newer" // what went back on when the rollback failed
 )
 
@@ -115,10 +115,13 @@ func (u *Updater) restoreState(
 ) error {
 	again := exists(copied + begunSuffix)
 	whole := !u.mixed()
-	if err := atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
-		return err
+	if !again {
+		// Its time says when the data was first replaced.
+		if err := atomicfile.WriteFile(copied+begunSuffix, []byte("{}\n"), 0o600); err != nil {
+			return err
+		}
+		u.step()
 	}
-	u.step()
 	// Only now: a status that says so has to find something to finish.
 	if err := u.saveUnsettled(from, to); err != nil {
 		return err

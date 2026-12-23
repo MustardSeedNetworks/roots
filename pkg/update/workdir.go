@@ -399,22 +399,35 @@ func samePath(a, b string) bool {
 	return errX == nil && errY == nil && os.SameFile(x, y)
 }
 
-// checkRoom refuses an update whose copies of the state would not fit: one to
-// go back to, one made ready to go live, and the one it replaces. A place on the data directory's
-// own file system is not asked, as the state is there already and swaps.
-func (u *Updater) checkRoom() error {
-	room, separate, err := roomApart(u.place, u.DataDir)
-	if err != nil || !separate {
-		return err
-	}
+// How many copies of the state there can be at once beside the live one.
+const (
+	// One to go back to, one made ready to go live, and the one it replaces.
+	updateCopies = 3
+	// The one to go back to is there already. These are the one it replaces, one
+	// made ready, and what the older release saved if that fails. BeforeForward
+	// works on one more.
+	rollbackCopies = 3
+)
+
+// checkRoom refuses, before anything is downloaded or stopped, an update or a
+// rollback whose copies of the state would not fit.
+func (u *Updater) checkRoom(copies uint64) error {
 	size, err := stateSize(u.DataDir, u.Product.KeepOnRollback)
 	if err != nil {
 		return err
 	}
-	const copies, megabyte = 3, 1 << 20
+	free := freeSpace
+	if u.freeSpace != nil {
+		free = u.freeSpace
+	}
+	room, err := free(u.place)
+	if err != nil {
+		return err
+	}
+	const megabyte = 1 << 20
 	if need := copies * size; room < need {
-		return fmt.Errorf("%s has %d MB free and the update needs %d MB there, for copies of the data to go back to",
-			u.place, room/megabyte, need/megabyte+1)
+		return fmt.Errorf("%s has %d MB free and this needs %d MB there, for copies of the data to go back to; "+
+			"nothing was changed", u.place, room/megabyte, need/megabyte+1)
 	}
 	return nil
 }

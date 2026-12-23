@@ -7,8 +7,9 @@ import (
 	"os"
 )
 
-// flushInstalled does nothing: Windows Installer writes its files through, and
-// replaceBinary flushes the one it writes.
+// flushInstalled does nothing: Windows Installer writes its files through,
+// replaceBinary flushes the one it writes and a copy each of its files, and NTFS
+// journals the names.
 func flushInstalled(_, _ string) error { return nil }
 
 // syncDir does nothing: Windows cannot flush a directory, and NTFS journals

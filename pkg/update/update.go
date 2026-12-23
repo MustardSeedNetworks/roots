@@ -152,6 +152,10 @@ type Updater struct {
 	// oneByOne makes a restore move entries where it could swap directories,
 	// for tests.
 	oneByOne bool
+	// fault, for tests, makes keeping a copy at path fail.
+	fault func(path string) error
+	// freeSpace replaces the question to the file system, for tests.
+	freeSpace func(place string) (uint64, error)
 	// noExchange makes the swap itself fail, once everything for it is ready, as
 	// on a file system that has none. It is for tests.
 	noExchange bool
@@ -298,7 +302,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
-	if err = u.checkRoom(); err != nil {
+	if err = u.checkRoom(updateCopies); err != nil {
 		return "", err
 	}
 	// Before the download, which an automatic update would repeat every day.
@@ -372,7 +376,7 @@ func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
-	if restored, err := u.undo(ctx, log, work, previous, a.From); err != nil {
+	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 		if restored {
 			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
@@ -389,7 +393,7 @@ func (u *Updater) undoFailed(
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	return errors.Join(outcome, u.closeAttempt(work), discard(work, moved))
+	return errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 }
 
 // stop stops the service for the rest of the run.
@@ -414,7 +418,7 @@ func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 
 // undo puts back the state copy in work and the release from, after a failed
 // update.
-func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string) (bool, error) {
+func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string, cause error) (bool, error) {
 	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
 	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
 		return false, err
@@ -422,22 +426,12 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 	if err := u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
-	if !u.replacedIn(work) {
-		// A copy left by an attempt that replaced nothing is out of date.
-		if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
-			return false, err
-		}
-	} else if !u.mixed() {
-		if err := u.keepSince(ctx, log, work); err != nil {
-			return false, err
-		}
+	if err := u.keepNewer(ctx, log, work, cause); err != nil {
+		return false, err
 	}
-	current := ""
-	if err := u.keepCurrentState(work); err != nil {
-		// Going back matters more than what the hook would carry over.
-		log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
-	} else {
-		current = filepath.Join(work, currentName)
+	current := filepath.Join(work, currentName)
+	if !exists(current) {
+		current = ""
 	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
 		// The state went live just now. The mark must not reach the disk before it.
@@ -455,6 +449,38 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
 	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
 }
+
+// keepNewer copies the live data into work before undo replaces it. No copy, no
+// undoing, with one exception: in the update run itself, while the new release
+// has never answered, nobody has worked on that data, and going back matters
+// more than keeping it. A later run cannot know that.
+func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, cause error) error {
+	if u.replacedIn(work) {
+		if u.mixed() {
+			return nil // nothing has run on it, and what was whole is kept
+		}
+		return u.keepSince(work)
+	}
+	// A copy left by an attempt that replaced nothing is out of date.
+	if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
+		return err
+	}
+	err := u.keepCurrentState(work)
+	if err == nil {
+		return nil
+	}
+	var answered answeredError
+	if errors.Is(cause, errUpdateCutShort) || errors.As(cause, &answered) {
+		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+	}
+	log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
+	return nil
+}
+
+// answeredError is a failure of a release that had been healthy.
+type answeredError struct{ error }
+
+func (e answeredError) Unwrap() error { return e.error }
 
 // fetch downloads and verifies the target release and the running one, and
 // returns their artifacts in that order. The running version's artifact is
@@ -524,10 +550,10 @@ func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	}
 	after, err := u.Method.Restarts(ctx)
 	if err != nil {
-		return fmt.Errorf("read the service restart count: %w", err)
+		return answeredError{fmt.Errorf("read the service restart count: %w", err)}
 	}
 	if after != restarts {
-		return fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)
+		return answeredError{fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)}
 	}
 	return nil
 }
