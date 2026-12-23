@@ -42,7 +42,7 @@
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
   "peerDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "1.65.2",
     "@testing-library/react": "^16.3.3",
     "axe-core": "^4.14.1",
     "cmdk": "^1.1.1",
@@ -76,7 +76,7 @@
     "@babel/core": "7.29.19",
     "@babel/plugin-transform-react-jsx": "7.29.17",
     "@biomejs/biome": "2.6.10",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@tailwindcss/node": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
