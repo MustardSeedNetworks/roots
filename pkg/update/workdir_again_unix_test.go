@@ -406,3 +406,78 @@ func takeCutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
 	}
 	return false
 }
+
+// The question before a removal does not miss what it cannot read beside the data.
+func TestDamageBesideTheDataIsNotPassedOver(t *testing.T) {
+	t.Run("the attempt", func(t *testing.T) {
+		f, _ := wentBack(t, true)
+		dir := oldAttempt(t, f, "SECOND", "0.28.0", "0.29.0")
+		writeFile(t, filepath.Join(dir, "attempt.json"), `{"from":`)
+		if err := question(t, f); !errors.Is(err, update.ErrCannotTell) || !strings.Contains(err.Error(), dir) {
+			t.Errorf("--unfinished = %v; want ErrCannotTell with %s", err, dir)
+		}
+	})
+	t.Run("what says whose folder may be taken", func(t *testing.T) {
+		f, place := wentBack(t, true)
+		oldAttempt(t, f, "SECOND", "0.28.0", "0.29.0")
+		marks, err := filepath.Glob(filepath.Join(place, ".widget-taken-*"))
+		if err != nil || len(marks) != 1 {
+			t.Fatalf("marks: %v, %v", marks, err)
+		}
+		writeFile(t, marks[0], `{"from":`)
+		if err := question(t, f); !errors.Is(err, update.ErrCannotTell) || !strings.Contains(err.Error(), marks[0]) {
+			t.Fatalf("--unfinished = %v; want ErrCannotTell with %s", err, marks[0])
+		}
+	})
+}
+
+// Wherever a readable mark counts as unfinished, the same mark damaged is one it
+// cannot tell about: both answers look in the same folders.
+func TestBothAnswersLookInTheSameFolders(t *testing.T) {
+	for _, name := range []string{".widget-update-SECOND", ".widget-rollback"} {
+		for _, where := range []string{"the place", "beside the data"} {
+			t.Run(name+" in "+where, func(t *testing.T) {
+				f, place := wentBack(t, true)
+				f.updater.Running = "0.29.0"
+				dir, mark := filepath.Join(place, name), "attempt.json"
+				if where == "beside the data" {
+					dir = filepath.Join(filepath.Dir(f.dataDir), name)
+				}
+				if err := os.RemoveAll(dir); err != nil {
+					t.Fatal(err)
+				}
+				if err := update.MakePrivateDir(dir, f.updater.DataDirTrust); err != nil {
+					t.Fatal(err)
+				}
+				content := `{"from":"0.28.0","to":"0.29.0"}`
+				if name == ".widget-rollback" {
+					mark, content = "point.json", `{"version":"0.28.0","replacedBy":"0.29.0","at":"2026-12-23T00:00:00Z"}`
+					writeFile(t, filepath.Join(dir, "asked.json"), "{}")
+				}
+				writeFile(t, filepath.Join(dir, mark), content)
+				if err := question(t, f); !errors.Is(err, update.ErrUnfinished) || !strings.Contains(err.Error(), dir) {
+					t.Errorf("with a readable mark: %v; want ErrUnfinished with %s", err, dir)
+				}
+				writeFile(t, filepath.Join(dir, mark), content[:10])
+				if err := question(t, f); !errors.Is(err, update.ErrCannotTell) || !strings.Contains(err.Error(), dir) {
+					t.Errorf("with a damaged mark: %v; want ErrCannotTell with %s", err, dir)
+				}
+			})
+		}
+	}
+	t.Run("a link", func(t *testing.T) {
+		f, place := wentBack(t, true)
+		elsewhere := oldAttempt(t, f, "SECOND", "0.28.0", "0.29.0")
+		moved := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.Rename(elsewhere, moved); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(moved, "attempt.json"), "{")
+		if err := os.Symlink(moved, filepath.Join(place, ".widget-update-LINK")); err != nil {
+			t.Fatal(err)
+		}
+		if err := question(t, f); err != nil {
+			t.Errorf("--unfinished = %v; it read through a link", err)
+		}
+	})
+}

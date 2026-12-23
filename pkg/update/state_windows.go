@@ -131,3 +131,9 @@ func checkOpenedPrivateDir(_ *os.Root, dir string, trust securedir.Options) erro
 	}
 	return nil
 }
+
+// ownDir reports a directory only administrators can use. Anyone may be able to
+// make one beside the data.
+func ownDir(root *os.Root, dir string, trust securedir.Options) bool {
+	return checkOpenedPrivateDir(root, dir, trust) == nil
+}

@@ -178,18 +178,25 @@ func (u *Updater) takenMark() string {
 
 // takenBefore reads the mark. One that cannot be read opens nothing.
 func (u *Updater) takenBefore() (mark taken, found bool) {
-	if !exists(u.takenMark()) {
-		return taken{}, false
-	}
-	root, err := os.OpenRoot(u.place)
+	mark, found, err := u.readTaken()
 	if err != nil {
 		return taken{}, true
 	}
-	defer root.Close()
-	if err = readMark(root, filepath.Base(u.takenMark()), &mark); err != nil {
-		return taken{}, true
+	return mark, found
+}
+
+// readTaken is takenBefore with the reason why the mark cannot be read.
+func (u *Updater) readTaken() (mark taken, found bool, err error) {
+	if !exists(u.takenMark()) {
+		return taken{}, false, nil
 	}
-	return mark, true
+	root, err := os.OpenRoot(u.place)
+	if err != nil {
+		return taken{}, false, err
+	}
+	defer root.Close()
+	err = readMark(root, filepath.Base(u.takenMark()), &mark)
+	return mark, err == nil, err
 }
 
 func (u *Updater) saveTaken(mark taken) error {
