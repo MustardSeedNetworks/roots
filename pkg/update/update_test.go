@@ -69,6 +69,8 @@ type fakeMethod struct {
 	dataDir  string
 	calls    []string
 	restarts int
+	// restartsErr is the answer to how often it restarted.
+	restartsErr error
 	// crashOn makes the service restart itself once after starting this tag.
 	crashOn string
 	// failStop makes the nth call to Stop (from 1) fail.
@@ -118,6 +120,9 @@ func (m *fakeMethod) Start(context.Context) error {
 }
 
 func (m *fakeMethod) Restarts(context.Context) (int, error) {
+	if m.restartsErr != nil {
+		return 0, m.restartsErr
+	}
 	n := m.restarts
 	if m.crashOn != "" && strings.HasSuffix(m.calls[len(m.calls)-2], m.crashOn) {
 		m.restarts++

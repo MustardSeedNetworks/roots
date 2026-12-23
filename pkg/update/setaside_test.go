@@ -3,6 +3,7 @@
 package update_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -460,6 +461,21 @@ func TestNoCopyNoUndoing(t *testing.T) {
 			t.Errorf("Run = %v with %q", err, f.read(t, "widget.db"))
 		}
 	})
+	t.Run("answered and then a later step failed", func(t *testing.T) {
+		f := beforeUpdate(t)
+		f.healthy = func(version string) bool {
+			if version == "0.29.0" {
+				writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved")
+				f.method.restartsErr = context.DeadlineExceeded
+			}
+			return true
+		}
+		update.SetFault(f.updater, fullDisk("current"))
+		_, err := f.updater.Run(t.Context())
+		if !errors.Is(err, errDiskFull) || f.read(t, "widget.db") != "saved" || !f.unfinished() {
+			t.Errorf("Run = %v with %q", err, f.read(t, "widget.db"))
+		}
+	})
 	t.Run("a later run", func(t *testing.T) {
 		f := failingUpdate(t)
 		cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "apply v0.29.0") })
@@ -550,6 +566,68 @@ func TestARollbackStaysOpenUntilTheReplacedDataIsMoved(t *testing.T) {
 	}
 	if got := f.read(t, "widget.db"); got != "saved by 0.28.0" || f.keptData("widget.db") != newer {
 		t.Errorf("widget.db = %q and %q is kept, want %q", got, f.keptData("widget.db"), newer)
+	}
+}
+
+// The same for the two other ways a rollback ends: another release was installed
+// over one that was cut short, or it failed and the newer release went back on.
+func TestTheOtherEndsOfARollbackStayOpenToo(t *testing.T) {
+	kept := func(f *fixture) string { return filepath.Join(filepath.Dir(f.dataDir), replacedData) }
+	t.Run("another release installed", func(t *testing.T) {
+		f := askedToRollBack(t)
+		newer := f.read(t, "widget.db")
+		cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "reapply v0.28.0") })
+		f.installByHand(t, "0.30.0", "saved")
+		update.SetFault(f.updater, fullDisk(replacedData))
+		_, err := f.updater.Run(t.Context())
+		if err == nil || errors.Is(err, update.ErrSuperseded) || !holdsSaved(rollbackDir(f), newer) || !f.unfinished() {
+			t.Fatalf("Run = %v", err)
+		}
+		writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved later")
+		update.SetFault(f.updater, nil)
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || f.unfinished() || !holdsSaved(kept(f), newer) {
+			t.Errorf("the next run = %v", err)
+		}
+		if got := f.read(t, "widget.db"); got != "saved later" || f.read(t, "installed") != "v0.30.0" {
+			t.Errorf("%s with %q", f.read(t, "installed"), got)
+		}
+	})
+	t.Run("gone forward", func(t *testing.T) {
+		f := askedToRollBack(t)
+		f.healthy = func(version string) bool {
+			if version == "0.28.0" {
+				writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved by 0.28.0")
+			}
+			return version != "0.28.0"
+		}
+		update.SetFault(f.updater, fullDisk(replacedData))
+		_, err := f.updater.Run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "0.28.0 did not come up") || !holdsSaved(rollbackDir(f), "saved by 0.28.0") || !f.unfinished() {
+			t.Fatalf("Run = %v", err)
+		}
+		f.installByHand(t, "0.29.0", "saved later")
+		update.SetFault(f.updater, nil)
+		if _, err = f.updater.Run(t.Context()); f.unfinished() || !holdsSaved(kept(f), "saved by 0.28.0") {
+			t.Errorf("the next run = %v", err)
+		}
+		if got := f.read(t, "widget.db"); got != "saved later" || f.read(t, "installed") != "v0.29.0" {
+			t.Errorf("%s with %q", f.read(t, "installed"), got)
+		}
+	})
+}
+
+// The mark of an undoing that is over can stay behind. The next update is not
+// taken for one on older data because of it.
+func TestAnOldMarkSaysNothingAboutTheNextUpdate(t *testing.T) {
+	f := beforeUpdate(t)
+	writeFile(t, filepath.Join(f.dataDir, update.LiveName), `{"state":"older"}`)
+	cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "apply v0.29.0") })
+	f.installByHand(t, "0.29.0", "saved")
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" || f.read(t, "widget.db") != "saved" {
+		t.Errorf("Run = %q, %v with %q", got, err, f.read(t, "widget.db"))
+	}
+	if _, err := os.Lstat(filepath.Join(f.dataDir, update.LiveName)); err == nil {
+		t.Error("the old mark is still there")
 	}
 }
 

@@ -162,6 +162,8 @@ type Updater struct {
 	// stopped records that this run stopped the service, or that one that was
 	// cut off may have.
 	stopped bool
+	// answered records that a release answered in this run.
+	answered bool
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
@@ -303,6 +305,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
 	if err = u.checkRoom(updateCopies); err != nil {
+		return "", err
+	}
+	// One that an earlier undoing left would be taken for this attempt's.
+	if err = u.unmarkLive(); err != nil {
 		return "", err
 	}
 	// Before the download, which an automatic update would repeat every day.
@@ -451,9 +457,10 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 }
 
 // keepNewer copies the live data into work before undo replaces it. No copy, no
-// undoing, with one exception: in the update run itself, while the new release
-// has never answered, nobody has worked on that data, and going back matters
-// more than keeping it. A later run cannot know that.
+// undoing, with one exception: the update run itself, while the new release has
+// never answered. Such a release can have saved something, and that is then lost,
+// but nobody has worked with it, and a service that runs again matters more. A
+// later run cannot know whether it ever answered.
 func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, cause error) error {
 	if u.replacedIn(work) {
 		if u.mixed() {
@@ -469,18 +476,12 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, 
 	if err == nil {
 		return nil
 	}
-	var answered answeredError
-	if errors.Is(cause, errUpdateCutShort) || errors.As(cause, &answered) {
+	if errors.Is(cause, errUpdateCutShort) || u.answered {
 		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
 	}
 	log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
 	return nil
 }
-
-// answeredError is a failure of a release that had been healthy.
-type answeredError struct{ error }
-
-func (e answeredError) Unwrap() error { return e.error }
 
 // fetch downloads and verifies the target release and the running one, and
 // returns their artifacts in that order. The running version's artifact is
@@ -540,6 +541,7 @@ func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	for {
 		err = u.Health(healthCtx, version)
 		if err == nil {
+			u.answered = true
 			break
 		}
 		select {
@@ -550,10 +552,10 @@ func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	}
 	after, err := u.Method.Restarts(ctx)
 	if err != nil {
-		return answeredError{fmt.Errorf("read the service restart count: %w", err)}
+		return fmt.Errorf("read the service restart count: %w", err)
 	}
 	if after != restarts {
-		return answeredError{fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)}
+		return fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)
 	}
 	return nil
 }

@@ -440,13 +440,13 @@ func (u *Updater) goForward(
 		return restoreFailure(log, attempt, running, cause, err, true, current)
 	}
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
-		return err
+		return errors.Join(cause, err)
 	}
 	u.forgetRollbackPoint()
 	u.step()
 	// That one is live again. What the older release saved is not.
 	if err := os.RemoveAll(current); err != nil {
-		return err
+		return errors.Join(cause, err)
 	}
 	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
 	if !moved {
