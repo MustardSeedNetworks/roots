@@ -266,9 +266,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 			"event", "update.skipped", "reason", "held")
 		return nil
 	case errors.Is(err, ErrRollbackRefused):
-		c.Log.WarnContext(ctx, "a rollback was refused, and does not wait",
-			"event", "update.rollback_refused", "reason", err)
-		return nil
+		return nil // logged and recorded by install
 	case errors.Is(err, ErrRunActive):
 		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
@@ -429,7 +427,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
 	case errors.Is(err, ErrUpdateRunning):
-		return err
+		return ErrUpdateRunning
 	case errors.Is(err, ErrRunActive):
 		return manualBlockedError{message: c.Messages.RunActive}
 	case errors.Is(err, ErrSuperseded):
@@ -474,8 +472,15 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	installed, extensionErr, err := c.runUpdater(ctx, source, req)
+	if errors.Is(err, ErrRollbackRefused) {
+		c.Log.WarnContext(ctx, "a rollback was refused, and does not wait",
+			"event", "update.rollback_refused", "reason", err)
+	}
 	if errors.Is(err, ErrUpdateRunning) {
-		return "", err // the status is that update's to write
+		last, _, loadErr := LoadStatus(c.DataDir)
+		if !errors.Is(err, ErrRollbackRefused) || loadErr != nil || last.Outcome == OutcomeUnsettled {
+			return "", err // the status is that update's to write
+		}
 	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {

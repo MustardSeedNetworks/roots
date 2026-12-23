@@ -185,6 +185,9 @@ var ErrAction = errors.New(`update request action must be "install" or "rollback
 var ErrTrigger = errors.New(
 	`update request trigger must be "request", or "automatic" for an install the scheduled run kept`)
 
+// ErrRollbackTarget reports a rollback request that names no version.
+var ErrRollbackTarget = errors.New("a rollback request must name the version it goes back to")
+
 // Request is a request to the verb: an administrator's, or an automatic
 // install the scheduled run kept because a run was active. It never chooses a
 // version or source: an install resolves and verifies the newest release from
@@ -206,7 +209,9 @@ type Request struct {
 	By string `json:"by"`
 	// Version is the newer release a kept automatic install was waiting to
 	// install when it was written, for the UI. The verb installs the newest
-	// release at the time it runs. An administrator's request leaves it empty.
+	// release at the time it runs. An administrator's request to install leaves it
+	// empty. A rollback names the [RollbackPoint.Version] the administrator was
+	// shown, and is refused if the verb kept another one.
 	Version string `json:"version,omitempty"`
 }
 
@@ -226,6 +231,9 @@ func (r Request) Validate() error {
 func SaveRequest(dataDir string, req Request) error {
 	if err := req.Validate(); err != nil {
 		return err
+	}
+	if req.Action == ActionRollback && req.Version == "" {
+		return ErrRollbackTarget
 	}
 	return writeFile(dataDir, RequestName, req)
 }
@@ -303,19 +311,27 @@ func dropRequest(dataDir string, answered Request) error {
 // false when none was waiting.
 //
 // A rollback is not raised. A run overtook it, so it is dropped, recorded as the
-// last attempt of running, and returned as [ErrRollbackRefused].
+// last attempt of running, and returned as [ErrRollbackRefused]. That is an
+// expected answer: the service logs it, and nothing has failed.
+//
+// The service must not save a request of its own meanwhile. One that the verb
+// writes is left alone.
 func RaiseRequest(dataDir, running string) (req Request, raised bool, err error) {
 	req, found, err := PendingRequest(dataDir)
 	if err != nil || !found {
 		return Request{}, false, err
 	}
 	if req.Action == ActionRollback {
-		err = fmt.Errorf("%w: a run started first; ask again", ErrRollbackRefused)
+		err = refusedError{why: "a run started first; ask again", cause: ErrRollbackRefused}
 		return Request{}, false, errors.Join(err, dropRequest(dataDir, req),
 			SaveStatus(dataDir, StatusFor(time.Now(), running, "", err)))
 	}
-	req.RequestedAt = time.Now().UTC()
-	return req, true, SaveRequest(dataDir, req)
+	raise := req
+	raise.RequestedAt = time.Now().UTC()
+	if now, still, err := PendingRequest(dataDir); err != nil || !still || now != req {
+		return Request{}, false, err
+	}
+	return raise, true, SaveRequest(dataDir, raise)
 }
 
 // dropInstallRequest removes a saved install request, which an install asked

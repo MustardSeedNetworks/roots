@@ -404,7 +404,7 @@ func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
 		dataDir, _ := automaticDuringRun(t)
 		ask := func() error {
 			return SaveRequest(dataDir, Request{
-				Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: time.Now(), By: "admin",
+				Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: time.Now(), By: "admin", Version: "1.1.0",
 			})
 		}
 		c, _, _ := testCLI(t, dataDir)

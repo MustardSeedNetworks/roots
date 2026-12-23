@@ -33,7 +33,14 @@ func updated(t *testing.T) *fixture {
 
 func requestRollback(t *testing.T, dir string) {
 	t.Helper()
-	if err := update.SaveRequest(dir, update.Request{Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin"}); err != nil {
+	point, found, err := update.LoadRollbackPoint(dir)
+	if err != nil || !found {
+		point.Version = "0.28.0"
+	}
+	if err := update.SaveRequest(dir, update.Request{
+		Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin",
+		Version: point.Version,
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -208,6 +215,21 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 	}
 }
 
+// refusedAt runs a rollback to version that was asked for ago.
+func refusedAt(ago time.Duration, version string) func(*testing.T, *fixture) {
+	return func(t *testing.T, f *fixture) {
+		if err := update.SaveRequest(f.dataDir, update.Request{
+			Action: update.ActionRollback, Trigger: update.TriggerRequest, By: "admin", Version: version,
+			RequestedAt: time.Now().Add(ago),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRollbackRefused) {
+			t.Fatalf("Run = %v; want ErrRollbackRefused", err)
+		}
+	}
+}
+
 // An install that waited for a run is raised as it was asked for.
 func TestRaiseRequestRaisesAnInstall(t *testing.T) {
 	dir := t.TempDir()
@@ -262,17 +284,9 @@ func TestRollbackNeverWaits(t *testing.T) {
 				t.Errorf("status = %+v, %v", st, err)
 			}
 		},
-		"nothing took the request": func(t *testing.T, f *fixture) {
-			old := time.Now().Add(-time.Hour)
-			if err := update.SaveRequest(f.dataDir, update.Request{
-				Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: old, By: "admin",
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRollbackRefused) {
-				t.Fatalf("Run = %v; want ErrRollbackRefused", err)
-			}
-		},
+		"nothing took the request":   refusedAt(-time.Hour, "0.28.0"),
+		"the request is from later":  refusedAt(time.Hour, "0.28.0"),
+		"it was for another version": refusedAt(0, "0.27.0"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := updated(t)
@@ -408,6 +422,10 @@ func TestRequestsNeedATrigger(t *testing.T) {
 		if err := update.SaveRequest(dir, req); !errors.Is(err, update.ErrTrigger) {
 			t.Errorf("SaveRequest(%+v) = %v; want ErrTrigger", req, err)
 		}
+	}
+	nameless := update.Request{Action: update.ActionRollback, Trigger: update.TriggerRequest}
+	if err := update.SaveRequest(dir, nameless); !errors.Is(err, update.ErrRollbackTarget) {
+		t.Errorf("SaveRequest of a rollback without a version = %v; want ErrRollbackTarget", err)
 	}
 	// A file from before the trigger is still read: a rollback was only ever
 	// an administrator's, an install may have been a scheduled one.

@@ -50,7 +50,8 @@ keeps one rollback point near the data directory, in a directory only it
 can write: the previous release's verified artifact and proofs, the new
 release's (so a failed rollback can go forward again), and the state copy
 taken before the update. It publishes `update-rollback.json` in the data
-directory for the UI. A `Request{Action: "rollback"}` names no version: the
+directory for the UI. A `Request{Action: "rollback"}` names the version the
+administrator was shown, and is refused if another one is kept. The
 verb restores only its own point, re-verifies both artifacts offline before
 it stops the service, and installs the previous release on the state it last
 ran on, so anything saved since the update is discarded, except the update
@@ -66,7 +67,8 @@ it.
 
 **A rollback never waits (2026-12-23).** It discards what was saved since the
 update, so it must not run later, when nobody is looking. One asked for while a
-run is active, or that nothing took for five minutes, is dropped and recorded as
+run or another update is active, or that nothing took for five minutes, is dropped
+and recorded as
 `rollback_refused`, which the UI shows. An install request still waits. A rollback
 that was cut off is finished all the same. A service calls
 `RaiseRequest` when its run ends, which raises only an install.
