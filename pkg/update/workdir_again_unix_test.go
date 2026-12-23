@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -260,4 +261,148 @@ func TestAFolderLeftDoesNotUseUpTheTakeover(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(place, filepath.Base(genuine))); err != nil {
 		t.Errorf("the folder was not taken once it was alone: %v", err)
 	}
+}
+
+// The older release can be updated and gone back to again and again. Its next
+// update leaves its rollback point beside the data, where the last rollback left
+// a folder of that name in the place.
+func TestASecondUpdateCanBeRolledBack(t *testing.T) {
+	f, place := wentBack(t, true)
+	for _, round := range []string{"second", "third"} {
+		setMode(t, filepath.Dir(f.dataDir), 0o700) // the older release keeps its files there
+		writeFile(t, filepath.Join(f.dataDir, "round"), round)
+		if err := update.SaveRequest(f.dataDir, update.Request{
+			Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.updater.Run(t.Context()); err != nil {
+			t.Fatalf("%s update: %v", round, err)
+		}
+		serviceOwns(t, f)
+		f.updater.Running = "0.29.0"
+		writeFile(t, filepath.Join(f.dataDir, "round"), "changed since")
+
+		requestRollback(t, f.dataDir)
+		if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+			t.Fatalf("%s rollback = %q, %v; want 0.28.0", round, got, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(f.dataDir, "round")); err != nil || string(data) != round {
+			t.Errorf("%s rollback left the data %q, %v", round, data, err)
+		}
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(f.dataDir), ".widget-rollback")); err == nil {
+			t.Error("a folder is left beside the data")
+		}
+		if _, err := os.Lstat(filepath.Join(place, ".widget-rollback", "hold.json")); err != nil {
+			t.Errorf("the release that was gone back from is not held: %v", err)
+		}
+		f.updater.Running = "0.28.0"
+	}
+}
+
+// The offer is withdrawn when there is no point, not when a read failed.
+func TestAStateCopyThatCannotBeReadIsStillAPoint(t *testing.T) {
+	dir := t.TempDir()
+	if err := update.CheckKeptState(dir); !errors.Is(err, update.ErrNoRollbackPoint) {
+		t.Errorf("without a copy: %v", err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	setMode(t, dir, 0o600)
+	defer setMode(t, dir, 0o700)
+	if err := update.CheckKeptState(dir); err == nil || errors.Is(err, update.ErrNoRollbackPoint) {
+		t.Errorf("a copy that cannot be read: %v", err)
+	}
+}
+
+// Only what a rollback leaves gives way to another folder.
+func TestAFolderThatIsNotUsedUpStays(t *testing.T) {
+	for name, tc := range map[string]struct{ add, remove string }{
+		"a point beside the hold": {add: "point.json"},
+		"no hold":                 {add: "kept.json", remove: "hold.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, place := secondPoint(t)
+			there := filepath.Join(place, ".widget-rollback")
+			writeFile(t, filepath.Join(there, tc.add), "{}")
+			if tc.remove != "" {
+				if err := os.Remove(filepath.Join(there, tc.remove)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.updater.TakeOldFolders(); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(filepath.Join(there, tc.add)); err != nil || string(data) != "{}" {
+				t.Errorf("the folder in the place was replaced: %q, %v", data, err)
+			}
+			if _, err := os.Lstat(filepath.Join(filepath.Dir(f.dataDir), ".widget-rollback", "point.json")); err != nil {
+				t.Errorf("the one beside the data is gone: %v", err)
+			}
+		})
+	}
+}
+
+// A cut while the second point goes to the place leaves it for the next run, and
+// at every moment the place has one of the two.
+func TestTakingASecondPointIsCutShort(t *testing.T) {
+	f, place := secondPoint(t)
+	for cut := 1; ; cut++ {
+		count := 0
+		if !takeCutAt(t, f.updater, func() {
+			held, err := filepath.Glob(filepath.Join(place, ".widget-*", "hold.json"))
+			taken, takenErr := filepath.Glob(filepath.Join(place, ".widget-*", "point.json"))
+			if err != nil || takenErr != nil || len(held)+len(taken) == 0 {
+				t.Errorf("cut %d: the place has neither folder: %v, %v", cut, err, takenErr)
+			}
+			if count++; count == cut {
+				panic(powerCut{})
+			}
+		}) {
+			break
+		}
+	}
+	if left, err := filepath.Glob(filepath.Join(place, ".widget-*-old")); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v, %v", left, err)
+	}
+	if _, err := os.Lstat(filepath.Join(place, ".widget-rollback", "point.json")); err != nil {
+		t.Errorf("the point did not arrive: %v", err)
+	}
+}
+
+// secondPoint is wentBack with another update by the older release, whose
+// rollback point is beside the data.
+func secondPoint(t *testing.T) (f *fixture, place string) {
+	t.Helper()
+	f, place = wentBack(t, true)
+	setMode(t, filepath.Dir(f.dataDir), 0o700)
+	if err := update.SaveRequest(f.dataDir, update.Request{
+		Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	serviceOwns(t, f)
+	f.updater.Running = "0.29.0"
+	return f, place
+}
+
+func takeCutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
+	t.Helper()
+	update.SetAfterStep(u, step)
+	defer func() {
+		update.SetAfterStep(u, nil)
+		if r := recover(); r != nil {
+			if _, cut = r.(powerCut); !cut {
+				panic(r)
+			}
+		}
+	}()
+	if err := u.TakeOldFolders(); err != nil {
+		t.Fatal(err)
+	}
+	return false
 }

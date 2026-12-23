@@ -264,7 +264,11 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	case unfinished:
 		return u.revert(ctx, base, nil)
 	case requested && req.Action == ActionRollback:
-		return u.revert(ctx, base, &req)
+		got, revertErr := u.revert(ctx, base, &req)
+		if errors.Is(revertErr, ErrNoRollbackPoint) {
+			u.forgetRollbackPoint() // or the page would go on offering it
+		}
+		return got, revertErr
 	case asked && !requested:
 		// Never install instead.
 		return "", refusedError{why: "the request was withdrawn", cause: ErrRollbackRefused}

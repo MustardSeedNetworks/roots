@@ -46,3 +46,6 @@ func (c CLI) RunPrivileged(ctx context.Context, args Args) error {
 	c.privileged = func() bool { return true }
 	return c.Run(ctx, args)
 }
+
+// CheckKeptState is checkKeptState.
+var CheckKeptState = checkKeptState

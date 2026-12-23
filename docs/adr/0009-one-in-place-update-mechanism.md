@@ -121,8 +121,9 @@ update may have been cut off, so a run may take one folder more. Every folder is
 judged anew: it has to be of an update from that release to the running one, and
 if there are two unfinished attempts, neither is taken. What is left alone is
 logged. An administrator who installs the older package by hand moves the folder
-himself. The rollback point of that second update stays beside the data with its
-copy of the state, and is not offered: the place holds a folder of that name.
+himself. The rollback point of that second update is taken over too: it replaces
+what the first rollback left in the place, which only says what automatic runs
+skip. A rollback for which there is no point withdraws the page's offer.
 
 **A failed rollback keeps what changed on the older release (2026-12-22).** The
 older release is up while its health is checked, and an operator may revoke
