@@ -74,15 +74,23 @@ func TestReadFileOnWindowsStaysOnThePath(t *testing.T) {
 		"a folder":                 filepath.Join(dir, "elsewhere"),
 		"a device":                 `\\.\NUL`,
 	}
-	link := filepath.Join(dir, "link.json")
-	if err := os.Symlink(filepath.Join(dir, "elsewhere", "sub", "settings.json"), link); err == nil {
-		refused["the file is a link"] = link
-	} else {
-		t.Logf("no symbolic link was tried: %v", err)
-	}
 	for name, path := range refused {
 		if got, err := runas.ReadFile(path, limit); !errors.Is(err, runas.ErrNotServiceFile) || len(got) != 0 {
 			t.Errorf("%s: read %q, %v; want ErrNotServiceFile", name, got, err)
 		}
+	}
+}
+
+func TestReadFileOnWindowsRefusesASymbolicLink(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(put(t, filepath.Join(dir, "settings.json"), "planted"), link); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("the runner may make links, but: %v", err)
+		}
+		t.Skipf("this account may make no symbolic link: %v", err)
+	}
+	if got, err := runas.ReadFile(link, limit); !errors.Is(err, runas.ErrNotServiceFile) || len(got) != 0 {
+		t.Errorf("read %q, %v; want ErrNotServiceFile", got, err)
 	}
 }

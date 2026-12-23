@@ -18,7 +18,8 @@ func controllerOf(string) (string, error) { return "", nil }
 
 // openFile opens the file itself, never what a link in its place leads to, and
 // then asks the handle where it is: a link anywhere in the path leads elsewhere.
-// Everything is judged by the handle, so nothing can change in between.
+// Everything is judged by the handle, so nothing can change in between. A mapped
+// drive and a link that Windows itself made are refused too.
 func openFile(path string) (*os.File, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
@@ -28,6 +29,9 @@ func openFile(path string) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
+	// FILE_FLAG_BACKUP_SEMANTICS opens a folder, so that it is refused as one. It
+	// skips access checks only for a process that enables SeBackupPrivilege, which
+	// none of ours may.
 	const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 	handle, err := windows.CreateFile(name, windows.GENERIC_READ, share, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
