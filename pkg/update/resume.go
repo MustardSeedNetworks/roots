@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,10 @@ type attempt struct {
 	To   string `json:"to"`
 }
 
+// maxServiceBytes bounds the saved environment. Windows documents 1 MiB as the
+// most a registry value should hold, and JSON can write a byte as six.
+const maxServiceBytes = 8 << 20
+
 // serviceSettings is what a package that registers the service again drops.
 type serviceSettings struct {
 	Environment []string `json:"environment"`
@@ -68,25 +73,73 @@ func (u *Updater) saveService(dir string) error {
 }
 
 // resumeService tells the method that a run that was cut short had stopped the
-// service, and what that run saved in dir.
-func (u *Updater) resumeService(dir string) error {
+// service, and what that run saved in dir. Nothing here stops the settling: a
+// service without its environment is better than one that stays down.
+func (u *Updater) resumeService(ctx context.Context, log *slog.Logger, dir string) {
 	keeper, ok := u.Method.(serviceKeeper)
 	if !ok {
-		return nil
+		return
 	}
+	saved, err := u.savedEnvironment(dir)
+	if err != nil {
+		log.ErrorContext(ctx, "the service's saved environment cannot be read; if you had set one, set it again",
+			"event", "update.service_environment_lost", "error", err)
+	}
+	keeper.ResumeService(saved)
+	if len(saved) > 0 {
+		kept := "saved"
+		if !slices.Equal(keeper.ServiceEnvironment(), saved) {
+			kept = "current"
+		}
+		log.InfoContext(ctx, "the service keeps one environment: the one saved before the update, or one set since",
+			"event", "update.service_environment", "kept", kept)
+	}
+	if err = u.saveService(dir); err != nil {
+		log.WarnContext(ctx, "the service's environment would not survive another cut",
+			"event", "update.service_environment_unsaved", "error", err)
+	}
+}
+
+func (u *Updater) savedEnvironment(dir string) ([]string, error) {
+	if err := checkPrivateDir(dir, u.DataDirTrust); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var saved serviceSettings
-	if err := readPrivate(dir, serviceName, u.DataDirTrust, &saved); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read the service's saved environment: %w", err)
+	if _, err = readCapped(root, serviceName, maxServiceBytes, &saved); err != nil {
+		return nil, err
 	}
-	keeper.ResumeService(saved.Environment)
-	return u.saveService(dir)
+	return saved.Environment, nil
+}
+
+// dropService removes the saved environment from dir, and what a cut while it
+// was written left of it.
+func dropService(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, entry := range entries {
+		if entry.Name() == serviceName || strings.HasPrefix(entry.Name(), "."+serviceName+".") {
+			problems = append(problems, os.Remove(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // closeAttempt ends the attempt in work: without its mark a later run can no
-// longer undo it. The service has its environment again by now, and the copy
-// goes first, so that no cut leaves it behind.
+// longer undo it. The service has its environment again by now. The mark goes
+// last, so that a later run finds what could not be removed.
 func closeAttempt(work string) error {
-	return errors.Join(os.RemoveAll(filepath.Join(work, serviceName)), os.Remove(filepath.Join(work, attemptName)))
+	if err := dropService(work); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(work, attemptName))
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -214,9 +267,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
-	if err := u.resumeService(work); err != nil {
-		return "", err
-	}
+	u.resumeService(ctx, log, work)
 
 	// Until the undoing begins the state is whole, and so it is again once the
 	// previous release goes back on. In between it may be of two versions.

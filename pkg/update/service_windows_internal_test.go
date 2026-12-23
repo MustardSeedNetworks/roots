@@ -7,8 +7,10 @@ package update
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -187,7 +189,9 @@ func registryService(t *testing.T, h *fakeHandle) (service *scmService, drop fun
 // without the operator's environment, and only what the first process saved.
 // Other users of the host cannot read that.
 func TestWindowsServiceEnvironmentOutlivesTheProcess(t *testing.T) {
-	want := []string{"WIDGET_ADDR=0.0.0.0:8443", `WIDGET_KEY=a "b" {c}`}
+	want := []string{
+		"WIDGET_ADDR=0.0.0.0:8443", `WIDGET_KEY=a "b" {c}`, "WIDGET_LONG=" + strings.Repeat("<", 30000),
+	}
 	h := &fakeHandle{state: svc.Running}
 	service, drop := registryService(t, h)
 	if err := service.writeEnvironment(want); err != nil {
@@ -211,9 +215,7 @@ func TestWindowsServiceEnvironmentOutlivesTheProcess(t *testing.T) {
 
 	next := controllerFor(h)
 	next.readEnvironment, next.writeEnvironment = service.readEnvironment, service.writeEnvironment
-	if err := updater(next).resumeService(dir); err != nil {
-		t.Fatal(err)
-	}
+	updater(next).resumeService(t.Context(), slog.New(slog.DiscardHandler), dir)
 	if err := next.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
