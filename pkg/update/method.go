@@ -61,7 +61,7 @@ type Method interface {
 	Apply(ctx context.Context, path string) error
 	// Reapply reinstalls the previous version's verified artifact at path.
 	Reapply(ctx context.Context, path string) error
-	// Stop stops the service; Start starts it again.
+	// Stop stops the service; Start starts it, unless it runs already.
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
 	// Restarts is the number of times the service manager has restarted the
@@ -78,10 +78,10 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 	switch goos {
 	case "linux":
 		if _, err := run(ctx, "dpkg", "-S", exe); err == nil {
-			return debMethod{systemd{run, p.Name}}, nil
+			return debMethod{systemd{run: run, unit: p.Name}}, nil
 		}
 		if _, err := run(ctx, "rpm", "-qf", exe); err == nil {
-			return rpmMethod{systemd{run, p.Name}}, nil
+			return rpmMethod{systemd{run: run, unit: p.Name}}, nil
 		}
 		return nil, fmt.Errorf("%w: neither dpkg nor rpm owns %s", ErrUnsupportedInstall, exe)
 	case "darwin":
@@ -108,6 +108,8 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 type systemd struct {
 	run  Runner
 	unit string
+	// readlink is os.Readlink, for tests.
+	readlink func(name string) (string, error)
 }
 
 func (s systemd) Stop(ctx context.Context) error {
@@ -115,17 +117,50 @@ func (s systemd) Stop(ctx context.Context) error {
 	return err
 }
 
-// Start clears the unit's start-rate counter first. A unit that allows a few
-// starts a minute, so a refused start cannot respin forever, sees four starts
-// in an update that rolls back (the package's postinst and this restart,
-// twice). These starts are deliberate; a crash loop is still caught by the
-// restart count.
+// Start leaves a service that runs alone. The updater stops it before a package
+// goes on, so one that runs afterwards was started by the package's own script,
+// and a restart would cut off whoever has just come back to it. It is restarted
+// only if it cannot be what is installed: its unit has changed since systemd read
+// it, or its program is no longer on the disk.
+//
+// It clears the unit's start-rate counter first: a unit may allow only a few
+// starts a minute, so that a refused start cannot respin forever, and an update
+// that rolls back starts it several times on purpose. A crash loop is still
+// caught by the restart count.
 func (s systemd) Start(ctx context.Context) error {
 	if _, err := s.run(ctx, "systemctl", "reset-failed", s.unit); err != nil {
 		return err
 	}
-	_, err := s.run(ctx, "systemctl", "restart", s.unit)
+	if _, err := s.run(ctx, "systemctl", "start", s.unit); err != nil {
+		return err
+	}
+	out, err := s.run(ctx, "systemctl", "show", "--property=NeedDaemonReload,MainPID", s.unit)
+	if err != nil {
+		return err
+	}
+	shown := "\n" + string(out) + "\n"
+	reload := strings.Contains(shown, "\nNeedDaemonReload=yes\n")
+	if reload {
+		if _, err = s.run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+	}
+	if _, pid, _ := strings.Cut(shown, "\nMainPID="); !reload && !s.replaced(strings.Fields(pid + " 0")[0]) {
+		return nil
+	}
+	_, err = s.run(ctx, "systemctl", "restart", s.unit)
 	return err
+}
+
+// replaced reports whether the program that process pid runs was replaced on the
+// disk. A process that is gone is for the health check to notice.
+func (s systemd) replaced(pid string) bool {
+	readlink := s.readlink
+	if readlink == nil {
+		readlink = os.Readlink
+	}
+	program, err := readlink("/proc/" + pid + "/exe")
+	return err == nil && strings.HasSuffix(program, " (deleted)")
 }
 
 func (s systemd) Restarts(ctx context.Context) (int, error) {

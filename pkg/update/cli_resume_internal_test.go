@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,27 @@ func TestCLISettle(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), "1.4.0") {
 				t.Errorf("%+v: output %q does not name the release that stays", args, out)
+			}
+		}
+	})
+	t.Run("under a later release, and cannot be cleared away", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory its owner may not write to")
+		}
+		for _, args := range []Args{{Settle: true}, {Scheduled: true}, {}} {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+			c, _, _ := testCLI(t, dataDir)
+			var work string
+			// The last thing before it is cleared away is the health check.
+			c.DaemonHealth = func(context.Context, string) error { return chmod(work, 0o500) }
+			work = cutOff(t, &c, dataDir, "1.4.0", errors.New("nothing may be installed"))
+			err := c.Run(t.Context(), args)
+			if chmodErr := chmod(work, 0o700); chmodErr != nil {
+				t.Fatal(chmodErr)
+			}
+			if err == nil || errors.Is(err, ErrSuperseded) || !strings.Contains(err.Error(), "1.4.0") || !c.unfinished() {
+				t.Errorf("%+v: Run = %v, still unfinished: %v; want the failure", args, err, c.unfinished())
 			}
 		}
 	})
@@ -320,3 +342,5 @@ func listing(t *testing.T, dir string) string {
 	}
 	return lines.String()
 }
+
+func chmod(path string, perm fs.FileMode) error { return os.Chmod(path, perm) }
