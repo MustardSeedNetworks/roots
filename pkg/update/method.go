@@ -31,11 +31,11 @@ const maxMemberBytes = 1 << 30
 // maxOldBinaries bounds the replaced executables that can still be running.
 const maxOldBinaries = 8
 
-// How often, and how far apart, a running macOS daemon is signalled that
-// launchctl would not signal.
+// darwinStopTimeout bounds how long launchd may take to end the daemon. It
+// kills one that ignores SIGTERM after 20 seconds.
 const (
-	darwinStopAttempts = 5
-	darwinStopPause    = time.Second
+	darwinStopTimeout = time.Minute
+	darwinStopPoll    = 250 * time.Millisecond
 )
 
 // Runner executes an external command and returns its combined output.
@@ -88,7 +88,10 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 		if exe != p.DarwinBinary {
 			return nil, fmt.Errorf("%w: the macOS install runs %s, not %s", ErrUnsupportedInstall, p.DarwinBinary, exe)
 		}
-		return darwinMethod{run: run, name: p.Name, target: "system/" + p.LaunchdLabel}, nil
+		return darwinMethod{
+			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
+			plist: "/Library/LaunchDaemons/" + p.LaunchdLabel + ".plist",
+		}, nil
 	case "windows":
 		zipped := windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}
 		packaged, err := installerFor(p.WindowsPackage, exe)
@@ -187,6 +190,7 @@ type darwinMethod struct {
 	run    Runner
 	name   string
 	target string
+	plist  string
 }
 
 func (darwinMethod) Name() string { return "macos" }
@@ -206,51 +210,50 @@ func (m darwinMethod) Reapply(ctx context.Context, path string) error {
 	return m.Apply(ctx, path)
 }
 
-// Stop uses SIGTERM: the plist restarts the daemon only after a crash, so a
-// clean exit stays down until the package bootstraps it again.
-//
-// launchctl refuses to signal a daemon that is not running. That is no failure
-// here: the daemon an update has to stop may be the one that will not start.
-// launchd starts that one again every few seconds, which can fall between the
-// refusal and the look at its state, so a daemon that is up is signalled again.
+// Stop takes the daemon out of launchd and waits until it is gone. A signal
+// would not do: launchd starts a daemon that fails again and again, so one that
+// is down now can be back while its files and state are being replaced.
 func (m darwinMethod) Stop(ctx context.Context) error {
-	for attempt := 1; ; attempt++ {
-		_, err := m.run(ctx, "launchctl", "kill", "SIGTERM", m.target)
-		if err == nil {
-			return nil
-		}
-		out, printErr := m.run(ctx, "launchctl", "print", m.target)
-		if printErr != nil {
+	_, bootoutErr := m.run(ctx, "launchctl", "bootout", m.target)
+	deadline := time.Now().Add(darwinStopTimeout)
+	for {
+		loaded, err := m.loaded(ctx)
+		if err != nil || !loaded {
 			return err
 		}
-		if !launchdRunning(out) {
-			return nil
-		}
-		if attempt == darwinStopAttempts {
-			return err
+		if time.Now().After(deadline) {
+			return errors.Join(fmt.Errorf("launchd still runs %s after %s", m.target, darwinStopTimeout), bootoutErr)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(darwinStopPause):
+		case <-time.After(darwinStopPoll):
 		}
 	}
 }
 
-// launchdRunning reads from launchctl print whether the job has a process.
-func launchdRunning(printed []byte) bool {
-	for line := range strings.SplitSeq(string(printed), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "pid = ") {
-			return true
-		}
+// loaded reports whether launchd knows the daemon.
+func (m darwinMethod) loaded(ctx context.Context) (bool, error) {
+	out, err := m.run(ctx, "launchctl", "print", m.target)
+	if err != nil && strings.Contains(string(out), "Could not find service") {
+		return false, nil
 	}
-	return false
+	return err == nil, err
 }
 
-// Start starts the daemon if the package's postinstall did not. Without -k a
-// running daemon is left alone, so the restart count stays meaningful.
+// Start gives launchd the daemon back after Stop, unless the package that was
+// installed in between has done so.
 func (m darwinMethod) Start(ctx context.Context) error {
-	_, err := m.run(ctx, "launchctl", "kickstart", m.target)
+	loaded, err := m.loaded(ctx)
+	if err != nil {
+		return err
+	}
+	if !loaded {
+		if _, err = m.run(ctx, "launchctl", "bootstrap", "system", m.plist); err != nil {
+			return err
+		}
+	}
+	_, err = m.run(ctx, "launchctl", "kickstart", m.target)
 	return err
 }
 
