@@ -431,6 +431,13 @@ func (u *Updater) prepareRevert(
 	if err = u.checkRoom(); err != nil {
 		return "", "", err
 	}
+	// One that was cut short has the service stopped already, and only
+	// finishing it starts the service again.
+	if !u.revertCutShort() {
+		if err = u.checkServiceDirs(ctx); err != nil {
+			return "", "", err
+		}
+	}
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
 	if err = atomicfile.WriteFile(filepath.Join(dir, askedName), []byte("{}\n"), 0o600); err != nil {
 		return "", "", err

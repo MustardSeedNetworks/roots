@@ -4,6 +4,8 @@ package securedir
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -92,5 +94,55 @@ func TestHostStepJSON(t *testing.T) {
 	}
 	if want := `{"file":"/usr/local/niac/code","command":"sudo cat /usr/local/niac/code","shell":"posix"}`; string(got) != want {
 		t.Fatalf("JSON = %s, want %s", got, want)
+	}
+}
+
+func TestRepairAdvice(t *testing.T) {
+	t.Parallel()
+	const dir = `C:\ProgramData\Widget (1)\`
+	for name, tt := range map[string]struct {
+		err  error
+		want string // the end of the advice
+	}{
+		"owner":  {&entryError{dir + "a_b-1.db", fmt.Errorf("%w: owned by x", ErrUntrustedOwner)}, `try again: takeown /A /F 'C:\ProgramData\Widget (1)\a_b-1.db'`},
+		"access": {&entryError{dir + "a.db", ErrUnsafeAccess}, `try again: icacls 'C:\ProgramData\Widget (1)\a.db' /reset /L`},
+	} {
+		if got := RepairAdvice(&printableError{fmt.Errorf("verify: %w", tt.err)}); !strings.HasSuffix(got, tt.want) || !strings.Contains(got, "backup") {
+			t.Errorf("%s: RepairAdvice = %q; want it to end in %q", name, got, tt.want)
+		}
+	}
+	if got := RepairAdvice(fmt.Errorf("%w: %s", ErrReparsePoint, dir)); got != "" {
+		t.Errorf("a link has the advice %q", got)
+	}
+}
+
+// Only a path of plain characters is put into a command, and the others are
+// shown with their unusual characters escaped.
+func TestRepairAdviceForAnUnusualName(t *testing.T) {
+	t.Parallel()
+	for _, special := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b", ";", "&", "$", "`", "\u202e", "\u05d0", "\u00a0", "\u0430"} {
+		for _, cause := range []error{ErrUntrustedOwner, ErrUnsafeAccess} {
+			err := &printableError{&entryError{`C:\ProgramData\Widget\a` + special + "b.db", cause}}
+			got := RepairAdvice(err)
+			if got == "" || strings.Contains(got, "takeown") || strings.Contains(got, "icacls") {
+				t.Errorf("%+q: RepairAdvice = %q; want words without a command", special, got)
+			}
+			for _, text := range []string{got, err.Error()} {
+				if strings.IndexFunc(text, func(r rune) bool { return r > '~' }) >= 0 {
+					t.Errorf("%+q is not escaped in %q", special, text)
+				}
+			}
+		}
+	}
+	if got := printable("a\u202eb"); got != "a<U+202E>b" {
+		t.Errorf("printable = %q", got)
+	}
+}
+
+func TestPowershellQuote(t *testing.T) {
+	t.Parallel()
+	const in, want = "it's \u2018a\u2019 \u201ab\u201b; c & d", "'it''s \u2018\u2018a\u2019\u2019 \u201a\u201ab\u201b\u201b; c & d'"
+	if got := powershellQuote(in); got != want {
+		t.Errorf("powershellQuote = %q, want %q", got, want)
 	}
 }

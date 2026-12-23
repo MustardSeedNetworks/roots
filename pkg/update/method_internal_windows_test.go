@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -47,7 +48,8 @@ func TestReplaceBinaryTwiceWhileItRuns(t *testing.T) {
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	stop := sync.OnceFunc(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	t.Cleanup(stop)
 
 	for _, content := range []string{"new", "previous"} {
 		err = replaceBinary(exe, func(w io.Writer) error { _, writeErr := io.WriteString(w, content); return writeErr })
@@ -57,5 +59,11 @@ func TestReplaceBinaryTwiceWhileItRuns(t *testing.T) {
 		if got, readErr := os.ReadFile(exe); readErr != nil || string(got) != content {
 			t.Fatalf("installed %q, %v; want %q", got, readErr, content)
 		}
+	}
+
+	stop()
+	removeOldBinaries(exe)
+	if left, globErr := filepath.Glob(exe + ".*"); globErr != nil || len(left) > 0 {
+		t.Fatalf("nothing runs any more, and %q is left (%v)", left, globErr)
 	}
 }
