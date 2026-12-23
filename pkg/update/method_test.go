@@ -7,7 +7,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -78,37 +81,127 @@ func TestDetectRefusesAnIncompleteProduct(t *testing.T) {
 	}
 }
 
-// macOS installs the signed package with the system installer, which runs
-// the package's own scripts; the daemon is addressed by its launchd label.
-func TestDarwinInstallsThePackage(t *testing.T) {
-	var calls []string
-	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
-		calls = append(calls, name+" "+strings.Join(args, " "))
-		return nil, nil
+// launchd stands in for the system's: it starts a daemon that fails again after
+// its restart interval, for as long as it knows the daemon.
+type launchd struct {
+	mu              sync.Mutex // timers start and end the daemon
+	loaded, running bool
+	fails           bool          // the daemon ends as soon as it is started
+	interval        time.Duration // between two starts of a failing daemon
+	exit            time.Duration // how long the daemon takes to end
+	stuck           bool          // bootout does not get rid of it
+	installFails    bool
+	starts          int
+	calls           []string
+	pending         *time.Timer
+}
+
+// start runs the daemon; the caller holds mu.
+func (l *launchd) start() {
+	l.starts++
+	l.running = !l.fails
+	if l.pending != nil {
+		l.pending.Stop()
 	}
-	m, err := update.Detect(t.Context(), run, widget, "darwin", widget.DarwinBinary)
+	if l.fails {
+		l.pending = time.AfterFunc(l.interval, func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.loaded {
+				l.start()
+			}
+		})
+	}
+}
+
+func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	call := name + " " + strings.Join(args, " ")
+	if args[0] != "print" {
+		l.calls = append(l.calls, call)
+	}
+	missing := func() ([]byte, error) {
+		return []byte("Could not find service \"com.widget\" in domain for system"), errors.New("exit status 113")
+	}
+	switch call {
+	case "launchctl print system/com.widget":
+		if !l.loaded {
+			return missing()
+		}
+	case "launchctl bootout system/com.widget":
+		if !l.loaded {
+			return missing()
+		}
+		if l.stuck {
+			return nil, errors.New("exit status 36")
+		}
+		time.AfterFunc(l.exit, func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.loaded, l.running = false, false
+		})
+	case "launchctl bootstrap system /Library/LaunchDaemons/com.widget.plist":
+		if l.loaded {
+			return nil, errors.New("exit status 5")
+		}
+		l.loaded = true
+		l.start()
+	case "launchctl kickstart system/com.widget":
+		if !l.loaded {
+			return missing()
+		}
+		if !l.running {
+			l.start()
+		}
+	}
+	if name == "installer" && l.installFails {
+		return nil, errors.New("exit status 1")
+	}
+	return nil, nil
+}
+
+func (l *launchd) method(t *testing.T) update.Method {
+	t.Helper()
+	m, err := update.Detect(t.Context(), l.run, widget, "darwin", widget.DarwinBinary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []func() error{
-		func() error { return m.Stop(t.Context()) },
-		func() error { return m.Apply(t.Context(), "/tmp/w.pkg") },
-		func() error { return m.Reapply(t.Context(), "/tmp/old.pkg") },
-		func() error { return m.Start(t.Context()) },
-	} {
-		if err = step(); err != nil {
-			t.Fatal(err)
+	return m
+}
+
+// macOS installs the signed package with the system installer, which runs
+// the package's own scripts; the daemon is addressed by its launchd label.
+func TestDarwinInstallsThePackage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &launchd{loaded: true, running: true, exit: 3 * time.Second}
+		m := l.method(t)
+		for _, step := range []func() error{
+			func() error { return m.Stop(t.Context()) },
+			func() error { return m.Apply(t.Context(), "/tmp/w.pkg") },
+			func() error { return m.Reapply(t.Context(), "/tmp/old.pkg") },
+			func() error { return m.Start(t.Context()) },
+			func() error { return m.Start(t.Context()) }, // as after a package that loads its daemon
+		} {
+			if err := step(); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	want := []string{
-		"launchctl kill SIGTERM system/com.widget",
-		"installer -pkg /tmp/w.pkg -target /",
-		"installer -pkg /tmp/old.pkg -target /",
-		"launchctl kickstart system/com.widget",
-	}
-	if !slices.Equal(calls, want) {
-		t.Fatalf("ran %v; want %v", calls, want)
-	}
+		want := []string{
+			"launchctl bootout system/com.widget",
+			"installer -pkg /tmp/w.pkg -target /",
+			"installer -pkg /tmp/old.pkg -target /",
+			"launchctl bootstrap system /Library/LaunchDaemons/com.widget.plist",
+			"launchctl kickstart system/com.widget",
+			"launchctl kickstart system/com.widget",
+		}
+		if !slices.Equal(l.calls, want) {
+			t.Fatalf("calls = %q; want %q", l.calls, want)
+		}
+		if !l.running || l.starts != 1 {
+			t.Errorf("running = %v after %d starts, want one", l.running, l.starts)
+		}
+	})
 }
 
 func TestDetectRefusesAnUnownedBinary(t *testing.T) {
@@ -197,32 +290,97 @@ func TestDebInstallIsNoninteractive(t *testing.T) {
 	}
 }
 
-// The daemon an update has to stop may be the one that does not start, and
-// launchctl refuses to signal a daemon that is not running.
-func TestDarwinStopAcceptsADaemonThatIsDown(t *testing.T) {
-	for name, tc := range map[string]struct {
-		print   string
-		stopped bool
-	}{
-		"down":           {"system/com.widget = {\n\tstate = not running\n\truns = 7\n}", true},
-		"still up":       {"system/com.widget = {\n\tstate = running\n\tpid = 812\n}", false},
-		"cannot be seen": {"", false},
-	} {
-		run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			if args[0] == "print" && tc.print != "" {
-				return []byte(tc.print), nil
-			}
-			if args[0] == "kill" || args[0] == "print" {
-				return nil, errors.New("exit status 3")
-			}
-			return nil, nil
-		}
-		m, err := update.Detect(t.Context(), run, widget, "darwin", widget.DarwinBinary)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = m.Stop(t.Context()); (err == nil) != tc.stopped {
-			t.Errorf("%s: Stop = %v, want accepted: %v", name, err, tc.stopped)
+// The daemon an update has to stop may be the one that does not start. launchd
+// must not start it again while the update replaces its files and state,
+// whenever in the restart interval the stop falls.
+func TestDarwinStopKeepsAFailingDaemonDown(t *testing.T) {
+	for _, interval := range []time.Duration{5 * time.Second, 30 * time.Second} {
+		for _, at := range []time.Duration{0, interval / 2, interval - time.Millisecond, interval, interval + time.Millisecond} {
+			t.Run(interval.String()+" at "+at.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					l := &launchd{fails: true, interval: interval, exit: time.Second}
+					m := l.method(t)
+					if err := m.Start(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					time.Sleep(at)
+					synctest.Wait()
+					if err := m.Stop(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					starts := l.starts
+					time.Sleep(2 * interval)
+					synctest.Wait()
+					if l.starts != starts {
+						t.Errorf("launchd started it %d times after the stop", l.starts-starts)
+					}
+				})
+			})
 		}
 	}
+}
+
+// A daemon can take its time to end, and nothing of its may be touched before.
+func TestDarwinStopWaitsForTheDaemonToEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &launchd{loaded: true, running: true, exit: 45 * time.Second}
+		if err := l.method(t).Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if l.running {
+			t.Error("Stop returned while the daemon runs")
+		}
+	})
+}
+
+// An update that fails before it starts a release leaves launchd with the
+// daemon all the same, and one that cannot stop it leaves the data alone.
+func TestDarwinFailedUpdateLeavesTheDaemonLoaded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		launchd   *launchd
+		wantErr   string
+		installed bool // whether the installer ran
+	}{
+		"it does not stop":    {&launchd{stuck: true}, "launchctl bootstrap system", false},
+		"nothing can go on":   {&launchd{installFails: true}, "exit status 1", true},
+		"it stops in a while": {&launchd{installFails: true, exit: 45 * time.Second}, "exit status 1", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			synctest.Test(t, func(t *testing.T) {
+				l := tc.launchd
+				l.loaded, l.running = true, true
+				f.updater.Method = l.method(t)
+				_, err := f.updater.Run(t.Context())
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Run = %v, want an error with %q", err, tc.wantErr)
+				}
+				if !l.loaded || !l.running {
+					t.Errorf("loaded = %v, running = %v after the failure, want both", l.loaded, l.running)
+				}
+				ran := slices.ContainsFunc(l.calls, func(call string) bool { return strings.HasPrefix(call, "installer") })
+				if ran != tc.installed {
+					t.Errorf("calls = %q, want an install: %v", l.calls, tc.installed)
+				}
+				if got := f.read(t, "widget.db"); got != "results" {
+					t.Errorf("widget.db = %q, want it as it was", got)
+				}
+			})
+		})
+	}
+}
+
+func TestDarwinStopOfADaemonLaunchdDoesNotKnow(t *testing.T) {
+	if err := (&launchd{}).method(t).Stop(t.Context()); err != nil {
+		t.Errorf("Stop = %v, want none: it is not running", err)
+	}
+}
+
+func TestDarwinStopSaysWhenTheDaemonStays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := (&launchd{loaded: true, running: true, stuck: true}).method(t)
+		if err := m.Stop(t.Context()); err == nil || !strings.Contains(err.Error(), "still runs") {
+			t.Errorf("Stop = %v, want that launchd still runs it", err)
+		}
+	})
 }
