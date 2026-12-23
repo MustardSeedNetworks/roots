@@ -5,6 +5,9 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +132,7 @@ func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, e
 		if !l.loaded {
 			return missing()
 		}
+		return fmt.Appendf(nil, "runs = %d\n", l.starts), nil
 	case "launchctl bootout system/com.widget":
 		if !l.loaded {
 			return missing()
@@ -364,6 +368,47 @@ func TestDarwinFailedUpdateLeavesTheDaemonLoaded(t *testing.T) {
 				}
 				if got := f.read(t, "widget.db"); got != "results" {
 					t.Errorf("widget.db = %q, want it as it was", got)
+				}
+			})
+		})
+	}
+}
+
+// Settling under a release installed since leaves launchd with the daemon, even
+// if that release does not come up or the data cannot be put back.
+func TestDarwinALaterReleaseIsLoaded(t *testing.T) {
+	for name, tc := range map[string]struct{ healthy, copyLost bool }{
+		"it comes up":         {healthy: true},
+		"it does not come up": {},
+		"the copy is lost":    {copyLost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			if !cutAt(t, f.updater, func() { panic(powerCut{}) }) {
+				t.Fatal("the update was not cut short")
+			}
+			writeFile(t, filepath.Join(f.dataDir, update.MixedName), "{}")
+			if tc.copyLost {
+				copies, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "state"))
+				if err != nil || len(copies) != 1 || os.RemoveAll(copies[0]) != nil {
+					t.Fatalf("the state copy is in %v, %v", copies, err)
+				}
+			}
+			synctest.Test(t, func(t *testing.T) {
+				l := &launchd{} // the cut-off update took it out
+				f.updater.Method, f.updater.Running = l.method(t), "0.30.0"
+				f.updater.HealthTimeout = time.Second
+				f.updater.Health = func(context.Context, string) error {
+					if tc.healthy && l.running {
+						return nil
+					}
+					return errors.New("not up")
+				}
+				if _, err := f.updater.Run(t.Context()); errors.Is(err, update.ErrSuperseded) != tc.healthy {
+					t.Errorf("Run = %v, but the release is healthy: %v", err, tc.healthy)
+				}
+				if !l.loaded {
+					t.Errorf("launchd does not have the daemon; calls %q", l.calls)
 				}
 			})
 		})
