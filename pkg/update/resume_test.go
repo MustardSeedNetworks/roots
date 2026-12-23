@@ -57,19 +57,24 @@ func beforeUpdate(t *testing.T) *fixture {
 
 // The power can fail anywhere in an update, or while a failed one is undone.
 // The next run, with no release to offer and no network, leaves one version's
-// state and release, and a service that was started on them.
+// state and release, and a service that was started on them. An update that was
+// kept can then be rolled back.
 func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 	for name, unhealthy := range map[string]string{
-		"update": "", "update that fails": "0.29.0", "update that fails, one by one": "0.29.0",
+		"update": "", "update, one by one": "", "update, no exchange": "",
+		"update that fails": "0.29.0", "update that fails, one by one": "0.29.0", "update that fails, no exchange": "0.29.0",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			steps := 1
+			steps, rolledBack := 1, 0
 			for ; ; steps++ {
 				f := beforeUpdate(t)
 				f.healthy = func(version string) bool { return version != unhealthy }
 				if strings.Contains(name, "one by one") {
 					update.SetOneByOne(f.updater)
+				}
+				if strings.Contains(name, "no exchange") {
+					update.SetNoExchange(f.updater)
 				}
 				f.updater.AfterRestore = adapting(t, f)
 				count, migrated := 0, false
@@ -87,6 +92,10 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 				method.step = func() {}
 				f.updater.Method = method
 				assertSettled(t, f, steps, unhealthy, &migrated)
+				if pointExists(f) {
+					rolledBack++
+					assertRollsBack(t, f, steps)
+				}
 				if t.Failed() {
 					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
 				}
@@ -94,7 +103,32 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 			if steps < 6 {
 				t.Fatalf("only %d steps: the test is not cutting where it thinks", steps)
 			}
+			if unhealthy == "" && rolledBack == 0 {
+				t.Error("no settled update could be rolled back")
+			}
 		})
+	}
+}
+
+// assertRollsBack undoes an update that was cut short and then settled.
+func assertRollsBack(t *testing.T, f *fixture, step int) {
+	t.Helper()
+	kept := map[string]string{"lists/list.json": "", "notes.txt": ""}
+	for name := range kept {
+		kept[name] = f.read(t, filepath.FromSlash(name))
+	}
+	requestRollback(t, f.dataDir)
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+		t.Errorf("step %d: the rollback after it = %q, %v; want 0.28.0", step, got, err)
+	}
+	if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
+		t.Errorf("step %d: after the rollback: %v", step, err)
+	}
+	kept["installed"], kept["auth/account"] = "v0.28.0", "old"
+	for name, want := range kept {
+		if got := f.read(t, filepath.FromSlash(name)); got != want {
+			t.Errorf("step %d: after the rollback %s = %q, want %q", step, name, got, want)
+		}
 	}
 }
 
