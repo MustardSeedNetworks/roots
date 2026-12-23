@@ -146,8 +146,10 @@ func (u *Updater) liveState() string {
 		return ""
 	}
 	defer data.Close()
+	raw, err := readRegular(data, LiveName, maxFileBytes)
 	var mark liveMark
-	if _, err = readIn(data, LiveName, &mark); err != nil {
+	// A newer release may have put more in it, and the older one reads it too.
+	if err != nil || json.Unmarshal(raw, &mark) != nil {
 		return ""
 	}
 	return mark.State

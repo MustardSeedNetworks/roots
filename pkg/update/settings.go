@@ -400,28 +400,36 @@ func readIn(root *os.Root, name string, v any) (bool, error) {
 
 // readCapped is readIn for a file of up to limit bytes.
 func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
-	file, err := openRegular(root, name)
+	data, err := readRegular(root, name, limit)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", name, err)
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", name, err)
-	}
-	path := filepath.Join(root.Name(), name)
-	if int64(len(data)) > limit {
-		return false, fmt.Errorf("%s is larger than %d bytes", path, limit)
+		return false, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err = dec.Decode(v); err != nil {
-		return false, fmt.Errorf("%s is not valid: %w", path, err)
+		return false, fmt.Errorf("%s is not valid: %w", filepath.Join(root.Name(), name), err)
 	}
 	return true, nil
+}
+
+// readRegular is the content of the regular file name, of up to limit bytes.
+func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
+	file, err := openRegular(root, name)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.Join(root.Name(), name), limit)
+	}
+	return data, nil
 }
 
 // errNotRegular is something else where an update file belongs.

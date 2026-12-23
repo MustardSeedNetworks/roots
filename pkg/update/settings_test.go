@@ -100,6 +100,16 @@ func TestLoadSettingsRefusesWhatItCannotTrust(t *testing.T) {
 			wantErr: "read update.json",
 		},
 		{
+			name: "symlink within the data directory",
+			prepare: func(t *testing.T, path string) {
+				writeFile(t, path+".real", `{"mode":"automatic"}`)
+				if err := os.Symlink(filepath.Base(path)+".real", path); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			},
+			wantErr: "it is a link or not a regular file",
+		},
+		{
 			name: "no mode",
 			prepare: func(t *testing.T, path string) {
 				writeFile(t, path, `{"source":"github"}`)

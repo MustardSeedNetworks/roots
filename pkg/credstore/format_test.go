@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -16,10 +17,9 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
-// previousRelease is the tag whose own code wrote testdata/<tag>, with fillStore
-// and with ones in place of random bytes. Move it on when a release changes the
-// format, and never write the files with the code under test.
-const previousRelease = "v0.76.1"
+// previous holds a store that the previous release wrote, and a program built
+// from that release's own code (its go.mod names the tag).
+const previous = "testdata/previous"
 
 // fillStore puts something in every field a store has.
 func fillStore(t *testing.T, s *Store) {
@@ -47,14 +47,14 @@ func fillStore(t *testing.T, s *Store) {
 	}
 }
 
-// storeOf opens a copy of what the previous release wrote.
-func storeOf(t *testing.T, release string) (*Store, string) {
+// previousStore opens a copy of what the previous release wrote.
+func previousStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := newDir(t)
 	s := openAt(t, dir) // makes the directory with the access the store asks for
 	// *.key is ignored by git, so neither file has the name the store gives it.
 	for name, saved := range map[string]string{keyName: "key.json", sealedName: "store.sealed"} {
-		data, err := os.ReadFile(filepath.Join("testdata", release, saved))
+		data, err := os.ReadFile(filepath.Join(previous, saved))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +66,7 @@ func storeOf(t *testing.T, release string) (*Store, string) {
 }
 
 func TestAStoreOfThePreviousReleaseIsRead(t *testing.T) {
-	old, _ := storeOf(t, previousRelease)
+	old, _ := previousStore(t)
 	want := openAt(t, newDir(t))
 	fillStore(t, want)
 
@@ -82,8 +82,12 @@ func TestAStoreOfThePreviousReleaseIsRead(t *testing.T) {
 // previous release then reads what this one wrote. It refuses a field it does not
 // know, and starts with no sign-in at all. A change that fails here has to carry
 // the store over instead (docs/adr/0009).
+//
+// This compares the format alone. A release that seals in a new way under the
+// same version, and still reads the old one, fails only in
+// TestThePreviousReleasesCodeReadsThisStore.
 func TestThePreviousReleaseReadsThisStore(t *testing.T) {
-	old, oldDir := storeOf(t, previousRelease)
+	old, oldDir := previousStore(t)
 	dir := newDir(t)
 	now := openAt(t, dir)
 	fillStore(t, now)
@@ -168,3 +172,25 @@ func shapeOf(t *testing.T, document []byte) map[string]string {
 }
 
 func keys(shape map[string]string) []string { return slices.Sorted(maps.Keys(shape)) }
+
+// CI runs this one: it builds the previous release, which it has to download.
+func TestThePreviousReleasesCodeReadsThisStore(t *testing.T) {
+	if os.Getenv("ROOTS_PREVIOUS_RELEASE") == "" {
+		t.Skip("set ROOTS_PREVIOUS_RELEASE=1 to build the previous release")
+	}
+	s := openAt(t, newDir(t))
+	fillStore(t, s)
+	if err := s.RotateKey(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), "go", "run", ".", "read", s.dir)
+	cmd.Dir = previous
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	out, err := cmd.CombinedOutput()
+	want := "admin $argon2id$not-a-real-hash TOTP-OF-NOBODY 32\n" +
+		"laptop 2026-12-01T09:00:00Z 2026-12-01T10:00:00Z passkey-of-nobody 2\n"
+	if err != nil || string(out) != want {
+		t.Errorf("the previous release finds\n%s(%v)\nwant\n%s", out, err, want)
+	}
+}

@@ -224,6 +224,13 @@ jobs:
       - name: Ownership tests, as root
         run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore
 
+      # A rollback leaves the credential store to the previous release, so that
+      # release's own code reads one written here.
+      - name: Previous release reads the credential store
+        run: go test -run ThePreviousReleasesCode ./pkg/credstore
+        env:
+          ROOTS_PREVIOUS_RELEASE: '1'
+
       - name: Check coverage threshold
         run: |
           COVERAGE=$(go tool cover -func=coverage.out | grep total: | awk '{print $3}' | sed 's/%//')

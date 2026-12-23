@@ -36,7 +36,9 @@ func HandToDirOwner(dir *os.Root, name string) error { return handToDirOwner(dir
 func EnableBackupPrivileges() error { return enableBackupPrivileges() }
 
 // OpenForBackup opens the file or directory name under dir to read it, with
-// [EnableBackupPrivileges].
+// [EnableBackupPrivileges]. It does not wait for the other end of a pipe that
+// has taken the file's place, so a caller that lists first and opens then has to
+// check what it was given.
 func OpenForBackup(dir *os.Root, name string) (*os.File, error) {
 	if err := enableBackupPrivileges(); err != nil {
 		return nil, err
