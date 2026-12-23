@@ -83,8 +83,9 @@ var ErrNotServiceFile = errors.New("runas: not a regular file of the service's o
 //
 // It never waits for a pipe and refuses all that is not a regular file, whoever
 // calls it. On Windows, where the fleet's services are LocalSystem ([OwnerOf]), it
-// also refuses a link anywhere in the path, whoever made it. Owners are not checked
-// there.
+// also refuses a link anywhere in the path, whoever made it. That includes the ones
+// Windows has (C:\Users\All Users), a drive made with subst or mapped to a share,
+// and perhaps a volume that is mounted only on a folder. Owners are not checked there.
 //
 // The content is whatever the owner of the file wrote. The caller checks it.
 func ReadFile(path string, limit int64) ([]byte, error) {

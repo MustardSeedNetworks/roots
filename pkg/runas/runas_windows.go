@@ -18,8 +18,7 @@ func controllerOf(string) (string, error) { return "", nil }
 
 // openFile opens the file itself, never what a link in its place leads to, and
 // then asks the handle where it is: a link anywhere in the path leads elsewhere.
-// Everything is judged by the handle, so nothing can change in between. A mapped
-// drive and a link that Windows itself made are refused too.
+// Everything is judged by the handle, so nothing can change in between.
 func openFile(path string) (*os.File, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
