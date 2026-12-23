@@ -5,6 +5,7 @@ package update
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -77,10 +78,24 @@ func (u *Updater) openOldFolder(dir string) (*os.Root, error) {
 	return folder, nil
 }
 
+// taken is what the place knows about the folders beside the data directory. Only
+// root writes it.
+type taken struct {
+	// From is the release that made the folders taken last, so it keeps its files
+	// beside the data directory.
+	From string `json:"from,omitempty"`
+	// Open says that From runs again since, because an update or a rollback went
+	// back to it, and may have left another folder there.
+	Open bool `json:"open,omitempty"`
+}
+
 // takeOldFolders moves them to the place, so that an update cut short by the
-// version that made them is finished like any other. It runs under the run lock,
-// and does this once for a data directory: a folder that turns up there later is
-// not from the last update.
+// version that made them is finished like any other. It runs under the run lock.
+//
+// It does this for the first run on a data directory, and again after that
+// version was gone back to. A folder that turns up there otherwise is not from
+// the last update. That can be any number of times, and every folder is judged
+// anew.
 func (u *Updater) takeOldFolders() error {
 	if samePath(filepath.Dir(u.DataDir), u.place) {
 		return nil
@@ -89,38 +104,122 @@ func (u *Updater) takeOldFolders() error {
 	if err != nil {
 		return err
 	}
+	mark, again := u.takenBefore()
+	take := u.takeable(old)
+	if again && u.Running == "" {
+		take = nil // there is no release to judge the folder against
+	}
 	for _, dir := range old {
-		if !u.mayTake(dir) {
-			u.log().Warn("an update's folder beside the data directory is left alone: it is from before the files moved, "+
-				"or not of the installed release", "event", "update.old_folder_ignored", "folder", dir, "place", u.place)
+		if !slices.Contains(take, dir) {
+			u.leftAlone(dir)
 			continue
 		}
-		if err := u.takeFolder(dir); err != nil {
+		// Known before the folder moves, or a cut in between would lose it.
+		mark = taken{From: u.madeBy(dir), Open: true}
+		if err = u.saveTaken(mark); err != nil {
+			return err
+		}
+		if err = u.takeFolder(dir); err != nil {
 			return fmt.Errorf("take the update's files from %s to %s: %w", dir, u.place, err)
 		}
 		u.step()
 	}
-	if exists(u.takenMark()) {
+	if again && len(take) == 0 && len(old) > 0 {
+		return nil // the one that belongs here may be among those left
+	}
+	return u.saveTaken(taken{From: mark.From})
+}
+
+// takeable are those of the old folders that may go to the place now. After the
+// first time none may while the place has something to finish itself, which comes
+// first. An updater leaves one unfinished attempt at most, so two cannot both be
+// from the last update, and neither is taken.
+func (u *Updater) takeable(old []string) []string {
+	take := slices.DeleteFunc(slices.Clone(old), func(dir string) bool { return !u.mayTake(dir) })
+	if _, again := u.takenBefore(); !again {
+		return take
+	}
+	if _, _, cut := u.cutShortUpdate(); cut || u.revertCutShort() {
 		return nil
 	}
-	if err := atomicfile.WriteFile(u.takenMark(), []byte("{}\n"), 0o600); err != nil {
+	attempts := slices.DeleteFunc(slices.Clone(take), func(dir string) bool { return !u.cutShortIn(dir) })
+	if len(attempts) > 1 {
+		take = slices.DeleteFunc(take, func(dir string) bool { return slices.Contains(attempts, dir) })
+	}
+	return take
+}
+
+// leftAlone reports a folder that is not taken, and what can be done about it.
+func (u *Updater) leftAlone(dir string) {
+	u.log().Warn("an update's folder beside the data directory is left alone: it is not known to be from the last "+
+		"update. If it is, move it to the place and run the update again",
+		"event", "update.old_folder_ignored", "folder", dir, "place", u.place)
+}
+
+// cutShortAndLeft are the unfinished attempts beside the data directory that are
+// not taken, so that nothing finishes them.
+func (u *Updater) cutShortAndLeft() []string {
+	old, err := u.oldFolders()
+	if err != nil {
+		return nil
+	}
+	take := u.takeable(old)
+	return slices.DeleteFunc(old, func(dir string) bool { return !u.cutShortIn(dir) || slices.Contains(take, dir) })
+}
+
+// takenMark is the file in the place that holds [taken] for this data directory.
+func (u *Updater) takenMark() string {
+	id := sha256.Sum256([]byte(filepath.Clean(u.DataDir)))
+	return filepath.Join(u.place, "."+u.Product.Name+"-taken-"+hex.EncodeToString(id[:8]))
+}
+
+// takenBefore reads the mark. One that cannot be read opens nothing.
+func (u *Updater) takenBefore() (mark taken, found bool) {
+	if !exists(u.takenMark()) {
+		return taken{}, false
+	}
+	root, err := os.OpenRoot(u.place)
+	if err != nil {
+		return taken{}, true
+	}
+	defer root.Close()
+	if err = readMark(root, filepath.Base(u.takenMark()), &mark); err != nil {
+		return taken{}, true
+	}
+	return mark, true
+}
+
+func (u *Updater) saveTaken(mark taken) error {
+	if before, found := u.takenBefore(); found && before == mark {
+		return nil
+	}
+	data, err := json.Marshal(mark)
+	if err != nil {
+		return err
+	}
+	if err = atomicfile.WriteFile(u.takenMark(), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	u.step()
 	return nil
 }
 
-// takenMark is the file in the place that says old folders were taken for this
-// data directory.
-func (u *Updater) takenMark() string {
-	id := sha256.Sum256([]byte(filepath.Clean(u.DataDir)))
-	return filepath.Join(u.place, "."+u.Product.Name+"-taken-"+hex.EncodeToString(id[:8]))
+// wentBackTo lets the next run take a folder once more if version, which runs
+// again, is the release that keeps its files beside the data directory. It comes
+// before the update or rollback is closed: a run that finishes one that was cut
+// short comes here again, and after the end a cut would lose it.
+func (u *Updater) wentBackTo(version string) error {
+	if mark, _ := u.takenBefore(); mark.From != version {
+		return nil
+	}
+	return u.saveTaken(taken{From: version, Open: true})
 }
 
 // mayTake reports whether the old folder dir may still go to the place. It
 // never replaces one that is there.
 func (u *Updater) mayTake(dir string) bool {
-	if exists(u.takenMark()) || exists(filepath.Join(u.place, filepath.Base(dir))) {
+	mark, found := u.takenBefore()
+	if found && !mark.Open || exists(filepath.Join(u.place, filepath.Base(dir))) {
 		return false
 	}
 	folder, err := u.openOldFolder(dir)
@@ -128,7 +227,43 @@ func (u *Updater) mayTake(dir string) bool {
 		return false
 	}
 	defer folder.Close()
-	return u.ofThisRelease(folder, dir) == nil
+	if u.ofThisRelease(folder, dir) != nil {
+		return false
+	}
+	if !found {
+		return true
+	}
+	// After going back, only the update from that release to the one that runs.
+	from, to := u.updateIn(folder, dir)
+	running := strings.TrimPrefix(u.Running, "v")
+	return from == mark.From && from != to && (running == "" || running == to)
+}
+
+// madeBy is the release whose updater made the old folder dir, or empty.
+func (u *Updater) madeBy(dir string) string {
+	folder, err := u.openOldFolder(dir)
+	if err != nil {
+		return ""
+	}
+	defer folder.Close()
+	from, _ := u.updateIn(folder, dir)
+	return from
+}
+
+// updateIn is the update that the old folder dir is from.
+func (u *Updater) updateIn(folder *os.Root, dir string) (from, to string) {
+	if filepath.Base(dir) == u.rollbackName() {
+		var point RollbackPoint
+		if readMark(folder, pointName, &point) != nil {
+			return "", ""
+		}
+		return point.Version, point.ReplacedBy
+	}
+	var a attempt
+	if readMark(folder, attemptName, &a) != nil {
+		return "", ""
+	}
+	return a.From, a.To
 }
 
 // errOtherRelease is a folder that has nothing to do with the running release.

@@ -104,6 +104,17 @@ update holds the lock. It exits 0 when the host ends up on one whole release, th
 older one included, and 1 when it could not be settled, so that systemd, launchd
 and the Windows task show a failure only when someone has to act.
 
+**An older release's folders are taken over again after going back to it
+(2026-12-23).** Releases up to roots 0.76.1 keep their folders beside the data.
+The first run of a later release takes them over and notes which release made
+them. After a rollback, or an undone update, to exactly that release, its next
+update may have been cut off, so a run may take one folder more. Every folder is
+judged anew: it has to be of an update from that release to the running one, and
+if there are two unfinished attempts, neither is taken. What is left alone is
+logged. An administrator who installs the older package by hand moves the folder
+himself. The rollback point of that second update stays beside the data with its
+copy of the state, and is not offered: the place holds a folder of that name.
+
 **A failed rollback keeps what changed on the older release (2026-12-22).** The
 older release is up while its health is checked, and an operator may revoke
 access on it. When it fails and the newer release goes back, `BeforeForward`

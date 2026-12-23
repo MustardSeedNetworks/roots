@@ -319,10 +319,12 @@ func (u *Updater) undoFailed(
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
+	outcome := fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause)
+	if err := u.wentBackTo(a.From); err != nil {
+		return errors.Join(outcome, err)
+	}
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	return errors.Join(
-		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),
-		u.closeAttempt(work), os.RemoveAll(work))
+	return errors.Join(outcome, u.closeAttempt(work), os.RemoveAll(work))
 }
 
 // stop stops the service for the rest of the run.

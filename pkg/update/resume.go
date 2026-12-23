@@ -253,8 +253,8 @@ func (u *Updater) unfinishedFolder() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, dir := range old {
-		if u.mayTake(dir) && (u.cutShortIn(dir) || u.revertCutShortIn(dir)) {
+	for _, dir := range u.takeable(old) {
+		if u.cutShortIn(dir) || u.revertCutShortIn(dir) {
 			return dir, nil
 		}
 	}

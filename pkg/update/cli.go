@@ -333,7 +333,7 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() {
-		return nil
+		return c.sayWhatIsLeft()
 	}
 	// The one that is under way looks unfinished too, and it holds the lock.
 	if active, err := runLockHeld(c.DataDir); err != nil || active {
@@ -346,6 +346,19 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
 	_, printErr := fmt.Fprintln(c.Out, err)
 	return printErr
+}
+
+// sayWhatIsLeft logs an update that was cut off and that nothing will finish.
+func (c CLI) sayWhatIsLeft() error {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return err
+	}
+	u.Log = c.Log
+	for _, dir := range u.cutShortAndLeft() {
+		u.leftAlone(dir)
+	}
+	return nil
 }
 
 // settle finishes an update or a rollback that was cut short, whatever the
