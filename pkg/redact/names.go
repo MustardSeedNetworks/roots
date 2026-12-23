@@ -142,13 +142,20 @@ func (r *Redactor) credentialName(s string, start, end int) bool {
 // scalar but the start of a nested YAML block: a sequence item (- ...) or a
 // mapping key (key: ...). Masking it would corrupt the document, and the
 // block's own credential-named keys are still found and masked on their own.
-// A value on the same line is never a block.
+// On the same line only a lone bracket opens a block, one of indented JSON.
 func opensBlock(separator, value string) bool {
+	if value == "{" || value == "[" {
+		return true
+	}
 	if !strings.Contains(separator, "\n") {
 		return false
 	}
 	return value == "-" || strings.HasSuffix(value, ":")
 }
+
+// switchValue is a whole value that is only on, off or absent, which cannot hold
+// a secret, with what follows it in JSON.
+var switchValue = regexp.MustCompile(`^(?:true|false|null)[,}\]]*$`)
 
 // replaceAssigned masks the value of every pair whose name is a credential's,
 // keeping the name, the separator and the value's quotes. A pair whose name
@@ -167,7 +174,7 @@ func (r *Redactor) replaceAssigned(s string) string {
 			continue
 		}
 		valueEnd := valueStart + loc[1]
-		if opensBlock(s[m[4]:m[5]], s[valueStart:valueEnd]) {
+		if opensBlock(s[m[4]:m[5]], s[valueStart:valueEnd]) || switchValue.MatchString(s[valueStart:valueEnd]) {
 			continue
 		}
 		if schemeAlreadyRedacted(s[valueStart:valueEnd], s[valueEnd:]) {

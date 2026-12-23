@@ -5,9 +5,12 @@ package supportbundle
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -157,16 +160,61 @@ func (b *Bundle) Add(name, text string) error {
 	return nil
 }
 
-// Secrets adds credential values to remove, wherever they appear, from every
-// member, whether it was added before or after.
+// Secrets adds credential values to remove, wherever they appear and in every
+// form that [redact.Encodings] knows, from every member, whether it was added
+// before or after.
 func (b *Bundle) Secrets(values ...string) { b.secrets = append(b.secrets, values...) }
 
-// Close scrubs every member and writes the archive in the order the members
+// maxSecretFile is more than any file that is one secret holds.
+const maxSecretFile = 64 << 10
+
+// SecretFiles returns the content of each file that is a secret in itself, such
+// as a setup code or a recovery token, for [Bundle.Secrets]. One that does not
+// exist is skipped. The error names each one that could not be read, whose
+// content a member may then still hold; the rest are returned with it.
+func SecretFiles(paths ...string) ([]string, error) {
+	var secrets []string
+	var failed []error
+	for _, path := range paths {
+		content, err := readSecretFile(path)
+		if err != nil {
+			failed = append(failed, err)
+			continue
+		}
+		if text := strings.TrimSpace(content); text != "" {
+			secrets = append(secrets, content, text, strings.ReplaceAll(text, "-", ""))
+		}
+	}
+	return secrets, errors.Join(failed...)
+}
+
+func readSecretFile(path string) (string, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("supportbundle: inspect secret file: %w", err)
+	case !info.Mode().IsRegular() || info.Size() > maxSecretFile:
+		return "", fmt.Errorf("supportbundle: %s is not a file with a secret", path)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("supportbundle: read secret file: %w", err)
+	}
+	return string(content), nil
+}
+
+// Close scrubs every member, a JSON document value by value, and writes the archive in the order the members
 // were added. It does not close the underlying writer.
 func (b *Bundle) Close() error {
+	var secrets []string
+	for _, secret := range b.secrets {
+		secrets = append(secrets, redact.Encodings(secret)...)
+	}
 	a := newArchiveWriter(b.w)
 	for _, m := range b.members {
-		if err := a.add(m.name, []byte(b.r.String(redact.Values(m.text, b.secrets)))); err != nil {
+		if err := a.add(m.name, []byte(b.r.Document(m.text, secrets))); err != nil {
 			return err
 		}
 	}

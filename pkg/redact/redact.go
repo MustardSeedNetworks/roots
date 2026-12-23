@@ -70,6 +70,10 @@ var (
 		regexp.MustCompile(`MSN1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`),
 		// Password hashes in PHC form (argon2, bcrypt): offline-crackable.
 		regexp.MustCompile(`\$(?:argon2(?:id|i|d)|2[abxy])\$[^\s"']+`),
+		// Setup codes and recovery tokens as pkg/setupcode writes them, and in
+		// its first-run link.
+		regexp.MustCompile(`\b[2-9A-HJ-NP-Z]{5}(?:-[2-9A-HJ-NP-Z]{5}){3}\b`),
+		regexp.MustCompile(`/setup#code=[0-9A-Za-z-]+`),
 		// AWS access key IDs, long-lived and temporary.
 		regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}`),
 		// GitHub and GitLab tokens.
@@ -85,7 +89,7 @@ var (
 
 // String removes credentials from free text: bearer and basic credentials,
 // the user name and password in a URL, a value assigned to a credential name (key=value,
-// key: value, "key": "value"), private keys, licence keys, password hashes,
+// key: value, "key": "value"), private keys, licence keys, setup codes, password hashes,
 // JWTs, cloud and forge tokens, Social Security numbers, email addresses and
 // payment card numbers.
 //
@@ -94,7 +98,7 @@ var (
 // up to that character: "https://h:80/a@b" is an address without one.
 func String(s string) string { return std.String(s) }
 
-// String is [String] with the redactor's extra names.
+// String is [String] with the redactor's extra names and shapes.
 func (r *Redactor) String(s string) string {
 	s = bearer.ReplaceAllString(s, "${1} "+Placeholder)
 	s = basic.ReplaceAllStringFunc(s, func(m string) string {
@@ -120,6 +124,9 @@ func (r *Redactor) String(s string) string {
 	// pair that follows it.
 	s = privateKeyBlock.ReplaceAllString(s, Placeholder)
 	s = r.replaceAssigned(s)
+	for _, shape := range r.shapes {
+		s = shape.ReplaceAllString(s, Placeholder)
+	}
 	for _, shape := range shapes {
 		s = shape.ReplaceAllString(s, Placeholder)
 	}
