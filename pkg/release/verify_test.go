@@ -128,6 +128,16 @@ func TestVerifyDigest(t *testing.T) {
 			wantErr: stemPolicy().ProvenanceAsset,
 		},
 		{
+			name: "provenance under the name the policy gives", tag: fixtureTag, asset: fixtureDeb, digest: debDigest,
+			policy: func(p *Policy) { p.ProvenanceAsset = "stem-provenance.intoto.jsonl" },
+			prepare: func(t *testing.T, dir string) {
+				err := os.Rename(filepath.Join(dir, stemPolicy().ProvenanceAsset), filepath.Join(dir, "stem-provenance.intoto.jsonl"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name: "signed but not a provenance subject", tag: fixtureTag, asset: fixtureSBOM,
 			digest:  listedDigest(t, fixtureSBOM),
 			wantErr: stemPolicy().ProvenanceAsset,
