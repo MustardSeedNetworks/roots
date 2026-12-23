@@ -27,6 +27,9 @@ type Reach struct {
 	// Owner is the first account on the path that is not trusted. It can change
 	// everything after Last. Nil when there is none.
 	Owner *Account
+	// Entry is what Owner owns, and Rest leads on from there. Both are empty
+	// without an Owner.
+	Entry, Rest string
 	// Shared is a trusted account's directory, not sticky, that others may
 	// write. The walk ends there.
 	Shared string
@@ -78,7 +81,9 @@ func Walk(path string, trusted func(uid int) bool) (Reach, error) {
 		writable := info.Mode().Perm()&othersWrite != 0
 		switch {
 		case !trusted(owner.UID):
-			return reach(&owner, "")
+			found, err := reach(&owner, "")
+			found.Entry, found.Rest = next, filepath.Join(rest...)
+			return found, err
 		case info.Mode()&fs.ModeSymlink != 0:
 			if links++; links > maxLinks {
 				return Reach{}, &os.PathError{Op: "resolve", Path: path, Err: syscall.ELOOP}
