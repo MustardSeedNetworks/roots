@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.12.1...ui-shared-v0.13.0) (2026-12-23)
+
+
+### Features
+
+* **ui-shared:** end a stuck Storybook run and name the file ([#741](https://github.com/MustardSeedNetworks/roots/issues/741)) ([60e2b43](https://github.com/MustardSeedNetworks/roots/commit/60e2b439ef4be2c0bf1425644c28133607e6d26a))
+
+
+### Bug Fixes
+
+* **ui-shared:** judge a control that arrives mid-walk by its own ring ([#759](https://github.com/MustardSeedNetworks/roots/issues/759)) ([4bfef9c](https://github.com/MustardSeedNetworks/roots/commit/4bfef9c0f45918878ddac14f578e93c1ea394b18))
+
 ## [0.12.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.12.0...ui-shared-v0.12.1) (2026-12-23)
 
 

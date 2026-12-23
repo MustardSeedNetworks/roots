@@ -214,7 +214,10 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {
-		resumeService(u.Method)
+		u.resumeService(ctx, log, dir)
+	}
+	if Newer(running, point.ReplacedBy) && u.revertCutShort() {
+		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
@@ -228,7 +231,12 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 	}
 	previous, next, err := u.prepareRevert(ctx, log, point, running)
 	if err != nil {
-		return "", errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
+		// Once a run has begun to replace things, only the copy may have it.
+		if !exists(filepath.Join(dir, stateName+begunSuffix)) {
+			err = errors.Join(err, dropService(dir))
+		}
+		return "", err
 	}
 	ctx = context.WithoutCancel(ctx)
 	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, liveOlder,
@@ -241,6 +249,28 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger) (string, error) 
 		return "", u.goForward(ctx, log, point, next, err)
 	}
 	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// endUnderLater ends a rollback that was cut short under a release installed
+// since. State of two versions is replaced by the one from before the rollback.
+func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point RollbackPoint, running string) error {
+	dir, data := u.rollbackDir(), ""
+	if u.liveState() == liveOlder {
+		data = fmt.Sprintf(", on the data %s had; what was saved after the update from %s is gone",
+			point.Version, point.Version)
+	}
+	err := u.keepLater(ctx, log, running, func() error {
+		state := u.forwardState(ctx, log, filepath.Join(dir, currentName))
+		return u.restoreState(state, point.Version, running, liveNewer, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("the rollback to %s was cut short: %w", point.Version, err)
+	}
+	u.forgetRollbackPoint()
+	u.step()
+	return errors.Join(
+		fmt.Errorf("the rollback to %s was cut short; %w: %s%s", point.Version, ErrSuperseded, running, data),
+		u.dropPoint(dir, dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -335,7 +365,7 @@ func (u *Updater) goForward(
 		}
 		u.step()
 	}
-	if err := u.Method.Stop(ctx); err != nil {
+	if err := u.stop(ctx); err != nil {
 		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
 	}
 	// Once the newer release runs on its state again, that state is ahead of
@@ -393,12 +423,12 @@ func (u *Updater) prepareRevert(
 	u.step()
 
 	ctx = context.WithoutCancel(ctx)
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", "", fmt.Errorf("stop the service: %w", err)
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
-		err = errors.Join(os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
+		err = errors.Join(u.saveService(dir), os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
 	}
 	if err == nil {
 		err = u.keepCurrentState(dir)
@@ -422,7 +452,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 	if err != nil {
 		return "", err
 	}
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, u.Method.Reapply, previous, point.Version); err != nil {
@@ -458,9 +488,13 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	return err
 }
 
-// dropPoint removes the rollback point in dir and then the rest: without the
+// dropPoint removes the copy of the service's environment, which the service has
+// again, then the rollback point in dir, and then the rest: without the
 // point nothing left behind can be mistaken for a rollback to run or finish.
 func (u *Updater) dropPoint(dir string, rest ...string) error {
+	if err := dropService(dir); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {
 		return err
 	}
@@ -494,7 +528,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, "", adapt); err != nil {

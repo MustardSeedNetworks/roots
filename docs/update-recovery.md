@@ -101,9 +101,32 @@ if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
 
 If the web interface was open to the network, use `FIREWALL=1`.
 
+The last command also gives the service back the environment you set on it,
+which putting a package on by hand drops. The update saved it, readable only by
+administrators, until it is settled. If you set any environment on the service
+in the meantime, that whole set is kept and the saved one is dropped, so set
+every variable the service needs. If you cleared it, the saved one comes back.
+The log says which one the service has (`event=update.service_environment`), or
+that the saved one could not be read (`event=update.service_environment_lost`):
+then set it again.
+
 CI runs the Linux and macOS steps as they are written here, against real packages
 (`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`). That
 shows that they install the old package and settle the update, not that they
 recover data a new release has changed: the one in the test never ran.
 `pkg/update/updatetest` runs the Windows removal and installation against each
 product's own MSI, without looking for the package or settling.
+
+## If that command runs and fails
+
+The service stays stopped. The copy of your data that the message names is
+whole, so nothing is lost, and running the command again does no harm. A newer
+release can carry the fix. Install its package over the one you have, which
+does not touch the data, and run the command again. It puts your data back if
+that is needed, keeps the release you have just installed, and says so.
+
+```sh
+sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
+sudo rpm -U <newer package>.rpm       # Fedora and RHEL
+sudo <product> update
+```

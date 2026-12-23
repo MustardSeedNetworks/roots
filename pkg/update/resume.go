@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,12 +30,120 @@ const (
 	// restoredName says that the undoing got as far as putting the previous
 	// release back on its whole state.
 	restoredName = "restored.json"
+	// serviceName holds the service's environment, which can hold secrets: the
+	// directory it is in is private to administrators.
+	serviceName = "service.json"
 )
 
 // attempt is the update a staging directory belongs to.
 type attempt struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// maxServiceBytes bounds the saved environment. Windows documents 1 MiB as the
+// most a registry value should hold, and JSON can write a byte as six.
+const maxServiceBytes = 8 << 20
+
+// serviceSettings is what a package that registers the service again drops.
+type serviceSettings struct {
+	Environment []string `json:"environment"`
+}
+
+// saveService keeps the stopped service's environment in dir until the attempt
+// has ended.
+func (u *Updater) saveService(dir string) error {
+	keeper, ok := u.Method.(serviceKeeper)
+	if !ok {
+		return nil
+	}
+	environment := keeper.ServiceEnvironment()
+	if len(environment) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(serviceSettings{Environment: environment})
+	if err != nil {
+		return err
+	}
+	if err = atomicfile.WriteFile(filepath.Join(dir, serviceName), encoded, 0o600); err != nil {
+		return fmt.Errorf("save the service's environment: %w", err)
+	}
+	u.step()
+	return nil
+}
+
+// resumeService tells the method that a run that was cut short had stopped the
+// service, and what that run saved in dir. Nothing here stops the settling: a
+// service without its environment is better than one that stays down.
+func (u *Updater) resumeService(ctx context.Context, log *slog.Logger, dir string) {
+	keeper, ok := u.Method.(serviceKeeper)
+	if !ok {
+		return
+	}
+	saved, err := u.savedEnvironment(dir)
+	if err != nil {
+		log.ErrorContext(ctx, "the service's saved environment cannot be read; if you had set one, set it again",
+			"event", "update.service_environment_lost", "error", err)
+	}
+	keeper.ResumeService(saved)
+	if len(saved) > 0 {
+		kept := "saved"
+		if !slices.Equal(keeper.ServiceEnvironment(), saved) {
+			kept = "current"
+		}
+		log.InfoContext(ctx, "the service keeps one environment: the one saved before the update, or one set since",
+			"event", "update.service_environment", "kept", kept)
+	}
+	if err = u.saveService(dir); err != nil {
+		log.WarnContext(ctx, "the service's environment would not survive another cut",
+			"event", "update.service_environment_unsaved", "error", err)
+	}
+}
+
+func (u *Updater) savedEnvironment(dir string) ([]string, error) {
+	if err := checkPrivateDir(dir, u.DataDirTrust); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	var saved serviceSettings
+	if _, err = readCapped(root, serviceName, maxServiceBytes, &saved); err != nil {
+		return nil, err
+	}
+	return saved.Environment, nil
+}
+
+// dropService removes the saved environment from dir, and what a cut while it
+// was written left of it.
+func dropService(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, entry := range entries {
+		if entry.Name() == serviceName || strings.HasPrefix(entry.Name(), "."+serviceName+".") {
+			problems = append(problems, os.Remove(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return errors.Join(problems...)
+}
+
+// closeAttempt ends the attempt in work: without its mark a later run can no
+// longer undo it. The service has its environment again by now. The mark goes
+// last, so that a later run finds what could not be removed.
+func (u *Updater) closeAttempt(work string) error {
+	if err := dropService(work); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+		return err
+	}
+	u.step()
+	return nil
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -147,7 +256,7 @@ func (u *Updater) reinstall(
 	if err != nil {
 		return err
 	}
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {
@@ -156,13 +265,57 @@ func (u *Updater) reinstall(
 	return nil
 }
 
+// keepLater settles an attempt under a release that someone installed since it
+// was cut short, which neither release of the attempt may replace. The state is
+// left as it is, since that release may have been saving to it, unless it is of
+// two versions: then nothing has run on it, and restore puts a whole one back.
+// A release whose version is not MAJOR.MINOR.PATCH, a development build say, is
+// never the later one ([Newer]): the attempt is then undone as ever.
+func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running string, restore func() error) error {
+	log.InfoContext(ctx, "a later release was installed since; it stays", "event", "update.superseded", "version", running)
+	if exists(filepath.Join(u.DataDir, MixedName)) {
+		if err := u.stop(ctx); err != nil {
+			return fmt.Errorf("stop the service: %w", err)
+		}
+		if err := restore(); err != nil {
+			return fmt.Errorf("restore the state copy: %w", err)
+		}
+	}
+	// Installing it dropped the service's environment, which only a start gives
+	// back. The service may well be up without it.
+	if keeper, ok := u.Method.(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
+		if err := u.Method.Start(ctx); err != nil {
+			return fmt.Errorf("start the service: %w", err)
+		}
+	}
+	if !u.comesUp(ctx, log, running) {
+		return fmt.Errorf("%s was installed since, but does not come up", running)
+	}
+	return flushInstalled(u.DataDir)
+}
+
 // resume settles the attempt in work. It runs under the run lock.
 func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a attempt) (string, error) {
 	log = log.With("from", a.From, "to", a.To, "method", u.Method.Name())
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
-	resumeService(u.Method)
+	u.resumeService(ctx, log, work)
+
+	if running := strings.TrimPrefix(u.Running, "v"); Newer(running, a.To) {
+		state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
+		if !exists(newer) {
+			newer = "" // undo could not keep it, which AfterRestore is told this way
+		}
+		if err := u.keepLater(ctx, log, running, func() error {
+			return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
+		}); err != nil {
+			return "", fmt.Errorf("the update to %s was cut short: %w", a.To, err)
+		}
+		return "", errors.Join(
+			fmt.Errorf("the update to %s was cut short; %w: %s", a.To, ErrSuperseded, running),
+			u.closeAttempt(work), os.RemoveAll(work))
+	}
 
 	// Until the undoing begins the state is whole, and so it is again once the
 	// previous release goes back on. In between it may be of two versions.
@@ -184,7 +337,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		return "", errors.Join(
 			fmt.Errorf("%w: the update to %s was cut short, and %s is still running", ErrRolledBack, a.To, a.From),
-			os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+			u.closeAttempt(work), os.RemoveAll(work))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {

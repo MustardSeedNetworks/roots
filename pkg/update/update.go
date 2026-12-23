@@ -44,6 +44,10 @@ func (runActiveError) Unwrap() error { return ErrRunActive }
 // was undone: the previous version and its state are back.
 var ErrRolledBack = errors.New("the update was rolled back")
 
+// ErrSuperseded reports an update or a rollback that was cut short and is over
+// because a later release was installed since. That release stays, and runs.
+var ErrSuperseded = errors.New("a later release was installed since and stays")
+
 // Fetcher downloads a release asset and every file that proves it, and
 // returns its path only once it verified; Verify checks such a download again,
 // offline. *release.Verifier is the real one.
@@ -109,9 +113,22 @@ type Updater struct {
 	// oneByOne makes a restore move entries where it could swap directories,
 	// for tests.
 	oneByOne bool
+	// noExchange makes the swap itself fail, once everything for it is ready, as
+	// on a file system that has none. It is for tests.
+	noExchange bool
+	// stopped records that this run stopped the service, or that one that was
+	// cut off may have.
+	stopped bool
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
+}
+
+func (u *Updater) log() *slog.Logger {
+	if u.Log != nil {
+		return u.Log
+	}
+	return slog.Default()
 }
 
 // Run answers the waiting request, or the automatic install mode when none is
@@ -128,10 +145,7 @@ type Updater struct {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	base := u.Log
-	if base == nil {
-		base = slog.Default()
-	}
+	base := u.log()
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
 	if u.request != nil {
@@ -173,6 +187,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlock()
+	u.stopped = updateCut || unfinished
+	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
 	// whatever its outcome, and a request made during a run waited for it.
 	req, requested, err := TakeRequest(u.DataDir)
@@ -219,7 +235,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	// deadline.
 	ctx = context.WithoutCancel(ctx)
 
-	if err = u.Method.Stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
 	}
 	state := filepath.Join(work, stateName)
@@ -228,7 +244,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
-	if err = u.markAttempt(work, attempt{From: from, To: to}); err != nil {
+	if err = u.markAttempt(work, attempt{From: from, To: to}); err == nil {
+		err = u.saveService(work)
+	}
+	if err != nil {
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -243,8 +262,7 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	if err := flushInstalled(u.DataDir); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
-	// Without its mark the attempt can no longer be undone by a later run.
-	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+	if err := u.closeAttempt(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
 	u.step()
@@ -269,7 +287,27 @@ func (u *Updater) undoFailed(
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
 	return errors.Join(
 		fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause),
-		os.Remove(filepath.Join(work, attemptName)), os.RemoveAll(work))
+		u.closeAttempt(work), os.RemoveAll(work))
+}
+
+// stop stops the service for the rest of the run.
+func (u *Updater) stop(ctx context.Context) error {
+	u.stopped = true
+	return u.Method.Stop(ctx)
+}
+
+// loadAgain ends every run that stopped the service, or found it stopped by one
+// that was cut off. Where stopping takes the service away from the service
+// manager, a run that failed before it started one would leave it unknown there
+// until the next boot. Starting it is what that boot would do.
+func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
+	method, ok := u.Method.(interface{ load(context.Context) error })
+	if !ok || !u.stopped {
+		return
+	}
+	if err := method.load(context.WithoutCancel(ctx)); err != nil {
+		log.ErrorContext(ctx, "the service could not be loaded again", "event", "update.load_failed", "error", err)
+	}
 }
 
 // undo puts back the state copy in work and the release from, after a failed
@@ -281,7 +319,7 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 	}
 	current := ""
 	if u.AfterRestore != nil {
-		if err := u.Method.Stop(ctx); err != nil {
+		if err := u.stop(ctx); err != nil {
 			return false, fmt.Errorf("stop the service: %w", err)
 		}
 		if err := u.keepCurrentState(work); err != nil {
