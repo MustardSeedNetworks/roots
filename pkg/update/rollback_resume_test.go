@@ -373,7 +373,7 @@ func adapting(t *testing.T, f *fixture) func(context.Context, string, string) er
 func (f *fixture) assertLive(t *testing.T, putBack bool) {
 	t.Helper()
 	if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
-		if !errors.Is(err, update.ErrStateMixed) || !strings.Contains(err.Error(), "sudo widget update") {
+		if !errors.Is(err, update.ErrStateMixed) || !strings.Contains(err.Error(), f.updater.Product.RunUpdate()) {
 			t.Errorf("CheckState = %v", err)
 		}
 		return

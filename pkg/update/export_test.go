@@ -22,3 +22,6 @@ func SetAfterStep(u *Updater, fn func()) { u.AfterStep = fn }
 func PlannedMoves(u *Updater, ready, live *os.Root) (incoming, outgoing []string, err error) {
 	return u.plannedMoves(ready, live)
 }
+
+// RunUpdate is how a message names the command that runs an update.
+func (p Product) RunUpdate() string { return p.runUpdate() }
