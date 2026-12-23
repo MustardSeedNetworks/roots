@@ -64,6 +64,10 @@ type Updater struct {
 	// DataDir's parent. Windows checks the staging directory and the rollback
 	// point, which sit there, against it.
 	DataDirTrust securedir.Options
+	// ServiceDirs are the directories the product's Windows service verifies
+	// when it starts, if they are more than DataDir. They are verified before
+	// the service is stopped.
+	ServiceDirs []string
 	// Running is the running version, with or without the leading v.
 	Running string
 	GOARCH  string
@@ -106,6 +110,8 @@ type Updater struct {
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
 	request *Request
+	// verifyDir replaces the check of ServiceDirs, for tests.
+	verifyDir func(dir string) error
 	// oneByOne makes a restore move entries where it could swap directories,
 	// for tests.
 	oneByOne bool
@@ -214,6 +220,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	next, previous := artifacts[0], artifacts[1]
 	log.InfoContext(ctx, "update verified", "event", "update.verified")
 
+	if err = u.checkServiceDirs(ctx); err != nil {
+		return "", errors.Join(err, os.RemoveAll(work))
+	}
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
 	// deadline.

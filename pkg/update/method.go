@@ -354,17 +354,30 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 // undo a failed update, the first .old is still running and keeps its name.
 // Leftovers nothing runs any more are removed.
 func moveAside(exe string) (string, error) {
-	old := exe + ".old"
-	for n := 1; ; n++ {
-		err := os.Remove(old)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
+	removeOldBinaries(exe)
+	for _, old := range oldBinaries(exe) {
+		if !exists(old) {
 			return old, rename(exe, old)
 		}
-		if n > maxOldBinaries {
-			return "", fmt.Errorf("move %s aside: %w", exe, err)
-		}
-		old = exe + ".old" + strconv.Itoa(n)
 	}
+	return "", fmt.Errorf("move %s aside: %d replaced executables are still in use", exe, maxOldBinaries)
+}
+
+// removeOldBinaries removes what moveAside left of exe, but for what still
+// runs. The verb does it on every run, since the last one of an update runs the
+// executable that it moved aside.
+func removeOldBinaries(exe string) {
+	for _, old := range oldBinaries(exe) {
+		_ = os.Remove(old)
+	}
+}
+
+func oldBinaries(exe string) []string {
+	names := []string{exe + ".old"}
+	for n := 1; n < maxOldBinaries; n++ {
+		names = append(names, exe+".old"+strconv.Itoa(n))
+	}
+	return names
 }
 
 func extractZip(archive, member string, w io.Writer) error {

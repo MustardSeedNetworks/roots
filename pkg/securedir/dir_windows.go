@@ -503,6 +503,10 @@ func verify(path string, files []string, trust trustSet) error {
 	}
 	defer c.close()
 	if err = checkOne(path, c.leaf, true, trust); err != nil {
+		// The private directory must not get its parent's access back.
+		if entry, ok := errors.AsType[*entryError](err); ok && !errors.Is(err, ErrUntrustedOwner) {
+			return fmt.Errorf("%s: %w", entry.path, entry.err)
+		}
 		return err
 	}
 	if err = walkTree(c.leaf.handle, path, trust); err != nil {
@@ -527,7 +531,7 @@ func checkOne(path string, obj *object, wantDir bool, trust trustSet) error {
 		return fmt.Errorf("%w: %s has %d hard links", ErrUnsafeAccess, path, obj.links)
 	}
 	if err := trust.checkObject(obj.desc); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return &entryError{path: path, err: err}
 	}
 	return nil
 }

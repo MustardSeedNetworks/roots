@@ -4,6 +4,7 @@ package securedir
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -92,5 +93,23 @@ func TestHostStepJSON(t *testing.T) {
 	}
 	if want := `{"file":"/usr/local/niac/code","command":"sudo cat /usr/local/niac/code","shell":"posix"}`; string(got) != want {
 		t.Fatalf("JSON = %s, want %s", got, want)
+	}
+}
+
+func TestRepairStep(t *testing.T) {
+	t.Parallel()
+	const path = `C:\ProgramData\Widget\it's.db`
+	for name, tt := range map[string]struct {
+		err  error
+		want string
+	}{
+		"owner":  {&entryError{path, fmt.Errorf("%w: owned by x", ErrUntrustedOwner)}, `takeown /A /F 'C:\ProgramData\Widget\it''s.db'`},
+		"access": {&entryError{path, ErrUnsafeAccess}, `icacls 'C:\ProgramData\Widget\it''s.db' /reset`},
+		"link":   {fmt.Errorf("%w: %s", ErrReparsePoint, path), ""},
+	} {
+		step, ok := RepairStep(fmt.Errorf("verify: %w", tt.err))
+		if ok != (tt.want != "") || step.Command != tt.want || ok && (step.File != path || step.Shell != ShellPowerShellAdmin) {
+			t.Errorf("%s: RepairStep = %+v, %t; want %q", name, step, ok, tt.want)
+		}
 	}
 }

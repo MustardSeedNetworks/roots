@@ -68,6 +68,9 @@ type CLI struct {
 	// missing DataDir can be created under it. A directory that exists is
 	// never re-permissioned.
 	DataDirTrust securedir.Options
+	// ServiceDirs are the directories the product's Windows service verifies
+	// when it starts, if they are more than DataDir ([Updater.ServiceDirs]).
+	ServiceDirs []string
 	// SetupComplete reports the install claimed. It is read on every call, so
 	// a claim the service makes after the verb starts opens the update gate.
 	SetupComplete func() (bool, error)
@@ -111,6 +114,9 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	}
 	if err := c.ensureDataDir(); err != nil {
 		return err
+	}
+	if exe, err := thisBinary(); err == nil && runtime.GOOS == "windows" {
+		removeOldBinaries(exe)
 	}
 	switch {
 	case args.ModeSet:
@@ -449,12 +455,9 @@ func (c CLI) runUpdater(
 // newUpdater makes no network request, so a rollback never needs the saved
 // source to be reachable.
 func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
-	exe, err := os.Executable()
-	if err == nil {
-		exe, err = filepath.EvalSymlinks(exe)
-	}
+	exe, err := thisBinary()
 	if err != nil {
-		return nil, fmt.Errorf("locate this binary: %w", err)
+		return nil, err
 	}
 	method, err := Detect(ctx, ExecRunner, c.Product, runtime.GOOS, exe)
 	if err != nil {
@@ -483,11 +486,23 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		Method:       method,
 		DataDir:      c.DataDir,
 		DataDirTrust: c.DataDirTrust,
+		ServiceDirs:  c.ServiceDirs,
 		Running:      c.Running,
 		GOARCH:       runtime.GOARCH,
 		Health:       health,
 		Log:          c.Log,
 	}, nil
+}
+
+func thisBinary() (string, error) {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return "", fmt.Errorf("locate this binary: %w", err)
+	}
+	return exe, nil
 }
 
 // CheckBuild judges a build's answer to "what are you": it must be version
