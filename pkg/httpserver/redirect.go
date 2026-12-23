@@ -41,8 +41,9 @@ type RedirectOptions struct {
 	// closed. Zero means defaultRedirectTimeout.
 	Timeout time.Duration
 
-	// Logger, when non-nil, records redirects at DEBUG. Redirects are a normal
-	// browser mistake, not an incident.
+	// Logger, when non-nil, records redirects at DEBUG, since they are a normal
+	// browser mistake and not an incident, and a warning while no connection can
+	// be accepted.
 	Logger *slog.Logger
 }
 
@@ -59,7 +60,9 @@ type RedirectOptions struct {
 // a mistyped scheme must not silently become a GET.
 //
 // The peek runs per connection in its own goroutine, so a silent plaintext
-// connection cannot stall the TLS clients queued behind it.
+// connection cannot stall the TLS clients queued behind it. The number of
+// connections waiting for that is bounded, in all and for one sender, and an
+// error of Accept that passes is retried ([RetryAccept]).
 func PlaintextRedirect(ln net.Listener, opts RedirectOptions) net.Listener {
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultRedirectTimeout
@@ -69,11 +72,11 @@ func PlaintextRedirect(ln net.Listener, opts RedirectOptions) net.Listener {
 	}
 
 	r := &redirectListener{
-		Listener: ln,
+		Listener: RetryAccept(ln, opts.Logger),
 		opts:     opts,
 		accepted: make(chan net.Conn),
+		done:     make(chan struct{}),
 	}
-	r.open, r.closed = context.WithCancel(context.Background())
 	go r.pump()
 	return r
 }
@@ -82,8 +85,8 @@ type redirectListener struct {
 	net.Listener
 	opts     RedirectOptions
 	accepted chan net.Conn
-	open     context.Context // ends when the listener is closed
-	closed   context.CancelFunc
+	pending  pendingConns
+	done     chan struct{}
 	closeErr error
 	wg       sync.WaitGroup
 }
@@ -96,10 +99,14 @@ func (r *redirectListener) pump() {
 		conn, err := r.Listener.Accept()
 		if err != nil {
 			r.closeErr = err
-			r.closed()
+			close(r.done)
+			// One that says nothing would hold up a stopping server until its
+			// timeout: Accept fails only once every connection is classified.
+			r.pending.closeAll()
 			r.wg.Wait()
 			return
 		}
+		r.pending.add(conn)
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
@@ -111,10 +118,7 @@ func (r *redirectListener) pump() {
 // classify peeks the first byte and either delivers the connection to Accept
 // or answers the redirect and closes it.
 func (r *redirectListener) classify(conn net.Conn) {
-	// Without this, one that says nothing holds up a stopping server until its
-	// timeout: Accept fails only once every connection is classified.
-	keep := context.AfterFunc(r.open, func() { _ = conn.Close() })
-	defer keep()
+	defer r.pending.remove(conn)
 
 	if deadlineErr := conn.SetReadDeadline(time.Now().Add(r.opts.Timeout)); deadlineErr != nil {
 		_ = conn.Close()
@@ -133,12 +137,12 @@ func (r *redirectListener) classify(conn net.Conn) {
 			_ = conn.Close()
 			return
 		}
-		if !keep() {
+		if !r.pending.remove(conn) {
 			return
 		}
 		select {
 		case r.accepted <- &bufferedConn{Conn: conn, reader: reader}:
-		case <-r.open.Done():
+		case <-r.done:
 			_ = conn.Close()
 		}
 		return
