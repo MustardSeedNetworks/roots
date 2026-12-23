@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+// Package runas lets a command that an administrator runs as root do its work on
+// a service's data as the account that owns the data.
+//
+// A service account can replace anything in its own directories, a file by a
+// link for one. A command that opens, creates or changes files there as root
+// lends that account root's reach. As the account itself it can do no more than
+// the account could anyway, and what it writes belongs to the service.
+//
+// The order a command follows:
+//
+//  1. Open the administrator's own files, such as an archive to read or write:
+//     the service account may not reach them.
+//  2. Refuse an update that still has to be finished. Its record is root's.
+//  3. Call [OwnerOf].
+//  4. Take the instance lock, then look again for data that is half replaced.
+//  5. Do the work.
+package runas
+
+import "errors"
+
+var (
+	// ErrOwnersDiffer refuses directories that do not all belong to one account.
+	ErrOwnersDiffer = errors.New("runas: the directories do not belong to one account")
+	// ErrNotOwner refuses a caller that is neither root nor the owner.
+	ErrNotOwner = errors.New("runas: run this as root or as the account that owns the data")
+	// ErrUnsafePath refuses a directory of root's that others may write, on the
+	// path to one that matters.
+	ErrUnsafePath = errors.New("runas: other accounts can change this directory of root's")
+)
+
+// OwnerOf makes a root process continue, for good, as the account that owns dirs:
+// every directory the command works in. A directory that does not exist yet
+// counts as its nearest existing parent does.
+//
+// The account is the first one on the path from the root directory, not the
+// owner of what the path leads to: that account could put a link to anyone's
+// directory there. OwnerOf refuses dirs that lead to different accounts.
+//
+// It changes nothing when only root can write the whole path, when the caller is
+// the account already, and on Windows, where services run as SYSTEM.
+func OwnerOf(dirs ...string) error { return ownerOf(dirs) }
