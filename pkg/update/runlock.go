@@ -17,6 +17,9 @@ import (
 // therefore never starts against a binary that is being replaced, and an
 // update never starts under a run: the products are measurement instruments,
 // and a run that straddles two builds measured neither.
+//
+// The service's account owns the file and can hold the lock for as long as it
+// likes, which keeps updates and [HoldData] away. Stopping the service ends that.
 const RunLockName = "run.lock"
 
 // ErrRunLockHeld reports that another process holds the run lock.
@@ -91,7 +94,7 @@ func openRunLock(dir string) (*os.File, error) {
 	defer root.Close()
 	file, err := root.OpenFile(RunLockName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return root.OpenFile(RunLockName, os.O_RDWR, 0)
+		return openExistingRunLock(root)
 	}
 	if err != nil {
 		return nil, err
@@ -100,6 +103,34 @@ func openRunLock(dir string) (*os.File, error) {
 		if err = shareInDataDir(root, RunLockName); err != nil {
 			return nil, errors.Join(err, file.Close())
 		}
+	}
+	return file, nil
+}
+
+// errNotRunLock is something else in the run lock's place.
+var errNotRunLock = errors.New("it is a link or not a regular file; remove it and try again")
+
+// openExistingRunLock judges the file it opened: the service account could have
+// put something else in its place. A second name is no reason to refuse, since
+// a restore that was cut short leaves one, and nothing is ever written to it.
+func openExistingRunLock(root *os.Root) (*os.File, error) {
+	listed, err := root.Lstat(RunLockName)
+	if err != nil {
+		return nil, err
+	}
+	if !listed.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", RunLockName, errNotRunLock)
+	}
+	file, err := root.OpenFile(RunLockName, os.O_RDWR|openNoWait, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := file.Stat()
+	if err == nil && !os.SameFile(listed, opened) {
+		err = fmt.Errorf("%s: %w", RunLockName, errNotRunLock)
+	}
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
 	}
 	return file, nil
 }

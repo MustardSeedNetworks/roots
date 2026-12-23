@@ -222,7 +222,7 @@ jobs:
 
       # Only root can hand a directory to another account, so these skip above.
       - name: Ownership tests, as root
-        run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore
+        run: sudo env "PATH=$PATH" "GOCACHE=$(mktemp -d)" "GOMODCACHE=$(go env GOMODCACHE)" go test -run 'ServiceAccount|UntrustedOwner' ./pkg/securedir ./pkg/truststore ./pkg/runas
 
       - name: Check coverage threshold
         run: |

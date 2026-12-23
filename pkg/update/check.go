@@ -207,8 +207,8 @@ func (c *Checker) warnCutShort() {
 	if err != nil || !found || !st.CutShort(time.Now()) {
 		return
 	}
-	c.log().Warn(fmt.Sprintf("the update to %s was cut short and is not finished; run `sudo %s update` to finish it",
-		st.To, c.product.Name), "event", "update.unsettled", "from", st.From, "to", st.To, "since", st.At)
+	c.log().Warn(fmt.Sprintf("the update to %s was cut short and is not finished; %s to finish it",
+		st.To, c.product.runUpdate()), "event", "update.unsettled", "from", st.From, "to", st.To, "since", st.At)
 }
 
 func (c *Checker) log() *slog.Logger {

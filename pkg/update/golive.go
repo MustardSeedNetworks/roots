@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -66,7 +67,15 @@ func CheckState(p Product, dataDir string) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: run `sudo %s update` to finish it, then start the service", ErrStateMixed, p.Name)
+	return fmt.Errorf("%w: %s to finish it, then start the service", ErrStateMixed, p.runUpdate())
+}
+
+// runUpdate tells an administrator how to run the product's update.
+func (p Product) runUpdate() string {
+	if runtime.GOOS == "windows" {
+		return "run `" + p.Name + " update` in an elevated PowerShell"
+	}
+	return "run `sudo " + p.Name + " update`"
 }
 
 // leftAlone reports whether a restore never touches name: the update's own
