@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -27,6 +28,14 @@ func (u *Updater) findPlace() error {
 	place, err := workPlace(u.DataDir)
 	if err != nil {
 		return fmt.Errorf("find a place for the update's files: %w", err)
+	}
+	kept, err := keptsettings.Folder(u.Product.WindowsService)
+	if err != nil {
+		return err
+	}
+	if kept != "" && !samePath(filepath.Dir(kept), place) {
+		return fmt.Errorf("the unfinished update in %s is of another data directory than %s; run this command "+
+			"without a data directory of its own", kept, u.DataDir)
 	}
 	u.place = place
 	return nil
@@ -250,11 +259,12 @@ func (u *Updater) mayTake(dir string) bool {
 	return from == mark.From && from != to && (running == "" || running == to)
 }
 
-// usedUp reports whether dir is the rollback directory after a rollback. All it
-// still says is which release automatic runs skip, and an update since then is
-// the administrator's answer to that.
+// usedUp reports whether dir is the rollback directory after a rollback, or
+// without one. All it still says is which release automatic runs skip, and an
+// update since then is the administrator's answer to that.
 func (u *Updater) usedUp(dir string) bool {
-	if dir != u.rollbackDir() || !exists(filepath.Join(dir, holdName)) {
+	holds := func(name string) bool { return exists(filepath.Join(dir, name)) }
+	if dir != u.rollbackDir() || !slices.ContainsFunc([]string{holdName, undoneFile, begunFile}, holds) {
 		return false
 	}
 	_, err := os.Lstat(filepath.Join(dir, pointName))

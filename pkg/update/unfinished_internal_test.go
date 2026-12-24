@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 )
 
 // A package script reads the answer from the status alone, and 1 is any failure.
@@ -96,12 +98,196 @@ func TestCLICannotTell(t *testing.T) {
 			if !strings.Contains(err.Error(), dir) || !strings.HasSuffix(err.Error(), removeCommand(dir)) {
 				t.Fatalf("%q does not name %s and the way out", err, dir)
 			}
+			leftover := listing(t, dir)
+			offered := rollbackOffer(t, c.DataDir)
+			release, err2 := u.holdRunning()
+			if err2 != nil {
+				t.Fatal(err2)
+			}
+			for flag, args := range map[string]Args{"--settle": {Settle: true}, "--scheduled": {Scheduled: true}} {
+				if saveErr := u.saveUnsettled("1.2.0", "1.3.0"); saveErr != nil {
+					t.Fatal(saveErr)
+				}
+				got := c.Run(t.Context(), args)
+				if st, _, loadErr := LoadStatus(c.DataDir); got != nil || loadErr != nil || st.Outcome != OutcomeUnsettled {
+					t.Errorf("%s while an update runs = %v, status %+v (%v); want nothing changed", flag, got, st, loadErr)
+				}
+			}
+			if !exists(offered) {
+				t.Error("going back is not offered any more while an update runs")
+			}
+			release()
+			for flag, args := range map[string]Args{"--settle": {Settle: true}, "--scheduled": {Scheduled: true}} {
+				if saveErr := u.saveUnsettled("1.2.0", "1.3.0"); saveErr != nil {
+					t.Fatal(saveErr)
+				}
+				got := c.Run(t.Context(), args)
+				if got == nil || errors.Is(got, ErrCannotTell) || !strings.HasSuffix(got.Error(), removeCommand(dir)) {
+					t.Errorf("%s = %v, want the command that deletes %s, and no answer to --unfinished", flag, got, dir)
+				}
+				st, _, loadErr := LoadStatus(c.DataDir)
+				if loadErr != nil || st.Outcome != OutcomeFailed || st.To != "1.3.0" || !strings.Contains(st.Error, dir) {
+					t.Errorf("after %s the last attempt is %+v (%v), want one to 1.3.0 that failed and names %s", flag, st, loadErr, dir)
+				}
+			}
+			if after := listing(t, dir); after != leftover {
+				t.Errorf("the leftover changed:\n%s\nis now\n%s", leftover, after)
+			}
 			typeIt(t, err.Error()[strings.LastIndex(err.Error(), ": ")+2:])
 			if err = c.Run(t.Context(), Args{Unfinished: true}); err != nil {
 				t.Errorf("after the command it gives: %v", err)
 			}
+			if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Errorf("--scheduled after the command = %v", err)
+			}
+			if st, found, loadErr := LoadStatus(c.DataDir); found || loadErr != nil {
+				t.Errorf("after the command the status still is %+v (%v)", st, loadErr)
+			}
 		})
 	}
+}
+
+// A leftover on a host where no update was tried yet is noted, and then nothing about
+// it stays once it is gone.
+func TestLeftoverWithoutAnAttempt(t *testing.T) {
+	c, u := asked(t)
+	dir := staging(t, u)
+	put(t, filepath.Join(dir, attemptName), "{")
+	around := func() string { // all but the data, where the status is
+		return strings.Join(slices.DeleteFunc(strings.Split(listing(t, u.place), "\n"), func(line string) bool {
+			return strings.Contains(line, filepath.Join("it's here", "data"))
+		}), "\n")
+	}
+	before := around()
+	if err := c.Run(t.Context(), Args{Scheduled: true}); err == nil {
+		t.Error("--scheduled = nil with a leftover")
+	}
+	if after := around(); after != before {
+		t.Errorf("it left something behind:\n%s\nis now\n%s", before, after)
+	}
+	if running, err := u.updateRunning(); running || err != nil {
+		t.Errorf("afterwards an update runs = %v (%v), want the lock free", running, err)
+	}
+	if st, _, err := LoadStatus(c.DataDir); err != nil || st.Outcome != OutcomeFailed || !strings.HasSuffix(st.Error, removeCommand(dir)) {
+		t.Errorf("status = %+v (%v), want a failure that says how to delete %s", st, err, dir)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Errorf("--scheduled once it is gone = %v", err)
+	}
+	if st, found, err := LoadStatus(c.DataDir); found || err != nil {
+		t.Errorf("once it is gone the status is %+v (%v), want none", st, err)
+	}
+}
+
+func TestStatusWithLeftover(t *testing.T) {
+	note := func(cause string) error { return errors.New(leftoverNote + "\n" + cause) }
+	at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	own := "could not see: " + ErrCannotTell.Error() + ": the disk is gone"
+	for name, tt := range map[string]struct {
+		st     Status
+		reason error
+		want   Status
+	}{
+		"a failure of its own keeps its text": {
+			Status{At: at, Outcome: OutcomeFailed, Error: own}, note("b"),
+			Status{At: at, Outcome: OutcomeFailed, Error: own + "\n" + note("b").Error()},
+		},
+		"and has it again": {
+			Status{At: at, Outcome: OutcomeFailed, Error: own + "\n" + note("b").Error()}, nil,
+			Status{At: at, Outcome: OutcomeFailed, Error: own},
+		},
+		"a new reason replaces the old one": {
+			Status{At: at, Outcome: OutcomeInstalled, Error: note("a").Error()}, note("b"),
+			Status{At: at, Outcome: OutcomeInstalled, Error: note("b").Error()},
+		},
+		"a failure that says nothing else goes": {
+			Status{At: at, Outcome: OutcomeFailed, Error: note("a").Error()}, nil, Status{},
+		},
+		"without one nothing changes": {
+			Status{At: at, Outcome: OutcomeFailed, Error: own}, nil, Status{At: at, Outcome: OutcomeFailed, Error: own},
+		},
+		"what is too long loses its own text": {
+			Status{At: at, Outcome: OutcomeRolledBack, Error: strings.Repeat("é", 600)}, note(strings.Repeat("n", 500)),
+			Status{At: at, Outcome: OutcomeRolledBack, Error: strings.Repeat("é", (maxStatusError-1-len(leftoverNote)-501)/2) +
+				"\n" + note(strings.Repeat("n", 500)).Error()},
+		},
+	} {
+		if got := tt.st.withLeftover(tt.reason); got != tt.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tt.want)
+		}
+	}
+}
+
+// Whatever the cause says, the command with the folder's name is whole in the status.
+func TestLeftoverKeepsTheCommand(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), strings.Repeat("n", 40), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+	c, _, _ := testCLI(t, dataDir)
+	u, err := lookAt(c.Product, dataDir, "", c.DataDirTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := rollbackWith(t, u, `{"`+strings.Repeat("é", 900)+`":1}`, askedName)
+	if _, cause := u.damaged(); cause == nil || len(cause.Error()) < maxStatusError {
+		t.Fatalf("the cause is %v, too short to prove anything", cause)
+	}
+	if err = c.Run(t.Context(), Args{Scheduled: true}); err == nil {
+		t.Fatal("--scheduled = nil with a leftover")
+	}
+	st, _, err := LoadStatus(dataDir)
+	if err != nil || len(st.Error) > maxStatusError || !utf8.ValidString(st.Error) ||
+		!strings.HasPrefix(st.Error, leftoverNote) || !strings.HasSuffix(st.Error, removeCommand(dir)) {
+		t.Errorf("status = %d bytes, %q (%v)", len(st.Error), st.Error, err)
+	}
+}
+
+// What a rollback leaves after it dropped its point is a finished one: nothing about it
+// is damaged, and it may go.
+func TestRollbackWithoutItsPointIsFinished(t *testing.T) {
+	c, u := asked(t)
+	dir := rollbackWith(t, u, "", askedName, stateName+begunSuffix, holdName)
+	if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
+		t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
+	}
+	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Errorf("--scheduled = %v", err)
+	}
+	put(t, filepath.Join(dir, pointName), "{")
+	if err := u.damageIn(dir); err == nil || u.usedUp(dir) {
+		t.Errorf("with a point nobody can read: damage = %v, used up = %v; want an error and false", err, u.usedUp(dir))
+	}
+}
+
+// A record of an undone update that nobody can read is no leftover: the next update
+// drops it, and there is nothing for an administrator to do.
+func TestUnreadableRecordIsNoLeftover(t *testing.T) {
+	for _, name := range []string{undoneFile, begunFile} {
+		t.Run(name, func(t *testing.T) {
+			c, u := asked(t)
+			dir := rollbackWith(t, u, "")
+			put(t, filepath.Join(dir, name), "{")
+			if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
+				t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
+			}
+			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Errorf("--scheduled = %v", err)
+			}
+			if st, _, err := LoadStatus(c.DataDir); err != nil || strings.Contains(st.Error, leftoverNote) {
+				t.Errorf("status = %+v (%v), want no note of a leftover", st, err)
+			}
+		})
+	}
+}
+
+// rollbackOffer puts the service's copy of a rollback point into dataDir.
+func rollbackOffer(t *testing.T, dataDir string) string {
+	t.Helper()
+	path := filepath.Join(dataDir, RollbackName)
+	put(t, path, wholePoint)
+	return path
 }
 
 // asked is a CLI on a host with data, and an Updater that knows its place.

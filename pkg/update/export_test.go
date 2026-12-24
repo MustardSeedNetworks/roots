@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -61,8 +62,66 @@ func (c CLI) RunPrivileged(ctx context.Context, args Args) error {
 	return c.Run(ctx, args)
 }
 
+// RunScheduled is what the timer runs, around u.
+func RunScheduled(ctx context.Context, u *Updater) error {
+	if err := SaveSettings(u.DataDir, Settings{Mode: ModeAutomatic}); err != nil {
+		return err
+	}
+	return CLI{
+		Product: u.Product, Running: u.Running, DataDir: u.DataDir, DataDirTrust: u.DataDirTrust,
+		SetupComplete: func() (bool, error) { return true, nil }, Log: u.log(), Out: io.Discard,
+		updater: func(context.Context, string) (*Updater, error) { return u, nil },
+	}.RunPrivileged(ctx, Args{Scheduled: true})
+}
+
+// HeldBack is the release that u goes by as undone.
+func (u *Updater) HeldBack() (UndoneUpdate, bool) {
+	undone, found := u.undone()
+	return undone.UndoneUpdate, found
+}
+
 // CheckKeptState is checkKeptState.
 var CheckKeptState = checkKeptState
 
 // MakePrivateDir creates a directory as the updater does.
 func MakePrivateDir(path string, trust securedir.Options) error { return makePrivateDir(path, trust) }
+
+// LoggedMethod is a method whose service writes a log.
+type LoggedMethod struct {
+	Method
+	Log interface {
+		String() string
+		WriteString(text string) (int, error)
+	}
+	// Stopping is what the service writes when it is stopped.
+	Stopping string
+	// Unread is why the log cannot be read.
+	Unread error
+}
+
+// Stop implements [Method].
+func (m LoggedMethod) Stop(ctx context.Context) error {
+	_, err := m.Log.WriteString(m.Stopping)
+	return errors.Join(err, m.Method.Stop(ctx))
+}
+
+func (m LoggedMethod) markLog(context.Context) func() readLog {
+	start := len(m.Log.String())
+	return func() readLog {
+		end := len(m.Log.String())
+		return func(ctx context.Context) ([]byte, error) {
+			if _, bounded := ctx.Deadline(); !bounded {
+				return nil, errors.New("reading the log may take for ever")
+			}
+			return []byte(m.Log.String()[start:end]), m.Unread
+		}
+	}
+}
+
+// SetUpdater makes c run u in place of one for the installed package.
+func SetUpdater(c *CLI, u *Updater) {
+	c.updater = func(context.Context, string) (*Updater, error) { return u, nil }
+}
+
+// TakeSame is takeSame.
+var TakeSame = takeSame

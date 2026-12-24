@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
@@ -301,14 +303,25 @@ func readRequest(root *os.Root) (req Request, found bool, err error) {
 }
 
 // dropRequest removes the request an attempt has answered. One that replaced
-// it meanwhile is left for its own attempt.
+// it meanwhile is left for its own attempt: what is removed is what was compared.
 func dropRequest(dataDir string, answered Request) error {
-	current, found, err := PendingRequest(dataDir)
-	if err != nil || !found || current != answered {
-		return err
-	}
-	_, _, err = TakeRequest(dataDir)
+	_, err := takeSame(dataDir, answered)
 	return err
+}
+
+// takeSame removes the waiting request if it is still req.
+func takeSame(dataDir string, req Request) (taken bool, err error) {
+	root, err := OpenDataDir(dataDir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	current, found, err := readRequest(root)
+	if err != nil || !found || current != req {
+		return false, err
+	}
+	err = removeRequest(root)
+	return err == nil, err
 }
 
 // RaiseRequest is what a service calls when its last run has ended: it writes a
@@ -338,6 +351,38 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 		return Request{}, false, err
 	}
 	return raise, true, SaveRequest(dataDir, raise)
+}
+
+// rollbackExpired reports a rollback that was not taken when it was asked for, or
+// one from the future: the clock was set since.
+func (r Request) rollbackExpired() bool {
+	age := time.Since(r.RequestedAt)
+	return r.Action == ActionRollback && (age > rollbackPatience || age < -time.Minute)
+}
+
+// DropExpiredRollback removes a waiting rollback that the verb would refuse for its
+// age, and records that as the last attempt of running. A service calls it whenever
+// it reports on updates: if nothing on the host starts the verb, only the service can
+// say so. It returns [ErrRollbackRefused] if it dropped one, an expected answer.
+//
+// The service must not save a request of its own meanwhile.
+func DropExpiredRollback(dataDir, running string) error {
+	req, found, err := PendingRequest(dataDir)
+	if err != nil || !found || !req.rollbackExpired() {
+		return err
+	}
+	if taken, takeErr := takeSame(dataDir, req); !taken {
+		return takeErr
+	}
+	refused := refusedError{why: "nothing on this computer started it; ask again", cause: ErrRollbackRefused}
+	// A run that is under way, or was cut off, says so. The service cannot hold a lock
+	// against one that starts between this look and the save. Its own outcome then
+	// replaces this at the end.
+	last, _, err := LoadStatus(dataDir)
+	if err != nil || last.Outcome == OutcomeUnsettled {
+		return errors.Join(refused, err)
+	}
+	return errors.Join(refused, SaveStatus(dataDir, StatusFor(time.Now(), running, "", refused)))
 }
 
 // dropInstallRequest removes a saved install request, which an install asked
@@ -380,7 +425,8 @@ const (
 	// not run and does not wait ([ErrRollbackRefused]).
 	OutcomeRollbackRefused Outcome = "rollback_refused"
 	// OutcomeHeld is an automatic run that found only the release an
-	// administrator rolled back.
+	// administrator rolled back, or one whose update was undone
+	// ([LoadUndoneUpdate]).
 	OutcomeHeld Outcome = "held"
 	// OutcomeUnsettled is an update or a rollback under way. One that keeps it
 	// was cut short ([Status.CutShort]).
@@ -396,8 +442,18 @@ type Status struct {
 	At      time.Time `json:"at"`
 	Outcome Outcome   `json:"outcome"`
 	From    string    `json:"from"`
-	To      string    `json:"to,omitempty"`
-	Error   string    `json:"error,omitempty"`
+	// To is the release that is on or, for OutcomeHeld, OutcomeRolledBack and
+	// OutcomeFailed, the one that is not. A failure that came first leaves it empty.
+	To    string `json:"to,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Cause is set for OutcomeRolledBack and OutcomeFailed. For why automatic runs
+	// leave a release alone ask [LoadUndoneUpdate]: the next run replaces this.
+	Cause Cause `json:"cause,omitempty"`
+}
+
+// hasCause reports an outcome that has a cause.
+func (st Status) hasCause() bool {
+	return st.Outcome == OutcomeRolledBack || st.Outcome == OutcomeFailed
 }
 
 // CutShort reports an attempt that started and never ended, by a power failure
@@ -407,15 +463,67 @@ func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
+// withLeftover is st with the reason of [Updater.leftover], or nil, in place of any
+// earlier one. It follows what st says itself, and an attempt that has one is not
+// under way. A failure that said nothing else is none any more once that is gone.
+func (st Status) withLeftover(reason error) Status {
+	own, _, noted := strings.Cut(st.Error, leftoverNote)
+	own = strings.TrimSpace(own)
+	switch {
+	case reason == nil && !noted:
+		return st
+	case reason == nil && own == "" && st.Outcome == OutcomeFailed:
+		return Status{}
+	case reason == nil:
+		st.Error = own
+		return st
+	}
+	if st.Outcome == OutcomeUnsettled {
+		st.At, st.Outcome = time.Now().UTC(), OutcomeFailed
+	}
+	own = clip(own, max(0, maxStatusError-len(reason.Error())-1))
+	st.Error = strings.TrimSpace(own + "\n" + reason.Error())
+	return st
+}
+
+// clip is s without what is past limit bytes, and without half a character.
+func clip(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
+}
+
 // maxStatusError keeps a long error from pushing the file past its cap.
 const maxStatusError = 1 << 10
 
-// SaveStatus records the outcome of an attempt.
+// SaveStatus records the outcome of an attempt. CauseFailed is what no cause means
+// ([LoadStatus]) and is left out, because an earlier release, which can be the one
+// that an update goes back to, refuses a file with a field it does not know.
 func SaveStatus(dataDir string, st Status) error {
-	if len(st.Error) > maxStatusError {
-		st.Error = st.Error[:maxStatusError]
+	if st.Cause == CauseFailed {
+		st.Cause = ""
 	}
+	st.Error = clip(st.Error, maxStatusError)
 	return writeFile(dataDir, StatusName, st)
+}
+
+func removeStatus(dataDir string) error { return removeFile(dataDir, StatusName) }
+
+// removeFile removes name in dataDir if it is there.
+func removeFile(dataDir, name string) error {
+	root, err := OpenDataDir(dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = root.Remove(name); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // LoadStatus reads the last outcome. ok is false when no attempt was made.
@@ -424,6 +532,12 @@ func LoadStatus(dataDir string) (Status, bool, error) {
 	found, err := readFile(dataDir, StatusName, &st)
 	if err != nil || !found {
 		return Status{}, found, err
+	}
+	switch {
+	case !st.hasCause():
+		st.Cause = ""
+	case st.Cause == "":
+		st.Cause = CauseFailed
 	}
 	return st, true, nil
 }
@@ -453,12 +567,16 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return true, decodeStrict(data, filepath.Join(root.Name(), name), v)
+}
+
+func decodeStrict(data []byte, path string, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(v); err != nil {
-		return false, fmt.Errorf("%s is not valid: %w", filepath.Join(root.Name(), name), err)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("%s is not valid: %w", path, err)
 	}
-	return true, nil
+	return nil
 }
 
 // readRegular is the content of the regular file name, of up to limit bytes.
@@ -468,12 +586,16 @@ func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	defer file.Close()
+	return readOpened(file, limit)
+}
+
+func readOpened(file *os.File, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
+		return nil, fmt.Errorf("read %s: %w", file.Name(), err)
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.Join(root.Name(), name), limit)
+		return nil, fmt.Errorf("%s is larger than %d bytes", file.Name(), limit)
 	}
 	return data, nil
 }

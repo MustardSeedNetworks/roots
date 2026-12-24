@@ -338,6 +338,24 @@ func TestTheHolderSaysWhereItListens(t *testing.T) {
 	}
 }
 
+// The service's account writes the record, and its text reaches messages of root's.
+func TestOnlyAFingerprintIsReadAsOne(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	for _, published := range []string{"AB\x1b[31m:CD", "ab:cd", "AB CD"} {
+		if err = lock.Publish(netip.MustParseAddrPort("127.0.0.1:8445"), published); err != nil {
+			t.Fatal(err)
+		}
+		if info, _, probeErr := instance.Probe(dir); probeErr != nil || info.Certificate != "" || info.Port != 8445 {
+			t.Errorf("%q is read as %+v, %v", published, info, probeErr)
+		}
+	}
+}
+
 // An update is checked by the release it replaces. Up to roots 0.76 that one
 // reads the first 64 bytes and takes them for the whole document.
 func TestAnEarlierReleaseStillReadsTheRecord(t *testing.T) {

@@ -76,6 +76,15 @@ func checkOpenedPrivateDir(root *os.Root, dir string, _ securedir.Options) error
 	return nil
 }
 
+// checkOwnFile refuses a file unless uid owns it and nobody else can write to it.
+func checkOwnFile(info fs.FileInfo, uid int) error {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != uid || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is not a file only user %d can write (%v)", info.Name(), uid, info.Mode())
+	}
+	return nil
+}
+
 // ownDir reports whether this process's user owns the directory, whoever else may
 // use it.
 func ownDir(root *os.Root, _ string, _ securedir.Options) bool {

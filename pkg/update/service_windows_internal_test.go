@@ -7,6 +7,7 @@ package update
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 // fakeHandle is a service that moves to the state a control or start asks for.
@@ -27,9 +29,16 @@ type fakeHandle struct {
 	env    []string
 	// ranWith is the environment the service last started with.
 	ranWith []string
+	// ended is the exit code of a service that is stopped.
+	ended     uint32
+	startType uint32
 }
 
-func (f *fakeHandle) Query() (svc.Status, error) { return svc.Status{State: f.state}, nil }
+func (f *fakeHandle) Config() (mgr.Config, error) { return mgr.Config{StartType: f.startType}, nil }
+
+func (f *fakeHandle) Query() (svc.Status, error) {
+	return svc.Status{State: f.state, Win32ExitCode: f.ended}, nil
+}
 
 func (f *fakeHandle) Control(c svc.Cmd) (svc.Status, error) {
 	if c == svc.Stop {
@@ -40,6 +49,9 @@ func (f *fakeHandle) Control(c svc.Cmd) (svc.Status, error) {
 }
 
 func (f *fakeHandle) Start(...string) error {
+	if f.startType == mgr.StartDisabled {
+		return windows.ERROR_SERVICE_DISABLED
+	}
 	f.starts++
 	f.ranWith = f.env
 	f.state = svc.Running
@@ -76,7 +88,39 @@ func TestWindowsServiceStopsAndRestartsARunningService(t *testing.T) {
 	}
 }
 
-func TestWindowsServiceLeavesAStoppedServiceStopped(t *testing.T) {
+func TestWindowsServiceDown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handle fakeHandle
+		want   bool
+	}{
+		"runs":                      {handle: fakeHandle{state: svc.Running, startType: mgr.StartAutomatic}},
+		"stopped by hand":           {handle: fakeHandle{state: svc.Stopped, startType: mgr.StartAutomatic}, want: true},
+		"ended with an error":       {handle: fakeHandle{state: svc.Stopped, startType: mgr.StartAutomatic, ended: uint32(windows.ERROR_PROCESS_ABORTED)}},
+		"Windows is still to start": {handle: fakeHandle{state: svc.Stopped, startType: mgr.StartAutomatic, ended: uint32(windows.ERROR_SERVICE_NEVER_STARTED)}},
+		"only ever by hand":         {handle: fakeHandle{state: svc.Stopped, startType: mgr.StartManual, ended: uint32(windows.ERROR_SERVICE_NEVER_STARTED)}, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, err := controllerFor(&tc.handle).Down(); got != tc.want || err != nil {
+				t.Errorf("Down = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+	if down, err := controllerFor(nil).Down(); down || err != nil {
+		t.Errorf("without a service: %v, %v", down, err)
+	}
+}
+
+func TestWindowsServiceThatIsDisabled(t *testing.T) {
+	c := controllerFor(&fakeHandle{state: svc.Running, startType: mgr.StartDisabled})
+	_, err := c.Down()
+	for _, err := range []error{err, c.Start(t.Context())} {
+		if !errors.Is(err, ErrServiceDisabled) || !strings.Contains(err.Error(), "`sc.exe config Product start= auto`") {
+			t.Errorf("a disabled service: %v", err)
+		}
+	}
+}
+
+func TestWindowsServiceStartsAStoppedService(t *testing.T) {
 	h := &fakeHandle{state: svc.Stopped}
 	c := controllerFor(h)
 	ctx := context.Background()
@@ -86,8 +130,8 @@ func TestWindowsServiceLeavesAStoppedServiceStopped(t *testing.T) {
 	if err := c.Start(ctx); err != nil {
 		t.Fatalf("Start = %v", err)
 	}
-	if h.stops != 0 || h.starts != 0 {
-		t.Fatalf("a stopped service was touched: stops %d, starts %d", h.stops, h.starts)
+	if h.stops != 0 || h.starts != 1 {
+		t.Fatalf("stops %d, starts %d; want one start", h.stops, h.starts)
 	}
 }
 
@@ -159,6 +203,20 @@ func TestWindowsServiceStartsWhatAnEarlierRunStopped(t *testing.T) {
 	}
 	if h.starts != 1 || h.state != svc.Running {
 		t.Fatalf("after Start: starts %d, state %d", h.starts, h.state)
+	}
+}
+
+// Between two packages of an update that was cut off there is no service. Waiting for
+// one that cannot answer would only use up the time.
+func TestWindowsServiceThatWasStoppedAndIsGone(t *testing.T) {
+	c := controllerFor(nil)
+	c.readEnvironment = func() ([]string, error) { return nil, nil }
+	c.Resume(nil)
+	if err := c.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	if err := c.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "not installed any more") {
+		t.Errorf("Start = %v", err)
 	}
 }
 

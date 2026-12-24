@@ -430,6 +430,33 @@ func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
 	}
 }
 
+// One refused for any other reason did not do what was asked, and the run says so.
+func TestCLIScheduledFailsWhenARollbackCannotBeDone(t *testing.T) {
+	t.Parallel()
+	for name, req := range map[string]Request{
+		"none is kept": {RequestedAt: time.Now()},
+		"too old":      {RequestedAt: time.Now().Add(-time.Hour)},
+	} {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		req.Action, req.Trigger, req.By, req.Version = ActionRollback, TriggerRequest, "admin", "1.1.0"
+		if err := SaveRequest(dataDir, req); err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := testCLI(t, dataDir)
+		c.updater = func(context.Context, string) (*Updater, error) {
+			return &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Log: c.Log}, nil
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); err == nil {
+			t.Errorf("%s: Run = nil; want an error", name)
+		}
+		if st, _, err := LoadStatus(dataDir); err != nil || st.Error == "" {
+			t.Errorf("%s: status = %+v (%v); want the reason", name, st, err)
+		}
+		wantNoRequest(t, dataDir)
+	}
+}
+
 // An administrator's request that arrives while the scheduled run looks up
 // the release is never replaced by, or answered as, the automatic install.
 func TestCLIScheduledLeavesARequestMadeMeanwhile(t *testing.T) {
@@ -613,6 +640,58 @@ func TestCLIBlocked(t *testing.T) {
 			}
 		})
 	}
+	t.Run("beside an update under way", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		under := Status{At: time.Now().UTC(), Outcome: OutcomeUnsettled, From: "1.0.0", To: "1.1.0"}
+		if err := SaveStatus(c.DataDir, under); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
+			t.Errorf("Run = %v, want the reason", err)
+		}
+		if st, _, err := LoadStatus(c.DataDir); err != nil || st != under {
+			t.Errorf("outcome = %+v, %v, want that of the update under way", st, err)
+		}
+	})
+	t.Run("while another run holds the lock", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended, err := u.holdRunning()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ended()
+		if err = c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
+			t.Errorf("Run = %v, want the reason", err)
+		}
+		if st, saved, err := LoadStatus(c.DataDir); err != nil || saved {
+			t.Errorf("outcome = %+v, %v, want none beside the other run", st, err)
+		}
+	})
+	t.Run("after a cut that nothing can finish", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		note := leftoverNote + " the record is damaged"
+		if err := SaveStatus(c.DataDir, Status{At: time.Now().UTC(), Outcome: OutcomeFailed, From: "1.0.0", Error: note}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := c.Run(t.Context(), Args{Settle: true}); !errors.Is(err, reason) {
+				t.Errorf("Run = %v, want the reason", err)
+			}
+		}
+		if st, _, err := LoadStatus(c.DataDir); err != nil || st.Error != reason.Error()+"\n"+note {
+			t.Errorf("outcome = %+v, %v, want the reason and then the note", st, err)
+		}
+	})
 	c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "missing"))
 	c.Blocked = reason
 	if err := c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {

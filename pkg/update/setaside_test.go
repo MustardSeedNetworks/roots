@@ -130,8 +130,14 @@ func TestAnUndoneUpdateNeverReplacesTheDataAgain(t *testing.T) {
 							}
 						}
 					}
-					if left := f.leftovers(t); healthy && len(left) != 0 {
-						t.Errorf("left behind %v", left)
+					switch left := f.leftovers(t); {
+					case !healthy:
+					case version == "0.29.0" || version == "0.30.0": // the one that was undone, or a later one
+						if len(left) != 0 {
+							t.Errorf("left behind %v", left)
+						}
+					default:
+						f.assertOnlyTheRecordIsLeft(t)
 					}
 					if point, found, err := update.LoadRollbackPoint(f.dataDir); healthy && (found || err != nil) {
 						t.Errorf("a rollback to the old copy is offered: %+v, %v", point, err)

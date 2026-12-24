@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -76,6 +77,9 @@ type fakeMethod struct {
 	// failStop makes the nth call to Stop (from 1) fail.
 	failStop int
 	stops    int
+	// down is a service that the operator stopped, downErr one that cannot start.
+	down    bool
+	downErr error
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
 }
@@ -119,6 +123,8 @@ func (m *fakeMethod) Start(context.Context) error {
 	return nil
 }
 
+func (m *fakeMethod) Down(context.Context) (bool, error) { return m.down, m.downErr }
+
 func (m *fakeMethod) Restarts(context.Context) (int, error) {
 	if m.restartsErr != nil {
 		return 0, m.restartsErr
@@ -141,6 +147,10 @@ type fixture struct {
 
 func newFixture(t *testing.T, running, latest string) *fixture {
 	t.Helper()
+	// The command listens for an interrupt. What the first listener in a process sets
+	// up must not belong to a synctest bubble, which a fixture is made outside of.
+	_, stop := signal.NotifyContext(t.Context(), os.Interrupt)
+	stop()
 	dataDir := filepath.Join(t.TempDir(), "widget")
 	if err := os.Mkdir(dataDir, 0o750); err != nil {
 		t.Fatal(err)
@@ -214,6 +224,18 @@ func (f *fixture) leftovers(t *testing.T) []string {
 		}
 	}
 	return names
+}
+
+// assertOnlyTheRecordIsLeft is for an update that was undone: the staging
+// directory is gone, and the rollback directory says which release it was.
+func (f *fixture) assertOnlyTheRecordIsLeft(t *testing.T) {
+	t.Helper()
+	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
+		t.Fatalf("left behind %v; want the staging directory removed", left)
+	}
+	if kept, err := os.ReadDir(rollbackDir(f)); err != nil || len(kept) != 1 || kept[0].Name() != "undone.json" {
+		t.Fatalf("the rollback directory holds %v, %v; want which update was undone", kept, err)
+	}
 }
 
 func (f *fixture) assertUntouched(t *testing.T) {
@@ -306,9 +328,7 @@ func TestUpdateRollsBack(t *testing.T) {
 					t.Fatalf("%s after rollback = %q; want the original", name, got)
 				}
 			}
-			if left := f.leftovers(t); len(left) != 0 {
-				t.Fatalf("left behind %v; want the staging directory removed", left)
-			}
+			f.assertOnlyTheRecordIsLeft(t)
 		})
 	}
 }

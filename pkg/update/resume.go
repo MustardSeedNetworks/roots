@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -37,13 +39,15 @@ const (
 	reinstalledName = "reinstalled.json"
 	// serviceName holds the service's environment, which can hold secrets: the
 	// directory it is in is private to administrators.
-	serviceName = "service.json"
+	serviceName = keptsettings.FileName
 )
 
 // attempt is the update a staging directory belongs to.
 type attempt struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Down is a service that was stopped before the update.
+	Down bool `json:"down,omitempty"`
 }
 
 // restoredMark is what restoredName holds.
@@ -108,15 +112,6 @@ func forgetUndo(work string) error {
 	return errors.Join(errors.Join(problems...), syncDirs(work))
 }
 
-// maxServiceBytes bounds the saved environment. Windows documents 1 MiB as the
-// most a registry value should hold, and JSON can write a byte as six.
-const maxServiceBytes = 8 << 20
-
-// serviceSettings is what a package that registers the service again drops.
-type serviceSettings struct {
-	Environment []string `json:"environment"`
-}
-
 // saveService keeps the stopped service's environment in dir until the attempt
 // has ended.
 func (u *Updater) saveService(dir string) error {
@@ -128,12 +123,15 @@ func (u *Updater) saveService(dir string) error {
 	if len(environment) == 0 {
 		return nil
 	}
-	encoded, err := json.Marshal(serviceSettings{Environment: environment})
+	encoded, err := json.Marshal(keptsettings.Settings{Environment: environment})
 	if err != nil {
 		return err
 	}
 	if err = atomicfile.WriteFile(filepath.Join(dir, serviceName), encoded, 0o600); err != nil {
 		return fmt.Errorf("save the service's environment: %w", err)
+	}
+	if err = keptsettings.Point(u.Product.WindowsService, dir); err != nil {
+		return err
 	}
 	u.step()
 	return nil
@@ -173,8 +171,8 @@ func (u *Updater) savedEnvironment(dir string) ([]string, error) {
 		return nil, err
 	}
 	defer root.Close()
-	var saved serviceSettings
-	if _, err = readCapped(root, serviceName, maxServiceBytes, &saved); err != nil {
+	var saved keptsettings.Settings
+	if _, err = readCapped(root, serviceName, keptsettings.MaxBytes, &saved); err != nil {
 		return nil, err
 	}
 	return saved.Environment, nil
@@ -182,7 +180,7 @@ func (u *Updater) savedEnvironment(dir string) ([]string, error) {
 
 // dropService removes the saved environment from dir, and what a cut while it
 // was written left of it.
-func dropService(dir string) error {
+func (u *Updater) dropService(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -193,6 +191,7 @@ func dropService(dir string) error {
 			problems = append(problems, os.Remove(filepath.Join(dir, entry.Name())))
 		}
 	}
+	problems = append(problems, keptsettings.Forget(u.Product.WindowsService, dir))
 	return errors.Join(problems...)
 }
 
@@ -200,7 +199,7 @@ func dropService(dir string) error {
 // longer undo it. The service has its environment again by now. The mark goes
 // last, so that a later run finds what could not be removed.
 func (u *Updater) closeAttempt(work string) error {
-	if err := dropService(work); err != nil {
+	if err := errors.Join(u.dropService(work), u.forgetProgram()); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
@@ -208,6 +207,16 @@ func (u *Updater) closeAttempt(work string) error {
 	}
 	u.step()
 	return nil
+}
+
+// endWork closes the attempt in work and discards the folder, but for the package of
+// running if that is needed for a repair.
+func (u *Updater) endWork(ctx context.Context, log *slog.Logger, work, running string, moved bool) error {
+	closed := u.closeAttempt(work)
+	if closed == nil {
+		u.keepForRepair(ctx, log, filepath.Join(work, running), running)
+	}
+	return errors.Join(closed, discard(work, moved))
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -339,14 +348,16 @@ func (u *Updater) cutShortIn(dir string) bool {
 // it is not up yet. One that is up is given its time first: it may be busy with
 // its data, and stopping it then could cost a release that is in order.
 func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
+	limit := time.Now().Add(StartLimit)
 	err := u.Health(ctx, version)
 	if err != nil {
-		err = u.startHealthy(ctx, version)
+		err = u.startHealthy(ctx, version, limit)
 	}
-	if err != nil {
+	again := !errors.Is(err, errStartSilent) && time.Until(limit) >= cmp.Or(u.HealthTimeout, HealthTimeout)
+	if err != nil && again {
 		// It may run and never answer, and Start leaves one that runs alone.
 		if err = u.stop(ctx); err == nil {
-			err = u.startHealthy(ctx, version)
+			err = u.startHealthy(ctx, version, limit)
 		}
 	}
 	if err != nil {
@@ -370,7 +381,8 @@ func (u *Updater) reinstall(
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {
-		return fmt.Errorf("repair the installation of %s: %w", version, err)
+		// This program and this data belong together, so it runs on without the repair.
+		return errors.Join(fmt.Errorf("repair the installation of %s: %w", version, err), u.Method.Start(ctx))
 	}
 	return nil
 }
@@ -458,19 +470,21 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 				"its data is left as it is, and the copy from before the update is in %s",
 				a.To, a.From, err, filepath.Join(work, stateName))
 		}
+		u.tellUndone(ctx)
 		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		u.stopAgain(ctx, log, a.Down)
 		return "", errors.Join(
-			fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where),
-			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
+			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
 		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
 	}
-	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort)
+	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort, nil)
 }
 
 // endAttempt ends an attempt under running, which someone installed since.
@@ -484,10 +498,12 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}); err != nil {
 		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
 	}
+	u.forgetPassed(ctx, running)
+	u.tellUndone(ctx)
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
-		u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))
 }
 
 // olderDataError is ErrSuperseded for the release of the attempt itself: undoing
