@@ -261,6 +261,27 @@ func TestRollbackWithoutItsPointIsFinished(t *testing.T) {
 	}
 }
 
+// A record of an undone update that nobody can read is no leftover: the next update
+// drops it, and there is nothing for an administrator to do.
+func TestUnreadableRecordIsNoLeftover(t *testing.T) {
+	for _, name := range []string{undoneFile, begunFile} {
+		t.Run(name, func(t *testing.T) {
+			c, u := asked(t)
+			dir := rollbackWith(t, u, "")
+			put(t, filepath.Join(dir, name), "{")
+			if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
+				t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
+			}
+			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Errorf("--scheduled = %v", err)
+			}
+			if st, _, err := LoadStatus(c.DataDir); err != nil || strings.Contains(st.Error, leftoverNote) {
+				t.Errorf("status = %+v (%v), want no note of a leftover", st, err)
+			}
+		})
+	}
+}
+
 // rollbackOffer puts the service's copy of a rollback point into dataDir.
 func rollbackOffer(t *testing.T, dataDir string) string {
 	t.Helper()
