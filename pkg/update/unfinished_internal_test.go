@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -152,8 +153,20 @@ func TestLeftoverWithoutAnAttempt(t *testing.T) {
 	c, u := asked(t)
 	dir := staging(t, u)
 	put(t, filepath.Join(dir, attemptName), "{")
+	around := func() string { // all but the data, where the status is
+		return strings.Join(slices.DeleteFunc(strings.Split(listing(t, u.place), "\n"), func(line string) bool {
+			return strings.Contains(line, filepath.Join("it's here", "data"))
+		}), "\n")
+	}
+	before := around()
 	if err := c.Run(t.Context(), Args{Scheduled: true}); err == nil {
 		t.Error("--scheduled = nil with a leftover")
+	}
+	if after := around(); after != before {
+		t.Errorf("it left something behind:\n%s\nis now\n%s", before, after)
+	}
+	if running, err := u.updateRunning(); running || err != nil {
+		t.Errorf("afterwards an update runs = %v (%v), want the lock free", running, err)
 	}
 	if st, _, err := LoadStatus(c.DataDir); err != nil || st.Outcome != OutcomeFailed || !strings.HasSuffix(st.Error, removeCommand(dir)) {
 		t.Errorf("status = %+v (%v), want a failure that says how to delete %s", st, err, dir)

@@ -332,7 +332,8 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	return printErr
 }
 
-// sayWhatIsLeft logs an update that was cut off and that nothing will finish.
+// sayWhatIsLeft logs an update that was cut off and that nothing will finish. The
+// status leaves it out: it is not known to be from the last update.
 func (c CLI) sayWhatIsLeft() error {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
@@ -347,7 +348,9 @@ func (c CLI) sayWhatIsLeft() error {
 
 // reportDamaged fails if an earlier run was cut off and what it left cannot be read,
 // so that nothing finishes it. The status says so until someone has dealt with it.
-// A run that is under way writes the status itself, and its folders are its own.
+// A run that is under way writes the status itself, and its folders are its own, so
+// nothing is said while one lives. The system lets go of the lock of one that died.
+// The lock's file stays, like after every run: removing it would let two runs in.
 func (c CLI) reportDamaged(ctx context.Context) error {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
@@ -387,6 +390,7 @@ func (c CLI) reportDamaged(ctx context.Context) error {
 
 // noteLeftover is st with what an earlier run left and nobody can read, if there is
 // anything: a newer release installs over it, and it is there whatever came of that.
+// If another run has started since, the next scheduled one adds it.
 func (c CLI) noteLeftover(ctx context.Context, st Status) Status {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
