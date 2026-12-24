@@ -85,6 +85,7 @@ try {
     'Toggle',
     'Tooltip',
     'TrustCertificate',
+    'UndoneUpdateNotice',
     'accessibleName',
     'cx',
     'documentTitle',
