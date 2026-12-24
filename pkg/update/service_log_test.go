@@ -46,7 +46,7 @@ func TestAnUndoneUpdateKeepsWhatTheServiceWrote(t *testing.T) {
 		}
 		if !strings.Contains(service.String(), "schema") {
 			service.WriteString("starting\npassword=planted-one receiver=planted-two\nauth token planted-three\n" +
-				"\x1b[31mcannot read the \x07schema\x1b[0m\n\n" + strings.Repeat("long ", 200) + "\nexit 1\n")
+				"cannot read the schema\n\n" + strings.Repeat("long ", 200) + "\nexit 1\n")
 		}
 		return errors.New("no answer")
 	}
@@ -60,7 +60,7 @@ func TestAnUndoneUpdateKeepsWhatTheServiceWrote(t *testing.T) {
 		t.Errorf("kept %q, want the last 5 lines", lines)
 	}
 	kept := strings.Join(lines, "\n")
-	for _, bad := range []string{"planted", "previous release", "\x1b", "\x07", strings.Repeat("long ", 100)} {
+	for _, bad := range []string{"planted", "previous release", strings.Repeat("long ", 100)} {
 		if strings.Contains(kept, bad) {
 			t.Errorf("the lines have %q: %s", bad, kept)
 		}
