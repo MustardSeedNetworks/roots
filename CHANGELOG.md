@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.77.0](https://github.com/MustardSeedNetworks/roots/compare/v0.76.1...v0.77.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** Lock.SetPort is now Lock.SetAddr, which takes the address the service listens on.
+* **update:** keep the update's own files where only root can write ([#765](https://github.com/MustardSeedNetworks/roots/issues/765))
+
+### Features
+
+* **license:** say when a paid license ends, before and after ([#779](https://github.com/MustardSeedNetworks/roots/issues/779)) ([7aea235](https://github.com/MustardSeedNetworks/roots/commit/7aea235950a7a4706805d12ab8c34674a80a2c9a))
+* run commands on a service's data as the account that owns it ([#763](https://github.com/MustardSeedNetworks/roots/issues/763)) ([cd95789](https://github.com/MustardSeedNetworks/roots/commit/cd95789020c7ba56169ccacf02e68b0f52aa747c))
+* **runas:** name the account that controls a path ([#789](https://github.com/MustardSeedNetworks/roots/issues/789)) ([504993f](https://github.com/MustardSeedNetworks/roots/commit/504993fa149de130a268e9b12648ff5d0f50db24))
+* **runas:** read a file of the service's while still root ([#780](https://github.com/MustardSeedNetworks/roots/issues/780)) ([93b8c5e](https://github.com/MustardSeedNetworks/roots/commit/93b8c5e11ff814293876b8308735cd5ddab284a5))
+* **supportbundle:** scrub a secret in every form it is written ([#806](https://github.com/MustardSeedNetworks/roots/issues/806)) ([09514fc](https://github.com/MustardSeedNetworks/roots/commit/09514fc56c6478732b09dc912d0af7e7760c266f))
+* **update:** ask a service for its health where it listens ([652d59c](https://github.com/MustardSeedNetworks/roots/commit/652d59c6b1a9efd6a94254d091d4fc7c8136af4c))
+* **update:** keep the update's own files where only root can write ([#765](https://github.com/MustardSeedNetworks/roots/issues/765)) ([c4b8bb0](https://github.com/MustardSeedNetworks/roots/commit/c4b8bb0c4efc9a8cd4c67b38a706a7db1ca95940))
+* **update:** look for the provenance under its new name ([#807](https://github.com/MustardSeedNetworks/roots/issues/807)) ([58a94b5](https://github.com/MustardSeedNetworks/roots/commit/58a94b57a42227f176994f433b5212bb9a27ad3e))
+
+
+### Bug Fixes
+
+* **httpserver:** keep serving after a temporary accept error ([#782](https://github.com/MustardSeedNetworks/roots/issues/782)) ([75fda52](https://github.com/MustardSeedNetworks/roots/commit/75fda52693cfea9ab065b5f89a8fbbd649096399))
+* **httpserver:** keep serving after every temporary accept error ([#801](https://github.com/MustardSeedNetworks/roots/issues/801)) ([581662c](https://github.com/MustardSeedNetworks/roots/commit/581662c25b186db8a5fec01fb453163c4be0dfdb))
+* **redact:** log addresses without their credentials ([#803](https://github.com/MustardSeedNetworks/roots/issues/803)) ([81892d7](https://github.com/MustardSeedNetworks/roots/commit/81892d785a184c758102c4f6ed6176d9e9434900))
+* **runas:** read no file through a link on Windows ([#799](https://github.com/MustardSeedNetworks/roots/issues/799)) ([71acef6](https://github.com/MustardSeedNetworks/roots/commit/71acef67b5da3f9780e0e20949ef5ad6de2b7d19))
+* **setupcode:** keep setup reset inside the service's own tree ([#774](https://github.com/MustardSeedNetworks/roots/issues/774)) ([b90b2c5](https://github.com/MustardSeedNetworks/roots/commit/b90b2c5d32abd49bff5edb23c905e931804b506c))
+* **update:** finish an older release's update after going back to it ([#791](https://github.com/MustardSeedNetworks/roots/issues/791)) ([0215734](https://github.com/MustardSeedNetworks/roots/commit/0215734a350ce2ef28d3880637ba38c3d6fa9ea8))
+* **update:** keep a release installed by hand after an undone update ([#804](https://github.com/MustardSeedNetworks/roots/issues/804)) ([708fa3a](https://github.com/MustardSeedNetworks/roots/commit/708fa3a6b88bed59fe6ba560dcf7e5b45a404efd))
+* **update:** keep the service's environment through a cut-off update ([#749](https://github.com/MustardSeedNetworks/roots/issues/749)) ([8c44c7f](https://github.com/MustardSeedNetworks/roots/commit/8c44c7f2f9521d5638820ad7ea0095340bfb1390)), closes [#748](https://github.com/MustardSeedNetworks/roots/issues/748)
+* **update:** leave the service running that the package has started ([#776](https://github.com/MustardSeedNetworks/roots/issues/776)) ([d402059](https://github.com/MustardSeedNetworks/roots/commit/d40205980b9dbabfba233879379c0615142cc444))
+* **update:** let a second update by an older release be rolled back ([#795](https://github.com/MustardSeedNetworks/roots/issues/795)) ([c66c4e1](https://github.com/MustardSeedNetworks/roots/commit/c66c4e129d7ce32b578186bbc5108ac19819df8a)), closes [#793](https://github.com/MustardSeedNetworks/roots/issues/793)
+* **update:** list the installed packages from one thread on Windows ([#810](https://github.com/MustardSeedNetworks/roots/issues/810)) ([8f00814](https://github.com/MustardSeedNetworks/roots/commit/8f008142358649040561201cb84d589c9c35ce85))
+* **update:** never let a rollback wait ([#787](https://github.com/MustardSeedNetworks/roots/issues/787)) ([b51b6e6](https://github.com/MustardSeedNetworks/roots/commit/b51b6e627219c1a450655d8bdbc63c9028a8df26))
+* **update:** read the update files as regular files only ([#767](https://github.com/MustardSeedNetworks/roots/issues/767)) ([cc23d90](https://github.com/MustardSeedNetworks/roots/commit/cc23d902c9029acff205c81ef9ce8b97baf1fdbf))
+* **update:** refuse an update the windows service would not start after ([#777](https://github.com/MustardSeedNetworks/roots/issues/777)) ([3baaa6c](https://github.com/MustardSeedNetworks/roots/commit/3baaa6ce220fda7cfb222a7c5abbce43d6d4c2c3))
+* **update:** say when it cannot tell whether an update was cut off ([#798](https://github.com/MustardSeedNetworks/roots/issues/798)) ([e27177d](https://github.com/MustardSeedNetworks/roots/commit/e27177d9b53b5b41391481795b8b6050e1aee715))
+* **update:** suggest deleting only the updater's own folders ([#809](https://github.com/MustardSeedNetworks/roots/issues/809)) ([10e50c1](https://github.com/MustardSeedNetworks/roots/commit/10e50c18ff78eb62894073616278911de7b9c6e4))
+
+
+### Tests
+
+* **update:** run the macOS recovery steps for a cut-off update ([#751](https://github.com/MustardSeedNetworks/roots/issues/751)) ([4b149b5](https://github.com/MustardSeedNetworks/roots/commit/4b149b51dce359fe0df062a6cf28bb903c7d2398)), closes [#750](https://github.com/MustardSeedNetworks/roots/issues/750)
+
+
+### Continuous Integration
+
+* run Update Cut Off for a release only in the merge queue ([#794](https://github.com/MustardSeedNetworks/roots/issues/794)) ([39dd2c8](https://github.com/MustardSeedNetworks/roots/commit/39dd2c8ce879152c6c546efae8b6536ba14caf6e))
+
 ## [0.76.1](https://github.com/MustardSeedNetworks/roots/compare/v0.76.0...v0.76.1) (2026-12-23)
 
 
