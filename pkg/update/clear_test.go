@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
@@ -53,26 +52,22 @@ func TestUpdateThatIsCutOff(t *testing.T) {
 	for n := range manyFiles {
 		writeFile(t, filepath.Join(f.dataDir, fmt.Sprintf("results-%04d", n)), "results")
 	}
-	first, last := 1, manyFiles-1
+	nth := 1
 	switch where {
 	case "first download":
-		f.updater.Verifier = halfDownload{n: &first}
+		f.updater.Verifier = halfDownload{n: &nth}
 	case "second download":
-		second := 2
-		f.updater.Verifier = halfDownload{n: &second}
+		nth = 2
+		f.updater.Verifier = halfDownload{n: &nth}
 	case "copy", "end of the copy":
-		if where == "copy" {
-			last = manyFiles / 10
-		}
-		go func() {
-			copied := filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "state", fmt.Sprintf("results-%04d", last))
-			for {
-				if found, _ := filepath.Glob(copied); len(found) > 0 {
-					os.Exit(0)
-				}
+		// The names are copied in their order.
+		last := map[string]string{"copy": "results-0040", "end of the copy": "widget.db"}[where]
+		update.SetCopied(f.updater, func() {
+			copied := filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "state", last)
+			if found, _ := filepath.Glob(copied); len(found) > 0 {
+				os.Exit(0)
 			}
-		}()
-		time.AfterFunc(time.Minute, func() { os.Exit(1) })
+		})
 	}
 	_, err := f.updater.Run(t.Context())
 	t.Fatalf("Run = %v, and was not cut off", err)
@@ -110,10 +105,7 @@ func TestWhatACutLeft(t *testing.T) {
 			f.dataDir = filepath.Join(filepath.Dir(left[0]), "widget")
 			f.updater.DataDir, f.method.dataDir = f.dataDir, f.dataDir
 			f.updater.DataDirTrust = update.TestDataDirTrust(t)
-			// The copy may have been over, and the attempt begun: that one is settled.
-			begun := f.unfinished()
-			t.Logf("the attempt had begun: %v", begun)
-			if begun && where != "end of the copy" {
+			if f.unfinished() {
 				t.Error("the attempt counts as begun")
 			}
 			_, _ = f.updater.Run(t.Context())
