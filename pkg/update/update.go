@@ -275,7 +275,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 
 	// A rollback that was cut short is finished instead, and may wait.
 	asked := !unfinished && waiting && pending.Action == ActionRollback
-	if age := time.Since(pending.RequestedAt); asked && (age > rollbackPatience || age < -time.Minute) {
+	if asked && pending.rollbackExpired() {
 		return "", u.refuseWaiting(ErrRollbackRefused,
 			"the request is from "+pending.RequestedAt.Format(time.RFC3339)+"; ask again")
 	}

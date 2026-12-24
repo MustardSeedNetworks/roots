@@ -119,8 +119,9 @@ func (u *Updater) rollbackName() string { return "." + u.Product.Name + "-rollba
 func (u *Updater) rollbackDir() string { return filepath.Join(u.place, u.rollbackName()) }
 
 // keepRollbackPoint turns the finished update's staging directory into the
-// rollback point, replacing the last one. A failure leaves the update
-// installed and only loses the way back, so it is logged, not returned.
+// rollback point, replacing the last one, but never one that a rollback was cut off
+// on and nobody can read. A failure leaves the update installed and only loses the
+// way back, so it is logged, not returned.
 func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
 	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
 	err := errors.Join(
@@ -129,6 +130,9 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work,
 	)
 	if err == nil {
 		err = writePrivate(filepath.Join(work, pointName), point)
+	}
+	if err == nil {
+		err = u.damageIn(u.rollbackDir())
 	}
 	if err == nil {
 		err = os.RemoveAll(u.rollbackDir())

@@ -142,10 +142,19 @@ leave it out.
 **A rollback never waits (2026-12-23).** It discards what was saved since the
 update, so it must not run later, when nobody is looking. One asked for while a
 run or another update is active, or that nothing took for five minutes, is dropped
-and recorded as
-`rollback_refused`, which the UI shows. An install request still waits. A rollback
-that was cut off is finished all the same. A service calls
+and recorded as `rollback_refused`, which the UI shows. The scheduled run ends
+with an error, except when a run or another update was active: then nothing is
+broken. If nothing on the host starts the verb, the service drops the request with
+`DropExpiredRollback` whenever it reports on updates. An install request still
+waits. A rollback that was cut off is finished all the same. A service calls
 `RaiseRequest` when its run ends, which raises only an install.
+
+**An update that was cut off and cannot be read (2026-12-24).** Nothing can
+finish it. `--settle`, and `--scheduled` with nothing else to do, end with an
+error, and the status gives the reason until the folder is gone. A newer release
+still installs over it, or it would keep a security fix away. That update neither
+uses nor deletes what was left, and has its own copy to go back to. If what was
+left is a rollback, no new rollback point is kept while it is there.
 
 **What a rollback keeps, and one that is cut short (2026-12-22).** A product
 names top-level entries of its data directory in `Product.KeepOnRollback` that
