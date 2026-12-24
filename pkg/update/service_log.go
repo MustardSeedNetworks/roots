@@ -137,39 +137,19 @@ var (
 	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
 		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
 		`\x1b[ -/]*[0-~]?`)
-	privateKeyBegin = regexp.MustCompile(`-----BEGIN[ A-Z0-9]*PRIVATE KEY-----`)
 )
 
-// withheld stands for a line that is left out.
-const withheld = "(a line was left out)"
+// withheld stands for the lines when they are left out.
+const withheld = "The log lines are left out because they may contain secrets. Read them in the service log on the host."
 
-// shown is text without terminal codes and other characters that do not show. One
-// can stand inside the name of a credential, which is found only without it, or
-// between two words, which are found only apart. So a line that had any is searched
-// both ways and left out if either finds something.
-func shown(redactor *redact.Redactor, text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		joined, apart := withoutHidden(line, ""), withoutHidden(line, " ")
-		lines[i] = joined
-		if joined == apart || scrub(redactor, joined) == joined && scrub(redactor, apart) == apart {
-			continue
-		}
-		lines[i] = withheld
-		// The lines of a private key are found by its first one.
-		if begin := privateKeyBegin.FindStringIndex(joined); begin != nil && !strings.Contains(joined[begin[1]:], "-----END") {
-			lines[i] += " " + joined[begin[0]:begin[1]]
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-// withoutHidden puts instead in the place of what does not show. Any space is a
-// plain one.
-func withoutHidden(line, instead string) string {
+// withoutHidden is text with instead in the place of terminal codes and other
+// characters that do not show. Any space but a line end is a plain one.
+func withoutHidden(text, instead string) string {
 	var b strings.Builder
-	for _, r := range terminalCode.ReplaceAllString(line, instead) {
+	for _, r := range terminalCode.ReplaceAllString(text, instead) {
 		switch {
+		case r == '\n':
+			b.WriteRune(r)
 		case unicode.IsSpace(r):
 			b.WriteByte(' ')
 		case unicode.IsPrint(r):
@@ -196,7 +176,8 @@ func scrub(redactor *redact.Redactor, text string) string {
 }
 
 // LogLines are the lines an undone update keeps of text, the end of the service's
-// log: the last few, without the secrets that can be recognized. A product's test
+// log: the last few, without the secrets that can be recognized, or one sentence
+// instead if text with terminal codes in it may hold any. A product's test
 // shows with it what goes from the lines it writes itself, and what stays. The
 // service wrote them, and perhaps a peer of it, so nothing in them may steer a
 // terminal.
@@ -204,8 +185,17 @@ func LogLines(redactor *redact.Redactor, text []byte) []string {
 	if redactor == nil {
 		redactor = redact.New(redact.Options{})
 	}
+	// Bytes that are no text do not show either.
+	valid := strings.ToValidUTF8(string(text), "\x00")
+	joined, apart := withoutHidden(valid, ""), withoutHidden(valid, " ")
+	scrubbed := scrub(redactor, joined)
+	// What does not show can stand inside the name of a credential, which is found
+	// only without it, or between two words, which are found only apart.
+	if joined != apart && (scrubbed != joined || scrub(redactor, apart) != apart) {
+		return []string{withheld}
+	}
 	var lines []string
-	for line := range strings.Lines(scrub(redactor, shown(redactor, strings.ToValidUTF8(string(text), "?")))) {
+	for line := range strings.Lines(scrubbed) {
 		runes := []rune(strings.TrimSpace(line))
 		if len(runes) > logLineRunes {
 			runes = append(runes[:logLineRunes-1], '…')

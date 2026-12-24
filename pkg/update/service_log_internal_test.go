@@ -100,20 +100,24 @@ func TestALogLineLosesItsTerminalCodes(t *testing.T) {
 	}
 }
 
-// A line with a secret and something that does not show is left out whole; one
-// without a secret stays readable, colours or not.
-func TestALogLineIsLeftOutOnlyForASecret(t *testing.T) {
-	for line, want := range map[string]string{
-		"before\ndone\x07community PLANT\nafter":                                      "before|" + withheld + "|after",
-		"\x1b[34mcommunity PLANT refused\x1b[0m":                                      withheld,
-		"community PLANT refused":                                                     "community [REDACTED] refused",
-		"community\tPLANT refused\r\n":                                                "community [REDACTED] refused",
-		"\x1b[31mERROR: \x1b[0mlisten tcp 0.0.0.0:8443: bind: address already in use": "ERROR: listen tcp 0.0.0.0:8443: bind: address already in use",
-		"\x1b[31m-----BEGIN RSA " + "PRIVATE KEY-----\x1b[0m\nPLANT/a\nPLANT\n-----END RSA " + "PRIVATE KEY-----\nafter":    withheld + " [REDACTED]|after",
-		"\x1b[31m-----BEGIN " + "PRIVATE KEY-----\\nPLANT/a\\n-----END " + "PRIVATE KEY----- community PLANT\x1b[0m\nafter": withheld + "|after",
+// Text with a secret and something that does not show is left out whole; without a
+// secret it stays readable, colours or not.
+func TestLogLinesAreLeftOutOnlyForASecret(t *testing.T) {
+	begin, end := "-----BEGIN "+"PRIVATE KEY-----", "-----END "+"PRIVATE KEY-----"
+	for text, want := range map[string]string{
+		"before\ndone\x07community PLANT\nafter":             withheld,
+		"done\x07community\nPLANT":                           withheld,
+		"comm\xffunity PLANT":                                withheld,
+		"setup\x1b[0m code:\nPLANT":                          withheld,
+		"\x1b[34mcommunity PLANT refused\x1b[0m":             withheld,
+		"-----BEGIN\x07" + "PRIVATE KEY-----\nPLANT\n" + end: withheld,
+		"\x1b[31m" + begin + "\nPLANT\n" + end + " " + begin + "\x1b[0m\nPLANT\n" + end + "\nafter": withheld,
+		"community PLANT refused":      "community [REDACTED] refused",
+		"community\tPLANT refused\r\n": "community [REDACTED] refused",
+		"\x1b[31mERROR: \x1b[0mlisten tcp 0.0.0.0:8443: bind: address already in use\nstopped": "ERROR: listen tcp 0.0.0.0:8443: bind: address already in use|stopped",
 	} {
-		if got := strings.Join(LogLines(nil, []byte(line)), "|"); got != want {
-			t.Errorf("%q became %q, want %q", line, got, want)
+		if got := strings.Join(LogLines(nil, []byte(text)), "|"); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
 		}
 	}
 }

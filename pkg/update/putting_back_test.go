@@ -53,6 +53,7 @@ func TestPuttingBack(t *testing.T) {
 		"back from a later":   {update.Status{Outcome: update.OutcomeUnsettled, From: "1.10.0", To: "1.9.0"}, "1.9.0"},
 		"back, already there": {update.Status{Outcome: update.OutcomeUnsettled, From: "1.9.0", To: "1.9.0"}, "1.9.0"},
 		"done":                {update.Status{Outcome: update.OutcomeRolledBack, From: "1.10.0", To: "1.9.0"}, ""},
+		"with a v":            {update.Status{Outcome: update.OutcomeUnsettled, From: "v1.9.0", To: "1.9.0"}, "1.9.0"},
 		"not a version":       {update.Status{Outcome: update.OutcomeUnsettled, From: "dev", To: "1.9.0"}, ""},
 		"no target":           {update.Status{Outcome: update.OutcomeUnsettled, From: "1.9.0"}, ""},
 	} {

@@ -463,12 +463,14 @@ func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
-// PuttingBack reports the release that is going back in place of a later one,
-// after an update that failed or for a rollback that was asked for. The service is
-// down meanwhile, for minutes if there is much data. It is not reported before the
-// data starts to go back, nor for a rollback that failed.
+// PuttingBack reports the release that is going back, after an update that failed or
+// for a rollback that was asked for. It is older than the one it replaces, or the
+// same if that one is back already; versions that cannot be compared report nothing.
+// The service is down meanwhile, for minutes if there is much data. It is not
+// reported before the data starts to go back, nor for a rollback that failed.
 func (st Status) PuttingBack() (version string, ok bool) {
-	if st.Outcome != OutcomeUnsettled || st.To == "" || st.To != st.From && !Newer(st.From, st.To) {
+	same := strings.TrimPrefix(st.To, "v") == strings.TrimPrefix(st.From, "v")
+	if st.Outcome != OutcomeUnsettled || st.To == "" || !same && !Newer(st.From, st.To) {
 		return "", false
 	}
 	return st.To, true
