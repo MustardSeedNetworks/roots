@@ -176,6 +176,8 @@ type Updater struct {
 	oneByOne bool
 	// fault, for tests, makes keeping a copy at path fail.
 	fault func(path string) error
+	// copied, for tests, is called after each entry of the state's copy.
+	copied func()
 	// freeSpace replaces the question to the file system, for tests.
 	freeSpace func(place string) (uint64, error)
 	// noExchange makes the swap itself fail, once everything for it is ready, as
@@ -382,7 +384,11 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), removeDisposable(work, u.DataDirTrust))
 	}
 	state := filepath.Join(work, stateName)
-	if err = CopyState(u.DataDir, state, u.Product.KeepOnRollback...); err != nil {
+	copied := u.copied
+	if copied == nil {
+		copied = func() {}
+	}
+	if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
 		takeBack()
 		return "", errors.Join(
 			fmt.Errorf("copy the state directory: %w", err), removeDisposable(work, u.DataDirTrust), u.Method.Start(ctx))
