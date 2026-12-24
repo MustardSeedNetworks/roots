@@ -1,0 +1,30 @@
+name: Proof
+on:
+  push:
+    branches: [proof/one-entry]
+permissions:
+  contents: read
+jobs:
+  suite:
+    name: full suite (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@8e8b0e42254a572bd4aefb1fbb0c271e4aa6aacf # v1.34.0
+      - name: Run everything
+        shell: bash
+        run: |
+          set -e
+          git checkout -q HEAD~1
+          git log --oneline -1
+          go vet ./...
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./pkg/update/...
+          go test -race -timeout 50m ./...
