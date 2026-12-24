@@ -69,7 +69,7 @@ func msiFixture(t *testing.T, pkg fakeInstaller, runs ...msiRun) (msiMethod, *[]
 		}
 		return nil, exitError(t, result.exit)
 	}
-	return msiMethod{windowsMethod: windowsMethod{name: "widget", exe: exe}, run: run, installer: pkg}, &calls
+	return msiMethod{windowsMethod: windowsMethod{name: "widget", exe: exe}, run: run, installer: pkg, running: "v1.2.0"}, &calls
 }
 
 // exitError is the error of a command that exits with code, nil for 0. Only
@@ -238,6 +238,47 @@ func TestMSIFailurePutsTheExecutableBack(t *testing.T) {
 	}
 	if got := installedExe(t, m); got != "old" {
 		t.Errorf("installed %q, want the old executable", got)
+	}
+}
+
+// Until the package is on, a record says which program belongs there. Undoing the
+// update moves the newer one aside, and the record keeps naming the older one, and
+// the firewall rule as it was before the first package went.
+func TestMSIRecordsTheProgramUntilTheUpdateIsOver(t *testing.T) {
+	for _, firewall := range []bool{false, true} {
+		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: firewall},
+			msiRun{exe: "new"}, msiRun{}, msiRun{exe: "previous"})
+		want := programRecord{Version: "1.2.0", File: "widget.exe.old", Firewall: firewall}
+		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatal(err)
+		}
+		if got, found, err := readProgramRecord(m.exe); got != want || !found || err != nil {
+			t.Fatalf("record = %+v, %v (%v), want %+v", got, found, err, want)
+		}
+		m.running = "1.3.0" // another run of the verb undoes it, after a start
+		m.installer = fakeInstaller{installed: []string{fakeProductCode}, firewall: !firewall}
+		if err := m.Reapply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatal(err)
+		}
+		if got, _, err := readProgramRecord(m.exe); got != want || err != nil {
+			t.Errorf("record while undoing = %+v (%v), want %+v", got, err, want)
+		}
+		if old, err := os.ReadFile(m.exe + ".old"); err != nil || string(old) != "old" {
+			t.Errorf("the recorded program is %q (%v)", old, err)
+		}
+		if last := (*calls)[2]; strings.Contains(last, " FIREWALL=1") != firewall {
+			t.Errorf("firewall was %v, and the package went on with %q", firewall, last)
+		}
+		if !m.HasService() {
+			t.Error("a removed service counts as none while the update is unfinished")
+		}
+		if err := m.ForgetProgram(); err != nil {
+			t.Fatal(err)
+		}
+		removeOldBinaries(m.exe)
+		if left, err := filepath.Glob(m.exe + ".old*"); err != nil || len(left) != 0 || m.HasService() {
+			t.Errorf("left once it is over: %v (%v)", left, err)
+		}
 	}
 }
 

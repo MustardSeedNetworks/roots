@@ -201,7 +201,7 @@ func dropService(dir string) error {
 // longer undo it. The service has its environment again by now. The mark goes
 // last, so that a later run finds what could not be removed.
 func (u *Updater) closeAttempt(work string) error {
-	if err := dropService(work); err != nil {
+	if err := errors.Join(dropService(work), u.forgetProgram()); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
