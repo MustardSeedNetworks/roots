@@ -243,6 +243,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
+		u.clearDisposable()
 	}
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
@@ -359,13 +360,13 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if err = u.checkServiceDirs(ctx); err != nil {
 		return "", err
 	}
-	work, err = u.stagingDir()
+	work, err = u.stagingDir(attempt{From: from, To: to})
 	if err != nil {
 		return "", err
 	}
 	artifacts, err := u.fetch(ctx, work, to, from)
 	if err != nil {
-		return "", errors.Join(err, os.RemoveAll(work))
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	next, previous := artifacts[0], artifacts[1]
 	log.InfoContext(ctx, "update verified", "event", "update.verified")
@@ -378,13 +379,13 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	takeBack := u.begin(ctx, to)
 	if err = u.stop(ctx); err != nil {
 		takeBack()
-		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
+		return "", errors.Join(fmt.Errorf("stop the service: %w", err), removeDisposable(work, u.DataDirTrust))
 	}
 	state := filepath.Join(work, stateName)
 	if err = CopyState(u.DataDir, state, u.Product.KeepOnRollback...); err != nil {
 		takeBack()
 		return "", errors.Join(
-			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
+			fmt.Errorf("copy the state directory: %w", err), removeDisposable(work, u.DataDirTrust), u.Method.Start(ctx))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
 	if err = u.markAttempt(work, attempt{From: from, To: to}); err == nil {
@@ -393,7 +394,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if err != nil {
 		takeBack()
 		return "", errors.Join(
-			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
+			fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust), u.Method.Start(ctx))
 	}
 	failed := u.markLog(ctx)
 	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
@@ -455,7 +456,7 @@ func (u *Updater) undoFailed(
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	outcome = errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+	outcome = errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), u.discard(work, moved))
 	u.keepLog(ctx, written)
 	return outcome
 }

@@ -105,11 +105,14 @@ type hold struct {
 	Version string `json:"version"`
 }
 
-// stagingDir creates this attempt's private directory.
-func (u *Updater) stagingDir() (string, error) {
+// stagingDir creates the private directory of a, which has not started yet.
+func (u *Updater) stagingDir(a attempt) (string, error) {
 	dir := filepath.Join(u.place, u.stagingPrefix()+rand.Text())
 	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
 		return "", fmt.Errorf("create the staging directory: %w", err)
+	}
+	if err := markDisposable(dir, a); err != nil {
+		return "", errors.Join(fmt.Errorf("mark the staging directory: %w", err), removeDisposable(dir, u.DataDirTrust))
 	}
 	return dir, nil
 }

@@ -304,6 +304,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	}
 	if trigger == TriggerNone {
 		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
+		c.clearDisposable()
 		return c.reportDamaged(ctx)
 	}
 	if trigger == TriggerRequest {
@@ -363,6 +364,7 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		if err := c.sayWhatIsLeft(); err != nil {
 			return err
 		}
+		c.clearDisposable()
 		return c.reportDamaged(ctx)
 	}
 	// The one that is under way looks unfinished too, and it holds the lock.
@@ -390,6 +392,20 @@ func (c CLI) sayWhatIsLeft() error {
 		u.leftAlone(dir)
 	}
 	return nil
+}
+
+// clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
+// does nothing while another run is under way.
+func (c CLI) clearDisposable() {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return
+	}
+	u.Log = c.Log
+	if ended, lockErr := u.holdRunning(); lockErr == nil {
+		defer ended()
+		u.clearDisposable()
+	}
 }
 
 // reportDamaged fails if an earlier run was cut off and what it left cannot be read,

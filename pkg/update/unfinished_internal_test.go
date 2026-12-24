@@ -49,7 +49,7 @@ func put(t *testing.T, path, content string) {
 
 func staging(t *testing.T, u *Updater) string {
 	t.Helper()
-	dir, err := u.stagingDir()
+	dir, err := u.stagingDir(attempt{From: "1.2.0", To: "1.3.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
