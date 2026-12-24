@@ -207,6 +207,16 @@ func (u *Updater) closeAttempt(work string) error {
 	return nil
 }
 
+// endWork closes the attempt in work and discards the folder, but for the package of
+// running if that is needed for a repair.
+func (u *Updater) endWork(ctx context.Context, log *slog.Logger, work, running string, moved bool) error {
+	closed := u.closeAttempt(work)
+	if closed == nil {
+		u.keepForRepair(ctx, log, filepath.Join(work, running), running)
+	}
+	return errors.Join(closed, discard(work, moved))
+}
+
 // errUpdateCutShort is the failure of an update whose own went with the run
 // that was cut short.
 var errUpdateCutShort = errors.New("it was cut short before the new release was healthy")
@@ -465,7 +475,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
-			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
@@ -490,7 +500,7 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
-		u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))
 }
 
 // olderDataError is ErrSuperseded for the release of the attempt itself: undoing

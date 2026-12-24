@@ -152,9 +152,11 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 		}
 		c.tidyPrograms(exe)
 	}
-	switch {
-	case args.ModeSet:
+	if args.ModeSet {
 		return c.configure(args)
+	}
+	defer c.oneEntry(ctx)
+	switch {
 	case args.Settle:
 		return c.settleOnly(ctx)
 	case args.Scheduled:

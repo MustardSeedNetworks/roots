@@ -330,6 +330,20 @@ unfinished, so it never undoes an install by hand or an uninstall, and nothing
 if its own version is not the recorded one. The event log then says what to do.
 The record goes when the update or the rollback is over.
 
+Windows Installer undoes a removal that was cut off, so the release that was
+being removed is on record again beside the one that runs, and Settings > Apps
+lists both. At the end of every run without an unfinished update, the verb
+removes the other entry the way an upgrade does. The installed release has to be
+on record, healthy, and its package at hand and verified; that package is kept in
+the verb's own folder while there are two entries, and never more than one. If
+the program, the service, a task, the firewall rule, the certificate's trust or
+the entry of the installed release is gone afterwards, its package goes on again.
+What was there, and the service's environment, is written down before the removal
+and forgotten once all of it is there again, so a run after a cut still knows
+what to repair. That run first has Windows Installer undo what was cut off, or the
+entry would come back later. A failure is only logged, and the next run tries
+again. After three tries it says once what is missing and leaves it.
+
 This is proven by ending the update's processes, which is not a power cut: what
 Windows had not yet written to the disk survives the one and not the other. The
 record and the program that is put back are flushed before the step that relies
