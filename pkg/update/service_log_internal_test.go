@@ -112,9 +112,13 @@ func TestLogLinesAreLeftOutOnlyForASecret(t *testing.T) {
 		"\x1b[34mcommunity PLANT refused\x1b[0m":             withheld,
 		"-----BEGIN\x07" + "PRIVATE KEY-----\nPLANT\n" + end: withheld,
 		"\x1b[31m" + begin + "\nPLANT\n" + end + " " + begin + "\x1b[0m\nPLANT\n" + end + "\nafter": withheld,
-		"community PLANT refused":      "community [REDACTED] refused",
-		"community\tPLANT refused\r\n": "community [REDACTED] refused",
-		"\x1b[31mERROR: \x1b[0mlisten tcp 0.0.0.0:8443: bind: address already in use\nstopped": "ERROR: listen tcp 0.0.0.0:8443: bind: address already in use|stopped",
+		`level=ERROR error="refused\ncommunity PLANT"`:                                              withheld,
+		`{"error":"refused\u0007password=PLANT"}`:                                                   withheld,
+		`level=ERROR error="refused\nbind: address in use"`:                                         `level=ERROR error="refused\nbind: address in use"`,
+		`msg="failed\nsee C:\\temp\\new" community PLANT`:                                           `msg="failed\nsee C:\\temp\\new" community [REDACTED]`,
+		"community PLANT refused":                                                                   "community [REDACTED] refused",
+		"community\tPLANT refused\r\n":                                                              "community [REDACTED] refused",
+		"\x1b[31mERROR: \x1b[0mlisten tcp 0.0.0.0:8443: bind: address already in use\nstopped":      "ERROR: listen tcp 0.0.0.0:8443: bind: address already in use|stopped",
 	} {
 		if got := strings.Join(LogLines(nil, []byte(text)), "|"); got != want {
 			t.Errorf("%q became %q, want %q", text, got, want)

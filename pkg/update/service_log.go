@@ -137,6 +137,9 @@ var (
 	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
 		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
 		`\x1b[ -/]*[0-~]?`)
+	// writtenCode is a line end or another character that does not show, as a
+	// structured log writes it.
+	writtenCode = regexp.MustCompile(`\\(?:[abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4})`)
 )
 
 // withheld stands for the lines when they are left out.
@@ -177,7 +180,7 @@ func scrub(redactor *redact.Redactor, text string) string {
 
 // LogLines are the lines an undone update keeps of text, the end of the service's
 // log: the last few, without the secrets that can be recognized, or one sentence
-// instead if text with terminal codes in it may hold any. A product's test
+// instead if what does not show may hide any. A product's test
 // shows with it what goes from the lines it writes itself, and what stays. The
 // service wrote them, and perhaps a peer of it, so nothing in them may steer a
 // terminal.
@@ -192,6 +195,10 @@ func LogLines(redactor *redact.Redactor, text []byte) []string {
 	// What does not show can stand inside the name of a credential, which is found
 	// only without it, or between two words, which are found only apart.
 	if joined != apart && (scrubbed != joined || scrub(redactor, apart) != apart) {
+		return []string{withheld}
+	}
+	// The letter of a written one runs into the word after it.
+	if scrub(redactor, writtenCode.ReplaceAllString(joined, " ")) != writtenCode.ReplaceAllString(scrubbed, " ") {
 		return []string{withheld}
 	}
 	var lines []string
