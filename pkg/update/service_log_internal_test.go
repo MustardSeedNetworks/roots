@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func appendFile(t *testing.T, path, text string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSystemdAsksTheJournalForTheTimeBetween(t *testing.T) {
+	asks := regexp.MustCompile(`^journalctl \S+ --since=@(\d+\.\d{6}) --until=@(\d+\.\d{6}) --lines=20 --output=cat --no-pager --quiet$`)
+	for own, want := range map[string]string{"line\n": "line\n", "": "it did not run\n"} {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			s := systemd{unit: "widget", run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				asked := name + " " + strings.Join(args, " ")
+				if m := asks.FindStringSubmatch(asked); m == nil ||
+					"@"+m[1] != journalTime(start) || "@"+m[2] != journalTime(start.Add(time.Minute)) {
+					t.Errorf("asked %q", asked)
+				}
+				switch args[0] {
+				case "_SYSTEMD_UNIT=widget.service":
+					return []byte(own), nil
+				case "--unit=widget":
+					return []byte("it did not run\n"), nil
+				}
+				return nil, errors.New("unexpected: " + asked)
+			}}
+			failed := s.markLog(t.Context())
+			time.Sleep(time.Minute)
+			read := failed()
+			time.Sleep(time.Minute) // the previous release is back
+			if out, err := read(t.Context()); err != nil || string(out) != want {
+				t.Errorf("read %q, %v; want %q", out, err, want)
+			}
+		})
+	}
+}
+
+func TestALogLineLosesItsSecrets(t *testing.T) {
+	for _, line := range []string{
+		"GET https://host/x?token=PLANT&a=b", "https://u:PLANT@host/x", "posting to https://hooks.example/T0/PLANT: 404",
+		"setup code: PLANT-1234", "the setup code is PLANT-1234", "setup_code=PLANT", `{"setupCode":"PLANT"}`,
+		`msg="setup code written" path=/var/lib/PLANT/setup-code`, "read it in /var/lib/widget/auth-setup/PLANT", `in C:\ProgramData\Widget\setup\PLANT`, "recovery code PLANT", "MSN1.PLANTabc.PLANTsig",
+		"license key PLANT refused", "license_key=PLANT", "community PLANT refused", "communities=[PLANT PLANT2]",
+		`"community": "PLANT"`, "SNMP v2c PLANT@10.0.0.1", "csrf token PLANT", "Cookie: session=PLANT", "wpa_psk=PLANT",
+		"pre-shared key PLANT", "accepted msn_PLANT0123456789abcdef",
+	} {
+		if got := lastLines(nil, []byte(line)); len(got) != 1 || strings.Contains(got[0], "PLANT") {
+			t.Errorf("%q became %q", line, got)
+		}
+	}
+	for _, line := range []string{
+		"listen tcp 0.0.0.0:8443: bind: address already in use", "open /var/lib/widget/widget.db: permission denied",
+		"migration 54: no such column: samples.rssi", "panic: runtime error: index out of range [3] with length 3",
+	} {
+		if got := lastLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
+			t.Errorf("%q became %q", line, got)
+		}
+	}
+}
+
+// What no rule can know gets through. Only who may install updates is shown the
+// lines, and that is what protects these.
+func TestALogLineKeepsWhatNothingNames(t *testing.T) {
+	for _, line := range []string{
+		"cannot join with correct-horse-battery-staple", // a passphrase of words
+		"Zm9v/YmFy/cXV4/Zm9v/YmFy/cXV4",                 // a line of a PEM body can be like this
+	} {
+		if got := lastLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
+			t.Errorf("%q became %q: the documented limit is not one any more", line, got)
+		}
+	}
+}
+
+// launchd's file comes after the product's own: a crash is in there.
+func TestLaunchdReadsBothLogs(t *testing.T) {
+	dir := t.TempDir()
+	own, caught := filepath.Join(dir, "widget.log"), filepath.Join(dir, "widget.error.log")
+	m := darwinMethod{plist: "/widget.plist", log: own, run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if got := name + " " + strings.Join(args, " "); got != "plutil -extract StandardErrorPath raw -o - /widget.plist" {
+			return nil, errors.New("unexpected: " + got)
+		}
+		return []byte(caught + "\n"), nil
+	}}
+	appendFile(t, own, "before\n")
+	failed := m.markLog(t.Context()) // the other file is not there yet
+	appendFile(t, own, "after\n")
+	appendFile(t, caught, "panic\n")
+	read := failed()
+	if err := os.Remove(own); err != nil { // going back can do that
+		t.Fatal(err)
+	}
+	text, err := read(t.Context())
+	if got := strings.Join(lastLines(nil, text), ","); err != nil || got != "after,panic" {
+		t.Errorf("read %q, %v; want after,panic", got, err)
+	}
+}
+
+func TestAFileLogIsReadFromTheMark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "widget.log")
+	appendFile(t, path, strings.Repeat("an earlier line\n", 10))
+	failed := markFiles(path, "")
+	expect := func(want string) {
+		t.Helper()
+		text, err := failed()(t.Context())
+		if got := strings.Join(lastLines(nil, text), ","); err != nil || got != want {
+			t.Errorf("read %q, %v; want %q", got, err, want)
+		}
+	}
+	expect("")
+	appendFile(t, path, "one\ntwo\n")
+	expect("one,two")
+	if err := os.WriteFile(path, []byte("started anew\n"), 0o600); err != nil { // rotated
+		t.Fatal(err)
+	}
+	expect("started anew")
+	appendFile(t, path, strings.Repeat("x", 2*logWindow)+"\nthe end\n")
+	expect("the end")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	expect("")
+}
+
+// Old lines do not pass for new ones when the file could not be read at the mark.
+func TestAFileThatCouldNotBeMarkedIsLeftOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "widget.log")
+	if err := os.Mkdir(path, 0o700); err != nil { // no file, so it is not read
+		t.Fatal(err)
+	}
+	failed := markFiles(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	appendFile(t, path, "an earlier line\n")
+	if text, err := failed()(t.Context()); len(lastLines(nil, text)) != 0 || err == nil {
+		t.Errorf("read %q, %v; want nothing and why", text, err)
+	}
+}
+
+func TestACancelledRunReadsNoLog(t *testing.T) {
+	u := &Updater{Product: Product{Name: "widget"}, DataDir: t.TempDir(), DataDirTrust: testDataDirTrust(t), place: t.TempDir()}
+	if err := u.holdUndone(t.Context(), "0.29.0", errors.New("no answer")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	u.keepLog(ctx, func(context.Context) ([]byte, error) {
+		t.Error("the log was read")
+		return nil, nil
+	})
+}

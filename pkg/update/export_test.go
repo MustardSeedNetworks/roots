@@ -85,3 +85,35 @@ var CheckKeptState = checkKeptState
 
 // MakePrivateDir creates a directory as the updater does.
 func MakePrivateDir(path string, trust securedir.Options) error { return makePrivateDir(path, trust) }
+
+// LoggedMethod is a method whose service writes a log.
+type LoggedMethod struct {
+	Method
+	Log interface {
+		String() string
+		WriteString(text string) (int, error)
+	}
+	// Stopping is what the service writes when it is stopped.
+	Stopping string
+	// Unread is why the log cannot be read.
+	Unread error
+}
+
+// Stop implements [Method].
+func (m LoggedMethod) Stop(ctx context.Context) error {
+	_, err := m.Log.WriteString(m.Stopping)
+	return errors.Join(err, m.Method.Stop(ctx))
+}
+
+func (m LoggedMethod) markLog(context.Context) func() readLog {
+	start := len(m.Log.String())
+	return func() readLog {
+		end := len(m.Log.String())
+		return func(ctx context.Context) ([]byte, error) {
+			if _, bounded := ctx.Deadline(); !bounded {
+				return nil, errors.New("reading the log may take for ever")
+			}
+			return []byte(m.Log.String()[start:end]), m.Unread
+		}
+	}
+}

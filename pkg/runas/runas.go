@@ -107,6 +107,32 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// ReadTail reads what the file at path has after its first from bytes, or the last
+// limit bytes of that, for a log. If the file is shorter than from it was started
+// anew, and all of it counts. end is how long the file is. What [ReadFile] says of
+// the path goes here too.
+func ReadTail(path string, from, limit int64) (data []byte, end int64, err error) {
+	if from < 0 || limit < 0 {
+		return nil, 0, fmt.Errorf("runas: read %s: %d bytes after %d", path, limit, from)
+	}
+	file, err := openFile(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	end = info.Size()
+	if end < from {
+		from = 0
+	}
+	from = max(from, end-limit)
+	data, err = io.ReadAll(io.NewSectionReader(file, from, end-from))
+	return data, end, err
+}
+
 // regular returns file if it is a regular one that own accepts, and closes it
 // otherwise.
 func regular(path string, file *os.File, own func(os.FileInfo) bool) (*os.File, error) {

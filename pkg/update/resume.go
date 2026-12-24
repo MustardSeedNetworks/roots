@@ -474,7 +474,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	if err != nil {
 		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
 	}
-	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort)
+	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort, nil)
 }
 
 // endAttempt ends an attempt under running, which someone installed since.
