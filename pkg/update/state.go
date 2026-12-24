@@ -29,6 +29,11 @@ import (
 // named in leaveOut are not copied ([Product.KeepOnRollback]); one that is a
 // link is refused.
 func CopyState(src, dst string, leaveOut ...string) error {
+	return copyState(src, dst, leaveOut, func() {})
+}
+
+// copyState calls step after each entry.
+func copyState(src, dst string, leaveOut []string, step func()) error {
 	srcRoot, err := OpenDataDir(src)
 	if err != nil {
 		return err
@@ -53,7 +58,7 @@ func CopyState(src, dst string, leaveOut ...string) error {
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
 		return name == RunLockName || name == MixedName || name == LiveName || slices.Contains(leaveOut, name)
-	}, func() {})
+	}, step)
 }
 
 // copyEntries copies everything in src into dst except the top-level entries
