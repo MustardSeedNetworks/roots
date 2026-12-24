@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,5 +177,61 @@ func TestCLIReset(t *testing.T) {
 	}
 	if _, err := os.Stat(target); err != nil {
 		t.Fatalf("Reset followed the link: %v", err)
+	}
+}
+
+func TestCLIResetRestoresAccess(t *testing.T) {
+	refused := errors.New("state can be changed by somebody else")
+	for name, tc := range map[string]struct {
+		dir      string
+		restored []string
+		err      error
+		want     string
+	}{
+		"a file changed":                     {restored: []string{"state"}, want: "Restored the access of state for the "},
+		"nothing to change":                  {},
+		"refused":                            {err: refused},
+		"the code directory cannot be found": {dir: "none", restored: []string{"state"}, want: "Restored the access of state for the "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var opened string
+			c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
+			failed := tc.err
+			c.RestoreAccess = func() ([]string, error) { return tc.restored, failed }
+			var reported error
+			c.report = func(_ string, cause error) { reported = cause }
+			lost := errors.New("no data directory")
+			if tc.dir != "" {
+				c.Dir = func() (string, error) { return "", lost }
+				tc.err = lost
+			}
+			var out bytes.Buffer
+			if err := c.Reset(t.Context(), &out, nil); !errors.Is(err, tc.err) || tc.err == nil && err != nil {
+				t.Errorf("Reset = %v; want %v", err, tc.err)
+			}
+			if !errors.Is(reported, failed) || failed == nil && reported != nil {
+				t.Errorf("reported %v; want %v", reported, failed)
+			}
+			if !strings.HasPrefix(out.String(), tc.want) || tc.want == "" && out.Len() != 0 {
+				t.Errorf("printed %q; want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+// A product's Dir refuses a data directory over the very file that is restored.
+func TestCLIResetRestoresAccessFirst(t *testing.T) {
+	var opened string
+	c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
+	dir, restored := c.Dir, false
+	c.RestoreAccess = func() ([]string, error) { restored = true; return nil, nil }
+	c.Dir = func() (string, error) {
+		if !restored {
+			return "", errors.New("a file can be changed by somebody else")
+		}
+		return dir()
+	}
+	if err := c.Reset(t.Context(), io.Discard, nil); err != nil {
+		t.Errorf("Reset = %v", err)
 	}
 }

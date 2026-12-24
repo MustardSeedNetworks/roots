@@ -247,3 +247,28 @@ func TestParseACERejectsTruncatedInput(t *testing.T) {
 		}
 	}
 }
+
+// Whoever else can change a file, and nothing for one checkObject accepts.
+func TestOthers(t *testing.T) {
+	for _, tc := range []struct {
+		name, sddl string
+		want       []string
+		wantErr    error
+	}{
+		{name: "nobody", sddl: "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"},
+		{name: "readers do not count", sddl: "O:BAD:P(A;;FA;;;SY)(A;;FR;;;BU)"},
+		{name: "a user beside the trusted ones", sddl: "O:BAD:P(A;;FA;;;SY)(A;;FA;;;" + someUser + ")", want: []string{someUser}},
+		{name: "owner and grantee once", sddl: "O:" + someUser + "D:P(A;;FA;;;" + someUser + ")", want: []string{someUser}},
+		{name: "owner alone", sddl: "O:" + someUser + "D:P(A;;FA;;;SY)", want: []string{someUser}},
+		{name: "every one of several", sddl: "O:BAD:P(A;;FA;;;" + someUser + ")(A;;FW;;;BU)", want: []string{someUser, "S-1-5-32-545"}},
+		{name: "a denial is not access", sddl: "O:BAD:P(D;;FA;;;" + someUser + ")(A;;FA;;;SY)"},
+		{name: "NULL DACL", sddl: "O:BA", wantErr: ErrUnsafeAccess},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := mustTrust(t).others(parseSDDL(t, tc.sddl))
+			if !slices.Equal(got, tc.want) || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got %v, %v; want %v, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}

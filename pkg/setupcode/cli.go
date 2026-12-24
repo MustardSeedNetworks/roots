@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/openurl"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 var (
@@ -90,12 +91,21 @@ type CLI struct {
 	// Claimed reports whether the installed service has its administrator.
 	Claimed func() (bool, error)
 
+	// RestoreAccess, when set, is [securedir.RestoreAccess] over the files that
+	// the product's own commands write where its service keeps them. Reset calls
+	// it, because the service refuses to start over a file a command left open to
+	// the account of whoever ran it. It returns the names it changed. On Windows
+	// Reset also writes its refusal to the Application event log: an installer
+	// started by hand keeps no log and shows only that the service did not start.
+	RestoreAccess func() ([]string, error)
+
 	// Open shows the link in the console user's browser; nil means
 	// [openurl.Open].
 	Open func(ctx context.Context, url string) error
 
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	now    func() time.Time
+	sleep  func(context.Context, time.Duration) error
+	report func(program string, cause error)
 }
 
 // pollInterval is how often Link looks for the code while it waits.
@@ -209,11 +219,43 @@ func freshLink(path, host string, port uint16, since time.Time) (string, error) 
 // installer runs it while the service is stopped, which repairs a directory
 // an earlier manual run left with the wrong owner (FR-F6). The directory only
 // ever holds the one-time code, which the service replaces when it starts.
+//
+// It then calls RestoreAccess, whether or not the directory could be removed.
 func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	flags := flag.NewFlagSet(c.Program+" setup reset", flag.ContinueOnError)
 	if help, err := parse(flags, w, args); help || err != nil {
 		return err
 	}
+	// First, so that Dir may refuse a data directory whose files are open to
+	// somebody else.
+	return errors.Join(c.restoreAccess(w), c.removeCode(w))
+}
+
+func (c CLI) restoreAccess(w io.Writer) error {
+	if c.RestoreAccess == nil {
+		return nil
+	}
+	restored, err := c.RestoreAccess()
+	var printed error
+	for _, name := range restored {
+		printed = errors.Join(printed, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
+	}
+	if err == nil {
+		return printed
+	}
+	err = fmt.Errorf("setupcode: the %s service will not start while this stands: %w", c.Program, err)
+	if advice := securedir.RepairAdvice(err); advice != "" {
+		err = fmt.Errorf("%w\n%s", err, advice)
+	}
+	report := c.report
+	if report == nil {
+		report = reportEvent
+	}
+	report(c.Program, err)
+	return errors.Join(printed, err)
+}
+
+func (c CLI) removeCode(w io.Writer) error {
 	if c.Dir == nil {
 		return errors.New("setupcode: CLI needs Dir")
 	}
