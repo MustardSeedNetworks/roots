@@ -237,8 +237,9 @@ func (c CLI) configure(args Args) error {
 // before any network call, and the service raises it again when the run ends.
 // An automatic install looks up the release first, and only one that has a
 // release to install is kept the same way ([CLI.keepAutomatic]), so it does
-// not wait a day for the next timer. Nothing it finds is an error except a
-// failed install.
+// not wait a day for the next timer. What it finds is an error if someone has to
+// act: a failed install, a rollback refused for more than an active run, or an earlier
+// update that was cut off and cannot be read.
 func (c CLI) scheduled(ctx context.Context) error {
 	if c.unfinished() {
 		return c.settle(ctx)
@@ -257,7 +258,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	}
 	if trigger == TriggerNone {
 		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
-		return nil
+		return c.reportDamaged(ctx)
 	}
 	if trigger == TriggerRequest {
 		active, lockErr := runLockHeld(c.DataDir)
@@ -274,12 +275,15 @@ func (c CLI) scheduled(ctx context.Context) error {
 	installed, err := c.install(ctx, settings.SourceSpec(), nil)
 	switch {
 	case errors.Is(err, ErrNotNewer):
-		return c.upToDate(err)
+		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
 	case errors.Is(err, ErrHeld):
 		c.Log.WarnContext(ctx, "the newest release was not installed", "event", "update.skipped", "reason", "held", "error", err)
-		return nil
-	case errors.Is(err, ErrRollbackRefused):
-		return nil // logged and recorded by install
+		return c.reportDamaged(ctx)
+	case errors.Is(err, ErrRollbackRefused): // logged and recorded by install
+		if errors.Is(err, ErrRunActive) {
+			return nil // nothing is broken, and they can ask again
+		}
+		return err
 	case errors.Is(err, ErrRunActive):
 		c.Log.InfoContext(ctx, "a run is active; the update waits for it to end",
 			"event", "update.skipped", "reason", "run_active")
@@ -310,7 +314,10 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() {
-		return c.sayWhatIsLeft()
+		if err := c.sayWhatIsLeft(); err != nil {
+			return err
+		}
+		return c.reportDamaged(ctx)
 	}
 	// The one that is under way looks unfinished too, and it holds the lock.
 	if active, err := runLockHeld(c.DataDir); err != nil || active {
@@ -325,7 +332,8 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	return printErr
 }
 
-// sayWhatIsLeft logs an update that was cut off and that nothing will finish.
+// sayWhatIsLeft logs an update that was cut off and that nothing will finish. The
+// status leaves it out: it is not known to be from the last update.
 func (c CLI) sayWhatIsLeft() error {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
@@ -336,6 +344,65 @@ func (c CLI) sayWhatIsLeft() error {
 		u.leftAlone(dir)
 	}
 	return nil
+}
+
+// reportDamaged fails if an earlier run was cut off and what it left cannot be read,
+// so that nothing finishes it. The status says so until someone has dealt with it.
+// A run that is under way writes the status itself, and its folders are its own, so
+// nothing is said while one lives. The system lets go of the lock of one that died.
+// The lock's file stays, like after every run: removing it would let two runs in.
+func (c CLI) reportDamaged(ctx context.Context) error {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return err
+	}
+	u.Log = c.Log
+	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil && !strings.Contains(last.Error, leftoverNote) {
+		if _, cause := u.damaged(); cause == nil {
+			return nil
+		}
+	}
+	ended, err := u.holdRunning()
+	if errors.Is(err, ErrUpdateRunning) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer ended()
+	reason := u.leftover(ctx)
+	last, found, err := LoadStatus(c.DataDir)
+	if err != nil {
+		return errors.Join(reason, err)
+	}
+	st := last.withLeftover(reason)
+	if st == last {
+		return reason
+	}
+	if st == (Status{}) {
+		return removeStatus(c.DataDir)
+	}
+	if !found {
+		st.At, st.Outcome, st.From = time.Now().UTC(), OutcomeFailed, c.Running
+	}
+	return errors.Join(reason, SaveStatus(c.DataDir, st))
+}
+
+// noteLeftover is st with what an earlier run left and nobody can read, if there is
+// anything: a newer release installs over it, and it is there whatever came of that.
+// If another run has started since, the next scheduled one adds it.
+func (c CLI) noteLeftover(ctx context.Context, st Status) Status {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return st
+	}
+	u.Log = c.Log
+	ended, err := u.holdRunning()
+	if err != nil {
+		return st
+	}
+	defer ended()
+	return st.withLeftover(u.leftover(ctx))
 }
 
 // settle finishes an update or a rollback that was cut short, whatever the
@@ -478,7 +545,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 			status.Error = err.Error() + "\n" + extensionErr.Error()
 		}
 	}
-	if saveErr := SaveStatus(c.DataDir, status); saveErr != nil {
+	if saveErr := SaveStatus(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
 	}
 	switch {

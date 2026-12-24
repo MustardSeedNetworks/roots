@@ -258,6 +258,72 @@ func TestRaiseRequestRaisesAnInstall(t *testing.T) {
 	}
 }
 
+// If nothing on the host starts the verb, the service drops the rollback and says
+// so. What the verb would still take stays, and an install may wait.
+func TestDropExpiredRollback(t *testing.T) {
+	unsettled := update.Status{At: time.Now().UTC(), Outcome: update.OutcomeUnsettled, From: "0.28.0", To: "0.29.0"}
+	for name, tt := range map[string]struct {
+		action  update.Action
+		ago     time.Duration
+		last    *update.Status
+		dropped bool
+		want    update.Outcome
+	}{
+		"a rollback nothing took":       {update.ActionRollback, -6 * time.Minute, nil, true, update.OutcomeRollbackRefused},
+		"a rollback from later":         {update.ActionRollback, time.Hour, nil, true, update.OutcomeRollbackRefused},
+		"a rollback just asked for":     {update.ActionRollback, -time.Minute, nil, false, ""},
+		"an install that waits":         {update.ActionInstall, -time.Hour, nil, false, ""},
+		"an update has yet to be ended": {update.ActionRollback, -time.Hour, &unsettled, true, update.OutcomeUnsettled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			req := update.Request{
+				Action: tt.action, Trigger: update.TriggerRequest, RequestedAt: time.Now().Add(tt.ago), By: "admin",
+			}
+			if tt.action == update.ActionRollback {
+				req.Version = "0.28.0"
+			}
+			if err := update.SaveRequest(dir, req); err != nil {
+				t.Fatal(err)
+			}
+			if tt.last != nil {
+				if err := update.SaveStatus(dir, *tt.last); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := update.DropExpiredRollback(dir, "0.29.0")
+			if errors.Is(err, update.ErrRollbackRefused) != tt.dropped || (err != nil && !tt.dropped) {
+				t.Fatalf("DropExpiredRollback = %v; want dropped %v", err, tt.dropped)
+			}
+			if _, waits, pendErr := update.PendingRequest(dir); pendErr != nil || waits == tt.dropped {
+				t.Errorf("request waits = %v (%v), want %v", waits, pendErr, !tt.dropped)
+			}
+			if st, _, loadErr := update.LoadStatus(dir); loadErr != nil || st.Outcome != tt.want {
+				t.Errorf("last attempt = %+v (%v), want %q", st, loadErr, tt.want)
+			}
+		})
+	}
+	// One that replaced the expired one meanwhile is not the one that was judged.
+	dir := t.TempDir()
+	fresh := update.Request{
+		Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now().UTC(), By: "admin", Version: "0.28.0",
+	}
+	if err := update.SaveRequest(dir, fresh); err != nil {
+		t.Fatal(err)
+	}
+	expired := fresh
+	expired.RequestedAt = fresh.RequestedAt.Add(-time.Hour)
+	if taken, err := update.TakeSame(dir, expired); taken || err != nil {
+		t.Errorf("the fresh request was taken for the expired one: %v (%v)", taken, err)
+	}
+	if _, waits, err := update.PendingRequest(dir); !waits || err != nil {
+		t.Errorf("the fresh request waits = %v (%v)", waits, err)
+	}
+	if err := update.DropExpiredRollback(t.TempDir(), "0.29.0"); err != nil {
+		t.Errorf("with none waiting = %v", err)
+	}
+}
+
 // A rollback discards what was saved since the update, so one that could not run
 // when it was asked for must not run later, when nobody is looking.
 func TestRollbackNeverWaits(t *testing.T) {

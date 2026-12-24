@@ -75,9 +75,8 @@ func (u *Updater) whatIsUnfinished() error {
 		return cannotRead(err)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w\nWhat cannot be read is in %s\n"+
-			"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data.%s",
-			ErrCannotTell, err, damaged, u.suggest("To remove the product all the same, delete it first", damaged))
+		return fmt.Errorf("%w: %w%s", ErrCannotTell, err,
+			u.wayOut("To remove the product all the same, delete it first", damaged))
 	}
 	return nil
 }
@@ -86,6 +85,42 @@ func (u *Updater) whatIsUnfinished() error {
 // There is nothing in it to delete then.
 func cannotRead(err error) error {
 	return fmt.Errorf("%w: %w\nTry again. If that does not help, restart the host, and have its disk checked", ErrCannotTell, err)
+}
+
+// wayOut says what to do about a folder of the updater's that cannot be read. why is
+// when to delete it.
+func (u *Updater) wayOut(why, folder string) string {
+	return "\nWhat cannot be read is in " + folder + "\n" +
+		"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data." +
+		u.suggest(why, folder)
+}
+
+// leftoverNote is the line of its own that the reason of [Updater.leftover] starts
+// with, by which the status finds it again.
+const leftoverNote = "An earlier update or rollback was cut off and cannot be finished:"
+
+// leftover is why nothing can finish an earlier run that was cut off, or nil. If that
+// was a rollback, none is offered any more. It is not an [ErrCannotTell], which
+// answers [Args.Unfinished] alone. The caller holds [Updater.holdRunning].
+func (u *Updater) leftover(ctx context.Context) error {
+	folder, cause := u.damaged()
+	if cause == nil {
+		return nil
+	}
+	rest := "\nTry again. If that does not help, restart the host, and have its disk checked"
+	if folder != "" {
+		why := "If the product runs and nobody needs the older data in it any more, move it elsewhere, or delete it"
+		if folder == u.rollbackDir() {
+			why = "While it is there, going back to the previous version is not possible. " + why
+			u.forgetRollbackPoint(ctx)
+		}
+		rest = u.wayOut(why, folder)
+	}
+	u.log().ErrorContext(ctx, "an earlier update was cut off and cannot be finished",
+		"event", "update.unfinished_unreadable", "folder", folder, "error", cause)
+	// The way out comes last, and is what must not be cut.
+	room := max(0, maxStatusError-len(leftoverNote)-1-len(rest))
+	return errors.New(leftoverNote + "\n" + clip(cause.Error(), room) + rest)
 }
 
 // errRunningNow is the answer while an update is under way, from its download

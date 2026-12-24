@@ -119,8 +119,9 @@ func (u *Updater) rollbackName() string { return "." + u.Product.Name + "-rollba
 func (u *Updater) rollbackDir() string { return filepath.Join(u.place, u.rollbackName()) }
 
 // keepRollbackPoint turns the finished update's staging directory into the
-// rollback point, replacing the last one. A failure leaves the update
-// installed and only loses the way back, so it is logged, not returned.
+// rollback point, replacing the last one, but never one that a rollback was cut off
+// on and nobody can read. A failure leaves the update installed and only loses the
+// way back, so it is logged, not returned.
 func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
 	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
 	err := errors.Join(
@@ -129,6 +130,9 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work,
 	)
 	if err == nil {
 		err = writePrivate(filepath.Join(work, pointName), point)
+	}
+	if err == nil {
+		err = u.damageIn(u.rollbackDir())
 	}
 	if err == nil {
 		err = os.RemoveAll(u.rollbackDir())
@@ -142,17 +146,19 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work,
 	if err != nil {
 		log.ErrorContext(ctx, "the rollback point was not kept", "event", "update.rollback_point_failed", "error", err)
 		_ = os.RemoveAll(work)
-		u.forgetRollbackPoint()
+		u.forgetRollbackPoint(ctx)
 		return
 	}
 	log.InfoContext(ctx, "rollback point kept", "event", "update.rollback_point_kept", "version", from)
 }
 
-// forgetRollbackPoint removes the daemon's copy of the rollback point.
-func (u *Updater) forgetRollbackPoint() {
-	if root, err := OpenDataDir(u.DataDir); err == nil {
-		_ = root.Remove(RollbackName)
-		_ = root.Close()
+// forgetRollbackPoint removes the daemon's copy of the rollback point, or the page
+// would go on offering it. A rollback without a point is refused in any case, so a
+// failure is only logged.
+func (u *Updater) forgetRollbackPoint(ctx context.Context) {
+	if err := removeFile(u.DataDir, RollbackName); err != nil {
+		u.log().ErrorContext(ctx, "going back is still offered, and cannot be done",
+			"event", "update.rollback_offer_kept", "error", err)
 	}
 }
 
@@ -298,7 +304,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	if err != nil {
 		return fmt.Errorf("the rollback to %s was cut short: %w; the copies of the data are in %s", point.Version, err, dir)
 	}
-	u.forgetRollbackPoint()
+	u.forgetRollbackPoint(ctx)
 	u.step()
 	if !older {
 		// What it holds is live, or went on being used.
@@ -434,7 +440,7 @@ func (u *Updater) goForward(
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return errors.Join(cause, err)
 	}
-	u.forgetRollbackPoint()
+	u.forgetRollbackPoint(ctx)
 	u.step()
 	// That one is live again. What the older release saved is not.
 	if err := os.RemoveAll(current); err != nil {
@@ -557,7 +563,7 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	}
 	dir := u.rollbackDir()
 	// The restored state may hold an older offer than the one being used.
-	u.forgetRollbackPoint()
+	u.forgetRollbackPoint(ctx)
 	u.step()
 	u.tellUndone(ctx)
 	held, err := json.Marshal(hold{Version: point.ReplacedBy})
