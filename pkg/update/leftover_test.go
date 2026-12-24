@@ -61,12 +61,14 @@ func wantOffered(t *testing.T, f *fixture, want bool) {
 }
 
 // contents is every file below dir with what is in it.
+// contents is what dir holds, without the two records an update keeps in the
+// rollback directory on its own account.
 func contents(t *testing.T, dir string) string {
 	t.Helper()
 	var all strings.Builder
 	files := os.DirFS(dir)
 	err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || path == "undone.json" || path == "begun.json" {
 			return err
 		}
 		body, err := fs.ReadFile(files, path)
