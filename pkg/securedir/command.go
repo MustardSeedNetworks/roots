@@ -61,40 +61,48 @@ func CreateStep(path string) HostStep { return processCommands().createStep(path
 type entryError struct {
 	path string
 	err  error
+	// administrators, set for what is in a private directory, reports whether
+	// everybody else who owns it or can change it is an administrator of this
+	// computer. Verify leaves the question to RepairAdvice: a domain can be slow
+	// to answer it, and a service that starts must not wait.
+	administrators func() bool
 }
 
 func (e *entryError) Error() string { return e.path + ": " + e.err.Error() }
 func (e *entryError) Unwrap() error { return e.err }
 
-// RepairAdvice says how an administrator makes [Verify] accept the file or
-// directory it refused with err on Windows: Administrators own it, or it has its
-// directory's access again. It gives the command only for a path of plain
-// characters, and words otherwise. It is empty for a refusal that no such repair
-// makes safe, such as a link. Verify stops at the first entry it refuses, so
-// another can follow.
+// RepairAdvice says what an administrator does about the file or directory that
+// [Verify] or [RestoreAccess] refused with err on Windows.
+//
+// It gives a command for something in the private directory when everybody else who
+// owns it or can change it is an administrator of this computer. In every other
+// case somebody may have planted it, and it says to inspect it. That is always so
+// for the private directory itself. A name with unusual characters gets words in
+// place of the command.
+//
+// It is empty for any other refusal, such as a link. Verify stops at the first
+// entry it refuses, so another can follow. Asking who is an administrator can take
+// a few seconds.
 func RepairAdvice(err error) string {
 	entry, ok := errors.AsType[*entryError](err)
 	if !ok {
 		return ""
 	}
-	var command, words string
-	switch path := powershellQuote(entry.path); {
-	case errors.Is(entry.err, ErrUntrustedOwner):
-		command = "takeown /A /F " + path
-		words = "make the Administrators group its owner"
-	case errors.Is(entry.err, ErrUnsafeAccess):
-		command = "icacls " + path + " /reset /L"
-		words = "remove the access entries of its own, so that it only inherits its folder's"
-	default:
-		return ""
+	if entry.administrators == nil || !entry.administrators() {
+		return "Somebody else may have put " + printable(entry.path) + " there or changed it. " +
+			"Inspect it. If you did not put it there, move it away; if you need what it holds, restore it from a backup."
 	}
-	advice := "The repair makes the service trust what is in " + printable(entry.path) +
-		". If you are not sure where it came from, restore it from a backup instead.\n"
+	path := powershellQuote(entry.path)
+	command, words := "icacls "+path+" /reset /L",
+		"remove the access entries of its own, so that it only inherits its folder's"
+	if errors.Is(entry.err, ErrUntrustedOwner) {
+		command, words = "takeown /A /F "+path, "make the Administrators group its owner"
+	}
 	if !plainPath(entry.path) {
-		return advice + "Its name has unusual characters, so there is no command to copy. " +
+		return "The name of " + printable(entry.path) + " has unusual characters, so there is no command to copy. " +
 			"In its Properties, under Security and Advanced, " + words + ", then try again."
 	}
-	return advice + "To repair it, run this in PowerShell as administrator, then try again: " + command
+	return "To repair it, run this in PowerShell as administrator, then try again: " + command
 }
 
 // plainPath reports a Windows path that reads as what it is and means nothing

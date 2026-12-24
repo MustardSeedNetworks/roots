@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -84,22 +85,52 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 // needsRestoring reports whether checkOne refuses the file only for giving
 // administrators of this computer access of their own.
 func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
-	err := checkOne(path, obj, false, trust)
-	if err == nil {
+	refusal := checkOne(path, obj, false, trust)
+	if refusal == nil {
 		return false, nil
 	}
-	entry, ok := errors.AsType[*entryError](err)
-	if !ok {
-		return false, err // a link, or a file with a second name
-	}
-	sids, unclear := trust.others(obj.desc)
-	if unclear != nil {
-		return false, err
-	}
-	if err = onlyAdministrators(entry, sids); err != nil {
+	if err := unlessAdministrators(refusal, obj, trust); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// unlessAdministrators returns nil when obj is refused only for giving
+// administrators of this computer access of their own, and why not otherwise.
+func unlessAdministrators(refusal error, obj *object, trust trustSet) error {
+	entry, ok := errors.AsType[*entryError](refusal)
+	if !ok {
+		return refusal // a link, or a file with a second name
+	}
+	sids, unclear := trust.others(obj.desc)
+	if unclear != nil {
+		return refusal
+	}
+	return onlyAdministrators(entry, sids)
+}
+
+// administratorsWait is how long inPrivateDir's question may take.
+const administratorsWait = 5 * time.Second
+
+// inPrivateDir lets RepairAdvice ask who is behind the refusal of obj, which is in
+// a private directory. No answer in time counts as somebody else.
+func inPrivateDir(refusal error, obj *object, trust trustSet) error {
+	entry, ok := errors.AsType[*entryError](refusal)
+	if !ok {
+		return refusal
+	}
+	judged := &object{desc: obj.desc} // the handle is closed by then
+	entry.administrators = func() bool {
+		answer := make(chan bool, 1)
+		go func() { answer <- unlessAdministrators(refusal, judged, trust) == nil }()
+		select {
+		case yes := <-answer:
+			return yes
+		case <-time.After(administratorsWait):
+			return false
+		}
+	}
+	return refusal
 }
 
 // onlyAdministrators returns nil when sids, the accounts behind refusal, are all
@@ -167,7 +198,7 @@ func checkAdministrator(sid string) error {
 	if err != nil {
 		return fmt.Errorf("%s: look up the Administrators group: %w", account, err)
 	}
-	groups, err := localGroups(account)
+	groups, err := groupsOf(account)
 	if err != nil {
 		return fmt.Errorf("%s, whose groups cannot be read, as when its domain does not answer: %w", account, err)
 	}
@@ -178,6 +209,9 @@ func checkAdministrator(sid string) error {
 	}
 	return fmt.Errorf("%s, who is not an administrator of this computer", account)
 }
+
+// groupsOf is localGroups, or what a test puts in its place.
+var groupsOf = localGroups
 
 // localGroups lists the local groups account is in, directly or through another
 // group.

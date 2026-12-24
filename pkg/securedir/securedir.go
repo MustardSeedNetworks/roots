@@ -414,8 +414,8 @@ func NeedsAdminReadControl(path string, opts Options) (bool, error) {
 // one name in a directory [Verify] would accept, and everybody else who could
 // change it is an administrator of this computer now: anybody else could have
 // written what it holds. An account whose groups cannot be read, such as one of a
-// domain that does not answer, counts as anybody else. [RepairAdvice] has the
-// command for a file this refuses.
+// domain that does not answer, counts as anybody else. [RepairAdvice] says
+// what to do about a file this refuses.
 //
 // A file or a directory that is not there is left out. The content is neither read
 // nor judged. Windows only; elsewhere it does nothing. The path must be absolute.
