@@ -3,8 +3,8 @@
 // Package nl80211 scans for Wi-Fi networks through the Linux kernel's nl80211
 // interface over generic netlink: it lists the wireless interfaces, triggers
 // an active scan and waits for it to finish, and dumps the kernel's BSS table.
-// It also adds and deletes the monitor interface a capture listens on, and
-// pauses the P2P device that would keep that interface off its channels.
+// It also adds, tunes and deletes the monitor interface a capture listens on,
+// and pauses the P2P device that would keep that interface off its channels.
 //
 // It reports what the kernel says, not what it means. A [BSS] carries the
 // raw signal in mBm, the capability field and the information elements
@@ -53,6 +53,7 @@ const (
 	familyName = "nl80211"
 	groupScan  = "scan"
 
+	cmdGetWiphy       = 1
 	cmdGetInterface   = 5
 	cmdNewInterface   = 7
 	cmdDelInterface   = 8
@@ -60,16 +61,24 @@ const (
 	cmdTriggerScan    = 33
 	cmdNewScanResults = 34
 	cmdScanAborted    = 35
+	cmdSetChannel     = 65
 	cmdStartP2PDevice = 89
 	cmdStopP2PDevice  = 90
 
-	attrWiphy     = 1
-	attrIfindex   = 3
-	attrIfname    = 4
-	attrIftype    = 5
-	attrScanSSIDs = 45
-	attrBSS       = 47
-	attrWdev      = 153
+	attrWiphy          = 1
+	attrIfindex        = 3
+	attrIfname         = 4
+	attrIftype         = 5
+	attrWiphyBands     = 22
+	attrWiphyFreq      = 38
+	attrScanSSIDs      = 45
+	attrBSS            = 47
+	attrWdev           = 153
+	attrSplitWiphyDump = 174
+
+	bandFreqs    = 1
+	freqMHz      = 1
+	freqDisabled = 2
 
 	bssBSSID               = 1
 	bssFrequency           = 2

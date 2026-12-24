@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -198,6 +199,7 @@ func TestHardwareMonitor(t *testing.T) {
 	if listed, err := c.Interfaces(ctx); err != nil || !slices.Contains(listed, added) || len(listed) != 2 {
 		t.Errorf("after removing rootsmon1: %+v, %v", listed, err)
 	}
+	tuneEverywhere(ctx, t, c, added)
 	after, err := c.P2PDevices(ctx)
 	if err != nil || !slices.Equal(after, before) {
 		t.Errorf("paused P2P devices = %+v, %v, want %+v", after, err, before)
@@ -210,4 +212,23 @@ func TestHardwareMonitor(t *testing.T) {
 	if err != nil || slices.Contains(left, added) {
 		t.Errorf("after deleting: %+v, %v", left, err)
 	}
+}
+
+// tuneEverywhere puts the monitor interface on every channel the radio lists.
+func tuneEverywhere(ctx context.Context, t *testing.T, c *Client, monitor Interface) {
+	t.Helper()
+	if out, err := exec.CommandContext(ctx, "ip", "link", "set", monitor.Name, "up").CombinedOutput(); err != nil {
+		t.Fatalf("raise %s: %v, %s", monitor.Name, err, out)
+	}
+	freqs, err := c.Frequencies(ctx, monitor.Wiphy)
+	if err != nil || !slices.Contains(freqs, 2412) {
+		t.Fatalf("Frequencies = %v, %v", freqs, err)
+	}
+	start := time.Now()
+	for _, mhz := range freqs {
+		if err := c.TuneMonitor(ctx, monitor, mhz); err != nil {
+			t.Errorf("TuneMonitor: %v", err)
+		}
+	}
+	t.Logf("%d channels in %s: %v", len(freqs), time.Since(start).Round(time.Millisecond), freqs)
 }
