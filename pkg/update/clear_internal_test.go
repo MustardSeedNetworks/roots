@@ -3,6 +3,7 @@
 package update
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,5 +54,40 @@ func TestCLIClearsWhatACutLeft(t *testing.T) {
 				t.Errorf("the log names the folder without a mark %d times, want %d:\n%s", names, tc.names, logged)
 			}
 		})
+	}
+}
+
+// With the attempt's mark still there, a folder is not half removed.
+func TestAFolderWhoseMarkStaysKeepsEverything(t *testing.T) {
+	c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "data"))
+	dir := filepath.Join(t.TempDir(), "work")
+	if err := makePrivateDir(dir, c.DataDirTrust); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, attemptName), `{"from":"1.2.0","to":"1.3.0"}`)
+	put(t, filepath.Join(dir, "copy"), "results")
+	// A directory that is not empty is in the way of the rename.
+	if err := os.Mkdir(filepath.Join(dir, disposableName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, disposableName, "file"), "")
+	if err := removeDisposable(dir, c.DataDirTrust); err == nil {
+		t.Error("removeDisposable = nil, want why the mark stays")
+	}
+	for _, name := range []string{attemptName, "copy"} {
+		if !exists(filepath.Join(dir, name)) {
+			t.Errorf("%s is gone", name)
+		}
+	}
+}
+
+func TestAMarkNeedsTheInstalledVersion(t *testing.T) {
+	marked := attempt{From: "1.2.0", To: "1.3.0"}
+	for running, disposable := range map[string]bool{
+		"1.2.0": true, "v1.2.0": true, "1.4.0": true, "1.3.0": false, "v1.3.0": false, "": false, "dev": false,
+	} {
+		if err := marked.startedBy(running); (err == nil) != disposable {
+			t.Errorf("with %q installed: %v, want it disposable %v", running, err, disposable)
+		}
 	}
 }
