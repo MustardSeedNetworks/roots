@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,14 +45,12 @@ func serviceDir(t *testing.T, sddl string) (dir, file string) {
 	return dir, file
 }
 
+// setOwner goes through icacls, which turns on the privilege to name an owner who is
+// neither the running account nor one of its groups.
 func setOwner(t *testing.T, path, sid string) {
 	t.Helper()
-	owner, err := windows.StringToSid(sid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, owner, nil, nil, nil); err != nil {
-		t.Fatalf("set the owner of %s: %v", path, err)
+	if out, err := exec.CommandContext(t.Context(), "icacls", path, "/setowner", "*"+sid).CombinedOutput(); err != nil {
+		t.Fatalf("set the owner of %s: %v: %s", path, err, out)
 	}
 }
 

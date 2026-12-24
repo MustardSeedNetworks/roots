@@ -108,7 +108,7 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 			undo:  func() { icacls("/remove '*S-1-1-0'") },
 		},
 		"a user's file": {
-			spoil: func() { own(database, guest) },
+			spoil: func() { icacls("/setowner '*" + guest.String() + "'") },
 			undo:  func() { own(database, admins) },
 		},
 	} {
