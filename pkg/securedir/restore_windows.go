@@ -133,11 +133,14 @@ func checkAdministrator(sid string) error {
 	if err != nil {
 		return fmt.Errorf("%q: %w", sid, err)
 	}
-	account, domain, _, err := user.LookupAccount("")
+	account, domain, kind, err := user.LookupAccount("")
 	if err != nil {
 		return fmt.Errorf("%s, an account this computer does not know: %w", sid, err)
 	}
 	account = domain + `\` + account
+	if kind != windows.SidTypeUser {
+		return fmt.Errorf("%s, which is not a user account", account)
+	}
 	administrators, err := windows.StringToSid(sidAdministrators)
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,5 +216,22 @@ func TestCLIResetRestoresAccess(t *testing.T) {
 				t.Errorf("printed %q; want %q", out.String(), tc.want)
 			}
 		})
+	}
+}
+
+// A product's Dir refuses a data directory over the very file that is restored.
+func TestCLIResetRestoresAccessFirst(t *testing.T) {
+	var opened string
+	c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
+	dir, restored := c.Dir, false
+	c.RestoreAccess = func() ([]string, error) { restored = true; return nil, nil }
+	c.Dir = func() (string, error) {
+		if !restored {
+			return "", errors.New("a file can be changed by somebody else")
+		}
+		return dir()
+	}
+	if err := c.Reset(t.Context(), io.Discard, nil); err != nil {
+		t.Errorf("Reset = %v", err)
 	}
 }

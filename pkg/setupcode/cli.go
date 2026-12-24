@@ -226,7 +226,9 @@ func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	if help, err := parse(flags, w, args); help || err != nil {
 		return err
 	}
-	return errors.Join(c.removeCode(w), c.restoreAccess(w))
+	// First, so that Dir may refuse a data directory whose files are open to
+	// somebody else.
+	return errors.Join(c.restoreAccess(w), c.removeCode(w))
 }
 
 func (c CLI) restoreAccess(w io.Writer) error {

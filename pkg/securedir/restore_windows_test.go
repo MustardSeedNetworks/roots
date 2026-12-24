@@ -125,6 +125,9 @@ func TestRestoreAccessRefusesAnybodyElse(t *testing.T) {
 			if restored != nil || !strings.Contains(err.Error(), file) || !strings.Contains(RepairAdvice(err), file) {
 				t.Errorf("RestoreAccess = %v, %v; want nothing changed, the file named and its repair", restored, err)
 			}
+			if name == "a group" && !strings.Contains(err.Error(), "not a user account") {
+				t.Errorf("RestoreAccess = %v; want it to say that this is no user", err)
+			}
 			if after, _ := readNamed(t, good); !slices.Equal(after.aces, before.aces) {
 				t.Error("a file was changed although another one was refused")
 			}
