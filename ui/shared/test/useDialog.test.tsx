@@ -265,6 +265,18 @@ describe('useDialog keyboard', () => {
     expect(fireEvent.keyDown(screen.getByRole('button', { name: 'a' }), { key: 'Tab' })).toBe(true);
   });
 
+  it('leaves every other key to the focused control', () => {
+    render(
+      <Host>
+        <input aria-label="name" />
+      </Host>,
+    );
+    open();
+    const field = screen.getByLabelText('name');
+    expect(fireEvent.keyDown(field, { key: 'a' })).toBe(true);
+    expect(document.activeElement).toBe(field);
+  });
+
   describe('tabindex="-1" is not tabbable', () => {
     it('does not count roving-tabindex tabs, so the wrap fires from the one real stop', () => {
       render(
@@ -295,6 +307,23 @@ describe('useDialog keyboard', () => {
       act(() => skipped.focus());
       expect(fireEvent.keyDown(skipped, { key: 'Tab' })).toBe(false);
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'only' }));
+    });
+
+    it('does not let Shift+Tab leave from a -1 element before the first stop', () => {
+      render(
+        <Host>
+          <button type="button" tabIndex={-1}>
+            skipped
+          </button>
+          <button type="button">a</button>
+          <button type="button">b</button>
+        </Host>,
+      );
+      open();
+      const skipped = screen.getByRole('button', { name: 'skipped' });
+      act(() => skipped.focus());
+      expect(fireEvent.keyDown(skipped, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'b' }));
     });
 
     it('does not let Shift+Tab leave from the panel itself', () => {
