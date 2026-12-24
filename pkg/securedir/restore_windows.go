@@ -37,7 +37,8 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 	for _, name := range names {
 		path := filepath.Join(dir, name)
 		// Without FILE_SHARE_DELETE, so the name stays this file's until the end.
-		handle, openErr := ntOpen(c.leaf.handle, name, inspectAccess|windows.WRITE_DAC|windows.WRITE_OWNER,
+		// Windows keeps to that only for a handle that can also reach the data.
+		handle, openErr := ntOpen(c.leaf.handle, name, inspectAccess|windows.FILE_READ_DATA|windows.WRITE_DAC|windows.WRITE_OWNER,
 			shareNoDelete, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE, nil)
 		if errors.Is(openErr, fs.ErrNotExist) {
 			continue
