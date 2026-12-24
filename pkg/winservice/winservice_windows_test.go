@@ -19,6 +19,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 )
 
 type handlerResult struct {
@@ -356,8 +358,15 @@ func TestServiceLifecycle(t *testing.T) {
 	if created, err := s.Install(); err != nil || !created {
 		t.Fatalf("Install() after Uninstall = %v, %v; want a fresh registration", created, err)
 	}
+	// An update that was cut off keeps settings for it. What is installed next has its own.
+	if err = keptsettings.Point(name, filepath.Join(t.TempDir(), ".widget-update-1")); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.Uninstall(); err != nil {
 		t.Fatalf("second Uninstall() = %v", err)
+	}
+	if folder, err := keptsettings.Folder(name); err != nil || folder != "" {
+		t.Fatalf("Uninstall() left the record of an update in %q, %v", folder, err)
 	}
 }
 
