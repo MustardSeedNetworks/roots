@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -19,12 +19,18 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
+// vendorKey must never be the key of a package, SOFTWARE\Mustard Seed Networks\
+// with spaces, which gets its rights from the installer.
+var vendorKey = `SOFTWARE\MustardSeedNetworks`
+
 const (
-	vendorKey = `SOFTWARE\MustardSeedNetworks`
 	valueName = "UpdateFolder"
 	// keyAccess lets SYSTEM and administrators write, others read, and inherits
 	// nothing.
 	keyAccess = "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)"
+	// keyWrites are the rights that change a key, or who may.
+	keyWrites = windows.KEY_SET_VALUE | windows.KEY_CREATE_SUB_KEY | windows.KEY_CREATE_LINK | windows.DELETE |
+		windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
 )
 
 var procRegFlushKey = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegFlushKey")
@@ -42,7 +48,7 @@ func Point(service, folder string) error {
 }
 
 func point(service, folder string) error {
-	vendor, err := createKey(registry.LOCAL_MACHINE, vendorKey)
+	vendor, err := openVendorKey()
 	if err != nil {
 		return err
 	}
@@ -59,10 +65,72 @@ func point(service, folder string) error {
 	if err = key.SetStringValue(valueName, folder); err != nil {
 		return err
 	}
+	return flush(key)
+}
+
+// flush writes key's hive to the disk.
+func flush(key registry.Key) error {
 	if code, _, _ := procRegFlushKey.Call(uintptr(key)); code != 0 {
 		return windows.Errno(code)
 	}
 	return nil
+}
+
+// openVendorKey makes the key if it is missing. One that is there keeps its rights,
+// which others' keys below it may inherit, and is refused when they are too wide.
+func openVendorKey() (registry.Key, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey, registry.ALL_ACCESS|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return createKey(registry.LOCAL_MACHINE, vendorKey)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err = onlyAdministratorsWrite(key); err != nil {
+		return 0, errors.Join(fmt.Errorf(`HKLM\%s: %w`, vendorKey, err), key.Close())
+	}
+	return key, nil
+}
+
+// onlyAdministratorsWrite is an error that says who else may change key.
+func onlyAdministratorsWrite(key registry.Key) error {
+	sd, err := windows.GetSecurityInfo(windows.Handle(key), windows.SE_REGISTRY_KEY,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, ownerErr := sd.Owner()
+	dacl, _, daclErr := sd.DACL()
+	if err = errors.Join(ownerErr, daclErr); err != nil {
+		return err
+	}
+	if !isAdministrators(owner) {
+		return fmt.Errorf("it belongs to %s, not to the administrators", owner)
+	}
+	if dacl == nil {
+		return errors.New("everyone can change it")
+	}
+	for i := range uint32(dacl.AceCount) {
+		var entry *windows.ACCESS_ALLOWED_ACE
+		if err = windows.GetAce(dacl, i, &entry); err != nil {
+			return err
+		}
+		if entry.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 || entry.Header.AceType == windows.ACCESS_DENIED_ACE_TYPE {
+			continue
+		}
+		if entry.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return fmt.Errorf("its access has an entry of type %d, which cannot be judged", entry.Header.AceType)
+		}
+		who := (*windows.SID)(unsafe.Pointer(&entry.SidStart))
+		if entry.Mask&keyWrites != 0 && !isAdministrators(who) {
+			return fmt.Errorf("%s can change it", who)
+		}
+	}
+	return nil
+}
+
+func isAdministrators(sid *windows.SID) bool {
+	return sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }
 
 func createKey(parent registry.Key, name string) (registry.Key, error) {
@@ -88,16 +156,37 @@ func createKey(parent registry.Key, name string) (registry.Key, error) {
 	return key, nil
 }
 
-// Forget removes what [Point] recorded, if it is folder.
+// Forget removes what [Point] recorded, if it is folder. The service has its own
+// settings again by now, or has gone.
 func Forget(service, folder string) error {
 	named, err := read(service)
-	if err != nil || !strings.EqualFold(named, folder) {
+	if err != nil || named == "" || !strings.EqualFold(filepath.Clean(named), filepath.Clean(folder)) {
 		return err
 	}
-	return registry.DeleteKey(registry.LOCAL_MACHINE, vendorKey+`\`+service)
+	// They are in another hive than the record, and Windows writes each out in its own
+	// time: after a power cut the record could be gone and the settings not there yet.
+	own, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+service, registry.QUERY_VALUE)
+	if err == nil {
+		err = errors.Join(flush(own), own.Close())
+	}
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return fmt.Errorf("write out the settings of service %s: %w", service, err)
+	}
+	return Drop(service)
 }
 
-// read is empty when nothing is recorded, or somebody else may have written it.
+// Drop removes whatever [Point] recorded for service, which is being uninstalled:
+// what is installed next has settings of its own.
+func Drop(service string) error {
+	err := registry.DeleteKey(registry.LOCAL_MACHINE, vendorKey+`\`+service)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// read is empty when nothing is recorded. A record that others can write is an
+// error: without it the packaged folder would be taken for the service's.
 func read(service string) (string, error) {
 	if service == "" {
 		return "", nil
@@ -111,15 +200,8 @@ func read(service string) (string, error) {
 		return "", err
 	}
 	defer key.Close()
-	sd, err := windows.GetSecurityInfo(windows.Handle(key), windows.SE_REGISTRY_KEY,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
+	if err = onlyAdministratorsWrite(key); err != nil {
 		return "", err
-	}
-	if access := strings.Replace(sd.String(), "D:PAI", "D:P", 1); access != keyAccess {
-		slog.Warn("ignoring a record of an update's folder that others may have written",
-			"event", "update.folder_record_ignored", "key", `HKLM\`+vendorKey+`\`+service, "access", access)
-		return "", nil
 	}
 	folder, _, err := key.GetStringValue(valueName)
 	if errors.Is(err, registry.ErrNotExist) {
@@ -172,5 +254,5 @@ func cannotTell(service string, err error) error {
 	}
 	return fmt.Errorf("read the settings of the %s service that an unfinished update keeps: %w. "+
 		"Run the command as administrator, with the disk of the service's data connected. If you know that "+
-		`no update is unfinished, delete the key HKLM\%s\%s first`, service, err, vendorKey, service)
+		`no update is unfinished, run this first: reg delete "HKLM\%s\%s" /f`, service, err, vendorKey, service)
 }
