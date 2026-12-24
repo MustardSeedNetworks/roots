@@ -133,18 +133,33 @@ var (
 	longRun   = regexp.MustCompile(`[A-Za-z0-9_+=-]{20,}`)
 	// terminalCode is what a program writes to steer a terminal: a sequence such as
 	// a colour, a string such as a link's address, or a single code. One can be cut
-	// short by the end of its line. These go first, or they would join the words
-	// next to them.
+	// short by the end of its line.
 	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
 		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
 		`\x1b[ -/]*[0-~]?`)
 )
 
+// plain is text without terminal codes and other characters that do not show, which
+// could split the name of a credential. Only line ends and spaces separate words.
+func plain(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsPrint(r):
+			return r
+		}
+		return -1
+	}, terminalCode.ReplaceAllString(text, ""))
+}
+
 func scrub(redactor *redact.Redactor, text string) string {
 	if redactor == nil {
 		redactor = redact.New(redact.Options{})
 	}
-	text = redactor.Cause(terminalCode.ReplaceAllString(text, ""))
+	text = redactor.Cause(text)
 	text = urlRest.ReplaceAllString(text, "${1}/"+redact.Placeholder)
 	text = namedSecret.ReplaceAllString(text, "${1}${2}${3}"+redact.Placeholder)
 	text = account.ReplaceAllString(text, redact.Placeholder+"@${1}")
@@ -164,13 +179,8 @@ func scrub(redactor *redact.Redactor, text string) string {
 // terminal.
 func LogLines(redactor *redact.Redactor, text []byte) []string {
 	var lines []string
-	for line := range strings.Lines(scrub(redactor, strings.ToValidUTF8(string(text), "?"))) {
-		runes := []rune(strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsPrint(r) {
-				return r
-			}
-			return ' '
-		}, line)))
+	for line := range strings.Lines(scrub(redactor, plain(strings.ToValidUTF8(string(text), "?")))) {
+		runes := []rune(strings.TrimSpace(line))
 		if len(runes) > logLineRunes {
 			runes = append(runes[:logLineRunes-1], '…')
 		}
