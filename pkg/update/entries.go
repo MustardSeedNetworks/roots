@@ -204,6 +204,13 @@ func (u *Updater) removeOtherEntries(ctx context.Context, m msiMethod, version s
 	case begun != nil && begun.GaveUp && !u.complete(ctx, m, begun):
 		return nil
 	}
+	if begun == nil || !begun.Running {
+		if err = u.checkStopped(ctx); errors.Is(err, ErrServiceStopped) {
+			return nil // what follows would start it
+		} else if err != nil {
+			return err
+		}
+	}
 	unlock, err := NewRunGuard(u.DataDir).Acquire()
 	if errors.Is(err, ErrRunLockHeld) {
 		return nil

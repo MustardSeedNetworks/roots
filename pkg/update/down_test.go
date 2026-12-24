@@ -8,18 +8,58 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
+// stoppedFixture has a stopped service and an update that somebody asked for.
 func stoppedFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := beforeUpdate(t)
 	f.method.down = true
+	askForInstall(t, f, update.TriggerRequest)
 	return f
 }
 
-func TestAnUpdateStartsAStoppedService(t *testing.T) {
+func askForInstall(t *testing.T, f *fixture, trigger update.Trigger) {
+	t.Helper()
+	if err := update.SaveRequest(f.dataDir, update.Request{
+		Action: update.ActionInstall, Trigger: trigger, RequestedAt: time.Now(), By: "admin", Version: "0.29.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Nobody asked for the scheduled run, nor for the one it leaves behind.
+func TestAnAutomaticRunLeavesAStoppedServiceAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kept    bool
+		disable error
+	}{"scheduled": {}, "kept": {kept: true}, "disabled": {disable: update.ErrServiceDisabled}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			f.method.down, f.method.downErr = tc.disable == nil, tc.disable
+			if tc.kept {
+				askForInstall(t, f, update.TriggerAutomatic)
+			}
+			if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrServiceStopped) {
+				t.Errorf("Run = %v", err)
+			}
+			f.assertUntouched(t)
+		})
+	}
+}
+
+// The update may be what repairs a service that has failed.
+func TestAnAutomaticRunUpdatesAFailedService(t *testing.T) {
+	f := beforeUpdate(t) // Down says false for one that has failed
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("Run = %q, %v", got, err)
+	}
+}
+
+func TestAnUpdateOnRequestStartsAStoppedService(t *testing.T) {
 	f := stoppedFixture(t)
 	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
 		t.Fatalf("Run = %q, %v", got, err)
@@ -106,7 +146,8 @@ func TestAnUpdateThatCannotBeginLeavesAStoppedServiceStopped(t *testing.T) {
 func TestADisabledServiceRefusesAnUpdateAndARollback(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	f.method.downErr = update.ErrServiceDisabled
-	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrServiceDisabled) {
+	askForInstall(t, f, update.TriggerRequest)
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrServiceDisabled) || errors.Is(err, update.ErrServiceStopped) {
 		t.Errorf("the update: %v", err)
 	}
 	f.assertUntouched(t)

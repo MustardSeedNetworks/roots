@@ -217,7 +217,8 @@ func (u *Updater) log() *slog.Logger {
 // the kept rollback point instead and makes no network request. An automatic
 // run, or the request one left behind ([TriggerAutomatic]), that finds only
 // the release an administrator rolled back, or one that is held since its update
-// was undone, returns ErrHeld.
+// was undone, returns ErrHeld. While the service is stopped such a run returns
+// [ErrServiceStopped].
 //
 // The version and hold checks come before the run lock, which only an install
 // needs: a product with nothing to install reports ErrNotNewer or ErrHeld
@@ -263,7 +264,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		var err error
 		tgt, err = u.resolve(ctx)
 		if err == nil && (!waiting || pending.Trigger == TriggerAutomatic) {
-			err = u.checkHold(ctx, tgt.to)
+			err = u.checkAutomatic(ctx, tgt.to)
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
@@ -344,7 +345,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	from, to := tgt.from, tgt.to
 	if !requested || req.Trigger == TriggerAutomatic {
-		if err = u.checkHold(ctx, to); err != nil {
+		if err = u.checkAutomatic(ctx, to); err != nil {
 			return "", err
 		}
 	}
@@ -475,6 +476,27 @@ func (u *Updater) undoFailed(
 func (u *Updater) stop(ctx context.Context) error {
 	u.stopped = true
 	return u.Method.Stop(ctx)
+}
+
+// checkAutomatic refuses an install that nobody asked for: one of a release that is
+// held, and one that would start a service that somebody has stopped.
+func (u *Updater) checkAutomatic(ctx context.Context, to string) error {
+	if err := u.checkHold(ctx, to); err != nil {
+		return err
+	}
+	return u.checkStopped(ctx)
+}
+
+func (u *Updater) checkStopped(ctx context.Context) error {
+	down, err := u.Method.Down(ctx)
+	switch {
+	case down:
+		return ErrServiceStopped
+	case errors.Is(err, ErrServiceDisabled):
+		return fmt.Errorf("%w: %w", ErrServiceStopped, err)
+	default:
+		return err
+	}
 }
 
 // startAgain starts the service of a run that has changed nothing, unless it was

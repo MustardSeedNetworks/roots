@@ -78,6 +78,10 @@ type Method interface {
 // update starts the service, to see that the new release runs.
 var ErrServiceDisabled = errors.New("the service is disabled, so an update could not start it")
 
+// ErrServiceStopped reports a scheduled automatic run that changed nothing, because
+// somebody has stopped or disabled the service.
+var ErrServiceStopped = errors.New("the service is stopped or disabled, and only an update on request starts it")
+
 // disabledError is [ErrServiceDisabled] with the way to enable the service.
 func disabledError(service, enable string) error {
 	return fmt.Errorf("%w; enable %s with `%s`, and update again", ErrServiceDisabled, service, enable)

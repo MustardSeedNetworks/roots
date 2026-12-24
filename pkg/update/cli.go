@@ -330,6 +330,10 @@ func (c CLI) scheduled(ctx context.Context) error {
 	case errors.Is(err, ErrHeld):
 		c.Log.WarnContext(ctx, "the newest release was not installed", "event", "update.skipped", "reason", "held", "error", err)
 		return c.reportDamaged(ctx)
+	case errors.Is(err, ErrServiceStopped):
+		c.Log.InfoContext(ctx, "no update was installed: the service is stopped or disabled",
+			"event", "update.skipped", "reason", "service_stopped", "detail", err)
+		return c.reportDamaged(ctx)
 	case errors.Is(err, ErrRollbackRefused): // logged and recorded by install
 		if errors.Is(err, ErrRunActive) {
 			return nil // nothing is broken, and they can ask again
@@ -587,6 +591,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 		if !errors.Is(err, ErrRollbackRefused) || loadErr != nil || last.Outcome == OutcomeUnsettled {
 			return "", err // the status is that update's to write
 		}
+	}
+	if errors.Is(err, ErrServiceStopped) && extensionErr == nil {
+		return "", err // nothing was tried
 	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {

@@ -225,7 +225,7 @@ func (latestSource) Open(context.Context, string, string) (io.ReadCloser, error)
 func (c *CLI) offers(latest string) {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
-			Product: c.Product, Source: latestSource{tag: latest}, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust,
+			Product: c.Product, Source: latestSource{tag: latest}, Method: plainInstall{}, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust,
 			Running: c.Running, Log: c.Log,
 		}, nil
 	}
