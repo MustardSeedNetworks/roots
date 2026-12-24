@@ -251,7 +251,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
 		// Once a run has begun to replace things, only the copy may have it.
 		if !exists(filepath.Join(dir, stateName+begunSuffix)) {
-			err = errors.Join(err, dropService(dir))
+			err = errors.Join(err, u.dropService(dir))
 		}
 		return "", err
 	}
@@ -594,7 +594,7 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 // again, then the rollback point in dir, and then the rest: without the
 // point nothing left behind can be mistaken for a rollback to run or finish.
 func (u *Updater) dropPoint(dir string, rest ...string) error {
-	if err := dropService(dir); err != nil {
+	if err := u.dropService(dir); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {

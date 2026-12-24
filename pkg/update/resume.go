@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -37,7 +38,7 @@ const (
 	reinstalledName = "reinstalled.json"
 	// serviceName holds the service's environment, which can hold secrets: the
 	// directory it is in is private to administrators.
-	serviceName = "service.json"
+	serviceName = keptsettings.FileName
 )
 
 // attempt is the update a staging directory belongs to.
@@ -108,15 +109,6 @@ func forgetUndo(work string) error {
 	return errors.Join(errors.Join(problems...), syncDirs(work))
 }
 
-// maxServiceBytes bounds the saved environment. Windows documents 1 MiB as the
-// most a registry value should hold, and JSON can write a byte as six.
-const maxServiceBytes = 8 << 20
-
-// serviceSettings is what a package that registers the service again drops.
-type serviceSettings struct {
-	Environment []string `json:"environment"`
-}
-
 // saveService keeps the stopped service's environment in dir until the attempt
 // has ended.
 func (u *Updater) saveService(dir string) error {
@@ -128,12 +120,15 @@ func (u *Updater) saveService(dir string) error {
 	if len(environment) == 0 {
 		return nil
 	}
-	encoded, err := json.Marshal(serviceSettings{Environment: environment})
+	encoded, err := json.Marshal(keptsettings.Settings{Environment: environment})
 	if err != nil {
 		return err
 	}
 	if err = atomicfile.WriteFile(filepath.Join(dir, serviceName), encoded, 0o600); err != nil {
 		return fmt.Errorf("save the service's environment: %w", err)
+	}
+	if err = keptsettings.Point(u.Product.WindowsService, dir); err != nil {
+		return err
 	}
 	u.step()
 	return nil
@@ -173,8 +168,8 @@ func (u *Updater) savedEnvironment(dir string) ([]string, error) {
 		return nil, err
 	}
 	defer root.Close()
-	var saved serviceSettings
-	if _, err = readCapped(root, serviceName, maxServiceBytes, &saved); err != nil {
+	var saved keptsettings.Settings
+	if _, err = readCapped(root, serviceName, keptsettings.MaxBytes, &saved); err != nil {
 		return nil, err
 	}
 	return saved.Environment, nil
@@ -182,7 +177,7 @@ func (u *Updater) savedEnvironment(dir string) ([]string, error) {
 
 // dropService removes the saved environment from dir, and what a cut while it
 // was written left of it.
-func dropService(dir string) error {
+func (u *Updater) dropService(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -193,6 +188,7 @@ func dropService(dir string) error {
 			problems = append(problems, os.Remove(filepath.Join(dir, entry.Name())))
 		}
 	}
+	problems = append(problems, keptsettings.Forget(u.Product.WindowsService, dir))
 	return errors.Join(problems...)
 }
 
@@ -200,7 +196,7 @@ func dropService(dir string) error {
 // longer undo it. The service has its environment again by now. The mark goes
 // last, so that a later run finds what could not be removed.
 func (u *Updater) closeAttempt(work string) error {
-	if err := dropService(work); err != nil {
+	if err := u.dropService(work); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {

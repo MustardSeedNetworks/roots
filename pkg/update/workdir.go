@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -27,6 +28,14 @@ func (u *Updater) findPlace() error {
 	place, err := workPlace(u.DataDir)
 	if err != nil {
 		return fmt.Errorf("find a place for the update's files: %w", err)
+	}
+	kept, err := keptsettings.Folder(u.Product.WindowsService)
+	if err != nil {
+		return err
+	}
+	if kept != "" && !samePath(filepath.Dir(kept), place) {
+		return fmt.Errorf("the unfinished update in %s is of another data directory than %s; run this command "+
+			"without a data directory of its own", kept, u.DataDir)
 	}
 	u.place = place
 	return nil
