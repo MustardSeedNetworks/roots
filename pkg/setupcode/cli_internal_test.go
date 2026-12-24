@@ -178,3 +178,36 @@ func TestCLIReset(t *testing.T) {
 		t.Fatalf("Reset followed the link: %v", err)
 	}
 }
+
+func TestCLIResetRestoresAccess(t *testing.T) {
+	refused := errors.New("state can be changed by somebody else")
+	for name, tc := range map[string]struct {
+		dir      string
+		restored []string
+		err      error
+		want     string
+	}{
+		"a file changed":                     {restored: []string{"state"}, want: "Restored the access of state for the "},
+		"nothing to change":                  {},
+		"refused":                            {err: refused},
+		"the code directory cannot be found": {dir: "none", restored: []string{"state"}, want: "Restored the access of state for the "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var opened string
+			c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
+			c.RestoreAccess = func() ([]string, error) { return tc.restored, tc.err }
+			lost := errors.New("no data directory")
+			if tc.dir != "" {
+				c.Dir = func() (string, error) { return "", lost }
+				tc.err = lost
+			}
+			var out bytes.Buffer
+			if err := c.Reset(t.Context(), &out, nil); !errors.Is(err, tc.err) || tc.err == nil && err != nil {
+				t.Errorf("Reset = %v; want %v", err, tc.err)
+			}
+			if !strings.HasPrefix(out.String(), tc.want) || tc.want == "" && out.Len() != 0 {
+				t.Errorf("printed %q; want %q", out.String(), tc.want)
+			}
+		})
+	}
+}

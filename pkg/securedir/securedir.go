@@ -413,7 +413,8 @@ func NeedsAdminReadControl(path string, opts Options) (bool, error) {
 // It changes nothing unless every named file that is there is a regular file with
 // one name in a directory [Verify] would accept, and everybody else who could
 // change it is an administrator of this computer now: anybody else could have
-// written what it holds. A file that is not there is left out. The content is
+// written what it holds. A file or a directory that is not
+// there is left out. The content is
 // neither read nor judged. Windows only; elsewhere it does nothing. The path must
 // be absolute.
 func RestoreAccess(dir string, names []string, opts Options) ([]string, error) {

@@ -90,6 +90,12 @@ type CLI struct {
 	// Claimed reports whether the installed service has its administrator.
 	Claimed func() (bool, error)
 
+	// RestoreAccess, when set, is [securedir.RestoreAccess] over the files that
+	// the product's own commands write where its service keeps them. Reset calls
+	// it, because the service refuses to start over a file a command left open to
+	// the account of whoever ran it. It returns the names it changed.
+	RestoreAccess func() ([]string, error)
+
 	// Open shows the link in the console user's browser; nil means
 	// [openurl.Open].
 	Open func(ctx context.Context, url string) error
@@ -209,11 +215,31 @@ func freshLink(path, host string, port uint16, since time.Time) (string, error) 
 // installer runs it while the service is stopped, which repairs a directory
 // an earlier manual run left with the wrong owner (FR-F6). The directory only
 // ever holds the one-time code, which the service replaces when it starts.
+//
+// It then calls RestoreAccess, whether or not the directory could be removed.
 func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	flags := flag.NewFlagSet(c.Program+" setup reset", flag.ContinueOnError)
 	if help, err := parse(flags, w, args); help || err != nil {
 		return err
 	}
+	return errors.Join(c.removeCode(w), c.restoreAccess(w))
+}
+
+func (c CLI) restoreAccess(w io.Writer) error {
+	if c.RestoreAccess == nil {
+		return nil
+	}
+	restored, err := c.RestoreAccess()
+	for _, name := range restored {
+		err = errors.Join(err, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
+	}
+	if err != nil {
+		return fmt.Errorf("setupcode: the %s service will not start over this file; inspect it and move it away: %w", c.Program, err)
+	}
+	return nil
+}
+
+func (c CLI) removeCode(w io.Writer) error {
 	if c.Dir == nil {
 		return errors.New("setupcode: CLI needs Dir")
 	}

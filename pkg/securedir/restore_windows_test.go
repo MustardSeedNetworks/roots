@@ -192,6 +192,12 @@ func TestRestoreAccessHoldsTheFileItJudged(t *testing.T) {
 	}
 }
 
+func TestRestoreAccessOfAnInstallWithoutData(t *testing.T) {
+	if restored, err := RestoreAccess(filepath.Join(t.TempDir(), "not", "there"), []string{"state"}, Options{}); err != nil || restored != nil {
+		t.Errorf("RestoreAccess = %v, %v; want nothing to do", restored, err)
+	}
+}
+
 func TestRestoreAccessTakesPlainNamesOnly(t *testing.T) {
 	for _, name := range []string{`..\state`, `sub\state`, ""} {
 		if _, err := RestoreAccess(t.TempDir(), []string{name}, Options{}); err == nil {

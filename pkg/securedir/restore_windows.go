@@ -20,6 +20,9 @@ var afterJudge func()
 
 func restoreAccess(dir string, names []string, trust trustSet) (restored []string, err error) {
 	c, err := pinDir(dir, trust)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
