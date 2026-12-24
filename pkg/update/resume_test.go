@@ -215,8 +215,8 @@ func TestAnUpdateCutBeforeItsInstallKeepsWhatWasSavedSince(t *testing.T) {
 	if got := f.read(t, "widget.db"); got != "saved since" {
 		t.Errorf("widget.db = %q; the settled update went back in time", got)
 	}
-	if left := f.leftovers(t); len(left) != 0 {
-		t.Errorf("left behind %v", left)
+	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
+		t.Errorf("left behind %v, want the record that an update began", left)
 	}
 }
 

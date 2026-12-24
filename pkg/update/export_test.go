@@ -74,6 +74,12 @@ func RunScheduled(ctx context.Context, u *Updater) error {
 	}.RunPrivileged(ctx, Args{Scheduled: true})
 }
 
+// HeldBack is the release that u goes by as undone.
+func (u *Updater) HeldBack() (UndoneUpdate, bool) {
+	undone, found := u.undone()
+	return undone.UndoneUpdate, found
+}
+
 // CheckKeptState is checkKeptState.
 var CheckKeptState = checkKeptState
 

@@ -380,7 +380,8 @@ const (
 	// not run and does not wait ([ErrRollbackRefused]).
 	OutcomeRollbackRefused Outcome = "rollback_refused"
 	// OutcomeHeld is an automatic run that found only the release an
-	// administrator rolled back.
+	// administrator rolled back, or one whose update was undone
+	// ([LoadUndoneUpdate]).
 	OutcomeHeld Outcome = "held"
 	// OutcomeUnsettled is an update or a rollback under way. One that keeps it
 	// was cut short ([Status.CutShort]).
@@ -400,7 +401,8 @@ type Status struct {
 	// OutcomeFailed, the one that is not. A failure that came first leaves it empty.
 	To    string `json:"to,omitempty"`
 	Error string `json:"error,omitempty"`
-	// Cause is set for OutcomeRolledBack and OutcomeFailed.
+	// Cause is set for OutcomeRolledBack and OutcomeFailed. For why automatic runs
+	// leave a release alone ask [LoadUndoneUpdate]: the next run replaces this.
 	Cause Cause `json:"cause,omitempty"`
 }
 
@@ -473,12 +475,16 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return true, decodeStrict(data, filepath.Join(root.Name(), name), v)
+}
+
+func decodeStrict(data []byte, path string, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(v); err != nil {
-		return false, fmt.Errorf("%s is not valid: %w", filepath.Join(root.Name(), name), err)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("%s is not valid: %w", path, err)
 	}
-	return true, nil
+	return nil
 }
 
 // readRegular is the content of the regular file name, of up to limit bytes.
@@ -488,12 +494,16 @@ func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	defer file.Close()
+	return readOpened(file, limit)
+}
+
+func readOpened(file *os.File, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
+		return nil, fmt.Errorf("read %s: %w", file.Name(), err)
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.Join(root.Name(), name), limit)
+		return nil, fmt.Errorf("%s is larger than %d bytes", file.Name(), limit)
 	}
 	return data, nil
 }

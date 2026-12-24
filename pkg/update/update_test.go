@@ -221,6 +221,18 @@ func (f *fixture) leftovers(t *testing.T) []string {
 	return names
 }
 
+// assertOnlyTheRecordIsLeft is for an update that was undone: the staging
+// directory is gone, and the rollback directory says which release it was.
+func (f *fixture) assertOnlyTheRecordIsLeft(t *testing.T) {
+	t.Helper()
+	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
+		t.Fatalf("left behind %v; want the staging directory removed", left)
+	}
+	if kept, err := os.ReadDir(rollbackDir(f)); err != nil || len(kept) != 1 || kept[0].Name() != "undone.json" {
+		t.Fatalf("the rollback directory holds %v, %v; want which update was undone", kept, err)
+	}
+}
+
 func (f *fixture) assertUntouched(t *testing.T) {
 	t.Helper()
 	if len(f.method.calls) != 0 {
@@ -293,9 +305,7 @@ func TestUpdateRollsBack(t *testing.T) {
 					t.Fatalf("%s after rollback = %q; want the original", name, got)
 				}
 			}
-			if left := f.leftovers(t); len(left) != 0 {
-				t.Fatalf("left behind %v; want the staging directory removed", left)
-			}
+			f.assertOnlyTheRecordIsLeft(t)
 		})
 	}
 }

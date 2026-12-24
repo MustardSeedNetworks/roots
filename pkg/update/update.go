@@ -209,7 +209,8 @@ func (u *Updater) log() *slog.Logger {
 // previous version before returning the error. A rollback request restores
 // the kept rollback point instead and makes no network request. An automatic
 // run, or the request one left behind ([TriggerAutomatic]), that finds only
-// the release an administrator rolled back returns ErrHeld.
+// the release an administrator rolled back, or one that is held since its update
+// was undone, returns ErrHeld.
 //
 // The version and hold checks come before the run lock, which only an install
 // needs: a product with nothing to install reports ErrNotNewer or ErrHeld
@@ -255,7 +256,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		var err error
 		tgt, err = u.resolve(ctx)
 		if err == nil && (!waiting || pending.Trigger == TriggerAutomatic) {
-			err = u.checkHold(tgt.to)
+			err = u.checkHold(ctx, tgt.to)
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
@@ -298,6 +299,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		// Its folder was not taken, or is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()
 	}
+	if !updateCut {
+		u.forgetPassed(ctx, strings.TrimPrefix(u.Running, "v"))
+	}
 	u.stopped = updateCut || unfinished
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
@@ -333,7 +337,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	from, to := tgt.from, tgt.to
 	if !requested || req.Trigger == TriggerAutomatic {
-		if err = u.checkHold(to); err != nil {
+		if err = u.checkHold(ctx, to); err != nil {
 			return "", err
 		}
 	}
@@ -367,11 +371,14 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	// deadline.
 	ctx = context.WithoutCancel(ctx)
 
+	takeBack := u.begin(ctx, to)
 	if err = u.stop(ctx); err != nil {
+		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
 	}
 	state := filepath.Join(work, stateName)
 	if err = CopyState(u.DataDir, state, u.Product.KeepOnRollback...); err != nil {
+		takeBack()
 		return "", errors.Join(
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -380,6 +387,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		err = u.saveService(work)
 	}
 	if err != nil {
+		takeBack()
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -408,6 +416,8 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	}
 	u.step()
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
+	u.forget(ctx, undoneFile)
+	u.tellUndone(ctx)
 	u.keepRollbackPoint(ctx, log, work, a.From, a.To)
 	return nil
 }
@@ -418,7 +428,10 @@ func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
-	cause = &undoneError{error: cause, cause: causeOf(cause)}
+	if err := u.holdUndone(ctx, a.To, cause); err != nil {
+		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
+	}
+	cause = u.undoing(a.To, cause)
 	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 		if restored {
@@ -426,6 +439,7 @@ func (u *Updater) undoFailed(
 		}
 		return failure
 	}
+	u.tellUndone(ctx)
 	u.step()
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)

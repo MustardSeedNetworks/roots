@@ -9,7 +9,8 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
-// The page names the release an attempt was for, whatever became of it.
+// The page names the release an attempt was for, whatever became of it. With
+// LoadUndoneUpdate that also tells a failed release from one that was rolled back.
 func TestTheStatusNamesTheReleaseThatIsNotOn(t *testing.T) {
 	run := func(f *fixture) update.Status {
 		got, err := f.updater.Run(t.Context())
@@ -17,37 +18,46 @@ func TestTheStatusNamesTheReleaseThatIsNotOn(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		outcome update.Outcome
-		status  func(*testing.T) update.Status
+		undone  string // what LoadUndoneUpdate names
+		status  func(*testing.T) (*fixture, update.Status)
 	}{
-		"undone": {update.OutcomeRolledBack, func(t *testing.T) update.Status {
+		"undone": {update.OutcomeRolledBack, "0.29.0", func(t *testing.T) (*fixture, update.Status) {
 			f := failingUpdate(t)
-			return run(f)
+			return f, run(f)
 		}},
-		"held since an administrator rolled it back": {update.OutcomeHeld, func(t *testing.T) update.Status {
-			f := updated(t)
+		"held since it was undone": {update.OutcomeHeld, "0.29.0", func(t *testing.T) (*fixture, update.Status) {
+			f := undone(t)
+			return f, run(f)
+		}},
+		"held since an administrator rolled it back": {update.OutcomeHeld, "", func(t *testing.T) (*fixture, update.Status) {
+			f := undone(t) // the data that comes back is from the time it was held
+			f.healthy = func(string) bool { return true }
+			install(t, f, "0.29.0")
+			f.updater.Running = "0.29.0"
 			requestRollback(t, f.dataDir)
 			if _, err := f.updater.Run(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			f.updater.Running = "0.28.0"
-			return run(f)
+			return f, run(f)
 		}},
-		"cut off and settled": {update.OutcomeRolledBack, func(t *testing.T) update.Status {
+		"cut off and settled": {update.OutcomeRolledBack, "", func(t *testing.T) (*fixture, update.Status) {
 			f := beforeUpdate(t)
-			cutWhen(t, f, f.unfinished)
-			return run(f)
+			cutBefore(t, f, (*fixture).unfinished)
+			return f, run(f)
 		}},
-		"not verified": {update.OutcomeFailed, func(t *testing.T) update.Status {
+		"not verified": {update.OutcomeFailed, "", func(t *testing.T) (*fixture, update.Status) {
 			f := beforeUpdate(t)
 			f.updater.Verifier = fakeFetcher{refuse: map[string]bool{"v0.29.0": true}}
-			return run(f)
+			return f, run(f)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st := tc.status(t)
+			f, st := tc.status(t)
 			if st.Outcome != tc.outcome || st.To != "0.29.0" || st.From != "0.28.0" {
 				t.Errorf("status %+v, want %s to 0.29.0", st, tc.outcome)
 			}
+			wantUndone(t, f, "0.28.0", tc.undone)
 		})
 	}
 	t.Run("nothing to say", func(t *testing.T) {

@@ -15,12 +15,17 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
-// wantCause compares the status that [update.RunScheduled] saved with want.
+// wantCause compares the status that [update.RunScheduled] saved and the record of the
+// undone release with want. Without one there is no such record.
 func wantCause(t *testing.T, f *fixture, want update.Cause) {
 	t.Helper()
 	st, _, err := update.LoadStatus(f.dataDir)
 	if err != nil || st.Cause != want || want != "" && st.To != "0.29.0" {
 		t.Errorf("the status has the cause %q to %q (%v), want %q to 0.29.0", st.Cause, st.To, err, want)
+	}
+	undone, _, err := update.LoadUndoneUpdate(f.dataDir, "0.28.0")
+	if err != nil || undone.Cause != want {
+		t.Errorf("the undone release has the cause %q (%v), want %q", undone.Cause, err, want)
 	}
 }
 
@@ -80,5 +85,36 @@ func TestTheCauseIsTheUpdatesOwn(t *testing.T) {
 		if st := update.StatusFor(time.Now(), "0.28.0", "", err); st.Outcome != update.OutcomeFailed || st.Cause != update.CauseFailed {
 			t.Errorf("status %+v, want the cause of the update", st)
 		}
+	})
+}
+
+// A run that only finishes the undoing still knows the cause.
+func TestTheCauseOutlivesACutWhileUndoing(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		f.updater.HealthTimeout = time.Minute
+		f.updater.Health = func(_ context.Context, version string) error {
+			if version == "0.28.0" {
+				return nil
+			}
+			if time.Since(began) < 40*time.Minute {
+				return startingAt("step", time.Since(began))
+			}
+			return errors.New("no answer")
+		}
+		if !cutAt(t, f.updater, func() {
+			if time.Since(began) >= update.StartLimit {
+				panic(powerCut{})
+			}
+		}) {
+			t.Fatal("nothing was cut")
+		}
+		time.Sleep(time.Hour)
+		f.updater.Running = "0.29.0"
+		if err := update.RunScheduled(t.Context(), f.updater); !errors.Is(err, update.ErrRolledBack) {
+			t.Fatalf("Run = %v, want the undoing finished", err)
+		}
+		wantCause(t, f, update.CauseStartLimit)
 	})
 }

@@ -461,13 +461,13 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 				"its data is left as it is, and the copy from before the update is in %s",
 				a.To, a.From, err, filepath.Join(work, stateName))
 		}
+		u.tellUndone(ctx)
 		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
-			&undoneError{cause: CauseCutShort, error: fmt.Errorf(
-				"%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)},
+			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
 			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
@@ -488,6 +488,8 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}); err != nil {
 		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
 	}
+	u.forgetPassed(ctx, running)
+	u.tellUndone(ctx)
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
