@@ -162,6 +162,20 @@ func TestWindowsServiceStartsWhatAnEarlierRunStopped(t *testing.T) {
 	}
 }
 
+// Between two packages of an update that was cut off there is no service. Waiting for
+// one that cannot answer would only use up the time.
+func TestWindowsServiceThatWasStoppedAndIsGone(t *testing.T) {
+	c := controllerFor(nil)
+	c.readEnvironment = func() ([]string, error) { return nil, nil }
+	c.Resume(nil)
+	if err := c.Stop(t.Context()); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	if err := c.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "not installed any more") {
+		t.Errorf("Start = %v", err)
+	}
+}
+
 // registryService is a service whose settings are really in the registry, under
 // a name no service has.
 func registryService(t *testing.T, h *fakeHandle) (service *scmService, drop func()) {
