@@ -149,6 +149,8 @@ func (m msiMethod) install(ctx context.Context, path string, replace bool) error
 	if exit, ok := errors.AsType[exitCoder](err); ok && exit.ExitCode() == msiInstallSuspended {
 		// An installation or a removal of the same package was cut off. Windows
 		// Installer has undone it now, and has not begun this one.
+		slog.WarnContext(ctx, "Windows finished undoing an interrupted installation; installing now",
+			"event", "update.interrupted_undone", "package", path)
 		err = m.msiexec(ctx, msiexec, path, firewall, replace)
 	}
 	if _, statErr := os.Lstat(m.exe); errors.Is(statErr, os.ErrNotExist) {

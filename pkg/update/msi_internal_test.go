@@ -277,13 +277,38 @@ func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
 			t.Errorf("runs = %q", *calls)
 		}
 	})
-	t.Run("only once", func(t *testing.T) {
+	t.Run("a second time is an error, and what is there runs on", func(t *testing.T) {
 		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{exit: msiInstallSuspended})
-		if err := m.Apply(t.Context(), fakeMSIPath); err == nil || len(*calls) != 2 || installedExe(t, m) != "old" {
-			t.Errorf("Apply = %v after %q", err, *calls)
+		service := &watchedService{exe: m.exe, running: true}
+		m.service = service
+		u := &Updater{Method: m, GOARCH: "amd64", Verifier: anyPackage{}}
+		err := u.reinstall(t.Context(), t.TempDir(), "1.3.0", m.Apply)
+		if err == nil || !strings.Contains(err.Error(), "1604") || len(*calls) != 2 {
+			t.Errorf("reinstall = %v after %q", err, *calls)
+		}
+		if !service.running || service.ranWithout || installedExe(t, m) != "old" {
+			t.Errorf("the service is left as %+v", *service)
 		}
 	})
 }
+
+// watchedService is a service that notes whether it was started without a program.
+type watchedService struct {
+	serviceController
+
+	exe                 string
+	running, ranWithout bool
+}
+
+func (s *watchedService) Stop(context.Context) error { s.running = false; return nil }
+func (s *watchedService) Start(context.Context) error {
+	s.running, s.ranWithout = true, !exists(s.exe)
+	return nil
+}
+
+type anyPackage struct{ Fetcher }
+
+func (anyPackage) Verify(string, string, string) error { return nil }
 
 // Until the package is on, a record says which program belongs there. Undoing the
 // update moves the newer one aside, and the record keeps naming the older one, and
