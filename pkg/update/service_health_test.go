@@ -72,7 +72,7 @@ func serveBuild(t *testing.T, host string, build buildinfo.Info) (lockDir, certP
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lock.Release() })
-	if err = lock.SetAddr(listens); err != nil {
+	if err = lock.Publish(listens, httpserver.FingerprintChain(cert.Certificate)); err != nil {
 		t.Fatal(err)
 	}
 	return lockDir, certPath
@@ -144,6 +144,7 @@ func TestServiceHealthRefusesWhatIsNotTheRelease(t *testing.T) {
 	})
 	t.Run("another certificate", func(t *testing.T) {
 		lockDir, _ := serveBuild(t, "127.0.0.1", good)
+		publishNoCertificate(t, lockDir)
 		_, other := serveBuild(t, "127.0.0.1", good)
 		if err := update.ServiceHealth(lockDir, at(other))(t.Context(), "2.0.0"); !errors.Is(err, httpserver.ErrPinMismatch) {
 			t.Errorf("a service with another certificate: %v", err)
@@ -151,6 +152,7 @@ func TestServiceHealthRefusesWhatIsNotTheRelease(t *testing.T) {
 	})
 	t.Run("no certificate", func(t *testing.T) {
 		lockDir, cert := serveBuild(t, "127.0.0.1", good)
+		publishNoCertificate(t, lockDir)
 		if err := update.ServiceHealth(lockDir, at(cert+".missing"))(t.Context(), "2.0.0"); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("no certificate: %v", err)
 		}
@@ -198,7 +200,7 @@ func TestServiceHealthAsksOnlyThisHost(t *testing.T) {
 				t.Fatal(lockErr)
 			}
 			t.Cleanup(func() { _ = lock.Release() })
-			if lockErr = lock.SetAddr(netip.MustParseAddrPort(published)); lockErr != nil {
+			if lockErr = lock.Publish(netip.MustParseAddrPort(published), ""); lockErr != nil {
 				t.Fatal(lockErr)
 			}
 			health := update.ServiceHealth(lockDir, func() (string, error) {
@@ -225,6 +227,28 @@ func TestServiceHealthAsksOnlyThisHost(t *testing.T) {
 			t.Fatal(lockErr)
 		}
 	}
+}
+
+// An administrator can give the service a certificate by a setting that the
+// updater does not have, so what the service says goes before what is on the disk.
+func TestServiceHealthTakesTheCertificateFromTheService(t *testing.T) {
+	build := buildinfo.Info{Version: "v2.0.0", UIBuildHash: "h"}
+	lockDir, _ := serveBuild(t, "127.0.0.1", build)
+	_, other := serveBuild(t, "127.0.0.1", build)
+	if err := update.ServiceHealth(lockDir, at(other))(t.Context(), "2.0.0"); err != nil {
+		t.Errorf("health = %v, want nil", err)
+	}
+}
+
+// publishNoCertificate leaves the record as a release does that does not say
+// which certificate it serves.
+func publishNoCertificate(t *testing.T, lockDir string) {
+	t.Helper()
+	holder, held, err := instance.Probe(lockDir)
+	if err != nil || !held {
+		t.Fatalf("Probe = held %v, %v", held, err)
+	}
+	writeRecord(t, lockDir, `{"pid":1,"port":`+strconv.Itoa(holder.Port)+`,"a":1}`)
 }
 
 // writeRecord writes the block that a release before the address writes.

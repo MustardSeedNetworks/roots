@@ -33,7 +33,7 @@ import (
 // LockFileName is the lock file's name inside the data directory.
 const LockFileName = ".instance.lock"
 
-// recordSize fixes the on-disk record's width so SetAddr never changes the
+// recordSize fixes the on-disk record's width so Publish never changes the
 // file's length. A reader racing the write then sees the old bytes, the new
 // bytes, or a mix of the two at fixed offsets — never a short read of a
 // truncated file, and never trailing bytes from a longer previous record.
@@ -43,14 +43,16 @@ const LockFileName = ".instance.lock"
 // release it replaces, and releases before the address read only the first
 // block, so that one has to stay a whole document within its width. Such a release
 // also writes only the first one, over whatever address is behind it, so the
-// first says whether the second belongs to it.
+// first says whether the second belongs to it. The certificate's fingerprint is a
+// third block, for the same reason and in the same way.
 const (
-	recordSize  = 64
-	addressSize = 128
+	recordSize      = 64
+	addressSize     = 128
+	certificateSize = 128
 )
 
 // Info is what the holder published about itself. Port and Address are zero
-// until the holder has bound its listener and called SetAddr; PID is 0 when the
+// until the holder has bound its listener and called Publish; PID is 0 when the
 // record could not be read (see Probe).
 type Info struct {
 	PID  int `json:"pid"`
@@ -58,13 +60,19 @@ type Info struct {
 	// Address is the one address the holder listens on, or the unspecified one
 	// for every address. It is also zero for a release that does not publish it.
 	Address netip.Addr `json:"-"`
+	// Certificate is the fingerprint of the certificate the holder served when it
+	// published this ([httpserver.Fingerprint]), and empty for a release that does
+	// not say. Whoever may write the record can make this up, as well as the
+	// answer behind it: it tells copies of a product apart and authenticates none.
+	Certificate string `json:"-"`
 }
 
 // record is the first block.
 type record struct {
 	Info
 
-	HasAddress int `json:"a,omitempty"`
+	HasAddress     int `json:"a,omitempty"`
+	HasCertificate int `json:"c,omitempty"`
 }
 
 // Dial is where a program on this host reaches the holder, as host:port:
@@ -116,7 +124,7 @@ type Lock struct {
 	released bool
 }
 
-// ErrReleased is returned by SetAddr after the lock has been released.
+// ErrReleased is returned by Publish after the lock has been released.
 var ErrReleased = errors.New("instance lock already released")
 
 // Acquire takes the single-instance lock on dir, creating dir if it does not
@@ -127,7 +135,7 @@ var ErrReleased = errors.New("instance lock already released")
 // is given to that account.
 //
 // Callers take the lock before binding a listener, so the port is not known
-// yet; call SetAddr once it is.
+// yet; call Publish once it is.
 func Acquire(dir string) (*Lock, error) {
 	if mkdirErr := os.MkdirAll(dir, 0o700); mkdirErr != nil {
 		return nil, fmt.Errorf("create data directory %s: %w", dir, mkdirErr)
@@ -214,16 +222,18 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 	return file, nil
 }
 
-// SetAddr records where the holder ended up listening. The +1..+9 fallback means
-// that is not known at Acquire time and can settle more than once, so SetAddr is
-// repeatable.
-func (l *Lock) SetAddr(addr netip.AddrPort) error {
+// Publish records where the holder ended up listening and the fingerprint of the
+// certificate it serves there. The +1..+9 fallback means that is not known at
+// Acquire time and can settle more than once, so Publish is repeatable.
+func (l *Lock) Publish(addr netip.AddrPort, certificate string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.released {
 		return ErrReleased
 	}
-	return l.write(Info{PID: os.Getpid(), Port: int(addr.Port()), Address: addr.Addr().Unmap()})
+	return l.write(Info{
+		PID: os.Getpid(), Port: int(addr.Port()), Address: addr.Addr().Unmap(), Certificate: certificate,
+	})
 }
 
 // Release hands the data directory back. It is idempotent.
@@ -297,6 +307,9 @@ func (l *Lock) write(info Info) error {
 	if info.Address.IsValid() {
 		first.HasAddress, address = 1, info.Address.String()
 	}
+	if info.Certificate != "" {
+		first.HasCertificate = 1
+	}
 	encoded, marshalErr := json.Marshal(first)
 	if marshalErr != nil {
 		return fmt.Errorf("encode instance record: %w", marshalErr)
@@ -307,10 +320,14 @@ func (l *Lock) write(info Info) error {
 	if len(address) > addressSize {
 		return fmt.Errorf("listen address is %d bytes, over the %d-byte block", len(address), addressSize)
 	}
+	if len(info.Certificate) > certificateSize {
+		return fmt.Errorf("certificate fingerprint is %d bytes, over the %d-byte block", len(info.Certificate), certificateSize)
+	}
 
-	blocks := bytes.Repeat([]byte{' '}, recordSize+addressSize)
+	blocks := bytes.Repeat([]byte{' '}, recordSize+addressSize+certificateSize)
 	copy(blocks, encoded)
 	copy(blocks[recordSize:], address)
+	copy(blocks[recordSize+addressSize:], info.Certificate)
 
 	if _, writeErr := l.file.WriteAt(blocks, 0); writeErr != nil {
 		return fmt.Errorf("write instance record in %s: %w", l.dir, writeErr)
@@ -322,7 +339,7 @@ func (l *Lock) write(info Info) error {
 // Info rather than an error. The caller already knows the lock is held; the
 // record only adds a name to it.
 func readRecord(file *os.File) Info {
-	buf := make([]byte, recordSize+addressSize)
+	buf := make([]byte, recordSize+addressSize+certificateSize)
 	n, readErr := file.ReadAt(buf, 0)
 	if n == 0 && readErr != nil {
 		return Info{}
@@ -334,7 +351,10 @@ func readRecord(file *os.File) Info {
 	if first.HasAddress == 1 && n > recordSize {
 		// One that cannot be read is the zero address, as for a release that
 		// publishes none.
-		first.Address, _ = netip.ParseAddr(string(bytes.TrimSpace(buf[recordSize:n])))
+		first.Address, _ = netip.ParseAddr(string(bytes.TrimSpace(buf[recordSize:min(n, recordSize+addressSize)])))
+	}
+	if first.HasCertificate == 1 && n > recordSize+addressSize {
+		first.Certificate = string(bytes.TrimSpace(buf[recordSize+addressSize : n]))
 	}
 	return first.Info
 }

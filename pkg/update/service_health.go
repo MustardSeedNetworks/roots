@@ -34,11 +34,13 @@ const (
 // lock in lockDir: the service that holds it must report the wanted version, with
 // its web UI embedded.
 //
-// The service is asked where it listens, which may be one address only. pin
-// returns the fingerprint of the certificate it serves ([httpserver.Fingerprint]),
-// and nothing else about that certificate counts: one that does not name the
-// address, or has run out, says nothing about the release. The caller is root and
-// the certificate is in a folder of the service's, so pin reads it with
+// The service says where it listens, which may be one address only, and which
+// certificate it serves there. Nothing else about that certificate counts: one
+// that does not name the address, or has run out, says nothing about the release.
+//
+// pin returns the fingerprint ([httpserver.Fingerprint]) for a release that does
+// not say it yet, which a rollback can bring back. The caller is root and the
+// certificate is in a folder of the service's, so pin reads it with
 // [runas.ReadFile].
 //
 // This is a health check and no authentication. The service's account can write
@@ -60,9 +62,11 @@ func ServiceHealth(lockDir string, pin func() (string, error)) func(ctx context.
 		if err != nil {
 			return err
 		}
-		served, err := pin()
-		if err != nil {
-			return err
+		served := holder.Certificate
+		if served == "" {
+			if served, err = pin(); err != nil {
+				return err
+			}
 		}
 		return anyHealthy(targets, func(target string) error {
 			build, askErr := askBuild(ctx, target, served)

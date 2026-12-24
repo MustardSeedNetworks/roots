@@ -642,7 +642,7 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 	if stateRestored {
 		log.ErrorContext(context.Background(), "restore failed after the state was restored",
 			"event", "update.rollback_failed", "error", restoreErr)
-		return fmt.Errorf("%s failed (%w), and %s was reinstalled on its restored state but did not come up (%w)",
+		return fmt.Errorf("%s failed (%w), and %s was reinstalled on its restored state but could not be confirmed to run (%w)",
 			attempt, err, back, restoreErr)
 	}
 	log.ErrorContext(context.Background(), "restore failed",

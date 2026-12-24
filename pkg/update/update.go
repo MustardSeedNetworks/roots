@@ -538,15 +538,21 @@ func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	defer cancel()
 	tick := time.NewTicker(healthPoll)
 	defer tick.Stop()
+	var why error
 	for {
 		err = u.Health(healthCtx, version)
 		if err == nil {
 			u.answered = true
 			break
 		}
+		// The end of the time cuts the last question off, which says nothing about
+		// the service. What it said before that does.
+		if why == nil || healthCtx.Err() == nil {
+			why = err
+		}
 		select {
 		case <-healthCtx.Done():
-			return fmt.Errorf("health check: %s did not come up within %s: %w", version, timeout, err)
+			return fmt.Errorf("health check: %s could not be confirmed to run within %s: %w", version, timeout, why)
 		case <-tick.C:
 		}
 	}

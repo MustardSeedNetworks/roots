@@ -87,6 +87,11 @@ type CLI struct {
 	// when it starts. Every product with one sets it; see [Updater.ServiceDirs]
 	// for what has to match.
 	ServiceDirs []string
+	// Blocked, when it is set, is why the product cannot tell where its service
+	// keeps its data, such as settings that cannot be read. Nothing runs then: the
+	// reason is the answer, and also the saved outcome of an install, in DataDir as
+	// far as that is known.
+	Blocked error
 	// SetupComplete reports the install claimed. It is read on every call, so
 	// a claim the service makes after the verb starts opens the update gate.
 	SetupComplete func() (bool, error)
@@ -125,11 +130,14 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if !privileged() {
 		return ErrNotPrivileged
 	}
-	if args.Unfinished {
-		return inTime(ctx, c.sayWhatIsUnfinished)
-	}
 	if c.Log == nil {
 		c.Log = slog.Default()
+	}
+	if c.Blocked != nil {
+		return c.blocked(ctx, args)
+	}
+	if args.Unfinished {
+		return inTime(ctx, c.sayWhatIsUnfinished)
 	}
 	if err := c.ensureDataDir(); err != nil {
 		return err
@@ -147,6 +155,21 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	default:
 		return c.manual(ctx, args)
 	}
+}
+
+func (c CLI) blocked(ctx context.Context, args Args) error {
+	if args.Unfinished {
+		return fmt.Errorf("%w: %w", ErrCannotTell, c.Blocked)
+	}
+	c.Log.ErrorContext(ctx, "the update command cannot tell where the service keeps its data",
+		"event", "update.blocked", "error", c.Blocked)
+	if args.ModeSet {
+		return c.Blocked
+	}
+	if err := SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", c.Blocked)); err != nil {
+		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", err)
+	}
+	return c.Blocked
 }
 
 // validate checks the flags without touching the system.

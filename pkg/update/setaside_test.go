@@ -617,7 +617,7 @@ func TestTheOtherEndsOfARollbackStayOpenToo(t *testing.T) {
 		}
 		update.SetFault(f.updater, fullDisk(replacedData))
 		_, err := f.updater.Run(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "0.28.0 did not come up") || !holdsSaved(rollbackDir(f), "saved by 0.28.0") || !f.unfinished() {
+		if err == nil || !strings.Contains(err.Error(), "0.28.0 could not be confirmed to run") || !holdsSaved(rollbackDir(f), "saved by 0.28.0") || !f.unfinished() {
 			t.Fatalf("Run = %v", err)
 		}
 		f.installByHand(t, "0.29.0", "saved later")
