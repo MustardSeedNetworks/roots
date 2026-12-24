@@ -276,7 +276,25 @@ func TestUpdateRollsBack(t *testing.T) {
 		{
 			name:     "never healthy",
 			sabotage: func(f *fixture) { f.healthy = func(v string) bool { return v != "0.29.0" } },
-			wantErr:  "did not come up",
+			wantErr:  "could not be confirmed to run",
+		},
+		{
+			// The end of the time cuts the second question off.
+			name: "refused, then no answer",
+			sabotage: func(f *fixture) {
+				asked, health := 0, f.updater.Health
+				f.updater.Health = func(ctx context.Context, version string) error {
+					if version != "0.29.0" {
+						return health(ctx, version)
+					}
+					if asked++; asked == 1 {
+						return errors.New("another certificate")
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}
+			},
+			wantErr: "could not be confirmed to run within 50ms: another certificate",
 		},
 		{
 			name:     "restarted by the service manager",
