@@ -4,6 +4,7 @@ package license_test
 
 import (
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -76,11 +77,14 @@ func TestActivateCarriesTheReason(t *testing.T) {
 
 func TestEveryReasonHasAHint(t *testing.T) {
 	t.Parallel()
-	for _, r := range []license.Reason{
-		license.ReasonMalformed, license.ReasonBadSignature, license.ReasonUnsupportedVersion,
-		license.ReasonWrongProduct, license.ReasonUnknownTier, license.ReasonCodeMismatch,
-		license.ReasonExpired, license.ReasonWrongDevice,
-	} {
+	source, err := os.ReadFile("reason.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declared := strings.Count(string(source), ` Reason = "`); len(license.Reasons()) != declared {
+		t.Errorf("Reasons has %d of %d", len(license.Reasons()), declared)
+	}
+	for _, r := range license.Reasons() {
 		if r.Hint() == "" {
 			t.Errorf("%s has no hint", r)
 		}

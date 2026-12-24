@@ -84,10 +84,9 @@ func termAt(expiresAt, now time.Time) Term {
 
 // TrialAvailable reports whether [Manager.StartTrial] would start a trial now,
 // so a product offers one only to an operator who can have it. A license key,
-// expired or not, and an earlier trial both rule it out.
+// expired or not, and an earlier trial both rule it out, also once removed.
 func (m *Manager) TrialAvailable() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.loadStatus.Usable() &&
-		(m.state == nil || (m.state.LicenseKey == "" && m.state.TrialStartedAt.IsZero()))
+	return m.loadStatus.Usable() && m.state == nil && !m.removed
 }

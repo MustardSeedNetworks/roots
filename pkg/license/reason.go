@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Reason is why a license key, or the saved activation, was not accepted. The
+// Reason is why a license key, the saved activation or a trial was not accepted. The
 // set is closed and is the wire value products send to their UI and CLI; each
 // has an operator-facing message and a next step.
 //
@@ -38,6 +38,11 @@ const (
 	ReasonCodeMismatch Reason = "code_mismatch"
 	// ReasonExpired: authentic, and its term has run out.
 	ReasonExpired Reason = "expired"
+	// ReasonWithdrawn: authentic, and no longer accepted.
+	ReasonWithdrawn Reason = "withdrawn"
+	// ReasonTrialUsed: a trial was refused because this device already had a
+	// license or a trial, which was removed since.
+	ReasonTrialUsed Reason = "trial_used"
 	// ReasonWrongDevice: the saved activation will not open on this device. It
 	// is sealed with a key derived from the device fingerprint, so a file
 	// copied from another machine, one from before that fingerprint changed and
@@ -57,6 +62,15 @@ const (
 	ReasonNoPlatformUUID Reason = "no_platform_uuid"
 )
 
+// Reasons are all of them, so that a product can test that it knows each one.
+func Reasons() []Reason {
+	return []Reason{
+		ReasonMalformed, ReasonBadSignature, ReasonUnsupportedVersion, ReasonWrongProduct,
+		ReasonUnknownTier, ReasonCodeMismatch, ReasonExpired, ReasonWithdrawn, ReasonTrialUsed,
+		ReasonWrongDevice, ReasonNoMachineID, ReasonMachineIDUnreadable, ReasonNoMachineGUID, ReasonNoPlatformUUID,
+	}
+}
+
 // Hint is the operator's next step for r.
 func (r Reason) Hint() string {
 	switch r {
@@ -72,6 +86,10 @@ func (r Reason) Hint() string {
 		return "Contact support with the key: it was issued incorrectly and needs replacing."
 	case ReasonExpired:
 		return "To renew, contact Mustard Seed Networks, then enter the new key here."
+	case ReasonWithdrawn:
+		return "Contact Mustard Seed Networks for a new key, then enter it here."
+	case ReasonTrialUsed:
+		return "Enter a license key to use the paid features."
 	case ReasonWrongDevice:
 		return "Enter your license key again."
 	case ReasonNoMachineID:

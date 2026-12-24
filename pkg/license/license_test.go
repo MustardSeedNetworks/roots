@@ -307,7 +307,7 @@ func TestActivationLifecycle(t *testing.T) {
 		t.Error("expected !IsActivated after Deactivate")
 	}
 	if got := mgr2.LoadStatus(); got != license.StatusMissing {
-		t.Errorf("LoadStatus after Deactivate = %v, want missing; the file is gone", got)
+		t.Errorf("LoadStatus after Deactivate = %v, want missing", got)
 	}
 }
 

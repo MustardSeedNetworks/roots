@@ -72,11 +72,8 @@ func TestTrialAvailable(t *testing.T) {
 		if err := mgr.Deactivate(); err != nil {
 			t.Fatal(err)
 		}
-		if !mgr.TrialAvailable() || !mgr.StartTrial().Success {
-			t.Error("not offered or not started without a license")
-		}
-		if mgr.TrialAvailable() {
-			t.Error("offered during a trial")
+		if mgr.TrialAvailable() || mgr.StartTrial().Success {
+			t.Error("offered or started after a license was removed")
 		}
 		if got := mgr.Term().State; got != license.TermNone {
 			t.Errorf("a trial has a term: %q", got)

@@ -43,6 +43,13 @@ const (
 // Pre-launch signing key — rotate via keygen before GA.
 const licensePublicKeyB64 = "O+o8n4qHHp/X//JrRXSdgGSWa2Fqz79OtgUkcylNxZg="
 
+// withdrawnSerials are the serial numbers whose keys are no longer valid, as the
+// hex SHA-256 of each. They are here and not in the products, so that no product
+// accepts what another refuses.
+func withdrawnSerials() []string {
+	return []string{"8bb0cf6eb9b17d0f7d22b456f121257dc1254e1f01665370476383ea776df414"}
+}
+
 // Payload is the signed content of a license token. The JSON field names are
 // the cross-product wire contract: every MSN product and the keygen tool must
 // agree on them. Field *order* is irrelevant — verification is over the raw
@@ -62,15 +69,16 @@ type Payload struct {
 // interpreting the payload's tier/code via a [ProductPolicy]. It holds no
 // private material and is safe for concurrent use.
 type Verifier struct {
-	pub    ed25519.PublicKey
-	policy ProductPolicy
+	pub       ed25519.PublicKey
+	policy    ProductPolicy
+	withdrawn []string
 }
 
 // NewVerifier returns a Verifier for the given Ed25519 public key and product
 // policy. Exported so tests can verify against an ephemeral test key without
 // touching the embedded production key.
 func NewVerifier(pub ed25519.PublicKey, policy ProductPolicy) *Verifier {
-	return &Verifier{pub: pub, policy: policy}
+	return &Verifier{pub: pub, policy: policy, withdrawn: withdrawnSerials()}
 }
 
 // NewProductionVerifier returns a Verifier for the given product policy
@@ -90,7 +98,7 @@ func mustVerifierFromB64(b64 string, policy ProductPolicy) *Verifier {
 	if len(raw) != ed25519.PublicKeySize {
 		panic("license: embedded public key has wrong length")
 	}
-	return &Verifier{pub: ed25519.PublicKey(raw), policy: policy}
+	return NewVerifier(raw, policy)
 }
 
 // parseAndVerify splits a token, verifies its Ed25519 signature against v.pub,

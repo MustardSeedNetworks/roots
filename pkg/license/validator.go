@@ -3,6 +3,8 @@
 package license
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -106,6 +108,11 @@ func (v *Verifier) verify(key string) (*Info, error) {
 			"The license key's product code does not match its tier.", errCodeMismatch))
 	}
 
+	serial := sha256.Sum256([]byte(payload.Serial))
+	if slices.Contains(v.withdrawn, hex.EncodeToString(serial[:])) {
+		return info.rejected(reject(ReasonWithdrawn, "This license key is no longer valid.", errWithdrawn))
+	}
+
 	if payload.MaxDevices > 0 {
 		info.MaxDevices = payload.MaxDevices
 	}
@@ -120,6 +127,7 @@ var (
 	errWrongProduct = errors.New("license token names another product")
 	errUnknownTier  = errors.New("license tier is not recognized by this product")
 	errCodeMismatch = errors.New("product code does not match the token's tier")
+	errWithdrawn    = errors.New("license serial is withdrawn")
 )
 
 // rejected records r on info and returns both, so a rejection is one line.
