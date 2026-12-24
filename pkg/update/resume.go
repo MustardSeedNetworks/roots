@@ -236,7 +236,9 @@ func (u *Updater) markAttempt(work string, a attempt) error {
 	if err := syncDirs(work, filepath.Join(work, a.From), filepath.Join(work, a.To), filepath.Dir(work)); err != nil {
 		return err
 	}
-	if err := rename(filepath.Join(work, disposableName), filepath.Join(work, attemptName)); err != nil {
+	// Nothing may be installed before this is on the disk: with the first mark back
+	// after a power cut, a later run would remove the copy to go back to.
+	if err := renameDurably(filepath.Join(work, disposableName), filepath.Join(work, attemptName)); err != nil {
 		return err
 	}
 	if err := syncDirs(work); err != nil {
