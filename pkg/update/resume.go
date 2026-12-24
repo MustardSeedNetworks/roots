@@ -229,18 +229,17 @@ func syncDirs(paths ...string) error {
 
 func (u *Updater) stagingPrefix() string { return "." + u.Product.Name + "-update-" }
 
-// markAttempt records a in work. From here until the mark is removed, a later
-// run settles the update.
+// markAttempt starts a, whose folder is work. From here until the mark is removed,
+// a later run settles the update.
 func (u *Updater) markAttempt(work string, a attempt) error {
 	// The files under work are on the disk; make sure their names are.
 	if err := syncDirs(work, filepath.Join(work, a.From), filepath.Join(work, a.To), filepath.Dir(work)); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(a)
-	if err != nil {
+	if err := rename(filepath.Join(work, disposableName), filepath.Join(work, attemptName)); err != nil {
 		return err
 	}
-	if err = atomicfile.WriteFile(filepath.Join(work, attemptName), encoded, 0o600); err != nil {
+	if err := syncDirs(work); err != nil {
 		return err
 	}
 	u.step()
@@ -465,7 +464,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
-			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+			u.unmarkLive(), u.closeAttempt(work), u.discard(work, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
@@ -490,7 +489,7 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
-		u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+		u.unmarkLive(), u.closeAttempt(work), u.discard(work, moved))
 }
 
 // olderDataError is ErrSuperseded for the release of the attempt itself: undoing
