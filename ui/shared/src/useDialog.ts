@@ -128,7 +128,8 @@ export function useDialog(
 ): Dialog {
   const panelRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!open) {
+    const { current: panel } = panelRef;
+    if (!open || !panel) {
       return;
     }
     const { activeElement } = document;
@@ -140,27 +141,20 @@ export function useDialog(
       returnFocusRef?.current ?? focused ?? activation?.closest<HTMLElement>(FOCUSABLE_ANCESTOR);
     const { overflow } = document.body.style;
     document.body.style.overflow = 'hidden';
-    const { current: panel } = panelRef;
     const target =
-      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
-      (panel ? tabbables(panel)[0] : undefined) ??
-      panel;
-    target?.focus();
+      panel.querySelector<HTMLElement>('[data-autofocus]') ?? tabbables(panel)[0] ?? panel;
+    target.focus();
     const observer = new MutationObserver(keepFocus);
-    if (panel) {
-      openPanels.push(panel);
-      observer.observe(panel, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ['disabled'],
-      });
-    }
+    openPanels.push(panel);
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
     return () => {
       observer.disconnect();
-      if (panel) {
-        openPanels.splice(openPanels.indexOf(panel), 1);
-      }
+      openPanels.splice(openPanels.indexOf(panel), 1);
       document.body.style.overflow = overflow;
       if (opener?.isConnected) {
         opener.focus();
