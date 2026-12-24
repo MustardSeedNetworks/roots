@@ -19,6 +19,8 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 )
 
 const pollInterval = 250 * time.Millisecond
@@ -109,8 +111,8 @@ func (s Service) Status() (State, error) {
 	return state, err
 }
 
-// Uninstall stops the service and removes its registration and event log
-// source. Data the service wrote is left in place.
+// Uninstall stops the service and removes its registration, its event log source
+// and the record of settings that an unfinished update keeps for it. Data the service wrote is left in place.
 func (s Service) Uninstall() error {
 	err := s.withService(func(h *mgr.Service) error {
 		if err := stopAndWait(h); err != nil {
@@ -120,7 +122,7 @@ func (s Service) Uninstall() error {
 			return fmt.Errorf("winservice: remove service %s: %w", s.Name, err)
 		}
 		_ = eventlog.Remove(s.Name)
-		return nil
+		return keptsettings.Drop(s.Name)
 	})
 	if err != nil {
 		return err
