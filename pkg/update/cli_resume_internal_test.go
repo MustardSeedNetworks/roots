@@ -53,7 +53,7 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, err := u.stagingDir()
+	work, err := u.stagingDir(attempt{From: "1.2.0", To: "1.3.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestCLIUnfinished(t *testing.T) {
 		release() // as the system does for a process that dies
 		u, err := lookAt(c.Product, dataDir, "", c.DataDirTrust)
 		if err == nil {
-			_, err = u.stagingDir()
+			_, err = u.stagingDir(attempt{From: "1.2.0", To: "1.3.0"})
 		}
 		if err != nil {
 			t.Fatal(err)
