@@ -303,6 +303,22 @@ func TestDropExpiredRollback(t *testing.T) {
 			}
 		})
 	}
+	// One that replaced the expired one meanwhile is not the one that was judged.
+	dir := t.TempDir()
+	fresh := update.Request{
+		Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now().UTC(), By: "admin", Version: "0.28.0",
+	}
+	if err := update.SaveRequest(dir, fresh); err != nil {
+		t.Fatal(err)
+	}
+	expired := fresh
+	expired.RequestedAt = fresh.RequestedAt.Add(-time.Hour)
+	if taken, err := update.TakeSame(dir, expired); taken || err != nil {
+		t.Errorf("the fresh request was taken for the expired one: %v (%v)", taken, err)
+	}
+	if _, waits, err := update.PendingRequest(dir); !waits || err != nil {
+		t.Errorf("the fresh request waits = %v (%v)", waits, err)
+	}
 	if err := update.DropExpiredRollback(t.TempDir(), "0.29.0"); err != nil {
 		t.Errorf("with none waiting = %v", err)
 	}
