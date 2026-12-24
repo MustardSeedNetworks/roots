@@ -195,7 +195,10 @@ func TestCLIResetRestoresAccess(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var opened string
 			c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
-			c.RestoreAccess = func() ([]string, error) { return tc.restored, tc.err }
+			failed := tc.err
+			c.RestoreAccess = func() ([]string, error) { return tc.restored, failed }
+			var reported error
+			c.report = func(_ string, cause error) { reported = cause }
 			lost := errors.New("no data directory")
 			if tc.dir != "" {
 				c.Dir = func() (string, error) { return "", lost }
@@ -204,6 +207,9 @@ func TestCLIResetRestoresAccess(t *testing.T) {
 			var out bytes.Buffer
 			if err := c.Reset(t.Context(), &out, nil); !errors.Is(err, tc.err) || tc.err == nil && err != nil {
 				t.Errorf("Reset = %v; want %v", err, tc.err)
+			}
+			if !errors.Is(reported, failed) || failed == nil && reported != nil {
+				t.Errorf("reported %v; want %v", reported, failed)
 			}
 			if !strings.HasPrefix(out.String(), tc.want) || tc.want == "" && out.Len() != 0 {
 				t.Errorf("printed %q; want %q", out.String(), tc.want)

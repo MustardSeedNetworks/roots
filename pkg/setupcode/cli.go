@@ -94,15 +94,18 @@ type CLI struct {
 	// RestoreAccess, when set, is [securedir.RestoreAccess] over the files that
 	// the product's own commands write where its service keeps them. Reset calls
 	// it, because the service refuses to start over a file a command left open to
-	// the account of whoever ran it. It returns the names it changed.
+	// the account of whoever ran it. It returns the names it changed. On Windows
+	// Reset also writes its refusal to the Application event log: an installer
+	// started by hand keeps no log and shows only that the service did not start.
 	RestoreAccess func() ([]string, error)
 
 	// Open shows the link in the console user's browser; nil means
 	// [openurl.Open].
 	Open func(ctx context.Context, url string) error
 
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	now    func() time.Time
+	sleep  func(context.Context, time.Duration) error
+	report func(program string, cause error)
 }
 
 // pollInterval is how often Link looks for the code while it waits.
@@ -231,17 +234,23 @@ func (c CLI) restoreAccess(w io.Writer) error {
 		return nil
 	}
 	restored, err := c.RestoreAccess()
+	var printed error
 	for _, name := range restored {
-		err = errors.Join(err, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
+		printed = errors.Join(printed, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
 	}
 	if err == nil {
-		return nil
+		return printed
 	}
 	err = fmt.Errorf("setupcode: the %s service will not start while this stands: %w", c.Program, err)
 	if advice := securedir.RepairAdvice(err); advice != "" {
 		err = fmt.Errorf("%w\n%s", err, advice)
 	}
-	return err
+	report := c.report
+	if report == nil {
+		report = reportEvent
+	}
+	report(c.Program, err)
+	return errors.Join(printed, err)
 }
 
 func (c CLI) removeCode(w io.Writer) error {
