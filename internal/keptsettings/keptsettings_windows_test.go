@@ -5,6 +5,7 @@ package keptsettings_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,6 +204,9 @@ func TestTheSharedKeyKeepsItsRights(t *testing.T) {
 			if err = keptsettings.Point("Widget", `C:\ProgramData\.widget-update-1`); (err != nil) != tc.stops {
 				t.Errorf("Point = %v; want an error %v", err, tc.stops)
 			}
+			if tc.stops && !strings.Contains(err.Error(), "only SYSTEM and Administrators can change it") {
+				t.Errorf("Point = %v; want what to do about it", err)
+			}
 			if after := access(t, vendor); after != before {
 				t.Errorf("the shared key had the rights %s and has %s", before, after)
 			}
@@ -215,8 +219,8 @@ func TestAnOrdinaryUserIsToldToBeAdministrator(t *testing.T) {
 	service, _ := kept(t)
 	windowstest.AsAnotherUser(t, func() {
 		env, err := winservice.InstalledEnvironment(service)
-		if err == nil || env != nil || !strings.Contains(err.Error(), "as administrator") {
-			t.Errorf("InstalledEnvironment = %q, %v; want an error that says how to go on", env, err)
+		if env != nil || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "as administrator") {
+			t.Errorf("InstalledEnvironment = %q, %v; want no permission, and how to go on", env, err)
 		}
 		if err = keptsettings.Drop(service); err == nil {
 			t.Error("another user removed the record")
