@@ -241,6 +241,50 @@ func TestMSIFailurePutsTheExecutableBack(t *testing.T) {
 	}
 }
 
+// changingInstaller lists other packages each time it is asked.
+type changingInstaller struct {
+	fakeInstaller
+
+	lists *[][]string
+}
+
+func (c changingInstaller) Installed() ([]string, error) {
+	next := (*c.lists)[0]
+	*c.lists = (*c.lists)[1:]
+	return next, nil
+}
+
+// An installation of the same package was cut off: Windows Installer undoes it, says
+// so with 1604, and has not begun the one it was asked for.
+func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
+	const install = "msiexec.exe /i " + fakeMSIPath
+	t.Run("an upgrade", func(t *testing.T) {
+		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{exe: "new"})
+		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatalf("Apply = %v", err)
+		}
+		if len(*calls) != 2 || !strings.HasPrefix((*calls)[1], install) || installedExe(t, m) != "new" {
+			t.Errorf("runs = %q", *calls)
+		}
+	})
+	t.Run("a removal, and another package is on record then", func(t *testing.T) {
+		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{}, msiRun{exe: "previous"})
+		m.installer = changingInstaller{lists: &[][]string{{"{ONE}"}, {"{TWO}"}}}
+		if err := m.Reapply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatalf("Reapply = %v", err)
+		}
+		if len(*calls) != 3 || !strings.HasPrefix((*calls)[1], "msiexec.exe /x {TWO} ") || !strings.HasPrefix((*calls)[2], install) {
+			t.Errorf("runs = %q", *calls)
+		}
+	})
+	t.Run("only once", func(t *testing.T) {
+		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{exit: msiInstallSuspended})
+		if err := m.Apply(t.Context(), fakeMSIPath); err == nil || len(*calls) != 2 || installedExe(t, m) != "old" {
+			t.Errorf("Apply = %v after %q", err, *calls)
+		}
+	})
+}
+
 // Until the package is on, a record says which program belongs there. Undoing the
 // update moves the newer one aside, and the record keeps naming the older one, and
 // the firewall rule as it was before the first package went.
