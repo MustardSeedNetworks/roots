@@ -147,7 +147,10 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 		return err
 	}
 	if exe, err := thisBinary(); err == nil && runtime.GOOS == "windows" {
-		removeOldBinaries(exe)
+		if installed, aside := movedFrom(exe); aside {
+			return c.putBack(ctx, installed, args)
+		}
+		c.tidyPrograms(exe)
 	}
 	switch {
 	case args.ModeSet:
@@ -655,6 +658,10 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if err != nil {
 		return nil, err
 	}
+	if packaged, ok := method.(msiMethod); ok {
+		packaged.running = c.Running
+		method = packaged
+	}
 	gate, err := CalloutGate(c.DataDir, c.SetupComplete)
 	if err != nil {
 		return nil, err
@@ -732,19 +739,30 @@ func CheckBuild(want, version, uiBuildHash string) error {
 // install with no service has no daemon to ask.
 func binaryHealth(exe string) func(context.Context, string) error {
 	return func(ctx context.Context, want string) error {
-		out, err := ExecRunner(ctx, exe, "version", "--json")
+		build, err := buildOf(ctx, exe)
 		if err != nil {
 			return err
 		}
-		var build struct {
-			Version     string `json:"version"`
-			UIBuildHash string `json:"uiBuildHash"`
-		}
-		if err = json.Unmarshal(out, &build); err != nil {
-			return fmt.Errorf("read the installed binary's version: %w", err)
-		}
 		return CheckBuild(want, build.Version, build.UIBuildHash)
 	}
+}
+
+// build is what a product's `version --json` says.
+type build struct {
+	Version     string `json:"version"`
+	UIBuildHash string `json:"uiBuildHash"`
+}
+
+func buildOf(ctx context.Context, exe string) (build, error) {
+	out, err := ExecRunner(ctx, exe, "version", "--json")
+	if err != nil {
+		return build{}, err
+	}
+	var b build
+	if err = json.Unmarshal(out, &b); err != nil {
+		return build{}, fmt.Errorf("read the installed binary's version: %w", err)
+	}
+	return b, nil
 }
 
 // runLockHeld reports whether a run holds the run lock, without waiting and

@@ -69,7 +69,7 @@ func msiFixture(t *testing.T, pkg fakeInstaller, runs ...msiRun) (msiMethod, *[]
 		}
 		return nil, exitError(t, result.exit)
 	}
-	return msiMethod{windowsMethod: windowsMethod{name: "widget", exe: exe}, run: run, installer: pkg}, &calls
+	return msiMethod{windowsMethod: windowsMethod{name: "widget", exe: exe}, run: run, installer: pkg, running: "v1.2.0"}, &calls
 }
 
 // exitError is the error of a command that exits with code, nil for 0. Only
@@ -309,6 +309,62 @@ func (s *watchedService) Start(context.Context) error {
 type anyPackage struct{ Fetcher }
 
 func (anyPackage) Verify(string, string, string) error { return nil }
+
+// Until the package is on, a record says which program belongs there. Undoing the
+// update moves the newer one aside, and the record keeps naming the older one, and
+// the firewall rule as it was before the first package went.
+func TestMSIRecordsTheProgramUntilTheUpdateIsOver(t *testing.T) {
+	for _, firewall := range []bool{false, true} {
+		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, properties: previousRelease, firewall: firewall},
+			msiRun{exe: "new"}, msiRun{}, msiRun{exe: "previous"})
+		want := programRecord{Version: "1.2.0", Firewall: firewall}
+		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatal(err)
+		}
+		if got, found, err := readProgramRecord(m.exe); got != want || !found || err != nil {
+			t.Fatalf("record = %+v, %v (%v), want %+v", got, found, err, want)
+		}
+		m.running = "1.3.0" // another run of the verb undoes it, after a start
+		m.installer = fakeInstaller{installed: []string{fakeProductCode}, properties: previousRelease, firewall: !firewall}
+		if err := m.Reapply(t.Context(), fakeMSIPath); err != nil {
+			t.Fatal(err)
+		}
+		if got, _, err := readProgramRecord(m.exe); got != want || err != nil {
+			t.Errorf("record while undoing = %+v (%v), want %+v", got, err, want)
+		}
+		if old, err := os.ReadFile(m.exe + ".old"); err != nil || string(old) != "old" {
+			t.Errorf("the recorded program is %q (%v)", old, err)
+		}
+		if last := (*calls)[2]; strings.Contains(last, " FIREWALL=1") != firewall {
+			t.Errorf("firewall was %v, and the package went on with %q", firewall, last)
+		}
+		if !m.HasService() {
+			t.Error("a removed service counts as none while the update is unfinished")
+		}
+		if err := m.ForgetProgram(); err != nil {
+			t.Fatal(err)
+		}
+		removeOldBinaries(m.exe)
+		if left, err := filepath.Glob(m.exe + ".old*"); err != nil || len(left) != 0 || m.HasService() {
+			t.Errorf("left once it is over: %v (%v)", left, err)
+		}
+	}
+}
+
+// The tasks start the kept program by its name, so an update does not begin while
+// something else has that name.
+func TestMSIWaitsForTheKeptName(t *testing.T) {
+	m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}})
+	if err := os.MkdirAll(filepath.Join(m.exe+".old", "in use"), 0o700); err != nil { // cannot be removed
+		t.Fatal(err)
+	}
+	if err := m.Apply(t.Context(), fakeMSIPath); err == nil || !strings.Contains(err.Error(), "still in use") {
+		t.Errorf("Apply = %v", err)
+	}
+	if installedExe(t, m) != "old" || len(*calls) != 0 || exists(programRecordPath(m.exe)) {
+		t.Errorf("it began all the same: %q", *calls)
+	}
+}
 
 func TestMSIRestartPendingIsSuccess(t *testing.T) {
 	m, _ := msiFixture(t, fakeInstaller{}, msiRun{exe: "new", exit: msiSuccessRebootRequired})
