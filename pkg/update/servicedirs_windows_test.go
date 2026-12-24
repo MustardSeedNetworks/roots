@@ -33,6 +33,10 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		}
 		t.Skip("needs an elevated administrator")
 	}
+	// As the products' main does. Git Bash gives new files to the user instead.
+	if err := securedir.OwnFilesAsAdministrators(); err != nil {
+		t.Fatal(err)
+	}
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
 		t.Fatal(err)
