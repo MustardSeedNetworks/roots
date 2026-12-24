@@ -101,3 +101,14 @@ func TestStateString(t *testing.T) {
 		}
 	}
 }
+
+func TestSetting(t *testing.T) {
+	env := []string{"WIDGET_DATA_DIR=D:\\Widget=1", "EMPTY=", "broken"}
+	for key, want := range map[string]string{
+		"WIDGET_DATA_DIR": `D:\Widget=1`, "widget_data_dir": `D:\Widget=1`, "EMPTY": "", "broken": "", "OTHER": "",
+	} {
+		if got := Setting(env, key); got != want {
+			t.Errorf("Setting(%s) = %q, want %q", key, got, want)
+		}
+	}
+}

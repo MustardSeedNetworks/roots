@@ -63,15 +63,42 @@ func TestAHolderSaysWhatItIsDoing(t *testing.T) {
 			t.Errorf("the next step reads %+v", got)
 		}
 
-		if err = lock.SetAddr(netip.MustParseAddrPort("10.44.40.22:8445")); err != nil {
+		if err = lock.Publish(netip.MustParseAddrPort("10.44.40.22:8445"), "AB:CD"); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if got := starting(t, dir); got.Starting != (instance.Starting{}) || got.Dial() != "10.44.40.22:8445" {
+		if got := starting(t, dir); got.Starting != (instance.Starting{}) || got.Dial() != "10.44.40.22:8445" || got.Certificate != "AB:CD" {
 			t.Errorf("once it listens: %+v", got)
 		}
 	})
+}
+
+// A release up to roots 0.77 reads everything behind the address as one step.
+func TestAStepAfterListeningLeavesNoCertificateBehind(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+	if err = lock.Publish(netip.MustParseAddrPort("127.0.0.1:8445"), "AB:CD"); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.SetStarting("stopping"); err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(filepath.Join(dir, instance.LockFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var step instance.Starting
+	if err = json.Unmarshal(record[64+128:], &step); err != nil || step.Step != "stopping" {
+		t.Errorf("an earlier release reads the step %+v, %v", step, err)
+	}
+	if got := starting(t, dir); got.Certificate != "" || got.Starting.Step != "stopping" {
+		t.Errorf("Probe = %+v, want the step alone", got)
+	}
 }
 
 func TestAStepIsOneShortPrintableLine(t *testing.T) {

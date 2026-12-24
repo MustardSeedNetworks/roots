@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -309,6 +310,9 @@ func TestServiceLifecycle(t *testing.T) {
 	if created, err := s.Install(); err != nil || created {
 		t.Fatalf("second Install() = %v, %v; want an update", created, err)
 	}
+	if env, err := InstalledEnvironment(name); err != nil || !slices.Equal(env, s.Environment) {
+		t.Fatalf("InstalledEnvironment() = %q, %v; want %q", env, err, s.Environment)
+	}
 	mustState(Stopped)
 	if err = s.Start(); err != nil {
 		t.Fatalf("Start() = %v", err)
@@ -344,6 +348,9 @@ func TestServiceLifecycle(t *testing.T) {
 	if _, err = s.Status(); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("Status() after Uninstall = %v, want ErrNotInstalled", err)
 	}
+	if env, err := InstalledEnvironment(name); err != nil || env != nil {
+		t.Fatalf("InstalledEnvironment() after Uninstall = %q, %v; want none", env, err)
+	}
 	// A registration that is only marked for deletion refuses a new one, so
 	// an install straight after an uninstall proves the removal finished.
 	if created, err := s.Install(); err != nil || !created {
@@ -351,5 +358,24 @@ func TestServiceLifecycle(t *testing.T) {
 	}
 	if err = s.Uninstall(); err != nil {
 		t.Fatalf("second Uninstall() = %v", err)
+	}
+}
+
+// Settings that are there and cannot be read are an error that says where they
+// are, since the service may work on another directory than the default one.
+func TestInstalledEnvironmentThatCannotBeRead(t *testing.T) {
+	requireElevated(t)
+	name := fmt.Sprintf("RootsWinserviceSettings%d", os.Getpid())
+	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, servicesKey+name, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.DeleteKey(registry.LOCAL_MACHINE, servicesKey+name) })
+	if err = errors.Join(key.SetStringValue("Environment", `WIDGET_DATA_DIR=D:\Widget`), key.Close()); err != nil {
+		t.Fatal(err)
+	}
+	env, err := InstalledEnvironment(name)
+	if !errors.Is(err, registry.ErrUnexpectedType) || env != nil || !strings.Contains(err.Error(), `Services\`+name) {
+		t.Errorf("InstalledEnvironment() = %q, %v; want an error that names the key", env, err)
 	}
 }

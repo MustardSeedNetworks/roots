@@ -597,6 +597,7 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 	timeout := cmp.Or(u.HealthTimeout, HealthTimeout)
 	deadline := time.Now().Add(timeout)
 	var last instance.Starting
+	var answer error
 	defer func() {
 		if err != nil {
 			u.tellStarting(ctx, version, last, true)
@@ -604,10 +605,16 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 	}()
 	for {
 		askCtx, cancel := context.WithDeadline(ctx, deadline)
-		answer := u.Health(askCtx, version)
+		asked := u.Health(askCtx, version)
+		cutOff := askCtx.Err() != nil
 		cancel()
-		if answer == nil {
+		if asked == nil {
 			return nil
+		}
+		// The end of the time cuts the last question off, which says nothing about
+		// the service. What it said before that does.
+		if answer == nil || !cutOff {
+			answer = asked
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)
 		if isStarting && starting.Starting != last {
@@ -629,10 +636,10 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		case !now.Before(limit):
 			return fmt.Errorf("health check of %s: %w: %w", version, errStartLimit, answer)
 		case !now.Before(deadline) && isStarting:
-			return fmt.Errorf("health check: %s did not come up: %w for %s (%s): %w",
+			return fmt.Errorf("health check: %s could not be confirmed to run: %w for %s (%s): %w",
 				version, errStartSilent, timeout, last, answer)
 		case !now.Before(deadline):
-			return fmt.Errorf("health check: %s did not come up within %s: %w", version, timeout, answer)
+			return fmt.Errorf("health check: %s could not be confirmed to run within %s: %w", version, timeout, answer)
 		}
 	}
 }
