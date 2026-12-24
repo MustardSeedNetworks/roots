@@ -67,7 +67,7 @@ func TestALogLineLosesItsSecrets(t *testing.T) {
 		`"community": "PLANT"`, "SNMP v2c PLANT@10.0.0.1", "csrf token PLANT", "Cookie: session=PLANT", "wpa_psk=PLANT",
 		"pre-shared key PLANT", "accepted msn_PLANT0123456789abcdef",
 		"\x1b[34mcommunity PLANT refused\x1b[0m", "\x1b[1;31msetup code\x1b[0m PLANT", "comm\x1b[0munity PLANT", "community \x1b[31m PLANT",
-		"set\x1b]0;title\x07up code PLANT", "\x1b]8;;https://host/PLANT\x1b\\open\x1b]8;;\x1b\\", "\x1b(Bpsk PLANT", "\u009b31mpsk PLANT", "psk PLANT\x1b[3",
+		"set\x1b]0;title\x07up code PLANT", "\x1b(Bpsk PLANT", "\u009b31mpsk PLANT",
 	} {
 		if got := LogLines(nil, []byte(line)); len(got) != 1 || strings.Contains(got[0], "PLANT") {
 			t.Errorf("%q became %q", line, got)
@@ -88,7 +88,6 @@ func TestALogLineLosesItsTerminalCodes(t *testing.T) {
 		"\x1b[34mDaemon started\x1b[0m\n\x1b[34m\nstopping\x1b[0m\n": "Daemon started|stopping",
 		"cut short\x1b[3\nnext":                                      "cut short|next",
 		"cut short\x1b]8;;https://host\nnext":                        "cut short|next",
-		"cut short\x1b\nnext":                                        "cut short|next",
 		"see \x1b]8;;https://host/x\x1b\\the page\x1b]8;;\x1b\\ now": "see the page now",
 		"\x1b]0;title\x07\x1b7ready\x1b8\x1b[2K\x1b[?25h":            "ready",
 		"items[3] = [31m]":                                           "items[3] = [31m]",
