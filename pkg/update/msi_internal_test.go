@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,14 +22,24 @@ const (
 	fakeMSIPath     = "widget-1.3.0-windows-amd64.msi"
 )
 
+var previousRelease = map[string]string{"VersionString": "1.2.0"}
+
 type fakeInstaller struct {
 	installed []string
 	firewall  bool
+	// properties is the record of every installed code.
+	properties map[string]string
 }
 
 func (fakeInstaller) Command() (string, error)       { return "msiexec.exe", nil }
 func (f fakeInstaller) Installed() ([]string, error) { return f.installed, nil }
-func (f fakeInstaller) FirewallRule() (bool, error)  { return f.firewall, nil }
+func (f fakeInstaller) Property(_, name string) (string, error) {
+	if value, ok := f.properties[name]; ok {
+		return value, nil
+	}
+	return "", errors.New("unknown property " + name)
+}
+func (f fakeInstaller) FirewallRule() (bool, error) { return f.firewall, nil }
 
 // msiRun is one msiexec run: exe is what it leaves installed, "" for nothing,
 // and exit is its exit code.
@@ -93,7 +104,7 @@ func TestMSIApplyKeepsTheOperatorsChoices(t *testing.T) {
 		{true, "FIREWALL=1"},
 		{false, "FIREWALL=0"},
 	} {
-		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: tc.firewall}, msiRun{exe: "new"})
+		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: tc.firewall, properties: previousRelease}, msiRun{exe: "new"})
 		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
@@ -124,10 +135,104 @@ func TestMSIReapplyRemovesTheInstalledPackageFirst(t *testing.T) {
 	}
 }
 
+// Windows Installer repairs a release only from a file with the name that it was
+// installed from. An upgrade from an older one keeps the name it has.
+func TestMSIApplyUsesTheNameTheReleaseWasInstalledFrom(t *testing.T) {
+	const renamed = "widget-1.3.0-windows-amd64 (1).msi"
+	older := map[string]string{"VersionString": "1.2.0", "PackageName": renamed}
+	for name, tc := range map[string]struct {
+		record map[string]string
+		want   string
+	}{
+		"from a renamed file": {map[string]string{"VersionString": "1.3.0", "PackageName": renamed}, filepath.Join("as-installed", renamed)},
+		"from its own file":   {map[string]string{"VersionString": "1.3.0", "PackageName": fakeMSIPath}, fakeMSIPath},
+		"an older release":    {older, fakeMSIPath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, fakeMSIPath)
+			left := filepath.Join(dir, "as-installed", renamed) // by a run that was cut short
+			if err := os.Mkdir(filepath.Dir(left), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for file, body := range map[string]string{path: "package", left: "left"} {
+				if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, properties: tc.record}, msiRun{exe: "new"})
+			run := m.run
+			m.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if got, err := os.ReadFile(args[1]); err != nil || string(got) != "package" {
+					t.Errorf("%s holds %q, %v; want the package", args[1], got, err)
+				}
+				return run(ctx, name, args...)
+			}
+			if err := m.Apply(t.Context(), path); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			if want := "msiexec.exe /i " + filepath.Join(dir, tc.want) + " /qn"; !strings.HasPrefix((*calls)[0], want) {
+				t.Errorf("ran %q, want %q", (*calls)[0], want)
+			}
+			if tc.want != fakeMSIPath && exists(filepath.Dir(left)) {
+				t.Error("the renamed package is left behind")
+			}
+		})
+	}
+}
+
+// What cannot be cleared away after a repair does not make the repair a failure.
+func TestMSIApplySucceedsWhenTheRenamedPackageStays(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, fakeMSIPath)
+	if err := os.WriteFile(path, []byte("package"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, properties: map[string]string{
+		"VersionString": "1.3.0", "PackageName": "renamed.msi",
+	}}, msiRun{exe: "new"})
+	run := m.run
+	m.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		// Windows deletes no file that is open, others none in a closed folder.
+		held, err := os.Open(args[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		chmod := func(perm fs.FileMode) error { return os.Chmod(filepath.Dir(args[1]), perm) }
+		if err = chmod(0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = chmod(0o700) })
+		return run(ctx, name, args...)
+	}
+	if err := m.Apply(t.Context(), path); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !exists(filepath.Join(dir, "as-installed")) {
+		t.Skip("nothing holds the renamed package here")
+	}
+	if got := installedExe(t, m); got != "new" {
+		t.Errorf("installed %q, want the package's", got)
+	}
+}
+
+func TestMSIApplyRemovesAReleaseWhoseFileNameCannotBeRead(t *testing.T) {
+	m, calls := msiFixture(t, fakeInstaller{
+		installed: []string{fakeProductCode}, properties: map[string]string{"VersionString": "1.3.0"},
+	}, msiRun{}, msiRun{exe: "new"})
+	if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(*calls) != 2 || !strings.HasPrefix((*calls)[0], "msiexec.exe /x "+fakeProductCode) {
+		t.Errorf("runs = %q, want the removal first", *calls)
+	}
+}
+
 // Windows Installer undoes a failed package, but it cannot put back the
 // executable that was moved aside before it started.
 func TestMSIFailurePutsTheExecutableBack(t *testing.T) {
-	m, _ := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}}, msiRun{exit: 1603})
+	m, _ := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, properties: previousRelease}, msiRun{exit: 1603})
 	if err := m.Apply(t.Context(), fakeMSIPath); err == nil || !strings.Contains(err.Error(), "1603") {
 		t.Fatalf("Apply = %v, want exit 1603", err)
 	}

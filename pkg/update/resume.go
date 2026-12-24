@@ -373,7 +373,8 @@ func (u *Updater) reinstall(
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {
-		return fmt.Errorf("repair the installation of %s: %w", version, err)
+		// This program and this data belong together, so it runs on without the repair.
+		return errors.Join(fmt.Errorf("repair the installation of %s: %w", version, err), u.Method.Start(ctx))
 	}
 	return nil
 }
