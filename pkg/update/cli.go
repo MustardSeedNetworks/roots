@@ -314,7 +314,10 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() {
-		return errors.Join(c.sayWhatIsLeft(), c.reportDamaged(ctx))
+		if err := c.sayWhatIsLeft(); err != nil {
+			return err
+		}
+		return c.reportDamaged(ctx)
 	}
 	// The one that is under way looks unfinished too, and it holds the lock.
 	if active, err := runLockHeld(c.DataDir); err != nil || active {
@@ -344,53 +347,58 @@ func (c CLI) sayWhatIsLeft() error {
 
 // reportDamaged fails if an earlier run was cut off and what it left cannot be read,
 // so that nothing finishes it. The status says so until someone has dealt with it.
+// A run that is under way writes the status itself, and its folders are its own.
 func (c CLI) reportDamaged(ctx context.Context) error {
-	reason, err := c.damage(ctx)
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
 		return err
 	}
+	u.Log = c.Log
+	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil && !strings.Contains(last.Error, leftoverNote) {
+		if _, cause := u.damaged(); cause == nil {
+			return nil
+		}
+	}
+	ended, err := u.holdRunning()
+	if errors.Is(err, ErrUpdateRunning) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer ended()
+	reason := u.leftover(ctx)
 	last, found, err := LoadStatus(c.DataDir)
 	if err != nil {
 		return errors.Join(reason, err)
 	}
 	st := last.withLeftover(reason)
-	if reason != nil && !found {
-		st = StatusFor(time.Now(), c.Running, "", reason)
+	if st == last {
+		return reason
 	}
-	if st != last {
-		err = SaveStatus(c.DataDir, st)
+	if st == (Status{}) {
+		return removeStatus(c.DataDir)
 	}
-	return errors.Join(reason, err)
+	if !found {
+		st.At, st.Outcome, st.From = time.Now().UTC(), OutcomeFailed, c.Running
+	}
+	return errors.Join(reason, SaveStatus(c.DataDir, st))
 }
 
-// damage is why nothing can finish an earlier run that was cut off, or nil. If that
-// was a rollback, none is offered any more.
-func (c CLI) damage(ctx context.Context) (reason, err error) {
-	// A run that is under way holds the lock, and its folders are its own.
-	if active, err := runLockHeld(c.DataDir); err != nil || active {
-		return nil, err
-	}
+// noteLeftover is st with what an earlier run left and nobody can read, if there is
+// anything: a newer release installs over it, and it is there whatever came of that.
+func (c CLI) noteLeftover(ctx context.Context, st Status) Status {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
-		return nil, err
+		return st
 	}
-	folder, reason := u.damaged()
-	switch {
-	case reason == nil:
-		return nil, nil
-	case folder == "":
-		reason = cannotRead(reason)
-	default:
-		why := "If the product runs and nobody needs the older data in it any more, move it elsewhere, or delete it"
-		if folder == u.rollbackDir() {
-			why = "While it is there, going back to the previous version is not possible. " + why
-			u.forgetRollbackPoint() // or the page would go on offering it
-		}
-		reason = u.cannotReadFolder(reason, folder, why)
+	u.Log = c.Log
+	ended, err := u.holdRunning()
+	if err != nil {
+		return st
 	}
-	c.Log.ErrorContext(ctx, "an earlier update was cut off and cannot be finished",
-		"event", "update.unfinished_unreadable", "folder", folder, "error", reason)
-	return reason, nil
+	defer ended()
+	return st.withLeftover(u.leftover(ctx))
 }
 
 // settle finishes an update or a rollback that was cut short, whatever the
@@ -533,12 +541,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 			status.Error = err.Error() + "\n" + extensionErr.Error()
 		}
 	}
-	// A newer release installs over what an earlier run left and nobody can read.
-	// Whatever came of this one, that is still there.
-	if reason, lookErr := c.damage(ctx); lookErr == nil {
-		status = status.withLeftover(reason)
-	}
-	if saveErr := SaveStatus(c.DataDir, status); saveErr != nil {
+	if saveErr := SaveStatus(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
 	}
 	switch {

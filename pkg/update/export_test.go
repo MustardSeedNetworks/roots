@@ -122,3 +122,6 @@ func (m LoggedMethod) markLog(context.Context) func() readLog {
 func SetUpdater(c *CLI, u *Updater) {
 	c.updater = func(context.Context, string) (*Updater, error) { return u, nil }
 }
+
+// TakeSame is takeSame.
+var TakeSame = takeSame

@@ -114,8 +114,13 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			wantOffered(t, f, name != rollbackFolder)
 
 			c.Running = "0.29.0"
-			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); !errors.Is(err, update.ErrCannotTell) {
-				t.Errorf("--settle = %v, want ErrCannotTell", err)
+			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err == nil || !strings.Contains(err.Error(), dir) {
+				t.Errorf("--settle = %v, want an error that names %s", err, dir)
+			}
+			// This update's own folder is the way back, or gone if there can be none.
+			staged, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*"))
+			if err != nil || len(staged) != strings.Count(name, "-update-") {
+				t.Errorf("staging folders left: %v (%v)", staged, err)
 			}
 			wantNoted(t, f, dir, update.OutcomeInstalled)
 			if err := os.RemoveAll(dir); err != nil {
