@@ -19,16 +19,21 @@ func TestConstantsMatchKernel(t *testing.T) {
 		got, want int
 	}{
 		{"CMD_GET_INTERFACE", cmdGetInterface, unix.NL80211_CMD_GET_INTERFACE},
+		{"CMD_NEW_INTERFACE", cmdNewInterface, unix.NL80211_CMD_NEW_INTERFACE},
+		{"CMD_DEL_INTERFACE", cmdDelInterface, unix.NL80211_CMD_DEL_INTERFACE},
 		{"CMD_GET_SCAN", cmdGetScan, unix.NL80211_CMD_GET_SCAN},
 		{"CMD_TRIGGER_SCAN", cmdTriggerScan, unix.NL80211_CMD_TRIGGER_SCAN},
 		{"CMD_NEW_SCAN_RESULTS", cmdNewScanResults, unix.NL80211_CMD_NEW_SCAN_RESULTS},
 		{"CMD_SCAN_ABORTED", cmdScanAborted, unix.NL80211_CMD_SCAN_ABORTED},
+		{"CMD_START_P2P_DEVICE", cmdStartP2PDevice, unix.NL80211_CMD_START_P2P_DEVICE},
+		{"CMD_STOP_P2P_DEVICE", cmdStopP2PDevice, unix.NL80211_CMD_STOP_P2P_DEVICE},
 		{"ATTR_WIPHY", attrWiphy, unix.NL80211_ATTR_WIPHY},
 		{"ATTR_IFINDEX", attrIfindex, unix.NL80211_ATTR_IFINDEX},
 		{"ATTR_IFNAME", attrIfname, unix.NL80211_ATTR_IFNAME},
 		{"ATTR_IFTYPE", attrIftype, unix.NL80211_ATTR_IFTYPE},
 		{"ATTR_SCAN_SSIDS", attrScanSSIDs, unix.NL80211_ATTR_SCAN_SSIDS},
 		{"ATTR_BSS", attrBSS, unix.NL80211_ATTR_BSS},
+		{"ATTR_WDEV", attrWdev, unix.NL80211_ATTR_WDEV},
 		{"BSS_BSSID", bssBSSID, unix.NL80211_BSS_BSSID},
 		{"BSS_FREQUENCY", bssFrequency, unix.NL80211_BSS_FREQUENCY},
 		{"BSS_CAPABILITY", bssCapability, unix.NL80211_BSS_CAPABILITY},
@@ -40,6 +45,8 @@ func TestConstantsMatchKernel(t *testing.T) {
 		{"BSS_STATUS_ASSOCIATED", bssStatusAssociated, unix.NL80211_BSS_STATUS_ASSOCIATED},
 		{"IFTYPE_UNSPECIFIED", int(IfTypeUnspecified), unix.NL80211_IFTYPE_UNSPECIFIED},
 		{"IFTYPE_STATION", int(IfTypeStation), unix.NL80211_IFTYPE_STATION},
+		{"IFTYPE_MONITOR", int(IfTypeMonitor), unix.NL80211_IFTYPE_MONITOR},
+		{"IFTYPE_P2P_DEVICE", int(IfTypeP2PDevice), unix.NL80211_IFTYPE_P2P_DEVICE},
 	}
 	for _, c := range ints {
 		if c.got != c.want {
