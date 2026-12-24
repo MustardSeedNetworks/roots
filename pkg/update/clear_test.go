@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -131,6 +132,33 @@ func TestWhatACutLeft(t *testing.T) {
 	}
 }
 
+// scratchName is a name that the marks' writer uses on the way to name.
+func scratchName(t *testing.T, name string) string {
+	t.Helper()
+	dir, done := t.TempDir(), make(chan error, 1)
+	go func() { done <- atomicfile.WriteFile(filepath.Join(dir, name), make([]byte, 64<<20), 0o600) }()
+	found := ""
+	for {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != name {
+				found = entry.Name()
+			}
+		}
+		select {
+		case err = <-done:
+			if err != nil || found == "" {
+				t.Fatalf("no scratch file was seen: %v", err)
+			}
+			return found
+		default:
+		}
+	}
+}
+
 // What an undoing set aside has no mark either, and is meant to stay.
 func TestDataThatWasSetAsideIsNoLeftover(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.28.0")
@@ -163,15 +191,20 @@ func makeFolder(t *testing.T, f *fixture, name string, files map[string]string) 
 // Only a folder that says so itself is removed. Another can hold the only whole
 // copy of the data, so an administrator is told where it is.
 func TestOnlyADisposableFolderIsRemoved(t *testing.T) {
+	scratch := scratchName(t, disposable)
 	const copied = "state/widget.db"
 	for name, tc := range map[string]struct {
 		files map[string]string
 		gone  bool
 	}{
-		"marked, with a copy":            {map[string]string{disposable: mark, copied: "results"}, true},
-		"marked, and removed halfway":    {map[string]string{disposable: mark}, true},
+		"marked, with a copy":         {map[string]string{disposable: mark, copied: "results"}, true},
+		"marked, and removed halfway": {map[string]string{disposable: mark}, true},
+		"marked, for the version that runs": {
+			map[string]string{disposable: `{"from":"0.27.0","to":"0.28.0"}`, copied: "results"}, false,
+		},
+		"a mark without versions":        {map[string]string{disposable: `{"from":"","to":""}`, copied: "results"}, true},
 		"cut before the mark":            {nil, true},
-		"cut while the mark was written": {map[string]string{"." + disposable + ".tmp-ABC": `{"fr`}, true},
+		"cut while the mark was written": {map[string]string{scratch: `{"fr`}, true},
 		"no mark":                        {map[string]string{copied: "results"}, false},
 		"a damaged mark":                 {map[string]string{disposable: `{"from":"0.2`, copied: "results"}, false},
 		"the mark of an attempt's end":   {map[string]string{"reinstalled.json": "{}", copied: "results"}, false},

@@ -5,6 +5,7 @@ package update
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -51,7 +52,7 @@ func (u *Updater) clearDisposable() {
 			continue
 		}
 		dir := filepath.Join(u.place, entry.Name())
-		disposable, doubt := judgeFolder(dir, u.DataDirTrust)
+		disposable, doubt := judgeFolder(dir, u.Running, u.DataDirTrust)
 		if doubt != nil {
 			u.log().Warn("an earlier update left a folder that may hold the only whole copy of the data; "+
 				"if the product runs and nobody needs what is in it, delete it",
@@ -69,13 +70,17 @@ func (u *Updater) clearDisposable() {
 	}
 }
 
-// errUnmarked is a folder that does not say whether it is needed.
-var errUnmarked = errors.New("it does not say whether anything needs it")
+var (
+	// errUnmarked is a folder that does not say whether it is needed.
+	errUnmarked = errors.New("it does not say whether anything needs it")
+	// errRunningUnknown is a mark that there is no second witness for.
+	errRunningUnknown = errors.New("the installed version is not known, so its update may have started")
+)
 
 // judgeFolder reports whether nothing needs the staging directory dir. The doubt is
 // why that cannot be told. An attempt's own is neither: that one is finished, or
-// reported, elsewhere.
-func judgeFolder(dir string, trust securedir.Options) (disposable bool, doubt error) {
+// reported, elsewhere. running is the installed version.
+func judgeFolder(dir, running string, trust securedir.Options) (disposable bool, doubt error) {
 	folder, err := openPrivateDir(dir, trust)
 	if err != nil {
 		return false, err
@@ -84,8 +89,10 @@ func judgeFolder(dir string, trust securedir.Options) (disposable bool, doubt er
 	if _, err = folder.Lstat(attemptName); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	if readMark(folder, disposableName, new(attempt)) == nil {
-		return true, nil
+	var a attempt
+	if readMark(folder, disposableName, &a) == nil {
+		err = a.startedBy(running)
+		return err == nil, err
 	}
 	// A run that was cut off before the mark was there had put nothing else in it.
 	entries, err := fs.ReadDir(folder.FS(), ".")
@@ -98,6 +105,23 @@ func judgeFolder(dir string, trust securedir.Options) (disposable bool, doubt er
 		}
 	}
 	return true, nil
+}
+
+// startedBy is a second witness to a disposable mark: a power cut can take back the
+// rename that started a, and a's release is installed by then. A mark without
+// versions is emptyDisposable's own, on a folder that was being removed already.
+func (a attempt) startedBy(running string) error {
+	if a == (attempt{}) {
+		return nil
+	}
+	running = strings.TrimPrefix(running, "v")
+	if _, ok := parseVersion(running); !ok {
+		return errRunningUnknown
+	}
+	if a.To == running {
+		return fmt.Errorf("%s, which it is for, is installed, so its update may have started", a.To)
+	}
+	return nil
 }
 
 // removeDisposable removes the staging directory dir, which nothing needs any more.
@@ -116,9 +140,12 @@ func removeDisposable(dir string, trust securedir.Options) error {
 }
 
 func emptyDisposable(folder *os.Root) error {
-	// Without the mark, which a full disk can refuse, the folder has to go all the same.
-	if err := folder.Rename(attemptName, disposableName); errors.Is(err, fs.ErrNotExist) {
+	if err := folder.Rename(attemptName, disposableName); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err // the attempt's mark would go with the rest
+		}
 		if _, err = folder.Lstat(disposableName); errors.Is(err, fs.ErrNotExist) {
+			// A full disk can refuse it, and the folder has to go all the same.
 			_ = atomicfile.WriteFileIn(folder, disposableName, []byte(`{"from":"","to":""}`), 0o600)
 		}
 	}
