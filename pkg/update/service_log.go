@@ -139,7 +139,9 @@ var (
 		`\x1b[ -/]*[0-~]?`)
 	// writtenCode is a line end or another character that does not show, as a
 	// structured log writes it.
-	writtenCode = regexp.MustCompile(`\\(?:[abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4})`)
+	writtenCode = regexp.MustCompile(`(?i)\\+(?:[abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4})`)
+	// notASCII also covers what counts as a letter and shows nothing.
+	notASCII = regexp.MustCompile(`[^\x00-\x7f]`)
 )
 
 // withheld stands for the lines when they are left out.
@@ -190,11 +192,13 @@ func LogLines(redactor *redact.Redactor, text []byte) []string {
 	}
 	// Bytes that are no text do not show either.
 	valid := strings.ToValidUTF8(string(text), "\x00")
-	joined, apart := withoutHidden(valid, ""), withoutHidden(valid, " ")
+	joined := withoutHidden(valid, "")
 	scrubbed := scrub(redactor, joined)
 	// What does not show can stand inside the name of a credential, which is found
 	// only without it, or between two words, which are found only apart.
-	if joined != apart && (scrubbed != joined || scrub(redactor, apart) != apart) {
+	without := notASCII.ReplaceAllString(joined, "")
+	apart := notASCII.ReplaceAllString(withoutHidden(valid, " "), " ")
+	if without != apart && (scrubbed != joined || scrub(redactor, without) != without || scrub(redactor, apart) != apart) {
 		return []string{withheld}
 	}
 	// The letter of a written one runs into the word after it.

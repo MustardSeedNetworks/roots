@@ -107,12 +107,17 @@ func TestLogLinesAreLeftOutOnlyForASecret(t *testing.T) {
 	for text, want := range map[string]string{
 		"before\ndone\x07community PLANT\nafter":             withheld,
 		"done\x07community\nPLANT":                           withheld,
+		"comm\u034funity PLANT":                              withheld,
+		"El servicio se detuvo: la dirección ya está en uso": "El servicio se detuvo: la dirección ya está en uso",
 		"comm\xffunity PLANT":                                withheld,
 		"setup\x1b[0m code:\nPLANT":                          withheld,
 		"\x1b[34mcommunity PLANT refused\x1b[0m":             withheld,
 		"-----BEGIN\x07" + "PRIVATE KEY-----\nPLANT\n" + end: withheld,
 		"\x1b[31m" + begin + "\nPLANT\n" + end + " " + begin + "\x1b[0m\nPLANT\n" + end + "\nafter": withheld,
 		`level=ERROR error="refused\ncommunity PLANT"`:                                              withheld,
+		`msg="refused\\ncommunity PLANT"`:                                                           withheld,
+		`msg="{\"error\":\"refused\\ncommunity PLANT\"}"`:                                           withheld,
+		`{"error":"refused\u001Bcommunity PLANT"}`:                                                  withheld,
 		`{"error":"refused\u0007password=PLANT"}`:                                                   withheld,
 		`level=ERROR error="refused\nbind: address in use"`:                                         `level=ERROR error="refused\nbind: address in use"`,
 		`msg="failed\nsee C:\\temp\\new" community PLANT`:                                           `msg="failed\nsee C:\\temp\\new" community [REDACTED]`,
@@ -123,6 +128,9 @@ func TestLogLinesAreLeftOutOnlyForASecret(t *testing.T) {
 		if got := strings.Join(LogLines(nil, []byte(text)), "|"); got != want {
 			t.Errorf("%q became %q, want %q", text, got, want)
 		}
+	}
+	if len(withheld) > logLineRunes {
+		t.Errorf("the sentence has %d characters, more than a line may have", len(withheld))
 	}
 }
 
