@@ -6,6 +6,11 @@
  * It folds in stem's and niac's `useFocusTrap` so these files import no product
  * code.
  *
+ * A browser drops focus from an element that is disabled or removed, and gives
+ * it to the page, where neither Tab nor Escape reaches the panel. A button that
+ * is disabled while it works does that, so the panel takes the focus instead;
+ * with one dialog over another, the top one's panel.
+ *
  * Focus moves in a layout effect, so it is inside the dialog from the commit
  * that shows it: no frame, and no passive-effect gap an e2e can land in.
  *
@@ -67,6 +72,16 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', rememberActivation, true);
 }
 
+/** The panels of the open dialogs, the top one last. */
+const openPanels: HTMLElement[] = [];
+
+function keepFocus() {
+  const { activeElement } = document;
+  if (!activeElement || activeElement === document.body || activeElement.matches(':disabled')) {
+    openPanels.at(-1)?.focus();
+  }
+}
+
 /** Elements Tab can reach inside `root`, in document order; hidden subtrees do not count. */
 export function tabbables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter(
@@ -113,7 +128,8 @@ export function useDialog(
 ): Dialog {
   const panelRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!open) {
+    const { current: panel } = panelRef;
+    if (!open || !panel) {
       return;
     }
     const { activeElement } = document;
@@ -125,16 +141,26 @@ export function useDialog(
       returnFocusRef?.current ?? focused ?? activation?.closest<HTMLElement>(FOCUSABLE_ANCESTOR);
     const { overflow } = document.body.style;
     document.body.style.overflow = 'hidden';
-    const { current: panel } = panelRef;
     const target =
-      panel?.querySelector<HTMLElement>('[data-autofocus]') ??
-      (panel ? tabbables(panel)[0] : undefined) ??
-      panel;
-    target?.focus();
+      panel.querySelector<HTMLElement>('[data-autofocus]') ?? tabbables(panel)[0] ?? panel;
+    target.focus();
+    const observer = new MutationObserver(keepFocus);
+    openPanels.push(panel);
+    observer.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
     return () => {
+      observer.disconnect();
+      openPanels.splice(openPanels.indexOf(panel), 1);
       document.body.style.overflow = overflow;
       if (opener?.isConnected) {
         opener.focus();
+      }
+      if (document.activeElement !== opener) {
+        openPanels.at(-1)?.focus();
       }
     };
   }, [open, returnFocusRef]);
