@@ -248,7 +248,7 @@ func TestMSIRecordsTheProgramUntilTheUpdateIsOver(t *testing.T) {
 	for _, firewall := range []bool{false, true} {
 		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: firewall},
 			msiRun{exe: "new"}, msiRun{}, msiRun{exe: "previous"})
-		want := programRecord{Version: "1.2.0", File: "widget.exe.old", Firewall: firewall}
+		want := programRecord{Version: "1.2.0", Firewall: firewall}
 		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
 			t.Fatal(err)
 		}
@@ -279,6 +279,21 @@ func TestMSIRecordsTheProgramUntilTheUpdateIsOver(t *testing.T) {
 		if left, err := filepath.Glob(m.exe + ".old*"); err != nil || len(left) != 0 || m.HasService() {
 			t.Errorf("left once it is over: %v (%v)", left, err)
 		}
+	}
+}
+
+// The tasks start the kept program by its name, so an update does not begin while
+// something else has that name.
+func TestMSIWaitsForTheKeptName(t *testing.T) {
+	m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}})
+	if err := os.MkdirAll(filepath.Join(m.exe+".old", "in use"), 0o700); err != nil { // cannot be removed
+		t.Fatal(err)
+	}
+	if err := m.Apply(t.Context(), fakeMSIPath); err == nil || !strings.Contains(err.Error(), "still in use") {
+		t.Errorf("Apply = %v", err)
+	}
+	if installedExe(t, m) != "old" || len(*calls) != 0 || exists(programRecordPath(m.exe)) {
+		t.Errorf("it began all the same: %q", *calls)
 	}
 }
 

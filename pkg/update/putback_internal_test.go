@@ -83,7 +83,7 @@ func cutProgram(t *testing.T, installed []byte) (c CLI, exe string, logged *byte
 	if installed != nil {
 		write(exe, installed)
 	}
-	if err = writeProgramRecord(exe, programRecord{Version: "1.2.0", File: "widget.exe.old"}); err != nil {
+	if err = writeProgramRecord(exe, programRecord{Version: "1.2.0"}); err != nil {
 		t.Fatal(err)
 	}
 	return c, exe, logged
@@ -157,9 +157,9 @@ func TestPutBackLeavesTheProgramAlone(t *testing.T) {
 		"a record that cannot be read": {func(t *testing.T, _ CLI, exe string) {
 			put(t, programRecordPath(exe), "{")
 		}, "widget.exe.old.json"},
-		"a record of a file elsewhere": {func(t *testing.T, _ CLI, exe string) {
-			put(t, programRecordPath(exe), `{"version":"1.2.0","file":"../widget.exe.old"}`)
-		}, "names no program"},
+		"a record without a version": {func(t *testing.T, _ CLI, exe string) {
+			put(t, programRecordPath(exe), "{}")
+		}, "names no version"},
 		"another version": {func(t *testing.T, _ CLI, exe string) {
 			if err := os.Rename(exe+".old1", exe+".old"); err != nil {
 				t.Fatal(err)

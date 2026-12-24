@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -34,14 +33,16 @@ import (
 // or a rollback is unfinished.
 type programRecord struct {
 	Version string `json:"version"`
-	// File is its name after it was moved aside.
-	File string `json:"file"`
 	// Firewall is whether the package had opened the firewall.
 	Firewall bool `json:"firewall"`
 }
 
 // programRecordPath matches what the package removes with the product, exe.old*.
 func programRecordPath(exe string) string { return exe + ".old.json" }
+
+// keptProgram is where the recorded program is. The scheduled tasks start it by this
+// name.
+func keptProgram(exe string) string { return oldBinaries(exe)[0] }
 
 const maxProgramRecord = 4 << 10
 
@@ -61,8 +62,8 @@ func readProgramRecord(exe string) (record programRecord, found bool, err error)
 	if err == nil {
 		err = json.Unmarshal(encoded, &record)
 	}
-	if err == nil && (record.Version == "" || !slices.Contains(oldBinaries(exe), filepath.Join(filepath.Dir(exe), record.File))) {
-		err = errors.New("it names no program of the updater")
+	if err == nil && record.Version == "" {
+		err = errors.New("it names no version")
 	}
 	if err != nil {
 		return programRecord{}, false, fmt.Errorf("read %s: %w", path, err)
@@ -195,7 +196,7 @@ func (u *Updater) restoreProgram(ctx context.Context, exe string) (string, error
 	if !found {
 		return "", errors.New("the update left no record of the program")
 	}
-	kept := filepath.Join(filepath.Dir(exe), record.File)
+	kept := keptProgram(exe)
 	if err = checkProgram(ctx, kept, record.Version); err != nil {
 		return "", err
 	}

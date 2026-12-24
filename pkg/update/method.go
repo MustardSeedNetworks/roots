@@ -462,9 +462,8 @@ func freeOldBinary(exe string) (string, error) {
 // it on every run, since the last one of an update runs the executable that it
 // moved aside.
 func removeOldBinaries(exe string) {
-	kept, _, _ := readProgramRecord(exe)
 	for _, old := range oldBinaries(exe) {
-		if filepath.Base(old) != kept.File {
+		if old != keptProgram(exe) || !exists(programRecordPath(exe)) {
 			_ = os.Remove(old)
 		}
 	}

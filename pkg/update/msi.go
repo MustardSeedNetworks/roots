@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -157,8 +156,8 @@ func (m msiMethod) install(ctx context.Context, path string, replaced []string) 
 
 // moveAside records the installed program and moves it aside. It returns whether the
 // package opened the firewall, which is on record as well: once the package is
-// removed, Windows no longer knows. The record of an earlier step of the same
-// update stays, because that step moved the release that has to come back.
+// removed, Windows no longer knows. An earlier step of the same update has moved the
+// release that has to come back, so its record stays as long as that program does.
 func (m msiMethod) moveAside() (aside string, firewall bool, err error) {
 	record, found, err := readProgramRecord(m.exe)
 	if err != nil {
@@ -168,10 +167,16 @@ func (m msiMethod) moveAside() (aside string, firewall bool, err error) {
 		return "", false, err
 	}
 	if !found {
-		if firewall, err = m.installer.FirewallRule(); err != nil {
+		if record.Firewall, err = m.installer.FirewallRule(); err != nil {
 			return "", false, err
 		}
-		record = programRecord{Version: strings.TrimPrefix(m.running, "v"), File: filepath.Base(aside), Firewall: firewall}
+	}
+	if !found || aside == keptProgram(m.exe) {
+		// The scheduled tasks know one name only, so nothing else may hold it.
+		if aside != keptProgram(m.exe) {
+			return "", false, fmt.Errorf("%s is still in use; try again once the program that runs from it has ended", keptProgram(m.exe))
+		}
+		record.Version = strings.TrimPrefix(m.running, "v")
 		if err = writeProgramRecord(m.exe, record); err != nil {
 			return "", false, err
 		}
