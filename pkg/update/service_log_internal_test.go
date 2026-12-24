@@ -66,8 +66,10 @@ func TestALogLineLosesItsSecrets(t *testing.T) {
 		"license key PLANT refused", "license_key=PLANT", "community PLANT refused", "communities=[PLANT PLANT2]",
 		`"community": "PLANT"`, "SNMP v2c PLANT@10.0.0.1", "csrf token PLANT", "Cookie: session=PLANT", "wpa_psk=PLANT",
 		"pre-shared key PLANT", "accepted msn_PLANT0123456789abcdef",
+		"\x1b[34mcommunity PLANT refused\x1b[0m", "\x1b[1;31msetup code\x1b[0m PLANT", "comm\x1b[0munity PLANT", "community \x1b[31m PLANT",
+		"set\x1b]0;title\x07up code PLANT", "\x1b]8;;https://host/PLANT\x1b\\open\x1b]8;;\x1b\\", "\x1b(Bpsk PLANT", "\u009b31mpsk PLANT", "psk PLANT\x1b[3",
 	} {
-		if got := lastLines(nil, []byte(line)); len(got) != 1 || strings.Contains(got[0], "PLANT") {
+		if got := LogLines(nil, []byte(line)); len(got) != 1 || strings.Contains(got[0], "PLANT") {
 			t.Errorf("%q became %q", line, got)
 		}
 	}
@@ -75,8 +77,24 @@ func TestALogLineLosesItsSecrets(t *testing.T) {
 		"listen tcp 0.0.0.0:8443: bind: address already in use", "open /var/lib/widget/widget.db: permission denied",
 		"migration 54: no such column: samples.rssi", "panic: runtime error: index out of range [3] with length 3",
 	} {
-		if got := lastLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
+		if got := LogLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
 			t.Errorf("%q became %q", line, got)
+		}
+	}
+}
+
+func TestALogLineLosesItsTerminalCodes(t *testing.T) {
+	for line, want := range map[string]string{
+		"\x1b[34mDaemon started\x1b[0m\n\x1b[34m\nstopping\x1b[0m\n": "Daemon started|stopping",
+		"cut short\x1b[3\nnext":                                      "cut short|next",
+		"cut short\x1b]8;;https://host\nnext":                        "cut short|next",
+		"cut short\x1b\nnext":                                        "cut short|next",
+		"see \x1b]8;;https://host/x\x1b\\the page\x1b]8;;\x1b\\ now": "see the page now",
+		"\x1b]0;title\x07\x1b7ready\x1b8\x1b[2K\x1b[?25h":            "ready",
+		"items[3] = [31m]":                                           "items[3] = [31m]",
+	} {
+		if got := strings.Join(LogLines(nil, []byte(line)), "|"); got != want {
+			t.Errorf("%q became %q, want %q", line, got, want)
 		}
 	}
 }
@@ -88,7 +106,7 @@ func TestALogLineKeepsWhatNothingNames(t *testing.T) {
 		"cannot join with correct-horse-battery-staple", // a passphrase of words
 		"Zm9v/YmFy/cXV4/Zm9v/YmFy/cXV4",                 // a line of a PEM body can be like this
 	} {
-		if got := lastLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
+		if got := LogLines(nil, []byte(line)); len(got) != 1 || got[0] != line {
 			t.Errorf("%q became %q: the documented limit is not one any more", line, got)
 		}
 	}
@@ -113,7 +131,7 @@ func TestLaunchdReadsBothLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, err := read(t.Context())
-	if got := strings.Join(lastLines(nil, text), ","); err != nil || got != "after,panic" {
+	if got := strings.Join(LogLines(nil, text), ","); err != nil || got != "after,panic" {
 		t.Errorf("read %q, %v; want after,panic", got, err)
 	}
 }
@@ -125,7 +143,7 @@ func TestAFileLogIsReadFromTheMark(t *testing.T) {
 	expect := func(want string) {
 		t.Helper()
 		text, err := failed()(t.Context())
-		if got := strings.Join(lastLines(nil, text), ","); err != nil || got != want {
+		if got := strings.Join(LogLines(nil, text), ","); err != nil || got != want {
 			t.Errorf("read %q, %v; want %q", got, err, want)
 		}
 	}
@@ -155,7 +173,7 @@ func TestAFileThatCouldNotBeMarkedIsLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	appendFile(t, path, "an earlier line\n")
-	if text, err := failed()(t.Context()); len(lastLines(nil, text)) != 0 || err == nil {
+	if text, err := failed()(t.Context()); len(LogLines(nil, text)) != 0 || err == nil {
 		t.Errorf("read %q, %v; want nothing and why", text, err)
 	}
 }

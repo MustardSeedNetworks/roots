@@ -107,7 +107,7 @@ func (u *Updater) keepLog(ctx context.Context, read readLog) {
 	ctx, cancel := context.WithTimeout(ctx, logTimeout)
 	defer cancel()
 	text, err := read(ctx)
-	log := undoneLog{At: undone.At, Lines: lastLines(u.Redact, text)}
+	log := undoneLog{At: undone.At, Lines: LogLines(u.Redact, text)}
 	for data, tooLong := json.Marshal(log); tooLong == nil && len(data) >= maxFileBytes && len(log.Lines) > 0; data, tooLong = json.Marshal(log) {
 		log.Lines = log.Lines[1:]
 	}
@@ -131,13 +131,20 @@ var (
 	account   = regexp.MustCompile(`[^\s@"'=/]+@([A-Za-z0-9.:\[-])`)
 	setupFile = regexp.MustCompile(`(?i)[^\s"'=]*(?:setup[_-]?code|[/\\](?:auth-)?setup[/\\])[^\s"']*`)
 	longRun   = regexp.MustCompile(`[A-Za-z0-9_+=-]{20,}`)
+	// terminalCode is what a program writes to steer a terminal: a sequence such as
+	// a colour, a string such as a link's address, or a single code. One can be cut
+	// short by the end of its line. These go first, or they would join the words
+	// next to them.
+	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
+		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
+		`\x1b[ -/]*[0-~]?`)
 )
 
 func scrub(redactor *redact.Redactor, text string) string {
 	if redactor == nil {
 		redactor = redact.New(redact.Options{})
 	}
-	text = redactor.Cause(text)
+	text = redactor.Cause(terminalCode.ReplaceAllString(text, ""))
 	text = urlRest.ReplaceAllString(text, "${1}/"+redact.Placeholder)
 	text = namedSecret.ReplaceAllString(text, "${1}${2}${3}"+redact.Placeholder)
 	text = account.ReplaceAllString(text, redact.Placeholder+"@${1}")
@@ -150,9 +157,12 @@ func scrub(redactor *redact.Redactor, text string) string {
 	})
 }
 
-// lastLines are the last lines of a log without secrets. The service wrote them,
-// and perhaps a peer of it, so nothing in them may steer a terminal.
-func lastLines(redactor *redact.Redactor, text []byte) []string {
+// LogLines are the lines an undone update keeps of text, the end of the service's
+// log: the last few, without the secrets that can be recognized. A product's test
+// shows with it what goes from the lines it writes itself, and what stays. The
+// service wrote them, and perhaps a peer of it, so nothing in them may steer a
+// terminal.
+func LogLines(redactor *redact.Redactor, text []byte) []string {
 	var lines []string
 	for line := range strings.Lines(scrub(redactor, strings.ToValidUTF8(string(text), "?"))) {
 		runes := []rune(strings.TrimSpace(strings.Map(func(r rune) rune {
