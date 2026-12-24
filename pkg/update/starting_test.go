@@ -30,8 +30,8 @@ func TestAReleaseThatIsStillStartingIsWaitedFor(t *testing.T) {
 	}{
 		"quick":                   {busy: 0, kept: true, within: minute},
 		"minutes, and it says so": {busy: 12 * minute, silentAfter: 12 * minute, kept: true, within: 13 * minute},
-		"it falls silent":         {busy: 12 * minute, silentAfter: 3 * minute, within: 5 * minute, says: "did not come up within", cause: update.CauseFailed},
-		"it never says anything":  {busy: 12 * minute, within: 2 * minute, says: "did not come up within", cause: update.CauseFailed},
+		"it falls silent":         {busy: 12 * minute, silentAfter: 3 * minute, within: 5 * minute, says: "could not be confirmed to run within", cause: update.CauseFailed},
+		"it never says anything":  {busy: 12 * minute, within: 2 * minute, says: "could not be confirmed to run within", cause: update.CauseFailed},
 		"it stops while starting": {busy: 12 * minute, silentAfter: 12 * minute, crashesAt: 2 * minute, within: 3 * minute, says: "stopped while it was starting", cause: update.CauseFailed},
 		"it says so without end":  {busy: 99 * minute, silentAfter: 99 * minute, within: 32 * minute, says: "still starting: step", cause: update.CauseStartLimit},
 	} {
