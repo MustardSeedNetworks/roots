@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // ErrMovedData means the package's service was given another place for its data, or
@@ -46,9 +47,13 @@ func (s Service) CheckDataDir(dir string) error {
 	if sameDir(dir, s.DataDir) || !s.Running() {
 		return nil
 	}
+	keep := fmt.Sprintf("To keep the data on another disk, mount the disk at %s, or bind the directory there", s.DataDir)
+	if runtime.GOOS == "darwin" {
+		// The package's directory can hold the program too, and there are no binds.
+		keep = "To go on with that data, bring it over to " + s.DataDir + ": the release notes have the steps"
+	}
 	return fmt.Errorf("%w: its data is in %s, and its updates work on %s. Nothing in either was changed. "+
-		"Remove that setting. To keep the data on another disk, mount the disk at %s, or bind the directory there",
-		ErrMovedData, dir, s.DataDir, s.DataDir)
+		"Remove that setting. %s", ErrMovedData, dir, s.DataDir, keep)
 }
 
 // sameDir compares by identity, so a link or another spelling of the same

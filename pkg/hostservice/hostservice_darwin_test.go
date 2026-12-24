@@ -28,7 +28,7 @@ func TestCheckDataDir(t *testing.T) {
 	}
 	for _, dir := range []string{other, filepath.Join(other, "missing"), "."} {
 		err := service.CheckDataDir(dir)
-		if !errors.Is(err, hostservice.ErrMovedData) || !strings.Contains(err.Error(), "mount the disk at "+own) {
+		if !errors.Is(err, hostservice.ErrMovedData) || !strings.Contains(err.Error(), "bring it over to "+own) {
 			t.Errorf("the service in %s: %v, want it refused with the way out", dir, err)
 		}
 	}
