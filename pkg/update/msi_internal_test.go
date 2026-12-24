@@ -39,7 +39,8 @@ func (f fakeInstaller) Property(_, name string) (string, error) {
 	}
 	return "", errors.New("unknown property " + name)
 }
-func (f fakeInstaller) FirewallRule() (bool, error) { return f.firewall, nil }
+func (f fakeInstaller) FirewallRule() (bool, error)          { return f.firewall, nil }
+func (fakeInstaller) Parts(string, string) ([]string, error) { return nil, nil }
 
 // msiRun is one msiexec run: exe is what it leaves installed, "" for nothing,
 // and exit is its exit code.

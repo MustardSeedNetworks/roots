@@ -321,7 +321,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	}
 	return superseded(
 		fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), dir,
-		u.dropPoint(dir), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, "", running), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -454,7 +454,7 @@ func (u *Updater) goForward(
 		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
 	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
-		u.dropPoint(dir), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // prepareRevert does what comes before the state is replaced, and returns the
@@ -584,7 +584,8 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	if _, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy); !moved {
 		return errAsideFailed("rolled back to "+point.Version, dir)
 	}
-	err = u.dropPoint(dir, filepath.Join(dir, previousName), filepath.Join(dir, nextName),
+	err = u.dropPoint(ctx, log, dir, filepath.Join(dir, previousName), point.Version,
+		filepath.Join(dir, previousName), filepath.Join(dir, nextName),
 		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix),
 		filepath.Join(dir, askedName), filepath.Join(dir, previousOnName))
 	err = errors.Join(err, u.unmarkLive())
@@ -594,8 +595,9 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 
 // dropPoint removes the copy of the service's environment, which the service has
 // again, then the rollback point in dir, and then the rest: without the
-// point nothing left behind can be mistaken for a rollback to run or finish.
-func (u *Updater) dropPoint(dir string, rest ...string) error {
+// point nothing left behind can be mistaken for a rollback to run or finish. The
+// package of running, in the folder kept, is saved first if a repair may need it.
+func (u *Updater) dropPoint(ctx context.Context, log *slog.Logger, dir, kept, running string, rest ...string) error {
 	if err := errors.Join(u.dropService(dir), u.forgetProgram()); err != nil {
 		return err
 	}
@@ -603,6 +605,7 @@ func (u *Updater) dropPoint(dir string, rest ...string) error {
 		return err
 	}
 	u.step()
+	u.keepForRepair(ctx, log, kept, running)
 	var problems []error
 	for _, path := range rest {
 		problems = append(problems, os.RemoveAll(path))

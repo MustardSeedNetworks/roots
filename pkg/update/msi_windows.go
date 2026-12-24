@@ -3,15 +3,19 @@
 package update
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 // msiProc is a function of the Windows Installer library.
@@ -23,9 +27,9 @@ const productCodeLength = 39
 // msiPackage is the product's package in Windows Installer.
 type msiPackage struct{ upgradeCode string }
 
-// installerFor returns the package that owns exe: nil, and no error, when the
-// product ships none, none is installed, or exe is not where it installs.
-func installerFor(p WindowsPackage, exe string) (installer, error) {
+// packageAt returns the product's package if exe is where it installs, and otherwise
+// nil and no error.
+func packageAt(p WindowsPackage, exe string) (installer, error) {
 	if p.UpgradeCode == "" {
 		return nil, nil
 	}
@@ -36,7 +40,16 @@ func installerFor(p WindowsPackage, exe string) (installer, error) {
 	if !strings.EqualFold(filepath.Dir(exe), filepath.Join(programs, p.InstallDir)) {
 		return nil, nil
 	}
-	pkg := msiPackage{upgradeCode: "{" + p.UpgradeCode + "}"}
+	return msiPackage{upgradeCode: "{" + p.UpgradeCode + "}"}, nil
+}
+
+// installerFor returns the package that owns exe: nil, and no error, when the
+// product ships none, none is installed, or exe is not where it installs.
+func installerFor(p WindowsPackage, exe string) (installer, error) {
+	pkg, err := packageAt(p, exe)
+	if err != nil || pkg == nil {
+		return nil, err
+	}
 	installed, err := pkg.Installed()
 	// Between two packages of an update that was cut off, none is on record.
 	if err != nil || len(installed) == 0 && !exists(programRecordPath(exe)) {
@@ -116,6 +129,86 @@ func (p msiPackage) FirewallRule() (bool, error) {
 		return false, nil
 	}
 	return rule == 1, err
+}
+
+// Parts reads the registry, where Windows keeps all three.
+func (msiPackage) Parts(name, certificate string) ([]string, error) {
+	var parts []string
+	err := withKey(`SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree`, func(key registry.Key) error {
+		tasks, err := key.ReadSubKeyNames(-1)
+		for _, task := range tasks {
+			if strings.HasPrefix(task, name+" ") {
+				parts = append(parts, "scheduled task "+task)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the scheduled tasks: %w", err)
+	}
+	err = withKey(`SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`, func(key registry.Key) error {
+		ids, err := key.ReadValueNames(-1)
+		for _, id := range ids {
+			rule, _, valueErr := key.GetStringValue(id)
+			if valueErr == nil && isRuleOf(rule, name) && !slices.Contains(parts, firewallPart) {
+				parts = append(parts, firewallPart)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the firewall rules: %w", err)
+	}
+	const roots = `SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates`
+	err = withKey(roots, func(key registry.Key) error {
+		thumbprints, err := key.ReadSubKeyNames(-1)
+		for _, thumbprint := range thumbprints {
+			ours := withKey(roots+`\`+thumbprint, func(key registry.Key) error {
+				blob, _, err := key.GetBinaryValue("Blob")
+				if err == nil && httpserver.Fingerprint(certificateIn(blob)) == certificate {
+					parts = append(parts, certificatePart)
+				}
+				return err
+			})
+			err = errors.Join(err, ours)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the trusted certificates: %w", err)
+	}
+	return parts, nil
+}
+
+func withKey(path string, read func(registry.Key) error) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, path,
+		registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS|registry.WOW64_64KEY)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return read(key)
+}
+
+// isRuleOf reports whether rule is one that the package of the product called name
+// adds. Its name begins with the product's.
+func isRuleOf(rule, name string) bool { return strings.Contains(rule, "|Name="+name+" ") }
+
+// certificateIn returns the certificate of a store's registry value. The value is a
+// list of properties: a number, a reserved field, a length and the content.
+func certificateIn(blob []byte) []byte {
+	const header, certificate = 12, 32
+	for len(blob) >= header {
+		length := int64(binary.LittleEndian.Uint32(blob[8:]))
+		if int64(len(blob)-header) < length {
+			break
+		}
+		if binary.LittleEndian.Uint32(blob) == certificate {
+			return blob[header : header+length]
+		}
+		blob = blob[header+length:]
+	}
+	return nil
 }
 
 // productInfo reads one property of an installed product.

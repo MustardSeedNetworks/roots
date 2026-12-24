@@ -38,6 +38,10 @@ type installer interface {
 	Property(code, name string) (string, error)
 	// FirewallRule reports whether the installed package opened the firewall.
 	FirewallRule() (bool, error)
+	// Parts names what the package of the product called name set up outside its folder
+	// and its data: the scheduled tasks, firewallPart if there is a rule, and
+	// certificatePart if this computer trusts the certificate with that fingerprint.
+	Parts(name, certificate string) ([]string, error)
 }
 
 // msiMethod updates an install the release's MSI owns with the new release's
@@ -70,12 +74,18 @@ func (m msiMethod) Asset(version, goarch string) (string, error) {
 // "widget-1.3.0-windows-amd64 (1).msi". If that name cannot be read, the
 // installed package has to go first.
 func (m msiMethod) Apply(ctx context.Context, path string) error {
+	return m.fromInstalledName(ctx, path, func(path string, replace bool) error { return m.install(ctx, path, replace) })
+}
+
+// fromInstalledName calls install with the package at path, under the name it was
+// installed from. replace says that the name cannot be read.
+func (m msiMethod) fromInstalledName(ctx context.Context, path string, install func(path string, replace bool) error) error {
 	name, err := m.installedFrom(path)
 	if err != nil {
 		return m.Reapply(ctx, path)
 	}
 	if strings.EqualFold(name, filepath.Base(path)) {
-		return m.install(ctx, path, false)
+		return install(path, false)
 	}
 	dir := filepath.Join(filepath.Dir(path), "as-installed")
 	if err = os.RemoveAll(dir); err != nil {
@@ -88,7 +98,7 @@ func (m msiMethod) Apply(ctx context.Context, path string) error {
 	if err = os.Link(path, renamed); err != nil {
 		return err
 	}
-	err = m.install(ctx, renamed, false)
+	err = install(renamed, false)
 	// A scanner may still be reading the file. The next repair, or the end of
 	// the attempt, removes it.
 	if left := os.RemoveAll(dir); left != nil {
@@ -213,19 +223,26 @@ func (m msiMethod) msiexec(ctx context.Context, msiexec, path string, firewall b
 			return err
 		}
 	}
-	silent := []string{"/qn", "/norestart", "REBOOT=ReallySuppress"}
-	for _, code := range replaced {
-		args := append([]string{"/x", code}, silent...)
-		if err := m.runInstaller(ctx, msiexec, append(args, "UPGRADINGPRODUCTCODE="+code)...); err != nil {
+	if err := m.remove(ctx, msiexec, replaced); err != nil {
+		return err
+	}
+	return m.put(ctx, msiexec, path, firewall, false)
+}
+
+func (m msiMethod) remove(ctx context.Context, msiexec string, codes []string) error {
+	for _, code := range codes {
+		if err := m.runInstaller(ctx, msiexec, "/x", code, "/qn", "/norestart", "REBOOT=ReallySuppress",
+			"UPGRADINGPRODUCTCODE="+code); err != nil {
 			return fmt.Errorf("remove the installed package: %w", err)
 		}
 	}
-	rule := "0"
-	if firewall {
-		rule = "1"
-	}
-	args := append([]string{"/i", path}, silent...)
-	return m.runInstaller(ctx, msiexec, append(args, "FIREWALL="+rule, "TRUSTCERT=0", "OPENSETUP=0")...)
+	return nil
+}
+
+func (m msiMethod) put(ctx context.Context, msiexec, path string, firewall, trust bool, more ...string) error {
+	flag := map[bool]string{false: "0", true: "1"}
+	return m.runInstaller(ctx, msiexec, append([]string{"/i", path, "/qn", "/norestart", "REBOOT=ReallySuppress",
+		"FIREWALL=" + flag[firewall], "TRUSTCERT=" + flag[trust], "OPENSETUP=0"}, more...)...)
 }
 
 // exitCoder is the error of a command that ran and failed, such as
