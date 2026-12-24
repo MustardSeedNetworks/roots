@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -490,6 +491,137 @@ func TestExchangeRefusesRedirects(t *testing.T) {
 					t.Error("the exchange followed the redirect")
 				}
 			})
+		}
+	}
+}
+
+// Errors are logged, so none repeats what an address or a refusal can hold.
+func TestErrorsDoNotRepeatWhatCanBeSecret(t *testing.T) {
+	t.Parallel()
+	const secret = "pwSENTINEL"
+	refused := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("proxy http://u:" + secret + "@proxy.example.test refused")
+	})
+	// failAt answers as the provider does, except for requests to path.
+	failAt := func(idp *testIdP, path string, fail http.RoundTripper) *http.Client {
+		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == path {
+				return fail.RoundTrip(r)
+			}
+			return idp.srv.Client().Transport.RoundTrip(r)
+		})}
+	}
+	notFound := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})
+	redirected := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		to := http.Header{"Location": {"https://idp.example.test/?key=" + secret}}
+		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: to, Body: http.NoBody}, nil
+	})
+	notJSON := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("<html>"))}, nil
+	})
+	const discovery = "/.well-known/openid-configuration"
+	for _, tt := range []struct {
+		name   string
+		client func(idp *testIdP) *http.Client
+		change func(idp *testIdP)
+		want   error
+		says   string
+	}{
+		{
+			name:   "discovery refused",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, discovery, refused) },
+			want:   oidc.ErrDiscovery, says: discovery + ": the server's answer could not be read",
+		},
+		{
+			name:   "exchange refused",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, "/token", refused) },
+			change: func(idp *testIdP) { idp.discovery["token_endpoint"] = idp.srv.URL + "/token?key=" + secret },
+			want:   oidc.ErrExchange, says: "the server's answer could not be read",
+		},
+		{
+			name:   "keys refused",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, "/jwks", refused) },
+			change: func(idp *testIdP) { idp.discovery["jwks_uri"] = idp.srv.URL + "/jwks?key=" + secret },
+			want:   oidc.ErrDiscovery, says: "/jwks?key=",
+		},
+		{
+			name:   "keys not found",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, "/jwks", notFound) },
+			change: func(idp *testIdP) { idp.discovery["jwks_uri"] = idp.srv.URL + "/jwks?key=" + secret },
+			want:   oidc.ErrDiscovery, says: "status 404",
+		},
+		{
+			name:   "keys not JSON",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, "/jwks", notJSON) },
+			change: func(idp *testIdP) { idp.discovery["jwks_uri"] = idp.srv.URL + "/jwks?key=" + secret },
+			want:   oidc.ErrDiscovery, says: "invalid character",
+		},
+		{
+			name:   "exchange refused with a known code",
+			change: func(idp *testIdP) { idp.tokenError = "invalid_grant" },
+			want:   oidc.ErrExchange, says: "status 400: invalid_grant",
+		},
+		{
+			name:   "exchange refused with other text",
+			change: func(idp *testIdP) { idp.tokenError = "bad code " + secret },
+			want:   oidc.ErrExchange, says: "status 400: no known error code",
+		},
+		{
+			name:   "exchange redirected",
+			client: func(idp *testIdP) *http.Client { return failAt(idp, "/token", redirected) },
+			want:   oidc.ErrExchange, says: "status 307: the token endpoint redirected",
+		},
+		{
+			name:   "plaintext endpoint",
+			change: func(idp *testIdP) { idp.discovery["token_endpoint"] = "http://u:" + secret + "@idp.example.test" },
+			want:   oidc.ErrDiscovery, says: "token_endpoint: not an https URL",
+		},
+		{
+			name:   "malformed endpoint",
+			change: func(idp *testIdP) { idp.discovery["token_endpoint"] = "https://u:" + secret + "@idp.example.test:x" },
+			want:   oidc.ErrDiscovery, says: "token_endpoint: not an https URL",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			idp := newTestIdP(t)
+			if tt.change != nil {
+				tt.change(idp)
+			}
+			client := idp.srv.Client()
+			if tt.client != nil {
+				client = tt.client(idp)
+			}
+			p, err := oidc.New(oidc.Config{
+				Issuer: idp.srv.URL, ClientID: testClientID, ClientSecret: "s3cret",
+				RedirectURL: "https://seed.example.test/api/v1/sso/callback", HTTPClient: client,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := p.Begin(t.Context())
+			if err == nil {
+				code, state := idp.authorize(c.AuthURL)
+				_, err = p.Complete(t.Context(), c.State, state, code)
+			}
+			if !errors.Is(err, tt.want) || !strings.Contains(err.Error(), tt.says) {
+				t.Fatalf("err = %v, want %v that says %q", err, tt.want, tt.says)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("the error repeats the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestNewDoesNotRepeatAnAddress(t *testing.T) {
+	t.Parallel()
+	for _, issuer := range []string{"http://u:pwSENTINEL@idp.example.test", "https://u:pwSENTINEL@idp.example.test:x"} {
+		_, err := oidc.New(oidc.Config{Issuer: issuer, ClientID: "c", RedirectURL: "https://seed.example.test/cb"})
+		if !errors.Is(err, oidc.ErrConfig) || strings.Contains(err.Error(), "SENTINEL") {
+			t.Errorf("err = %v, want ErrConfig without the address", err)
 		}
 	}
 }
