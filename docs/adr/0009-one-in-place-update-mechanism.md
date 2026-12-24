@@ -313,7 +313,9 @@ is moved aside first; Windows Installer could otherwise only replace it at the
 next restart. The operator's firewall choice is read from the installed
 package and passed on, and the certificate trust is left as it is. An MSI
 refuses to go back a version, so a rollback first removes the installed one the
-way an upgrade does, which keeps trust, task and data. An install from the zip
+way an upgrade does, which keeps trust, task and data. If a run of the same
+package was cut off, Windows Installer only undoes that one and answers 1604, so
+the verb then looks again at what is installed, and installs. An install from the zip
 (arm64, or by hand) takes every file the zip ships.
 
 ## Consequences
