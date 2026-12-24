@@ -124,6 +124,13 @@ func (s Service) Uninstall() error {
 		_ = eventlog.Remove(s.Name)
 		return keptsettings.Drop(s.Name)
 	})
+	if errors.Is(err, ErrNotInstalled) {
+		// An update that was cut off can have left the record alone. Callers take
+		// ErrNotInstalled for done, so a record that stays is another error.
+		if dropErr := keptsettings.Drop(s.Name); dropErr != nil {
+			return fmt.Errorf("winservice: remove the record of an update of %s: %w", s.Name, dropErr)
+		}
+	}
 	if err != nil {
 		return err
 	}
