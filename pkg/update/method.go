@@ -64,10 +64,27 @@ type Method interface {
 	// Stop stops the service; Start starts it, unless it runs already.
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
+	// Down reports whether the service was stopped on purpose, or was never
+	// started. One that has failed is not down. The error is [ErrServiceDisabled]
+	// if it could not be started again.
+	Down(ctx context.Context) (bool, error)
 	// Restarts is the number of times the service manager has restarted the
 	// service on its own. A change during the health check means the new
 	// version crashed.
 	Restarts(ctx context.Context) (int, error)
+}
+
+// ErrServiceDisabled reports a service that the operator has kept from starting. An
+// update starts the service, to see that the new release runs.
+var ErrServiceDisabled = errors.New("the service is disabled, so an update could not start it")
+
+// ErrServiceStopped reports a scheduled automatic run that changed nothing, because
+// somebody has stopped or disabled the service.
+var ErrServiceStopped = errors.New("the service is stopped or disabled, and only an update on request starts it")
+
+// disabledError is [ErrServiceDisabled] with the way to enable the service.
+func disabledError(service, enable string) error {
+	return fmt.Errorf("%w; enable %s with `%s`, and update again", ErrServiceDisabled, service, enable)
 }
 
 // Detect returns the install method that owns exe on goos.
@@ -150,6 +167,26 @@ func (s systemd) Start(ctx context.Context) error {
 	}
 	_, err = s.run(ctx, "systemctl", "restart", s.unit)
 	return err
+}
+
+func (s systemd) Down(ctx context.Context) (bool, error) {
+	out, err := s.run(ctx, "systemctl", "show", "--property=LoadState,ActiveState", s.unit)
+	if err != nil {
+		return false, err
+	}
+	shown := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		shown[name] = value
+	}
+	switch state := shown["LoadState"]; state {
+	case "loaded":
+		return shown["ActiveState"] == "inactive", nil
+	case "masked":
+		return false, disabledError(s.unit, "sudo systemctl unmask "+s.unit)
+	default:
+		return false, fmt.Errorf("systemd does not have the unit %s loaded; its state is %q", s.unit, state)
+	}
 }
 
 // replaced reports whether the program that process pid runs was replaced on the
@@ -278,6 +315,22 @@ func (m darwinMethod) loaded(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
+func (m darwinMethod) Down(ctx context.Context) (bool, error) {
+	out, err := m.run(ctx, "launchctl", "print-disabled", "system")
+	if err != nil {
+		return false, err
+	}
+	label := strconv.Quote(strings.TrimPrefix(m.target, "system/"))
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSpace(line)
+		if line == label+" => disabled" || line == label+" => true" { // as older systems say it
+			return false, disabledError(m.name, "sudo launchctl enable "+m.target)
+		}
+	}
+	loaded, err := m.loaded(ctx)
+	return err == nil && !loaded, err
+}
+
 // Start gives launchd the daemon back after Stop, unless the package that was
 // installed in between has done so.
 func (m darwinMethod) Start(ctx context.Context) error {
@@ -319,10 +372,11 @@ type serviceController interface {
 	Installed() bool
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
+	Down() (bool, error)
 	// Environment is what the service had at the first Stop.
 	Environment() []string
-	// Resume says that an earlier process stopped the service, so Start has
-	// to start it again, and gives the environment it had saved, if any.
+	// Resume says that an earlier process stopped the service, so there has to
+	// be one, and gives the environment it had saved, if any.
 	Resume(environment []string)
 }
 
@@ -374,9 +428,16 @@ func (m windowsMethod) Start(ctx context.Context) error {
 	return m.service.Start(ctx)
 }
 
-// serviceKeeper is a [Method] that itself starts only what it stopped, and puts
-// back what a package drops from the service. A run that was cut short takes
-// both with it, so the next one hands them over.
+func (m windowsMethod) Down(context.Context) (bool, error) {
+	if m.service == nil {
+		return false, nil
+	}
+	return m.service.Down()
+}
+
+// serviceKeeper is a [Method] that puts back what a package drops from the
+// service. A run that was cut short takes that with it, so the next one hands it
+// over.
 type serviceKeeper interface {
 	ServiceEnvironment() []string
 	ResumeService(environment []string)

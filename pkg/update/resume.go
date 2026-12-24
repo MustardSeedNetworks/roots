@@ -46,6 +46,11 @@ const (
 type attempt struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Down is a service that was stopped before the update.
+	Down bool `json:"down,omitempty"`
+	// Restart is a service that ran and that the update stops next, or has stopped.
+	// Whoever finds the update cut off starts it again.
+	Restart bool `json:"restart,omitempty"`
 }
 
 // restoredMark is what restoredName holds.
@@ -432,6 +437,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
+	u.down = a.Down
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
@@ -474,6 +480,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		u.stopAgain(ctx, log)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))

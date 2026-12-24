@@ -77,6 +77,9 @@ type fakeMethod struct {
 	// failStop makes the nth call to Stop (from 1) fail.
 	failStop int
 	stops    int
+	// down is a service that the operator stopped, downErr one that cannot start.
+	down    bool
+	downErr error
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
 }
@@ -119,6 +122,8 @@ func (m *fakeMethod) Start(context.Context) error {
 	m.calls = append(m.calls, "start")
 	return nil
 }
+
+func (m *fakeMethod) Down(context.Context) (bool, error) { return m.down, m.downErr }
 
 func (m *fakeMethod) Restarts(context.Context) (int, error) {
 	if m.restartsErr != nil {

@@ -296,6 +296,13 @@ func cutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
 	return false
 }
 
+// onceBegun is a power cut at the first step at which the update counts as begun.
+func (f *fixture) onceBegun() {
+	if f.unfinished() {
+		panic(powerCut{})
+	}
+}
+
 // assertSecondRun runs the updater again after a cut, as the release the cut
 // left installed.
 func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy string) {
@@ -704,7 +711,7 @@ func TestASlowReleaseIsNotStoppedWhenItsUpdateIsSettled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
-			if !cutAt(t, f.updater, func() { panic(powerCut{}) }) {
+			if !cutAt(t, f.updater, f.onceBegun) {
 				t.Fatal("the update was not cut short")
 			}
 			synctest.Test(t, func(t *testing.T) {
