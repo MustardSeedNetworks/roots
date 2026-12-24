@@ -49,6 +49,10 @@ var (
 
 	// ErrClaimed means Claim found an account already in the store.
 	ErrClaimed = errors.New("credstore: account already claimed")
+
+	// ErrSessionEnded means the account's epoch has moved past the session a
+	// change was asked for from, so nothing was written.
+	ErrSessionEnded = errors.New("credstore: the session that asked for the change has ended")
 )
 
 // Options configures Open.
@@ -143,7 +147,7 @@ func ClaimedAt(dir string, opts Options) (bool, error) {
 // failure leaves the account unchanged. The store sets UserHandle and Epoch
 // itself: a new account gets a fresh handle and epoch 1, and the epoch moves
 // up when the password hash changes. Whatever fn sets in those two fields is
-// ignored.
+// ignored. A change made from a session starts with [Account.InSession].
 func (s *Store) Update(fn func(*Account) error) error {
 	return s.update(fn, false)
 }

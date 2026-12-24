@@ -35,7 +35,7 @@ func fillStore(t *testing.T, s *Store) {
 	steps := []func() error{
 		func() error { return s.Claim("admin", "$argon2id$not-a-real-hash") },
 		func() error { return s.Update(func(a *Account) error { a.TOTPSecret = "TOTP-OF-NOBODY"; return nil }) },
-		func() error { _, err := s.AddPasskey("laptop", credential, created); return err },
+		func() error { _, err := s.AddPasskey(claimedEpoch, "laptop", credential, created); return err },
 		func() error {
 			credential.Authenticator.SignCount = 2
 			return s.UsePasskey(credential, created.Add(time.Hour))

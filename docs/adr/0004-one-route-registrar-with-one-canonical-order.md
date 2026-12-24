@@ -40,6 +40,20 @@ Products inject what a scope, a licence feature or a limiter *means*
 (`Config.Scope`, `Config.Feature`, `Config.Limiters`); they cannot reorder the
 layers.
 
+**A state-changing Auth route checks its caller again after the body** (amended
+2026-12-23). The registrar reads the body up to the cap, runs `Config.AuthAgain`
+and `Config.Scope` on the context from before the first check, then calls the
+handler, so the handler acts for a caller who is admitted now. Auth stays in
+front of the body: nobody without a session makes a product hold one. A body
+the cap refuses reaches the handler as the same read error as before. A route
+whose cap is over `MaxBufferedBody` (1 MiB) sets `Route.SelfRecheck` and calls
+`route.Recheck` once it has read the body; registration panics otherwise, and a
+handler that accepts a body without that call is logged as an error. Only what
+is registered here is covered: a product that serves requests another way, an
+RPC server for instance, checks its callers itself.
+`AuthAgain` is a hook of its own so that a product whose `Auth` counts or logs
+each request does not do so twice.
+
 **Every layer is declared per route, and a missing hook panics at
 registration.** `Route.Auth` without `Config.Auth`, `Route.CSRF` without a
 `csrf.Manager`, or an unknown limiter name stops the daemon at startup, the
