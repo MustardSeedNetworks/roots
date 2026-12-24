@@ -23,8 +23,8 @@ type serviceMethod struct{ *fakeMethod }
 
 func (serviceMethod) HasService() bool { return true }
 
-// One file of the administrator's own, as Git Bash made them, is what the
-// service refuses at its next start. The account running the update is trusted
+// One file that an administrator owns, as Git Bash made them, or that somebody
+// else can change, is what the service refuses at its next start. The account running the update is trusted
 // by the updater, and must not be here.
 func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -80,22 +80,37 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		}
 	}
 
-	for name, spoil := range map[string]func(){
-		"owner":  func() { own(database, user) },
-		"access": func() { powershell("icacls '" + database + "' /grant '*S-1-1-0:(M)'") },
+	refused := func() string {
+		t.Helper()
+		_, runErr := f.updater.Run(t.Context())
+		if !errors.Is(runErr, update.ErrServiceDir) || len(f.method.calls) > 0 {
+			t.Fatalf("Run = %v, calls %v; want a refusal and a service left alone", runErr, f.method.calls)
+		}
+		return runErr.Error()
+	}
+
+	everyone := func(verb string) func() {
+		return func() { powershell("icacls '" + database + "' " + verb) }
+	}
+	for name, c := range map[string]struct{ spoil, undo func() }{
+		"open to everyone": {everyone("/grant '*S-1-1-0:(M)'"), everyone("/remove '*S-1-1-0'")},
+		"another owner":    {func() { own(database, user) }, func() { own(database, admins) }},
 	} {
-		spoil()
-		_, err = f.updater.Run(t.Context())
-		if !errors.Is(err, update.ErrServiceDir) || len(f.method.calls) > 0 {
-			t.Fatalf("%s: Run = %v, calls %v; want a refusal and a service left alone", name, err, f.method.calls)
+		c.spoil()
+		if refusal := refused(); !strings.Contains(refusal, "Inspect it") || strings.Contains(refusal, "try again: ") {
+			t.Errorf("%s: %s; want it inspected, without a command", name, refusal)
 		}
-		_, command, ok := strings.Cut(err.Error(), "try again: ")
-		if !ok || !strings.Contains(command, database) {
-			t.Fatalf("%s: the refusal has no repair for %s: %v", name, database, err)
-		}
-		powershell(command)
-		if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
-			t.Fatalf("%s: after %s: %v", name, command, err)
-		}
+		c.undo()
+	}
+
+	powershell("icacls '" + database + "' /grant '*" + user.String() + ":(M)'")
+	refusal := refused()
+	_, command, ok := strings.Cut(refusal, "try again: ")
+	if !ok || !strings.Contains(command, database) {
+		t.Fatalf("open to an administrator: the refusal has no repair for %s: %s", database, refusal)
+	}
+	powershell(command)
+	if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
+		t.Fatalf("after %s: %v", command, err)
 	}
 }

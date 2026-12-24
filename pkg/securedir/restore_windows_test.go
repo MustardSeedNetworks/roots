@@ -122,14 +122,65 @@ func TestRestoreAccessRefusesAnybodyElse(t *testing.T) {
 
 			restored, err := RestoreAccess(dir, []string{"admins", "state"}, Options{})
 			expectErr(t, err, ErrUnsafeAccess)
-			if restored != nil || !strings.Contains(err.Error(), file) || !strings.Contains(RepairAdvice(err), file) {
-				t.Errorf("RestoreAccess = %v, %v; want nothing changed, the file named and its repair", restored, err)
+			if restored != nil || !strings.Contains(err.Error(), file) || !strings.Contains(RepairAdvice(err), "Inspect it") {
+				t.Errorf("RestoreAccess = %v, %v; want nothing changed, the file named and no command", restored, err)
 			}
 			if name == "a group" && !strings.Contains(err.Error(), "not a user account") {
 				t.Errorf("RestoreAccess = %v; want it to say that this is no user", err)
 			}
 			if after, _ := readNamed(t, good); !slices.Equal(after.aces, before.aces) {
 				t.Error("a file was changed although another one was refused")
+			}
+		})
+	}
+}
+
+// Verify's refusal has a command in the cases RestoreAccess would repair, and in no
+// other. Another owner has none, since the command would leave it.
+func TestRepairAdviceHasACommandForAdministratorsOnly(t *testing.T) {
+	user, guest := currentUserSID(t), guestOf(t)
+	const inherited = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	open := func(sid string) string { return forTheService + "(A;;FA;;;" + sid + ")" }
+	for name, tc := range map[string]struct {
+		file, fileOwner string
+		dir, dirOwner   string
+		command         bool
+	}{
+		"a file, an administrator":                   {file: open(user), command: true},
+		"a file, a user":                             {file: open(guest)},
+		"a file, an administrator and a user":        {file: open(user) + "(A;;FA;;;" + guest + ")"},
+		"a file, a group":                            {file: open("BU")},
+		"a file, an account that is gone":            {file: open("S-1-5-21-1-2-3-1001")},
+		"a file, everyone through a NULL DACL":       {file: "D:NO_ACCESS_CONTROL"},
+		"a file an administrator owns":               {file: forTheService, fileOwner: user},
+		"a file a user owns":                         {file: forTheService, fileOwner: guest},
+		"the directory, an administrator":            {file: forTheService, dir: inherited + "(A;OICI;FA;;;" + user + ")"},
+		"the directory, a group":                     {file: forTheService, dir: inherited + "(A;OICI;FA;;;BU)"},
+		"the directory, which an administrator owns": {file: forTheService, dirOwner: user},
+		"the directory, which a user owns":           {file: forTheService, dirOwner: guest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, file := serviceDir(t, tc.file)
+			if tc.fileOwner != "" {
+				setOwner(t, file, tc.fileOwner)
+			}
+			if tc.dir != "" {
+				setDACL(t, dir, tc.dir)
+				setDACL(t, file, forTheService) // it inherited the directory's
+			}
+			if tc.dirOwner != "" {
+				setOwner(t, dir, tc.dirOwner)
+			}
+			err := Verify(dir, Options{})
+			if err == nil {
+				t.Fatal("Verify accepts it; the test shows nothing")
+			}
+			advice := RepairAdvice(err)
+			if command := strings.Contains(advice, "icacls"); command != tc.command {
+				t.Errorf("RepairAdvice(%v) = %q; want a command: %v", err, advice, tc.command)
+			}
+			if inspect := strings.Contains(advice, "Inspect it"); inspect == tc.command {
+				t.Errorf("RepairAdvice(%v) = %q; want inspection: %v", err, advice, !tc.command)
 			}
 		})
 	}

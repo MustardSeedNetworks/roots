@@ -61,40 +61,38 @@ func CreateStep(path string) HostStep { return processCommands().createStep(path
 type entryError struct {
 	path string
 	err  error
+	// resettable: the access of what is in a private directory lets nobody else
+	// in but administrators of this computer.
+	resettable bool
 }
 
 func (e *entryError) Error() string { return e.path + ": " + e.err.Error() }
 func (e *entryError) Unwrap() error { return e.err }
 
-// RepairAdvice says how an administrator makes [Verify] accept the file or
-// directory it refused with err on Windows: Administrators own it, or it has its
-// directory's access again. It gives the command only for a path of plain
-// characters, and words otherwise. It is empty for a refusal that no such repair
-// makes safe, such as a link. Verify stops at the first entry it refuses, so
+// RepairAdvice says what an administrator does about the file or directory that
+// [Verify] or [RestoreAccess] refused with err on Windows. It gives a command only
+// for something in the private directory that administrators of this computer have
+// access to beside it: they could change it anyway. Anything else, the directory
+// itself among it, somebody may have planted, so it is to be inspected. The command
+// is given for a path of plain characters, and words otherwise. It is empty for
+// another refusal, such as a link. Verify stops at the first entry it refuses, so
 // another can follow.
 func RepairAdvice(err error) string {
 	entry, ok := errors.AsType[*entryError](err)
-	if !ok {
+	switch {
+	case !ok:
 		return ""
-	}
-	var command, words string
-	switch path := powershellQuote(entry.path); {
-	case errors.Is(entry.err, ErrUntrustedOwner):
-		command = "takeown /A /F " + path
-		words = "make the Administrators group its owner"
-	case errors.Is(entry.err, ErrUnsafeAccess):
-		command = "icacls " + path + " /reset /L"
-		words = "remove the access entries of its own, so that it only inherits its folder's"
+	case !entry.resettable:
+		return "Somebody else may have put " + printable(entry.path) + " there or changed it. " +
+			"Inspect it, then remove it or restore it from a backup."
+	case !plainPath(entry.path):
+		return "The name of " + printable(entry.path) + " has unusual characters, so there is no command to copy. " +
+			"In its Properties, under Security and Advanced, remove the access entries of its own, " +
+			"so that it only inherits its folder's, then try again."
 	default:
-		return ""
+		return "To repair it, run this in PowerShell as administrator, then try again: icacls " +
+			powershellQuote(entry.path) + " /reset /L"
 	}
-	advice := "The repair makes the service trust what is in " + printable(entry.path) +
-		". If you are not sure where it came from, restore it from a backup instead.\n"
-	if !plainPath(entry.path) {
-		return advice + "Its name has unusual characters, so there is no command to copy. " +
-			"In its Properties, under Security and Advanced, " + words + ", then try again."
-	}
-	return advice + "To repair it, run this in PowerShell as administrator, then try again: " + command
 }
 
 // plainPath reports a Windows path that reads as what it is and means nothing

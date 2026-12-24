@@ -84,22 +84,38 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 // needsRestoring reports whether checkOne refuses the file only for giving
 // administrators of this computer access of their own.
 func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
-	err := checkOne(path, obj, false, trust)
-	if err == nil {
+	refusal := checkOne(path, obj, false, trust)
+	if refusal == nil {
 		return false, nil
 	}
-	entry, ok := errors.AsType[*entryError](err)
-	if !ok {
-		return false, err // a link, or a file with a second name
-	}
-	sids, unclear := trust.others(obj.desc)
-	if unclear != nil {
-		return false, err
-	}
-	if err = onlyAdministrators(entry, sids); err != nil {
+	if err := unlessAdministrators(refusal, obj, trust); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// unlessAdministrators returns nil when obj is refused only for giving
+// administrators of this computer access of their own, and why not otherwise.
+func unlessAdministrators(refusal error, obj *object, trust trustSet) error {
+	entry, ok := errors.AsType[*entryError](refusal)
+	if !ok {
+		return refusal // a link, or a file with a second name
+	}
+	sids, unclear := trust.others(obj.desc)
+	if unclear != nil {
+		return refusal
+	}
+	return onlyAdministrators(entry, sids)
+}
+
+// resettable marks the refusal of obj, which is in a private directory, when its
+// directory's access is a safe one for it. Another owner is not: a reset leaves it.
+func resettable(refusal error, obj *object, trust trustSet) error {
+	entry, ok := errors.AsType[*entryError](refusal)
+	if ok && errors.Is(refusal, ErrUnsafeAccess) {
+		entry.resettable = unlessAdministrators(refusal, obj, trust) == nil
+	}
+	return refusal
 }
 
 // onlyAdministrators returns nil when sids, the accounts behind refusal, are all
