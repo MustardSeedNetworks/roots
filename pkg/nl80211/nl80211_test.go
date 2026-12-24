@@ -310,6 +310,7 @@ func FuzzParseInterface(f *testing.F) {
 		ae.String(attrIfname, "wlan0")
 		ae.Uint32(attrIftype, uint32(IfTypeStation))
 	}))
+	f.Add(p2pReply(f, 0))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		ifi, ok, err := parseInterface(data)
@@ -318,6 +319,10 @@ func FuzzParseInterface(f *testing.F) {
 		}
 		if ok != (ifi.Index != 0) {
 			t.Fatalf("ok = %v for index %d", ok, ifi.Index)
+		}
+		dev, ok, err := parseP2PDevice(data)
+		if (err != nil || !ok) && (ok || dev != P2PDevice{}) {
+			t.Fatalf("P2P device %+v returned with ok %v, error %v", dev, ok, err)
 		}
 	})
 }
