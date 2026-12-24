@@ -87,7 +87,8 @@ func openVendorKey() (registry.Key, error) {
 		return 0, err
 	}
 	if err = onlyAdministratorsWrite(key); err != nil {
-		return 0, errors.Join(fmt.Errorf(`HKLM\%s: %w`, vendorKey, err), key.Close())
+		return 0, errors.Join(fmt.Errorf(`%w. Open HKLM\%s in the registry editor and correct its owner and permissions, `+
+			"so that only SYSTEM and Administrators can change it, and update again", err, vendorKey), key.Close())
 	}
 	return key, nil
 }

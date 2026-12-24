@@ -368,6 +368,16 @@ func TestServiceLifecycle(t *testing.T) {
 	if folder, err := keptsettings.Folder(name); err != nil || folder != "" {
 		t.Fatalf("Uninstall() left the record of an update in %q, %v", folder, err)
 	}
+	// The cut can have been where the service was not registered.
+	if err = keptsettings.Point(name, filepath.Join(t.TempDir(), ".widget-update-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Uninstall(); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("Uninstall() without a service = %v, want ErrNotInstalled", err)
+	}
+	if folder, err := keptsettings.Folder(name); err != nil || folder != "" {
+		t.Fatalf("Uninstall() without a service left the record in %q, %v", folder, err)
+	}
 }
 
 // Settings that are there and cannot be read are an error that says where they
