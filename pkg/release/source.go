@@ -105,15 +105,20 @@ func (s *httpSource) Open(ctx context.Context, tag, asset string) (io.ReadCloser
 }
 
 func (s *httpSource) get(ctx context.Context, url string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	watch := watchStall(ctx)
+	req, err := http.NewRequestWithContext(watch.ctx, http.MethodGet, url, nil)
 	if err != nil {
+		watch.end()
 		// The error quotes the part that is wrong, which can be of a password.
 		return nil, errors.New("release: the source's address is not valid")
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("release: GET %s: %w", redact.Address(url), &requestError{err})
+		err = fmt.Errorf("release: GET %s: %w", redact.Address(url), watch.requestCause(err))
+		watch.end()
+		return nil, err
 	}
+	resp.Body = &watchedBody{ReadCloser: resp.Body, watch: watch}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("release: GET %s: %s", redact.Address(url), resp.Status)
@@ -126,6 +131,9 @@ func (s *httpSource) get(ctx context.Context, url string) (io.ReadCloser, error)
 type requestError struct{ cause error }
 
 func (e *requestError) Error() string {
+	if errors.Is(e.cause, ErrStalled) {
+		return e.cause.Error() // written here, not by the client
+	}
 	return redact.RequestError(e.cause, callout.ErrOff, callout.ErrSetupPending)
 }
 func (e *requestError) Unwrap() error { return e.cause }
