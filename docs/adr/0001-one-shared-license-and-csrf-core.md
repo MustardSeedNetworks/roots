@@ -64,6 +64,17 @@ still builds standalone. Seed and Stem import `pkg/license`; NIAC does not
   accepted; and a trial whose start date is rewritten forward, or a machine
   clock moved backwards past it, is refused rather than honoured, so a legit
   trial can need the operator to clear the file after a clock correction.
+- The device fingerprint is the operating system's machine identity alone
+  (amended 2026-12-24, #843): `/etc/machine-id`, the macOS platform UUID or the
+  Windows `MachineGuid`. An address or a host name in it ended a license in
+  normal use. The hash shown as the Device ID is keyed with that identity, which
+  itself is never shown, as machine-id(5) asks. A host without one cannot hold a
+  license or a trial, and the error says how to give it one; one whose identity
+  is new at every start (diskless, or a read-only root) needs a lasting one, or
+  its license ends at each. The identity binds the saved file and does not limit
+  how many computers a key is used on. Copies of a machine that keep it are one
+  device here: a license file copied along works on each, and a trial copied
+  along ends on the same day.
 - `main` is protected by classic branch protection (`CI Complete` + `Lint PR
   Title`, strict), not by a ruleset; check both endpoints before calling it
   unprotected.

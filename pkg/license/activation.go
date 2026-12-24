@@ -517,7 +517,7 @@ func (m *Manager) loadState() (LoadStatus, error) {
 	decrypted, decryptErr := m.decrypt(data)
 	if decryptErr != nil {
 		return StatusMalformed, reject(ReasonWrongDevice,
-			fmt.Sprintf("The saved activation in %s cannot be opened on this device: it was activated on a different machine, or the file is damaged.", licensePath),
+			fmt.Sprintf("The license file %s cannot be opened on this device.", licensePath),
 			fmt.Errorf("decrypt license state: %w", decryptErr))
 	}
 

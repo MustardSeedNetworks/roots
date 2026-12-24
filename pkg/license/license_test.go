@@ -322,10 +322,10 @@ func TestManagerFingerprintIsCopySafe(t *testing.T) {
 	}
 
 	fingerprint := mgr.GetFingerprint()
-	hostname := fingerprint.Hostname
-	fingerprint.Hostname = "mutated"
-	if got := mgr.GetFingerprint().Hostname; got != hostname {
-		t.Fatalf("manager fingerprint hostname = %q after caller mutation, want %q", got, hostname)
+	platform := fingerprint.Platform
+	fingerprint.Platform = "mutated"
+	if got := mgr.GetFingerprint().Platform; got != platform {
+		t.Fatalf("manager fingerprint platform = %q after caller mutation, want %q", got, platform)
 	}
 }
 
