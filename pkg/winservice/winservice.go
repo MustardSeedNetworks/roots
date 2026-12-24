@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 )
 
 var (
@@ -118,6 +120,9 @@ func (s Service) validate() error {
 // entries. Windows passes it to the service's process alone, so another program
 // that works on the service's files, such as its update, has to ask for it.
 //
+// While an update is being undone, the service is without it for a moment or not
+// registered at all. If that was cut short, it is the one the update keeps.
+//
 // Without such a service, or without an environment of its own, it is empty. An
 // error means that there may be settings which could not be read; acting on the
 // defaults then could reach the wrong files. Off Windows it is always empty.
@@ -128,6 +133,9 @@ func InstalledEnvironment(name string) ([]string, error) {
 			"Run the command in PowerShell as administrator. If it fails there too, "+
 			"correct that value, a list of KEY=value lines (REG_MULTI_SZ), or remove it",
 			name, `HKLM\`+servicesKey+name, err)
+	}
+	if len(env) == 0 {
+		return keptsettings.Environment(name)
 	}
 	return env, nil
 }
