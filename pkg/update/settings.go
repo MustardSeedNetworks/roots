@@ -468,7 +468,7 @@ func (st Status) CutShort(now time.Time) bool {
 // down meanwhile, for minutes if there is much data. It is not reported before the
 // data starts to go back, nor for a rollback that failed.
 func (st Status) PuttingBack() (version string, ok bool) {
-	if st.Outcome != OutcomeUnsettled || st.To == "" || Newer(st.To, st.From) {
+	if st.Outcome != OutcomeUnsettled || st.To == "" || st.To != st.From && !Newer(st.From, st.To) {
 		return "", false
 	}
 	return st.To, true

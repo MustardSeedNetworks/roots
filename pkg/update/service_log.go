@@ -137,28 +137,51 @@ var (
 	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
 		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
 		`\x1b[ -/]*[0-~]?`)
+	privateKeyBegin = regexp.MustCompile(`-----BEGIN[ A-Z0-9]*PRIVATE KEY-----`)
 )
 
-// plain is text without terminal codes and other characters that do not show, which
-// could split the name of a credential. Only line ends and spaces separate words.
-func plain(text string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n':
-			return r
-		case unicode.IsSpace(r):
-			return ' '
-		case unicode.IsPrint(r):
-			return r
+// withheld stands for a line that is left out.
+const withheld = "(a line was left out)"
+
+// shown is text without terminal codes and other characters that do not show. One
+// can stand inside the name of a credential, which is found only without it, or
+// between two words, which are found only apart. So a line that had any is searched
+// both ways and left out if either finds something.
+func shown(redactor *redact.Redactor, text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		joined, apart := withoutHidden(line, ""), withoutHidden(line, " ")
+		lines[i] = joined
+		if joined == apart || scrub(redactor, joined) == joined && scrub(redactor, apart) == apart {
+			continue
 		}
-		return -1
-	}, terminalCode.ReplaceAllString(text, ""))
+		lines[i] = withheld
+		// The lines of a private key are found by its first one.
+		if begin := privateKeyBegin.FindStringIndex(joined); begin != nil && !strings.Contains(joined[begin[1]:], "-----END") {
+			lines[i] += " " + joined[begin[0]:begin[1]]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// withoutHidden puts instead in the place of what does not show. Any space is a
+// plain one.
+func withoutHidden(line, instead string) string {
+	var b strings.Builder
+	for _, r := range terminalCode.ReplaceAllString(line, instead) {
+		switch {
+		case unicode.IsSpace(r):
+			b.WriteByte(' ')
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		default:
+			b.WriteString(instead)
+		}
+	}
+	return b.String()
 }
 
 func scrub(redactor *redact.Redactor, text string) string {
-	if redactor == nil {
-		redactor = redact.New(redact.Options{})
-	}
 	text = redactor.Cause(text)
 	text = urlRest.ReplaceAllString(text, "${1}/"+redact.Placeholder)
 	text = namedSecret.ReplaceAllString(text, "${1}${2}${3}"+redact.Placeholder)
@@ -178,8 +201,11 @@ func scrub(redactor *redact.Redactor, text string) string {
 // service wrote them, and perhaps a peer of it, so nothing in them may steer a
 // terminal.
 func LogLines(redactor *redact.Redactor, text []byte) []string {
+	if redactor == nil {
+		redactor = redact.New(redact.Options{})
+	}
 	var lines []string
-	for line := range strings.Lines(scrub(redactor, plain(strings.ToValidUTF8(string(text), "?")))) {
+	for line := range strings.Lines(scrub(redactor, shown(redactor, strings.ToValidUTF8(string(text), "?")))) {
 		runes := []rune(strings.TrimSpace(line))
 		if len(runes) > logLineRunes {
 			runes = append(runes[:logLineRunes-1], '…')

@@ -69,6 +69,7 @@ func TestALogLineLosesItsSecrets(t *testing.T) {
 		"\x1b[34mcommunity PLANT refused\x1b[0m", "\x1b[1;31msetup code\x1b[0m PLANT", "comm\x1b[0munity PLANT", "community \x1b[31m PLANT",
 		"set\x1b]0;title\x07up code PLANT", "\x1b(Bpsk PLANT", "\u009b31mpsk PLANT", "\x1bcsetup code PLANT",
 		"comm\x07unity PLANT", "set\x00up code PLANT", "comm\u200bunity PLANT", "community\u00a0PLANT",
+		"done\x07community PLANT", "done\x1b[0mcommunity PLANT", "comm\x07unity PLANT1 done\x07community PLANT2",
 	} {
 		if got := LogLines(nil, []byte(line)); len(got) != 1 || strings.Contains(got[0], "PLANT") {
 			t.Errorf("%q became %q", line, got)
@@ -92,6 +93,24 @@ func TestALogLineLosesItsTerminalCodes(t *testing.T) {
 		"see \x1b]8;;https://host/x\x1b\\the page\x1b]8;;\x1b\\ now": "see the page now",
 		"\x1b]0;title\x07\x1b7ready\x1b8\x1b[2K\x1b[?25h":            "ready",
 		"items[3] = [31m]":                                           "items[3] = [31m]",
+	} {
+		if got := strings.Join(LogLines(nil, []byte(line)), "|"); got != want {
+			t.Errorf("%q became %q, want %q", line, got, want)
+		}
+	}
+}
+
+// A line with a secret and something that does not show is left out whole; one
+// without a secret stays readable, colours or not.
+func TestALogLineIsLeftOutOnlyForASecret(t *testing.T) {
+	for line, want := range map[string]string{
+		"before\ndone\x07community PLANT\nafter":                                      "before|" + withheld + "|after",
+		"\x1b[34mcommunity PLANT refused\x1b[0m":                                      withheld,
+		"community PLANT refused":                                                     "community [REDACTED] refused",
+		"community\tPLANT refused\r\n":                                                "community [REDACTED] refused",
+		"\x1b[31mERROR: \x1b[0mlisten tcp 0.0.0.0:8443: bind: address already in use": "ERROR: listen tcp 0.0.0.0:8443: bind: address already in use",
+		"\x1b[31m-----BEGIN RSA " + "PRIVATE KEY-----\x1b[0m\nPLANT/a\nPLANT\n-----END RSA " + "PRIVATE KEY-----\nafter":    withheld + " [REDACTED]|after",
+		"\x1b[31m-----BEGIN " + "PRIVATE KEY-----\\nPLANT/a\\n-----END " + "PRIVATE KEY----- community PLANT\x1b[0m\nafter": withheld + "|after",
 	} {
 		if got := strings.Join(LogLines(nil, []byte(line)), "|"); got != want {
 			t.Errorf("%q became %q, want %q", line, got, want)
