@@ -178,10 +178,10 @@ func TestARecordThatOthersCanWriteStops(t *testing.T) {
 func TestTheSharedKeyKeepsItsRights(t *testing.T) {
 	kept(t) // skips without the rights
 	for name, tc := range map[string]struct {
-		sddl  string // Windows' own when empty
+		sddl  string
 		stops bool
 	}{
-		"as Windows makes it":  {"", false},
+		"others can read":      {"O:BAD:(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;KR;;;AC)", false},
 		"others can write":     {"O:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KRKW;;;BU)", true},
 		"it belongs to others": {"O:BUD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)", true},
 	} {
@@ -197,9 +197,7 @@ func TestTheSharedKeyKeepsItsRights(t *testing.T) {
 				_ = keptsettings.Drop("Widget")
 				_ = registry.DeleteKey(registry.LOCAL_MACHINE, vendor)
 			})
-			if tc.sddl != "" {
-				setAccess(t, vendor, tc.sddl)
-			}
+			setAccess(t, vendor, tc.sddl)
 			before := access(t, vendor)
 			if err = keptsettings.Point("Widget", `C:\ProgramData\.widget-update-1`); (err != nil) != tc.stops {
 				t.Errorf("Point = %v; want an error %v", err, tc.stops)
@@ -211,6 +209,28 @@ func TestTheSharedKeyKeepsItsRights(t *testing.T) {
 				t.Errorf("the shared key had the rights %s and has %s", before, after)
 			}
 		})
+	}
+}
+
+// Which account runs the update must not show in the keys it makes: the runner's
+// own may own what it creates, and could then change it without elevation.
+func TestTheKeysBelongToTheAdministrators(t *testing.T) {
+	kept(t) // skips without the rights
+	vendor := fmt.Sprintf(`SOFTWARE\RootsKeptSettings%d`, os.Getpid())
+	t.Cleanup(keptsettings.SetVendorKey(vendor))
+	t.Cleanup(func() {
+		_ = keptsettings.Drop("Widget")
+		_ = registry.DeleteKey(registry.LOCAL_MACHINE, vendor)
+	})
+	for range 2 { // the second finds the keys of the first
+		if err := keptsettings.Point("Widget", `C:\ProgramData\.widget-update-1`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{vendor, vendor + `\Widget`} {
+		if got := access(t, path); got != "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)" {
+			t.Errorf("%s has %s", path, got)
+		}
 	}
 }
 

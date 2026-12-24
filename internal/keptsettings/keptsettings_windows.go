@@ -33,7 +33,11 @@ const (
 		windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
 )
 
-var procRegFlushKey = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegFlushKey")
+var (
+	advapi32            = windows.NewLazySystemDLL("advapi32.dll")
+	procRegCreateKeyExW = advapi32.NewProc("RegCreateKeyExW")
+	procRegFlushKey     = advapi32.NewProc("RegFlushKey")
+)
 
 // Point names folder as the one with the settings of service, and is on the disk
 // when it returns.
@@ -134,24 +138,29 @@ func isAdministrators(sid *windows.SID) bool {
 	return sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }
 
+// createKey makes name with its rights from the start. If they were set afterwards,
+// a cut in between would leave a key that belongs to the administrator's own
+// account, and every later update would refuse it.
 func createKey(parent registry.Key, name string) (registry.Key, error) {
 	sd, err := windows.SecurityDescriptorFromString(keyAccess)
 	if err != nil {
 		return 0, err
 	}
-	owner, _, ownerErr := sd.Owner()
-	dacl, _, daclErr := sd.DACL()
-	if err = errors.Join(ownerErr, daclErr); err != nil {
-		return 0, err
-	}
-	key, _, err := registry.CreateKey(parent, name, registry.ALL_ACCESS|registry.WOW64_64KEY)
+	path, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return 0, err
 	}
-	err = windows.SetSecurityInfo(windows.Handle(key), windows.SE_REGISTRY_KEY,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		owner, nil, dacl, nil)
-	if err != nil {
+	attributes := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	var key registry.Key
+	code, _, _ := procRegCreateKeyExW.Call(uintptr(parent), uintptr(unsafe.Pointer(path)), 0, 0, 0,
+		registry.ALL_ACCESS|registry.WOW64_64KEY,
+		uintptr(unsafe.Pointer(&attributes)), uintptr(unsafe.Pointer(&key)), 0)
+	if code != 0 {
+		return 0, windows.Errno(code)
+	}
+	// Somebody else can have made it meanwhile, with other rights.
+	if err = onlyAdministratorsWrite(key); err != nil {
 		return 0, errors.Join(err, key.Close())
 	}
 	return key, nil
