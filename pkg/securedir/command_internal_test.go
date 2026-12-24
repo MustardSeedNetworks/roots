@@ -100,15 +100,22 @@ func TestHostStepJSON(t *testing.T) {
 func TestRepairAdvice(t *testing.T) {
 	t.Parallel()
 	const file = `C:\ProgramData\Widget (1)\a_b-1.db`
+	const inspect = "if you need what it holds, restore it from a backup."
+	yes, no := func() bool { return true }, func() bool { return false }
 	for name, tt := range map[string]struct {
-		err  error
-		want string // the end of the advice
+		cause          error
+		administrators func() bool
+		want           string // the end of the advice
 	}{
-		"an administrator's access": {&entryError{path: file, err: ErrUnsafeAccess, resettable: true}, `try again: icacls '` + file + `' /reset /L`},
-		"another's access":          {&entryError{path: file, err: ErrUnsafeAccess}, file + " there or changed it. Inspect it, then remove it or restore it from a backup."},
-		"another owner":             {&entryError{path: file, err: ErrUntrustedOwner}, file + " there or changed it. Inspect it, then remove it or restore it from a backup."},
+		"an administrator's access":   {ErrUnsafeAccess, yes, `try again: icacls '` + file + `' /reset /L`},
+		"an administrator's file":     {ErrUntrustedOwner, yes, `try again: takeown /A /F '` + file + `'`},
+		"another's access":            {ErrUnsafeAccess, no, inspect},
+		"another's file":              {ErrUntrustedOwner, no, inspect},
+		"access to the directory":     {ErrUnsafeAccess, nil, inspect},
+		"the directory's other owner": {ErrUntrustedOwner, nil, inspect},
 	} {
-		if got := RepairAdvice(&printableError{fmt.Errorf("verify: %w", tt.err)}); !strings.HasSuffix(got, tt.want) {
+		refusal := &entryError{path: file, err: tt.cause, administrators: tt.administrators}
+		if got := RepairAdvice(&printableError{fmt.Errorf("verify: %w", refusal)}); !strings.HasSuffix(got, tt.want) {
 			t.Errorf("%s: RepairAdvice = %q; want it to end in %q", name, got, tt.want)
 		}
 	}
@@ -122,10 +129,10 @@ func TestRepairAdvice(t *testing.T) {
 func TestRepairAdviceForAnUnusualName(t *testing.T) {
 	t.Parallel()
 	for _, special := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b", ";", "&", "$", "`", "\u202e", "\u05d0", "\u00a0", "\u0430"} {
-		for _, resettable := range []bool{true, false} {
-			err := &printableError{&entryError{`C:\ProgramData\Widget\a` + special + "b.db", ErrUnsafeAccess, resettable}}
+		for _, cause := range []error{ErrUntrustedOwner, ErrUnsafeAccess} {
+			err := &printableError{&entryError{`C:\ProgramData\Widget\a` + special + "b.db", cause, func() bool { return true }}}
 			got := RepairAdvice(err)
-			if got == "" || strings.Contains(got, "icacls") {
+			if got == "" || strings.Contains(got, "takeown") || strings.Contains(got, "icacls") {
 				t.Errorf("%+q: RepairAdvice = %q; want words without a command", special, got)
 			}
 			for _, text := range []string{got, err.Error()} {

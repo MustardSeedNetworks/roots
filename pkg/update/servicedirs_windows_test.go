@@ -23,9 +23,9 @@ type serviceMethod struct{ *fakeMethod }
 
 func (serviceMethod) HasService() bool { return true }
 
-// One file that an administrator owns, as Git Bash made them, or that somebody
-// else can change, is what the service refuses at its next start. The account running the update is trusted
-// by the updater, and must not be here.
+// One file that somebody else owns or can change is what the service refuses at its
+// next start; Git Bash made such files, owned by the administrator who ran it. The
+// account running the update is trusted by the updater, and must not be here.
 func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		if os.Getenv("CI") != "" {
@@ -80,6 +80,18 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		}
 	}
 
+	computer, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, _, _, err := windows.LookupSID("", computer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := windows.StringToSid(machine.String() + "-501") // no administrator
+	if err != nil {
+		t.Fatal(err)
+	}
 	refused := func() string {
 		t.Helper()
 		_, runErr := f.updater.Run(t.Context())
@@ -88,13 +100,17 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		}
 		return runErr.Error()
 	}
+	icacls := func(change string) { t.Helper(); powershell("icacls '" + database + "' " + change) }
 
-	everyone := func(verb string) func() {
-		return func() { powershell("icacls '" + database + "' " + verb) }
-	}
 	for name, c := range map[string]struct{ spoil, undo func() }{
-		"open to everyone": {everyone("/grant '*S-1-1-0:(M)'"), everyone("/remove '*S-1-1-0'")},
-		"another owner":    {func() { own(database, user) }, func() { own(database, admins) }},
+		"open to everyone": {
+			spoil: func() { icacls("/grant '*S-1-1-0:(M)'") },
+			undo:  func() { icacls("/remove '*S-1-1-0'") },
+		},
+		"a user's file": {
+			spoil: func() { own(database, guest) },
+			undo:  func() { own(database, admins) },
+		},
 	} {
 		c.spoil()
 		if refusal := refused(); !strings.Contains(refusal, "Inspect it") || strings.Contains(refusal, "try again: ") {
@@ -103,14 +119,19 @@ func TestAFileOfAnotherAccountRefusesTheUpdate(t *testing.T) {
 		c.undo()
 	}
 
-	powershell("icacls '" + database + "' /grant '*" + user.String() + ":(M)'")
-	refusal := refused()
-	_, command, ok := strings.Cut(refusal, "try again: ")
-	if !ok || !strings.Contains(command, database) {
-		t.Fatalf("open to an administrator: the refusal has no repair for %s: %s", database, refusal)
-	}
-	powershell(command)
-	if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
-		t.Fatalf("after %s: %v", command, err)
+	for name, spoil := range map[string]func(){
+		"an administrator's file":  func() { own(database, user) },
+		"open to an administrator": func() { icacls("/grant '*" + user.String() + ":(M)'") },
+	} {
+		spoil()
+		refusal := refused()
+		_, command, ok := strings.Cut(refusal, "try again: ")
+		if !ok || !strings.Contains(command, database) {
+			t.Fatalf("%s: the refusal has no repair for %s: %s", name, database, refusal)
+		}
+		powershell(command)
+		if err = securedir.Verify(dataDir, securedir.Options{}); err != nil {
+			t.Fatalf("%s: after %s: %v", name, command, err)
+		}
 	}
 }

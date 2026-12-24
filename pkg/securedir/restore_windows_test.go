@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -136,51 +137,97 @@ func TestRestoreAccessRefusesAnybodyElse(t *testing.T) {
 }
 
 // Verify's refusal has a command in the cases RestoreAccess would repair, and in no
-// other. Another owner has none, since the command would leave it.
+// other.
 func TestRepairAdviceHasACommandForAdministratorsOnly(t *testing.T) {
 	user, guest := currentUserSID(t), guestOf(t)
-	const inherited = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	const private = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 	open := func(sid string) string { return forTheService + "(A;;FA;;;" + sid + ")" }
 	for name, tc := range map[string]struct {
 		file, fileOwner string
 		dir, dirOwner   string
-		command         bool
+		sub             string
+		command         string
 	}{
-		"a file, an administrator":                   {file: open(user), command: true},
+		"a file, an administrator":                   {file: open(user), command: "icacls"},
 		"a file, a user":                             {file: open(guest)},
 		"a file, an administrator and a user":        {file: open(user) + "(A;;FA;;;" + guest + ")"},
 		"a file, a group":                            {file: open("BU")},
 		"a file, an account that is gone":            {file: open("S-1-5-21-1-2-3-1001")},
 		"a file, everyone through a NULL DACL":       {file: "D:NO_ACCESS_CONTROL"},
-		"a file an administrator owns":               {file: forTheService, fileOwner: user},
-		"a file a user owns":                         {file: forTheService, fileOwner: guest},
-		"the directory, an administrator":            {file: forTheService, dir: inherited + "(A;OICI;FA;;;" + user + ")"},
-		"the directory, a group":                     {file: forTheService, dir: inherited + "(A;OICI;FA;;;BU)"},
-		"the directory, which an administrator owns": {file: forTheService, dirOwner: user},
-		"the directory, which a user owns":           {file: forTheService, dirOwner: guest},
+		"a file an administrator owns":               {fileOwner: user, command: "takeown"},
+		"a file an administrator owns, and a user":   {file: open(guest), fileOwner: user},
+		"a file a user owns":                         {fileOwner: guest},
+		"a folder in it, an administrator":           {sub: private + "(A;OICI;FA;;;" + user + ")", command: "icacls"},
+		"a folder in it, a user":                     {sub: private + "(A;OICI;FA;;;" + guest + ")"},
+		"the directory, an administrator":            {dir: private + "(A;OICI;FA;;;" + user + ")"},
+		"the directory, a group":                     {dir: private + "(A;OICI;FA;;;BU)"},
+		"the directory, which an administrator owns": {dirOwner: user},
+		"the directory, which a user owns":           {dirOwner: guest},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir, file := serviceDir(t, tc.file)
-			if tc.fileOwner != "" {
-				setOwner(t, file, tc.fileOwner)
+			dir, file := serviceDir(t, forTheService)
+			if tc.sub != "" {
+				sub := filepath.Join(dir, "sub")
+				if err := Ensure(sub, Options{}); err != nil {
+					t.Fatal(err)
+				}
+				setDACL(t, sub, tc.sub)
 			}
 			if tc.dir != "" {
 				setDACL(t, dir, tc.dir)
-				setDACL(t, file, forTheService) // it inherited the directory's
 			}
 			if tc.dirOwner != "" {
 				setOwner(t, dir, tc.dirOwner)
 			}
+			if tc.file != "" {
+				setDACL(t, file, tc.file)
+			}
+			if tc.fileOwner != "" {
+				setOwner(t, file, tc.fileOwner)
+			}
+			expectAdvice(t, Verify(dir, Options{}), tc.command)
+		})
+	}
+}
+
+// expectAdvice checks that the advice for err has command, or none and says to
+// inspect.
+func expectAdvice(t *testing.T, err error, command string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("Verify accepts it; the test shows nothing")
+	}
+	want := command
+	if want == "" {
+		want = "Inspect it"
+	}
+	advice := RepairAdvice(err)
+	if !strings.Contains(advice, want) || command == "" && strings.Contains(advice, "try again") {
+		t.Errorf("RepairAdvice(%v) = %q; want %q in it", err, advice, want)
+	}
+}
+
+// Verify does not ask for the groups of an account, which a service that starts
+// would wait for, and RepairAdvice does not wait for long.
+func TestRepairAdviceWithoutAnAnswerAboutTheGroups(t *testing.T) {
+	dir, _ := serviceDir(t, forTheService+"(A;;FA;;;"+currentUserSID(t)+")")
+	t.Cleanup(func() { groupsOf = localGroups })
+	done := make(chan struct{})
+	defer close(done)
+	for name, answer := range map[string]func(string) ([]string, error){
+		"an error":  func(string) ([]string, error) { return nil, windows.ERROR_NO_SUCH_DOMAIN },
+		"no answer": func(string) ([]string, error) { <-done; return nil, windows.ERROR_NO_SUCH_DOMAIN },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Bool
+			groupsOf = func(account string) ([]string, error) { asked.Store(true); return answer(account) }
 			err := Verify(dir, Options{})
-			if err == nil {
-				t.Fatal("Verify accepts it; the test shows nothing")
+			if asked.Load() {
+				t.Error("Verify asked for the groups")
 			}
-			advice := RepairAdvice(err)
-			if command := strings.Contains(advice, "icacls"); command != tc.command {
-				t.Errorf("RepairAdvice(%v) = %q; want a command: %v", err, advice, tc.command)
-			}
-			if inspect := strings.Contains(advice, "Inspect it"); inspect == tc.command {
-				t.Errorf("RepairAdvice(%v) = %q; want inspection: %v", err, advice, !tc.command)
+			expectAdvice(t, err, "")
+			if !asked.Load() {
+				t.Error("RepairAdvice did not ask for the groups; the test shows nothing")
 			}
 		})
 	}

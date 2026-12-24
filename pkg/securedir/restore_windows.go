@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -108,12 +109,26 @@ func unlessAdministrators(refusal error, obj *object, trust trustSet) error {
 	return onlyAdministrators(entry, sids)
 }
 
-// resettable marks the refusal of obj, which is in a private directory, when its
-// directory's access is a safe one for it. Another owner is not: a reset leaves it.
-func resettable(refusal error, obj *object, trust trustSet) error {
+// administratorsWait is how long inPrivateDir's question may take.
+const administratorsWait = 5 * time.Second
+
+// inPrivateDir lets RepairAdvice ask who is behind the refusal of obj, which is in
+// a private directory. No answer in time counts as somebody else.
+func inPrivateDir(refusal error, obj *object, trust trustSet) error {
 	entry, ok := errors.AsType[*entryError](refusal)
-	if ok && errors.Is(refusal, ErrUnsafeAccess) {
-		entry.resettable = unlessAdministrators(refusal, obj, trust) == nil
+	if !ok {
+		return refusal
+	}
+	judged := &object{desc: obj.desc} // the handle is closed by then
+	entry.administrators = func() bool {
+		answer := make(chan bool, 1)
+		go func() { answer <- unlessAdministrators(refusal, judged, trust) == nil }()
+		select {
+		case yes := <-answer:
+			return yes
+		case <-time.After(administratorsWait):
+			return false
+		}
 	}
 	return refusal
 }
@@ -183,7 +198,7 @@ func checkAdministrator(sid string) error {
 	if err != nil {
 		return fmt.Errorf("%s: look up the Administrators group: %w", account, err)
 	}
-	groups, err := localGroups(account)
+	groups, err := groupsOf(account)
 	if err != nil {
 		return fmt.Errorf("%s, whose groups cannot be read, as when its domain does not answer: %w", account, err)
 	}
@@ -194,6 +209,9 @@ func checkAdministrator(sid string) error {
 	}
 	return fmt.Errorf("%s, who is not an administrator of this computer", account)
 }
+
+// groupsOf is localGroups, or what a test puts in its place.
+var groupsOf = localGroups
 
 // localGroups lists the local groups account is in, directly or through another
 // group.

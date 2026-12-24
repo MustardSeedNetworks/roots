@@ -61,38 +61,48 @@ func CreateStep(path string) HostStep { return processCommands().createStep(path
 type entryError struct {
 	path string
 	err  error
-	// resettable: the access of what is in a private directory lets nobody else
-	// in but administrators of this computer.
-	resettable bool
+	// administrators, set for what is in a private directory, reports whether
+	// everybody else who owns it or can change it is an administrator of this
+	// computer. Verify leaves the question to RepairAdvice: a domain can be slow
+	// to answer it, and a service that starts must not wait.
+	administrators func() bool
 }
 
 func (e *entryError) Error() string { return e.path + ": " + e.err.Error() }
 func (e *entryError) Unwrap() error { return e.err }
 
 // RepairAdvice says what an administrator does about the file or directory that
-// [Verify] or [RestoreAccess] refused with err on Windows. It gives a command only
-// for something in the private directory that administrators of this computer have
-// access to beside it: they could change it anyway. Anything else, the directory
-// itself among it, somebody may have planted, so it is to be inspected. The command
-// is given for a path of plain characters, and words otherwise. It is empty for
-// another refusal, such as a link. Verify stops at the first entry it refuses, so
-// another can follow.
+// [Verify] or [RestoreAccess] refused with err on Windows.
+//
+// It gives a command for something in the private directory when everybody else who
+// owns it or can change it is an administrator of this computer. In every other
+// case somebody may have planted it, and it says to inspect it. That is always so
+// for the private directory itself. A name with unusual characters gets words in
+// place of the command.
+//
+// It is empty for any other refusal, such as a link. Verify stops at the first
+// entry it refuses, so another can follow. Asking who is an administrator can take
+// a few seconds.
 func RepairAdvice(err error) string {
 	entry, ok := errors.AsType[*entryError](err)
-	switch {
-	case !ok:
+	if !ok {
 		return ""
-	case !entry.resettable:
-		return "Somebody else may have put " + printable(entry.path) + " there or changed it. " +
-			"Inspect it, then remove it or restore it from a backup."
-	case !plainPath(entry.path):
-		return "The name of " + printable(entry.path) + " has unusual characters, so there is no command to copy. " +
-			"In its Properties, under Security and Advanced, remove the access entries of its own, " +
-			"so that it only inherits its folder's, then try again."
-	default:
-		return "To repair it, run this in PowerShell as administrator, then try again: icacls " +
-			powershellQuote(entry.path) + " /reset /L"
 	}
+	if entry.administrators == nil || !entry.administrators() {
+		return "Somebody else may have put " + printable(entry.path) + " there or changed it. " +
+			"Inspect it. If you did not put it there, move it away; if you need what it holds, restore it from a backup."
+	}
+	path := powershellQuote(entry.path)
+	command, words := "icacls "+path+" /reset /L",
+		"remove the access entries of its own, so that it only inherits its folder's"
+	if errors.Is(entry.err, ErrUntrustedOwner) {
+		command, words = "takeown /A /F "+path, "make the Administrators group its owner"
+	}
+	if !plainPath(entry.path) {
+		return "The name of " + printable(entry.path) + " has unusual characters, so there is no command to copy. " +
+			"In its Properties, under Security and Advanced, " + words + ", then try again."
+	}
+	return "To repair it, run this in PowerShell as administrator, then try again: " + command
 }
 
 // plainPath reports a Windows path that reads as what it is and means nothing

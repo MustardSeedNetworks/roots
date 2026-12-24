@@ -576,7 +576,7 @@ func walkTree(dir windows.Handle, path string, trust trustSet) error {
 			_ = windows.CloseHandle(handle)
 			return fmt.Errorf("securedir: %s: %w", child, err)
 		}
-		err = resettable(checkOne(child, obj, obj.isDir(), trust), obj, trust)
+		err = inPrivateDir(checkOne(child, obj, obj.isDir(), trust), obj, trust)
 		if err == nil && obj.isDir() && !obj.isLink() {
 			err = walkTree(handle, child, trust)
 		}
