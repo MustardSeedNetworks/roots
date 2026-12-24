@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/winservice"
 )
@@ -99,39 +100,128 @@ func TestSettingsAreFoundWithoutTheServicesOwn(t *testing.T) {
 	if err = keptsettings.Forget(service, folder+"0"); err != nil || !recorded(service) {
 		t.Errorf("another update's end removed the record (%v)", err)
 	}
-	if err = keptsettings.Forget(service, folder); err != nil || recorded(service) {
+	if err = keptsettings.Forget(service, folder+"\\"); err != nil || recorded(service) {
 		t.Errorf("the update's end left the record (%v)", err)
 	}
 }
 
-func TestARecordThatOthersCanWriteIsIgnored(t *testing.T) {
-	for name, access := range map[string]string{
-		"rights": "O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KRKW;;;BU)",
-		"owner":  "O:BUD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)",
+// setAccess gives path, below HKEY_LOCAL_MACHINE, the owner and the entries of sddl.
+func setAccess(t *testing.T, path, sddl string) {
+	t.Helper()
+	// Handing a key to somebody else takes the right to restore.
+	if err := securedir.EnableBackupPrivileges(); err != nil {
+		t.Fatal(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, ownerErr := sd.Owner()
+	dacl, _, daclErr := sd.DACL()
+	err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+path, windows.SE_REGISTRY_KEY,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func access(t *testing.T, path string) string {
+	t.Helper()
+	sd, err := windows.GetNamedSecurityInfo(`MACHINE\`+path, windows.SE_REGISTRY_KEY,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sd.String()
+}
+
+// The settings are not passed over in silence: the update would go on with the
+// data directory of the package.
+func TestARecordThatOthersCanWriteStops(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sddl  string
+		stops bool
+	}{
+		"others can set values":     {"O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KRKW;;;BU)", true},
+		"others can change rights":  {"O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KRWD;;;AU)", true},
+		"it belongs to somebody":    {"O:BUD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)", true},
+		"the same in other words":   {"O:SYD:(A;CI;KR;;;BU)(A;CI;KA;;;BA)(A;CI;KA;;;SY)", false},
+		"others only below it":      {"O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;CIIO;KA;;;CO)", false},
+		"somebody is kept out also": {"O:BAD:P(D;;KA;;;BG)(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			service, _ := kept(t)
-			// Handing a key to somebody else takes the right to restore.
-			if err := securedir.EnableBackupPrivileges(); err != nil {
-				t.Fatal(err)
+			service, folder := kept(t)
+			setAccess(t, keyOf(service), tc.sddl)
+			env, err := keptsettings.Environment(service)
+			if !tc.stops {
+				if err != nil || !slices.Equal(env, want) {
+					t.Errorf("Environment = %q, %v; want %q", env, err, want)
+				}
+				return
 			}
-			sd, err := windows.SecurityDescriptorFromString(access)
-			if err != nil {
-				t.Fatal(err)
+			if err == nil || env != nil || !strings.Contains(err.Error(), `reg delete "HKLM\`+keyOf(service)+`" /f`) {
+				t.Errorf("Environment = %q, %v; want an error with the command that deletes the key", env, err)
 			}
-			owner, _, ownerErr := sd.Owner()
-			dacl, _, daclErr := sd.DACL()
-			err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+keyOf(service), windows.SE_REGISTRY_KEY,
-				windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-				owner, nil, dacl, nil))
-			if err != nil {
-				t.Fatal(err)
+			if err = keptsettings.Forget(service, folder); err == nil || !recorded(service) {
+				t.Errorf("Forget = %v, and the record left is %v; want it to stop", err, recorded(service))
 			}
-			if env, err := keptsettings.Environment(service); err != nil || env != nil {
-				t.Errorf("Environment = %q, %v; want none", env, err)
+			if err = keptsettings.Drop(service); err != nil || recorded(service) {
+				t.Errorf("Drop = %v, and the record left is %v", err, recorded(service))
 			}
 		})
 	}
+}
+
+// The key all records are below may be there already, with whatever rights.
+func TestTheSharedKeyKeepsItsRights(t *testing.T) {
+	kept(t) // skips without the rights
+	for name, tc := range map[string]struct {
+		sddl  string // Windows' own when empty
+		stops bool
+	}{
+		"as Windows makes it":  {"", false},
+		"others can write":     {"O:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KRKW;;;BU)", true},
+		"it belongs to others": {"O:BUD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vendor := fmt.Sprintf(`SOFTWARE\RootsKeptSettings%d`, os.Getpid())
+			t.Cleanup(keptsettings.SetVendorKey(vendor))
+			key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, vendor, registry.ALL_ACCESS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = key.Close()
+			t.Cleanup(func() {
+				_ = keptsettings.Drop("Widget")
+				_ = registry.DeleteKey(registry.LOCAL_MACHINE, vendor)
+			})
+			if tc.sddl != "" {
+				setAccess(t, vendor, tc.sddl)
+			}
+			before := access(t, vendor)
+			if err = keptsettings.Point("Widget", `C:\ProgramData\.widget-update-1`); (err != nil) != tc.stops {
+				t.Errorf("Point = %v; want an error %v", err, tc.stops)
+			}
+			if after := access(t, vendor); after != before {
+				t.Errorf("the shared key had the rights %s and has %s", before, after)
+			}
+		})
+	}
+}
+
+// They may see that there is a record, and learn nothing from it.
+func TestAnOrdinaryUserIsToldToBeAdministrator(t *testing.T) {
+	service, _ := kept(t)
+	windowstest.AsAnotherUser(t, func() {
+		env, err := winservice.InstalledEnvironment(service)
+		if err == nil || env != nil || !strings.Contains(err.Error(), "as administrator") {
+			t.Errorf("InstalledEnvironment = %q, %v; want an error that says how to go on", env, err)
+		}
+		if err = keptsettings.Drop(service); err == nil {
+			t.Error("another user removed the record")
+		}
+	})
 }
 
 func TestAFolderThatOthersCanWriteStops(t *testing.T) {

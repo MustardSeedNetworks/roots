@@ -10,6 +10,9 @@ func Point(string, string) error { return nil }
 // Forget does nothing off Windows.
 func Forget(string, string) error { return nil }
 
+// Drop does nothing off Windows.
+func Drop(string) error { return nil }
+
 // Folder is always empty off Windows.
 func Folder(string) (string, error) { return "", nil }
 
