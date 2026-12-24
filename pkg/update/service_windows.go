@@ -132,6 +132,9 @@ func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
 
 func (c *scmService) Start(ctx context.Context) error {
 	handle, closeFn, err := c.open()
+	if err == nil && handle == nil && c.stopped {
+		err = fmt.Errorf("service %s is not installed any more", c.name) // cut off between two packages
+	}
 	if err != nil || handle == nil {
 		return err
 	}

@@ -49,6 +49,8 @@ type msiMethod struct {
 
 	run       Runner
 	installer installer
+	// running is the release of the installed program, for its record.
+	running string
 }
 
 func (msiMethod) Name() string { return "msi" }
@@ -130,16 +132,16 @@ func (m msiMethod) Reapply(ctx context.Context, path string) error {
 // The verb is usually the installed executable, which Windows Installer could
 // only replace at the next restart, so it is moved aside first. It goes back
 // if the package leaves none in its place.
+//
+// From the move until the package is on there is no program under its name. A
+// record beside it says which one belongs there, and the scheduled tasks put it
+// back if the run does not get that far.
 func (m msiMethod) install(ctx context.Context, path string, replace bool) error {
 	msiexec, err := m.installer.Command()
 	if err != nil {
 		return err
 	}
-	firewall, err := m.installer.FirewallRule()
-	if err != nil {
-		return err
-	}
-	aside, err := moveAside(m.exe)
+	aside, firewall, err := m.moveAside()
 	if err != nil {
 		return err
 	}
@@ -155,6 +157,48 @@ func (m msiMethod) install(ctx context.Context, path string, replace bool) error
 		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), rename(aside, m.exe))
 	}
 	return err
+}
+
+// moveAside records the installed program and moves it aside. It returns whether the
+// package opened the firewall, which is on record as well: once the package is
+// removed, Windows no longer knows. An earlier step of the same update has moved the
+// release that has to come back, so its record stays as long as that program does.
+func (m msiMethod) moveAside() (aside string, firewall bool, err error) {
+	record, found, err := readProgramRecord(m.exe)
+	if err != nil {
+		return "", false, err
+	}
+	if aside, err = freeOldBinary(m.exe); err != nil {
+		return "", false, err
+	}
+	if !found {
+		if record.Firewall, err = m.installer.FirewallRule(); err != nil {
+			return "", false, err
+		}
+	}
+	if !found || aside == keptProgram(m.exe) {
+		// The scheduled tasks know one name only, so nothing else may hold it.
+		if aside != keptProgram(m.exe) {
+			return "", false, fmt.Errorf("%s is still in use; try again once the program that runs from it has ended", keptProgram(m.exe))
+		}
+		record.Version = strings.TrimPrefix(m.running, "v")
+		if err = writeProgramRecord(m.exe, record); err != nil {
+			return "", false, err
+		}
+	}
+	if err = rename(m.exe, aside); err != nil && !found {
+		err = errors.Join(err, m.ForgetProgram())
+	}
+	return aside, record.Firewall, err
+}
+
+// ForgetProgram ends the record: the update or the rollback it was for is over.
+func (m msiMethod) ForgetProgram() error { return forgetProgram(m.exe) }
+
+// HasService is true while the record is there as well: a package that was cut off
+// may have removed the service, and the one that goes on next brings it back.
+func (m msiMethod) HasService() bool {
+	return m.windowsMethod.HasService() || exists(programRecordPath(m.exe))
 }
 
 // msiexec runs the removals and then the install, silently and without a

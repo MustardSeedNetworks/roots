@@ -326,8 +326,29 @@ package and passed on, and the certificate trust is left as it is. An MSI
 refuses to go back a version, so a rollback first removes the installed one the
 way an upgrade does, which keeps trust, task and data. If a run of the same
 package was cut off, Windows Installer only undoes that one and answers 1604, so
-the verb then looks again at what is installed, and installs. An install from the zip
-(arm64, or by hand) takes every file the zip ships.
+the verb then looks again at what is installed, and installs.
+
+From the move until the new package is on, there is no program under the
+product's name: no service starts, and neither does the task that finishes an
+update after a cut. So the verb first writes a record beside the program, in
+Program Files where only administrators write. It says which version was moved
+aside and whether the package had opened the firewall, which Windows no longer
+knows once the package is gone. If the record is there, the package's two
+scheduled tasks start the program that was moved aside. When the installed one
+is missing, does not run or reports no version, that program copies itself back
+and hands over; otherwise it only hands over. It changes nothing if no update is
+unfinished, so it never undoes an install by hand or an uninstall, and nothing
+if its own version is not the recorded one. The event log then says what to do.
+The record goes when the update or the rollback is over.
+
+This is proven by ending the update's processes, which is not a power cut: what
+Windows had not yet written to the disk survives the one and not the other. The
+record and the program that is put back are flushed before the step that relies
+on them; what Windows Installer writes is up to Windows Installer.
+
+An install from the zip (arm64, or by hand) takes every file the zip ships. It has
+no such record: there the program is missing only between two renames. A cut at that moment
+still leaves it missing, and installing the newest release by hand mends it.
 
 ## Consequences
 
