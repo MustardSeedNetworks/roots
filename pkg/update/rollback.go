@@ -593,7 +593,7 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 // again, then the rollback point in dir, and then the rest: without the
 // point nothing left behind can be mistaken for a rollback to run or finish.
 func (u *Updater) dropPoint(dir string, rest ...string) error {
-	if err := u.dropService(dir); err != nil {
+	if err := errors.Join(u.dropService(dir), u.forgetProgram()); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {

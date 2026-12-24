@@ -440,21 +440,32 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 // undo a failed update, the first .old is still running and keeps its name.
 // Leftovers nothing runs any more are removed.
 func moveAside(exe string) (string, error) {
+	old, err := freeOldBinary(exe)
+	if err != nil {
+		return "", err
+	}
+	return old, rename(exe, old)
+}
+
+func freeOldBinary(exe string) (string, error) {
 	removeOldBinaries(exe)
 	for _, old := range oldBinaries(exe) {
 		if !exists(old) {
-			return old, rename(exe, old)
+			return old, nil
 		}
 	}
 	return "", fmt.Errorf("move %s aside: %d replaced executables are still in use", exe, maxOldBinaries)
 }
 
 // removeOldBinaries removes what moveAside left of exe, but for what still
-// runs. The verb does it on every run, since the last one of an update runs the
-// executable that it moved aside.
+// runs and what an unfinished update may need back ([programRecord]). The verb does
+// it on every run, since the last one of an update runs the executable that it
+// moved aside.
 func removeOldBinaries(exe string) {
 	for _, old := range oldBinaries(exe) {
-		_ = os.Remove(old)
+		if old != keptProgram(exe) || !exists(programRecordPath(exe)) {
+			_ = os.Remove(old)
+		}
 	}
 }
 
