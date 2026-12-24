@@ -65,7 +65,7 @@ func TestRestoreAccessTakesAnAdministratorsAccountOff(t *testing.T) {
 			if err := Verify(dir, Options{}); err == nil {
 				t.Fatal("Verify accepts the directory as it is; the test shows nothing")
 			}
-			restored, err := RestoreAccess(dir, []string{"absent", "state"}, Options{})
+			restored, err := RestoreAccess(dir, []string{"absent", "state", "State"}, Options{})
 			if err != nil || !slices.Equal(restored, []string{"state"}) {
 				t.Fatalf("RestoreAccess = %v, %v; want the one file", restored, err)
 			}
@@ -178,6 +178,17 @@ func TestRestoreAccessRefusesADirectoryOthersCanChange(t *testing.T) {
 	expectErr(t, err, ErrUnsafeAccess)
 }
 
+// A refusal that no account explains is not one an administrator's access caused.
+func TestOnlyAdministratorsNeedsAnAccount(t *testing.T) {
+	refusal := &entryError{path: `C:\state`, err: ErrUnsafeAccess}
+	if err := onlyAdministrators(refusal, nil); !errors.Is(err, refusal) {
+		t.Errorf("without an account: %v; want the refusal itself", err)
+	}
+	if err := onlyAdministrators(refusal, []string{currentUserSID(t)}); canOwnAsAdministrators() && err != nil {
+		t.Errorf("an administrator: %v", err)
+	}
+}
+
 // Between the check and the change the name cannot be given to another file.
 func TestRestoreAccessHoldsTheFileItJudged(t *testing.T) {
 	dir, file := serviceDir(t, forTheService+"(A;;FA;;;"+currentUserSID(t)+")")
@@ -203,7 +214,7 @@ func TestRestoreAccessOfAnInstallWithoutData(t *testing.T) {
 }
 
 func TestRestoreAccessTakesPlainNamesOnly(t *testing.T) {
-	for _, name := range []string{`..\state`, `sub\state`, ""} {
+	for _, name := range []string{`..\state`, `sub\state`, "", "state:stream", "x::$DATA"} {
 		if _, err := RestoreAccess(t.TempDir(), []string{name}, Options{}); err == nil {
 			t.Errorf("%q was accepted", name)
 		}

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -28,13 +29,20 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 	}
 	defer c.close()
 
-	open := map[string]*object{}
+	type file struct {
+		name string
+		*object
+	}
+	var open []file
 	defer func() {
-		for _, obj := range open {
-			obj.close()
+		for _, f := range open {
+			f.close()
 		}
 	}()
 	for _, name := range names {
+		if slices.ContainsFunc(open, func(f file) bool { return strings.EqualFold(f.name, name) }) {
+			continue
+		}
 		path := filepath.Join(dir, name)
 		// Without FILE_SHARE_DELETE, so the name stays this file's until the end.
 		// Windows keeps to that only for a handle that can also reach the data.
@@ -59,18 +67,16 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 			}
 			continue
 		}
-		open[name] = obj
+		open = append(open, file{name, obj})
 	}
 	if afterJudge != nil {
 		afterJudge()
 	}
-	for _, name := range names {
-		if obj, ok := open[name]; ok {
-			if err = trust.restore(obj.handle); err != nil {
-				return restored, fmt.Errorf("securedir: restore the access of %s: %w", filepath.Join(dir, name), err)
-			}
-			restored = append(restored, name)
+	for _, f := range open {
+		if err = trust.restore(f.handle); err != nil {
+			return restored, fmt.Errorf("securedir: restore the access of %s: %w", filepath.Join(dir, f.name), err)
 		}
+		restored = append(restored, f.name)
 	}
 	return restored, nil
 }
@@ -90,12 +96,24 @@ func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
 	if unclear != nil {
 		return false, err
 	}
-	for _, sid := range sids {
-		if adminErr := checkAdministrator(sid); adminErr != nil {
-			return false, &entryError{path: path, err: fmt.Errorf("%w; that is %w", entry.err, adminErr)}
-		}
+	if err = onlyAdministrators(entry, sids); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// onlyAdministrators returns nil when sids, the accounts behind refusal, are all
+// administrators of this computer. A refusal with no account behind it stands.
+func onlyAdministrators(refusal *entryError, sids []string) error {
+	if len(sids) == 0 {
+		return refusal
+	}
+	for _, sid := range sids {
+		if err := checkAdministrator(sid); err != nil {
+			return &entryError{path: refusal.path, err: fmt.Errorf("%w; that is %w", refusal.err, err)}
+		}
+	}
+	return nil
 }
 
 // restore replaces the owner and the DACL of an open file with those of a file
