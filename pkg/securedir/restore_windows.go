@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package securedir
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// afterJudge, when set by a test, runs between the last check and the first
+// change.
+var afterJudge func()
+
+func restoreAccess(dir string, names []string, trust trustSet) (restored []string, err error) {
+	c, err := pinDir(dir, trust)
+	if err != nil {
+		return nil, err
+	}
+	defer c.close()
+
+	open := map[string]*object{}
+	defer func() {
+		for _, obj := range open {
+			obj.close()
+		}
+	}()
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		// Without FILE_SHARE_DELETE, so the name stays this file's until the end.
+		handle, openErr := ntOpen(c.leaf.handle, name, inspectAccess|windows.WRITE_DAC|windows.WRITE_OWNER,
+			shareNoDelete, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE, nil)
+		if errors.Is(openErr, fs.ErrNotExist) {
+			continue
+		}
+		if openErr != nil {
+			return nil, notAFile(c.leaf.handle, name, path, openErr)
+		}
+		obj, describeErr := describe(handle)
+		if describeErr != nil {
+			_ = windows.CloseHandle(handle)
+			return nil, fmt.Errorf("securedir: %s: %w", path, describeErr)
+		}
+		wrong, judgeErr := needsRestoring(path, obj, trust)
+		if judgeErr != nil || !wrong {
+			obj.close()
+			if judgeErr != nil {
+				return nil, judgeErr
+			}
+			continue
+		}
+		open[name] = obj
+	}
+	if afterJudge != nil {
+		afterJudge()
+	}
+	for _, name := range names {
+		if obj, ok := open[name]; ok {
+			if err = trust.restore(obj.handle); err != nil {
+				return restored, fmt.Errorf("securedir: restore the access of %s: %w", filepath.Join(dir, name), err)
+			}
+			restored = append(restored, name)
+		}
+	}
+	return restored, nil
+}
+
+// needsRestoring reports whether checkOne refuses the file only for giving
+// administrators of this computer access of their own.
+func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
+	err := checkOne(path, obj, false, trust)
+	if err == nil {
+		return false, nil
+	}
+	if _, ok := errors.AsType[*entryError](err); !ok {
+		return false, err // a link, or a file with a second name
+	}
+	sids, err := trust.others(obj.desc)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	for _, sid := range sids {
+		if adminErr := checkAdministrator(sid); adminErr != nil {
+			return false, fmt.Errorf("%w: %s can be changed by %w", ErrUnsafeAccess, path, adminErr)
+		}
+	}
+	return true, nil
+}
+
+// restore replaces the owner and the DACL of an open file with those of a file
+// WriteFile creates.
+func (s trustSet) restore(handle windows.Handle) error {
+	sd, err := windows.SecurityDescriptorFromString(s.sddl(false, false))
+	if err != nil {
+		return err
+	}
+	defer runtime.KeepAlive(sd)
+	acl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	owner := sidAdministrators
+	if s.noAdmin {
+		owner = sidSystem
+	}
+	ownerSID, err := windows.StringToSid(owner)
+	if err != nil {
+		return err
+	}
+	return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		ownerSID, nil, acl, nil)
+}
+
+var procNetUserGetLocalGroups = windows.NewLazySystemDLL("netapi32.dll").NewProc("NetUserGetLocalGroups")
+
+// checkAdministrator returns nil when sid is a user in the local Administrators
+// group, directly or through a group in it. Anything else is an error that names
+// sid: a group, an account that is gone, a domain that does not answer.
+func checkAdministrator(sid string) error {
+	user, err := windows.StringToSid(sid)
+	if err != nil {
+		return fmt.Errorf("%q: %w", sid, err)
+	}
+	account, domain, _, err := user.LookupAccount("")
+	if err != nil {
+		return fmt.Errorf("%s, an account this computer does not know: %w", sid, err)
+	}
+	account = domain + `\` + account
+	administrators, err := windows.StringToSid(sidAdministrators)
+	if err != nil {
+		return err
+	}
+	want, _, _, err := administrators.LookupAccount("")
+	if err != nil {
+		return fmt.Errorf("%s: look up the Administrators group: %w", account, err)
+	}
+	groups, err := localGroups(account)
+	if err != nil {
+		return fmt.Errorf("%s, whose groups cannot be read: %w", account, err)
+	}
+	for _, group := range groups {
+		if strings.EqualFold(group, want) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s, who is not an administrator of this computer", account)
+}
+
+// localGroups lists the local groups account is in, directly or through another
+// group.
+func localGroups(account string) ([]string, error) {
+	name, err := windows.UTF16PtrFromString(account)
+	if err != nil {
+		return nil, err
+	}
+	const (
+		includeIndirect = 1          // LG_INCLUDE_INDIRECT
+		wholeList       = 0xffffffff // MAX_PREFERRED_LENGTH
+	)
+	var (
+		list        *byte
+		read, total uint32
+	)
+	status, _, _ := procNetUserGetLocalGroups.Call(0, uintptr(unsafe.Pointer(name)), 0, includeIndirect,
+		uintptr(unsafe.Pointer(&list)), wholeList, uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)))
+	if list != nil {
+		defer func() { _ = windows.NetApiBufferFree(list) }()
+	}
+	if status != 0 {
+		return nil, windows.Errno(status)
+	}
+	groups := make([]string, 0, read)
+	for _, group := range unsafe.Slice((**uint16)(unsafe.Pointer(list)), read) {
+		groups = append(groups, windows.UTF16PtrToString(group))
+	}
+	return groups, nil
+}

@@ -531,3 +531,7 @@ func clearNonblock(fd int) error {
 // needsAdminReadControl is never true off Windows: unix keys are 0600 and
 // Verify needs no right on a file's content to judge it.
 func needsAdminReadControl(string, trustSet) (bool, error) { return false, nil }
+
+// restoreAccess has nothing to do: a command run as root owns what it writes, and
+// the products hand it over themselves.
+func restoreAccess(string, []string, trustSet) ([]string, error) { return nil, nil }

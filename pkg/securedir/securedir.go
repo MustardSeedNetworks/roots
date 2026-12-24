@@ -403,3 +403,31 @@ func NeedsAdminReadControl(path string, opts Options) (bool, error) {
 	}
 	return needsAdminReadControl(filepath.Clean(path), trust)
 }
+
+// RestoreAccess gives the named files in dir the access WriteFile gives a new
+// one, where a principal outside the trusted set also has access or owns them.
+// It is for an installer that finds files a command left open to the account of
+// the administrator who ran it, which the service then refuses. It returns the
+// names it changed.
+//
+// It changes nothing unless every named file that is there is a regular file with
+// one name in a directory [Verify] would accept, and everybody else who could
+// change it is an administrator of this computer now: anybody else could have
+// written what it holds. A file that is not there is left out. The content is
+// neither read nor judged. Windows only; elsewhere it does nothing. The path must
+// be absolute.
+func RestoreAccess(dir string, names []string, opts Options) ([]string, error) {
+	trust, err := newTrustSet(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireAbs(dir); err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if err := plainName(name); err != nil {
+			return nil, err
+		}
+	}
+	return restoreAccess(filepath.Clean(dir), names, trust)
+}
