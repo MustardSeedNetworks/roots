@@ -250,11 +250,12 @@ func (u *Updater) mayTake(dir string) bool {
 	return from == mark.From && from != to && (running == "" || running == to)
 }
 
-// usedUp reports whether dir is the rollback directory after a rollback. All it
-// still says is which release automatic runs skip, and an update since then is
-// the administrator's answer to that.
+// usedUp reports whether dir is the rollback directory after a rollback, or
+// without one. All it still says is which release automatic runs skip, and an
+// update since then is the administrator's answer to that.
 func (u *Updater) usedUp(dir string) bool {
-	if dir != u.rollbackDir() || !exists(filepath.Join(dir, holdName)) {
+	holds := func(name string) bool { return exists(filepath.Join(dir, name)) }
+	if dir != u.rollbackDir() || !slices.ContainsFunc([]string{holdName, undoneFile, begunFile}, holds) {
 		return false
 	}
 	_, err := os.Lstat(filepath.Join(dir, pointName))

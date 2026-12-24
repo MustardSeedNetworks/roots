@@ -273,8 +273,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	case errors.Is(err, ErrNotNewer):
 		return c.upToDate(err)
 	case errors.Is(err, ErrHeld):
-		c.Log.InfoContext(ctx, "the newest release was rolled back; it installs again only on request",
-			"event", "update.skipped", "reason", "held")
+		c.Log.WarnContext(ctx, "the newest release was not installed", "event", "update.skipped", "reason", "held", "error", err)
 		return nil
 	case errors.Is(err, ErrRollbackRefused):
 		return nil // logged and recorded by install

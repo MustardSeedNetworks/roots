@@ -73,8 +73,9 @@ const (
 var ErrNoRollbackPoint = errors.New("there is no update to roll back")
 
 // ErrHeld reports a scheduled automatic run that found only the release an
-// administrator rolled back. It is installed again only on request.
-var ErrHeld = errors.New("the newest release was rolled back; install it on request")
+// administrator rolled back, or one whose update failed and was undone
+// ([LoadUndoneUpdate], which also says for how long).
+var ErrHeld = errors.New("the newest release is held; install it on request")
 
 // RollbackPoint is the update that can be rolled back.
 type RollbackPoint struct {
@@ -162,15 +163,6 @@ func (u *Updater) held() string {
 		return ""
 	}
 	return h.Version
-}
-
-// checkHold refuses an automatic install of the release an administrator
-// rolled back.
-func (u *Updater) checkHold(to string) error {
-	if u.held() == to {
-		return fmt.Errorf("%w: %s", ErrHeld, to)
-	}
-	return nil
 }
 
 // step reports a change made by a rollback.
@@ -567,6 +559,7 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	// The restored state may hold an older offer than the one being used.
 	u.forgetRollbackPoint()
 	u.step()
+	u.tellUndone(ctx)
 	held, err := json.Marshal(hold{Version: point.ReplacedBy})
 	if err == nil {
 		err = atomicfile.WriteFile(filepath.Join(dir, holdName), append(held, '\n'), 0o600)

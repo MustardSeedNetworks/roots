@@ -132,6 +132,9 @@ func checkOpenedPrivateDir(_ *os.Root, dir string, trust securedir.Options) erro
 	return nil
 }
 
+// checkOwnFile has nothing to add: checkOpenedPrivateDir judged the files too.
+func checkOwnFile(fs.FileInfo, int) error { return nil }
+
 // ownDir reports a directory only administrators can use. Anyone may be able to
 // make one beside the data.
 func ownDir(root *os.Root, dir string, trust securedir.Options) bool {

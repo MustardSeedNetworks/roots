@@ -344,6 +344,25 @@ func TestAFolderThatIsNotUsedUpStays(t *testing.T) {
 	}
 }
 
+// The place may have a folder that says only which update was undone.
+func TestAFolderWithOnlyAnUndoneUpdateGivesWay(t *testing.T) {
+	for _, name := range []string{"undone.json", "begun.json"} {
+		t.Run(name, func(t *testing.T) {
+			f, place := secondPoint(t)
+			there := filepath.Join(place, ".widget-rollback")
+			if err := os.Rename(filepath.Join(there, "hold.json"), filepath.Join(there, name)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.updater.TakeOldFolders(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(there, "point.json")); err != nil {
+				t.Errorf("the rollback point beside the data was not taken: %v", err)
+			}
+		})
+	}
+}
+
 // A cut while the second point goes to the place leaves it for the next run, and
 // at every moment the place has one of the two.
 func TestTakingASecondPointIsCutShort(t *testing.T) {

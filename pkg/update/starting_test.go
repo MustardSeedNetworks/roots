@@ -26,13 +26,14 @@ func TestAReleaseThatIsStillStartingIsWaitedFor(t *testing.T) {
 		kept              bool
 		within            time.Duration // the outcome is known by then
 		says              string
+		cause             update.Cause
 	}{
 		"quick":                   {busy: 0, kept: true, within: minute},
 		"minutes, and it says so": {busy: 12 * minute, silentAfter: 12 * minute, kept: true, within: 13 * minute},
-		"it falls silent":         {busy: 12 * minute, silentAfter: 3 * minute, within: 5 * minute, says: "did not come up within"},
-		"it never says anything":  {busy: 12 * minute, within: 2 * minute, says: "did not come up within"},
-		"it stops while starting": {busy: 12 * minute, silentAfter: 12 * minute, crashesAt: 2 * minute, within: 3 * minute, says: "stopped while it was starting"},
-		"it says so without end":  {busy: 99 * minute, silentAfter: 99 * minute, within: 32 * minute, says: "still starting: step"},
+		"it falls silent":         {busy: 12 * minute, silentAfter: 3 * minute, within: 5 * minute, says: "did not come up within", cause: update.CauseFailed},
+		"it never says anything":  {busy: 12 * minute, within: 2 * minute, says: "did not come up within", cause: update.CauseFailed},
+		"it stops while starting": {busy: 12 * minute, silentAfter: 12 * minute, crashesAt: 2 * minute, within: 3 * minute, says: "stopped while it was starting", cause: update.CauseFailed},
+		"it says so without end":  {busy: 99 * minute, silentAfter: 99 * minute, within: 32 * minute, says: "still starting: step", cause: update.CauseStartLimit},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
@@ -62,13 +63,14 @@ func TestAReleaseThatIsStillStartingIsWaitedFor(t *testing.T) {
 				var log bytes.Buffer
 				f.updater.Log = slog.New(slog.NewTextHandler(&log, nil))
 				began := time.Now()
-				_, err := f.updater.Run(t.Context())
+				err := update.RunScheduled(t.Context(), f.updater)
 				if took := time.Since(began); took > tc.within {
 					t.Errorf("it took %s, want at most %s", took, tc.within)
 				}
 				if tc.kept != (err == nil) || err != nil && (!errors.Is(err, update.ErrRolledBack) || !strings.Contains(err.Error(), tc.says)) {
 					t.Errorf("Run = %v, want kept %v, %q", err, tc.kept, tc.says)
 				}
+				wantCause(t, f, tc.cause)
 				told := 0
 				if tc.silentAfter > 0 {
 					told = 1
@@ -113,10 +115,11 @@ func TestAStepThatHangsIsUndoneAfterAMinute(t *testing.T) {
 			return health(ctx, version)
 		}
 		began := time.Now()
-		_, err := f.updater.Run(t.Context())
+		err := update.RunScheduled(t.Context(), f.updater)
 		if !errors.Is(err, update.ErrRolledBack) || !strings.Contains(err.Error(), "step 3 of 5") {
 			t.Errorf("Run = %v, want it undone, with the step", err)
 		}
+		wantCause(t, f, update.CauseStartSilent)
 		if took := time.Since(began); took < time.Minute || took > 65*time.Second {
 			t.Errorf("it took %s, want a minute", took)
 		}

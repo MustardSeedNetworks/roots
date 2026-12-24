@@ -460,9 +460,7 @@ func TestAfterRestoreOnAFailedUpdate(t *testing.T) {
 	if newer != "v0.29.0" {
 		t.Errorf("the hook's newer state = %q", newer)
 	}
-	if left := f.leftovers(t); len(left) != 0 {
-		t.Errorf("left behind %v", left)
-	}
+	f.assertOnlyTheRecordIsLeft(t)
 }
 
 // On a disk that takes Lists and lists for the same name, a restored Lists would

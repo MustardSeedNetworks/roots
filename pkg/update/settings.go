@@ -380,7 +380,8 @@ const (
 	// not run and does not wait ([ErrRollbackRefused]).
 	OutcomeRollbackRefused Outcome = "rollback_refused"
 	// OutcomeHeld is an automatic run that found only the release an
-	// administrator rolled back.
+	// administrator rolled back, or one whose update was undone
+	// ([LoadUndoneUpdate]).
 	OutcomeHeld Outcome = "held"
 	// OutcomeUnsettled is an update or a rollback under way. One that keeps it
 	// was cut short ([Status.CutShort]).
@@ -396,8 +397,18 @@ type Status struct {
 	At      time.Time `json:"at"`
 	Outcome Outcome   `json:"outcome"`
 	From    string    `json:"from"`
-	To      string    `json:"to,omitempty"`
-	Error   string    `json:"error,omitempty"`
+	// To is the release that is on or, for OutcomeHeld, OutcomeRolledBack and
+	// OutcomeFailed, the one that is not. A failure that came first leaves it empty.
+	To    string `json:"to,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Cause is set for OutcomeRolledBack and OutcomeFailed. For why automatic runs
+	// leave a release alone ask [LoadUndoneUpdate]: the next run replaces this.
+	Cause Cause `json:"cause,omitempty"`
+}
+
+// hasCause reports an outcome that has a cause.
+func (st Status) hasCause() bool {
+	return st.Outcome == OutcomeRolledBack || st.Outcome == OutcomeFailed
 }
 
 // CutShort reports an attempt that started and never ended, by a power failure
@@ -410,8 +421,13 @@ func (st Status) CutShort(now time.Time) bool {
 // maxStatusError keeps a long error from pushing the file past its cap.
 const maxStatusError = 1 << 10
 
-// SaveStatus records the outcome of an attempt.
+// SaveStatus records the outcome of an attempt. CauseFailed is what no cause means
+// ([LoadStatus]) and is left out, because an earlier release, which can be the one
+// that an update goes back to, refuses a file with a field it does not know.
 func SaveStatus(dataDir string, st Status) error {
+	if st.Cause == CauseFailed {
+		st.Cause = ""
+	}
 	if len(st.Error) > maxStatusError {
 		st.Error = st.Error[:maxStatusError]
 	}
@@ -424,6 +440,12 @@ func LoadStatus(dataDir string) (Status, bool, error) {
 	found, err := readFile(dataDir, StatusName, &st)
 	if err != nil || !found {
 		return Status{}, found, err
+	}
+	switch {
+	case !st.hasCause():
+		st.Cause = ""
+	case st.Cause == "":
+		st.Cause = CauseFailed
 	}
 	return st, true, nil
 }
@@ -453,12 +475,16 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return true, decodeStrict(data, filepath.Join(root.Name(), name), v)
+}
+
+func decodeStrict(data []byte, path string, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(v); err != nil {
-		return false, fmt.Errorf("%s is not valid: %w", filepath.Join(root.Name(), name), err)
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("%s is not valid: %w", path, err)
 	}
-	return true, nil
+	return nil
 }
 
 // readRegular is the content of the regular file name, of up to limit bytes.
@@ -468,12 +494,16 @@ func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	defer file.Close()
+	return readOpened(file, limit)
+}
+
+func readOpened(file *os.File, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
+		return nil, fmt.Errorf("read %s: %w", file.Name(), err)
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", filepath.Join(root.Name(), name), limit)
+		return nil, fmt.Errorf("%s is larger than %d bytes", file.Name(), limit)
 	}
 	return data, nil
 }

@@ -65,6 +65,61 @@ callout gate says. The release it replaced is then held: an automatic run
 skips it (`ErrHeld`) and only an administrator's install request reinstalls
 it.
 
+**An undone update is held (2026-12-23).** A release whose update failed here and
+was undone is held like one that an administrator rolled back: automatic runs would
+otherwise repeat the copy, the two stops and the failure every night. A newer
+release is installed, and so is this one on request; either ends the hold. A
+failure before the new release was put on, a download that does not verify say, holds
+nothing. The verb goes by a record in the rollback directory, written before the
+undoing starts so that a power cut does not lose the reason, and ignores one that
+anyone else could have written or that it cannot read. The next update removes such a
+record, with a warning. If the updater runs as another user than before, the records of
+the first are ignored too: at worst the release is tried once more.
+
+How long it holds depends on whose fault it can be:
+
+- A release that did not get done with its start (`start_limit`, `start_silent`)
+  waits for a newer one.
+- After any other failure the machine may be at fault, a full disk or a port in use
+  say. An automatic run tries the release once more after 7 days, and if that fails
+  too, holds it for another 7. It is held from the start of that attempt, so one that
+  is cut off counts as well.
+  A release that crashes without an answer cannot be told from a port in use, so it is
+  tried again as well: one short interruption a week at most, and it is undone.
+- If the date is further off than 7 days, the clock was ahead when it was written, or is
+  behind now, as on a machine without a clock of its own that has just started. The hold
+  then ends 7 days after a run first finds that, unless the clock is put right before:
+  from then on the date counts again. So a wrong clock neither holds a release for longer
+  nor has it tried at every start. If the new end cannot be saved, a full disk say, each
+  run starts the 7 days again and logs a warning, and Install still works.
+
+A disk too slow, or a step that waits for something on the machine, can end as
+`start_limit` or `start_silent` too. The updater cannot tell, and Install still works.
+
+The UI reads a copy in the data directory (`LoadUndoneUpdate`): which release, when and
+why, whether it is held now (`UndoneUpdate.Held`) and until when (`Until`, empty if it
+waits for a newer release). A product goes by those two and does not work them out from
+the cause. An automatic run that skips a held release writes that copy again and logs a
+warning.
+
+An update that was refused is not one that was undone, and is tried again. So is one
+that was cut off before the new release was on: a power cut is no fault of the
+release. But whatever cuts off two updates to a release in a row, within 7 days, may
+do so every night, so the second one holds it (`cut_short`), on record before the
+service is stopped. Whoever runs the updater must give it time for three copies of the
+data and twice `StartLimit`, or no limit at all.
+
+The record goes when the release it names, or a later one, is installed, also by hand.
+
+`Status.Cause` and `UndoneUpdate.Cause` say why from a closed list: `start_limit`,
+`start_silent`, `cut_short`, and `failed` for the rest and for a value that only
+another release knows. A status can say `cut_short` after one cut, which holds nothing. A
+product goes by these and never by the text of the error.
+
+A status that is `held`, `rolled_back` or `failed` names in `To` the release that is
+not on. If that is the one `LoadUndoneUpdate` names, it failed here; one that is held
+otherwise was rolled back by an administrator.
+
 **A rollback never waits (2026-12-23).** It discards what was saved since the
 update, so it must not run later, when nobody is looking. One asked for while a
 run or another update is active, or that nothing took for five minutes, is dropped
