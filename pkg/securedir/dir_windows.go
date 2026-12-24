@@ -503,10 +503,6 @@ func verify(path string, files []string, trust trustSet) error {
 	}
 	defer c.close()
 	if err = checkOne(path, c.leaf, true, trust); err != nil {
-		// The private directory must not get its parent's access back.
-		if entry, ok := errors.AsType[*entryError](err); ok && !errors.Is(err, ErrUntrustedOwner) {
-			return fmt.Errorf("%s: %w", entry.path, entry.err)
-		}
 		return err
 	}
 	if err = walkTree(c.leaf.handle, path, trust); err != nil {
@@ -580,7 +576,7 @@ func walkTree(dir windows.Handle, path string, trust trustSet) error {
 			_ = windows.CloseHandle(handle)
 			return fmt.Errorf("securedir: %s: %w", child, err)
 		}
-		err = checkOne(child, obj, obj.isDir(), trust)
+		err = inPrivateDir(checkOne(child, obj, obj.isDir(), trust), obj, trust)
 		if err == nil && obj.isDir() && !obj.isLink() {
 			err = walkTree(handle, child, trust)
 		}

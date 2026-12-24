@@ -90,7 +90,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 		}
 		return darwinMethod{
 			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
-			plist: "/Library/LaunchDaemons/" + p.LaunchdLabel + ".plist",
+			plist: "/Library/LaunchDaemons/" + p.LaunchdLabel + ".plist", log: p.ServiceLog,
 		}, nil
 	case "windows":
 		zipped := windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}
@@ -226,6 +226,7 @@ type darwinMethod struct {
 	name   string
 	target string
 	plist  string
+	log    string
 }
 
 func (darwinMethod) Name() string { return "macos" }

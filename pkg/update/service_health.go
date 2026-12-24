@@ -53,6 +53,8 @@ func ServiceHealth(lockDir string, pin func() (string, error)) func(ctx context.
 		switch {
 		case err != nil:
 			return err
+		case running && holder.Port == 0 && holder.Starting.Step != "":
+			return &StartingError{holder.Starting}
 		case !running || holder.Port == 0:
 			return errors.New("the service is not serving its API yet")
 		}
@@ -76,6 +78,11 @@ func ServiceHealth(lockDir string, pin func() (string, error)) func(ctx context.
 		})
 	}
 }
+
+// StartingError is the answer of a service that is alive and does not listen yet.
+type StartingError struct{ instance.Starting }
+
+func (e *StartingError) Error() string { return "the service is still starting: " + e.String() }
 
 // anyHealthy returns nil once one target passes check, and otherwise what every
 // one of them said. They are asked side by side, since one may never answer, and

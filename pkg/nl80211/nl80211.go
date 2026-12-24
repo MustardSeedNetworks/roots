@@ -3,6 +3,8 @@
 // Package nl80211 scans for Wi-Fi networks through the Linux kernel's nl80211
 // interface over generic netlink: it lists the wireless interfaces, triggers
 // an active scan and waits for it to finish, and dumps the kernel's BSS table.
+// It also adds, tunes and deletes the monitor interface a capture listens on,
+// and pauses the P2P device that would keep that interface off its channels.
 //
 // It reports what the kernel says, not what it means. A [BSS] carries the
 // raw signal in mBm, the capability field and the information elements
@@ -37,6 +39,11 @@ var (
 	// still in the BSS table, so [Client.ScanResults] may still be worth
 	// reading.
 	ErrScanAborted = errors.New("nl80211: scan aborted")
+
+	// ErrNoSuchDevice means the radio does not have the monitor interface or
+	// P2P device a change names, exactly as the caller described it. Nothing
+	// was changed.
+	ErrNoSuchDevice = errors.New("nl80211: the radio has no such device")
 )
 
 // Values from the kernel's include/uapi/linux/nl80211.h. They are spelled out
@@ -46,18 +53,32 @@ const (
 	familyName = "nl80211"
 	groupScan  = "scan"
 
+	cmdGetWiphy       = 1
 	cmdGetInterface   = 5
+	cmdNewInterface   = 7
+	cmdDelInterface   = 8
 	cmdGetScan        = 32
 	cmdTriggerScan    = 33
 	cmdNewScanResults = 34
 	cmdScanAborted    = 35
+	cmdSetChannel     = 65
+	cmdStartP2PDevice = 89
+	cmdStopP2PDevice  = 90
 
-	attrWiphy     = 1
-	attrIfindex   = 3
-	attrIfname    = 4
-	attrIftype    = 5
-	attrScanSSIDs = 45
-	attrBSS       = 47
+	attrWiphy          = 1
+	attrIfindex        = 3
+	attrIfname         = 4
+	attrIftype         = 5
+	attrWiphyBands     = 22
+	attrWiphyFreq      = 38
+	attrScanSSIDs      = 45
+	attrBSS            = 47
+	attrWdev           = 153
+	attrSplitWiphyDump = 174
+
+	bandFreqs    = 1
+	freqMHz      = 1
+	freqDisabled = 2
 
 	bssBSSID               = 1
 	bssFrequency           = 2
@@ -79,12 +100,14 @@ const macLen = 6
 type IfType uint32
 
 // Interface modes a caller needs to tell apart. The kernel reports others
-// (AP, monitor, mesh point, P2P) as their numeric value.
+// (AP, mesh point, P2P client) as their numeric value.
 const (
 	// IfTypeUnspecified is also what an interface reports when its driver
 	// omits the type attribute.
 	IfTypeUnspecified IfType = 0
 	IfTypeStation     IfType = 2
+	IfTypeMonitor     IfType = 6
+	IfTypeP2PDevice   IfType = 10
 )
 
 // Interface is one wireless network interface the kernel reports.

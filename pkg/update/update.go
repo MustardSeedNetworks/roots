@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,12 +16,30 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+	"github.com/MustardSeedNetworks/roots/pkg/instance"
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // HealthTimeout bounds how long the new version has to come up healthy.
 const HealthTimeout = 60 * time.Second
+
+// StartLimit bounds how long it may take when it says that it is still starting,
+// as with a long change to its database. A host that limits the update job itself
+// has to allow twice as long: the release an undone update goes back to is waited
+// for in the same way.
+const StartLimit = 30 * time.Minute
+
+var (
+	// errStartLimit is a release that was still starting at StartLimit.
+	errStartLimit = fmt.Errorf("it was not done with its start after %s", StartLimit)
+	// errStartSilent is one that is still at a step and did not get on.
+	errStartSilent = errors.New("it was starting and did not get on")
+)
+
+// startingLogEvery is how often the log says what a release that starts is doing.
+const startingLogEvery = 10 * time.Second
 
 const healthPoll = time.Second
 
@@ -112,6 +131,9 @@ type Updater struct {
 	// HealthTimeout overrides the package default, for tests.
 	HealthTimeout time.Duration
 	Log           *slog.Logger
+	// Redact removes the product's secrets from the lines of the service's log
+	// that a failed update carries. Without one only the usual ones go.
+	Redact *redact.Redactor
 	// AfterRestore carries something from the newer state into an older one
 	// that is about to go live, for what a whole kept file
 	// ([Product.KeepOnRollback]) is too coarse for. It runs with the service
@@ -159,9 +181,17 @@ type Updater struct {
 	// noExchange makes the swap itself fail, once everything for it is ready, as
 	// on a file system that has none. It is for tests.
 	noExchange bool
+	// told is the last step of a release that starts which is in the log. Only the
+	// goroutine of Run uses it.
+	told struct {
+		version, step string
+		at            time.Time
+	}
 	// stopped records that this run stopped the service, or that one that was
 	// cut off may have.
 	stopped bool
+	// to is the release this run is about to install, or to settle an update to.
+	to string
 	// answered records that a release answered in this run.
 	answered bool
 	// AfterStep is called after each change that putting a state back makes. It
@@ -183,13 +213,23 @@ func (u *Updater) log() *slog.Logger {
 // previous version before returning the error. A rollback request restores
 // the kept rollback point instead and makes no network request. An automatic
 // run, or the request one left behind ([TriggerAutomatic]), that finds only
-// the release an administrator rolled back returns ErrHeld.
+// the release an administrator rolled back, or one that is held since its update
+// was undone, returns ErrHeld.
 //
 // The version and hold checks come before the run lock, which only an install
 // needs: a product with nothing to install reports ErrNotNewer or ErrHeld
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
+	u.to = ""
+	installed, err := u.run(ctx)
+	if err != nil && u.to != "" {
+		err = &attemptError{error: err, to: u.to}
+	}
+	return installed, err
+}
+
+func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
 	if err := u.findPlace(); err != nil {
 		return "", err
@@ -220,7 +260,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		var err error
 		tgt, err = u.resolve(ctx)
 		if err == nil && (!waiting || pending.Trigger == TriggerAutomatic) {
-			err = u.checkHold(tgt.to)
+			err = u.checkHold(ctx, tgt.to)
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
@@ -235,7 +275,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 	// A rollback that was cut short is finished instead, and may wait.
 	asked := !unfinished && waiting && pending.Action == ActionRollback
-	if age := time.Since(pending.RequestedAt); asked && (age > rollbackPatience || age < -time.Minute) {
+	if asked && pending.rollbackExpired() {
 		return "", u.refuseWaiting(ErrRollbackRefused,
 			"the request is from "+pending.RequestedAt.Format(time.RFC3339)+"; ask again")
 	}
@@ -263,6 +303,9 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		// Its folder was not taken, or is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()
 	}
+	if !updateCut {
+		u.forgetPassed(ctx, strings.TrimPrefix(u.Running, "v"))
+	}
 	u.stopped = updateCut || unfinished
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
@@ -277,13 +320,14 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	}
 	switch {
 	case updateCut:
+		u.to = cut.To
 		return u.resume(ctx, base, work, cut)
 	case unfinished:
 		return u.revert(ctx, base, nil)
 	case requested && req.Action == ActionRollback:
 		got, revertErr := u.revert(ctx, base, &req)
 		if errors.Is(revertErr, ErrNoRollbackPoint) {
-			u.forgetRollbackPoint() // or the page would go on offering it
+			u.forgetRollbackPoint(ctx)
 		}
 		return got, revertErr
 	case asked && !requested:
@@ -297,7 +341,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	}
 	from, to := tgt.from, tgt.to
 	if !requested || req.Trigger == TriggerAutomatic {
-		if err = u.checkHold(to); err != nil {
+		if err = u.checkHold(ctx, to); err != nil {
 			return "", err
 		}
 	}
@@ -331,11 +375,14 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 	// deadline.
 	ctx = context.WithoutCancel(ctx)
 
+	takeBack := u.begin(ctx, to)
 	if err = u.stop(ctx); err != nil {
+		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), os.RemoveAll(work))
 	}
 	state := filepath.Join(work, stateName)
 	if err = CopyState(u.DataDir, state, u.Product.KeepOnRollback...); err != nil {
+		takeBack()
 		return "", errors.Join(
 			fmt.Errorf("copy the state directory: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
@@ -344,11 +391,13 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 		err = u.saveService(work)
 	}
 	if err != nil {
+		takeBack()
 		return "", errors.Join(
 			fmt.Errorf("record the update: %w", err), os.RemoveAll(work), u.Method.Start(ctx))
 	}
+	failed := u.markLog(ctx)
 	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
-		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err)
+		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err, failed())
 	}
 	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
 }
@@ -372,6 +421,8 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	}
 	u.step()
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
+	u.forget(ctx, undoneFile)
+	u.tellUndone(ctx)
 	u.keepRollbackPoint(ctx, log, work, a.From, a.To)
 	return nil
 }
@@ -379,9 +430,13 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 // undoFailed puts back the state and the release from before an update that
 // failed with cause.
 func (u *Updater) undoFailed(
-	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error,
+	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error, written readLog,
 ) error {
 	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
+	if err := u.holdUndone(ctx, a.To, cause); err != nil {
+		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
+	}
+	cause = u.undoing(a.To, cause)
 	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 		if restored {
@@ -389,6 +444,7 @@ func (u *Updater) undoFailed(
 		}
 		return failure
 	}
+	u.tellUndone(ctx)
 	u.step()
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
@@ -399,7 +455,9 @@ func (u *Updater) undoFailed(
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
-	return errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+	outcome = errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
+	u.keepLog(ctx, written)
+	return outcome
 }
 
 // stop stops the service for the rest of the run.
@@ -517,12 +575,72 @@ func (u *Updater) install(
 	if err := apply(ctx, artifact); err != nil {
 		return fmt.Errorf("install: %w", err)
 	}
-	return u.startHealthy(ctx, version)
+	return u.startHealthy(ctx, version, time.Now().Add(StartLimit))
 }
 
-// startHealthy starts the service, which may be running already, and waits
-// until version is healthy and the service manager has not restarted it.
-func (u *Updater) startHealthy(ctx context.Context, version string) error {
+// tellStarting logs what a release that starts is doing. A step that comes too
+// soon after the last one is logged with now, before the release is given up.
+func (u *Updater) tellStarting(ctx context.Context, version string, doing instance.Starting, now bool) {
+	step := doing.String()
+	if doing.Step == "" || u.told.version == version && (u.told.step == step || !now && time.Since(u.told.at) < startingLogEvery) {
+		return
+	}
+	u.told.version, u.told.step, u.told.at = version, step, time.Now()
+	u.log().InfoContext(ctx, "the release is still starting; waiting for it", "event", "update.starting",
+		"version", version, "step", step)
+}
+
+// waitHealthy waits until version is healthy, and not beyond limit. A service that
+// is silent for the health timeout has failed. One that says it is still starting
+// is waited for as long as it gets on and has not been started again.
+func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int, limit time.Time) (err error) {
+	timeout := cmp.Or(u.HealthTimeout, HealthTimeout)
+	deadline := time.Now().Add(timeout)
+	var last instance.Starting
+	defer func() {
+		if err != nil {
+			u.tellStarting(ctx, version, last, true)
+		}
+	}()
+	for {
+		askCtx, cancel := context.WithDeadline(ctx, deadline)
+		answer := u.Health(askCtx, version)
+		cancel()
+		if answer == nil {
+			return nil
+		}
+		starting, isStarting := errors.AsType[*StartingError](answer)
+		if isStarting && starting.Starting != last {
+			last = starting.Starting
+			deadline = time.Now().Add(timeout)
+			if now, countErr := u.Method.Restarts(ctx); countErr == nil && now != restarts {
+				return fmt.Errorf("health check: %s stopped while it was starting (%s)", version, last)
+			}
+		}
+		if isStarting {
+			u.tellStarting(ctx, version, last, false)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("health check: %w: %w", ctx.Err(), answer)
+		case <-time.After(min(healthPoll, time.Until(deadline), time.Until(limit))):
+		}
+		switch now := time.Now(); {
+		case !now.Before(limit):
+			return fmt.Errorf("health check of %s: %w: %w", version, errStartLimit, answer)
+		case !now.Before(deadline) && isStarting:
+			return fmt.Errorf("health check: %s did not come up: %w for %s (%s): %w",
+				version, errStartSilent, timeout, last, answer)
+		case !now.Before(deadline):
+			return fmt.Errorf("health check: %s did not come up within %s: %w", version, timeout, answer)
+		}
+	}
+}
+
+// startHealthy starts the service, which may be running already, and waits until
+// version is healthy, but not beyond limit, and the service manager has not
+// restarted it.
+func (u *Updater) startHealthy(ctx context.Context, version string, limit time.Time) error {
 	if err := u.Method.Start(ctx); err != nil {
 		return fmt.Errorf("start the service: %w", err)
 	}
@@ -530,26 +648,10 @@ func (u *Updater) startHealthy(ctx context.Context, version string) error {
 	if err != nil {
 		return fmt.Errorf("read the service restart count: %w", err)
 	}
-	timeout := u.HealthTimeout
-	if timeout == 0 {
-		timeout = HealthTimeout
+	if err = u.waitHealthy(ctx, version, restarts, limit); err != nil {
+		return err
 	}
-	healthCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	tick := time.NewTicker(healthPoll)
-	defer tick.Stop()
-	for {
-		err = u.Health(healthCtx, version)
-		if err == nil {
-			u.answered = true
-			break
-		}
-		select {
-		case <-healthCtx.Done():
-			return fmt.Errorf("health check: %s did not come up within %s: %w", version, timeout, err)
-		case <-tick.C:
-		}
-	}
+	u.answered = true
 	after, err := u.Method.Restarts(ctx)
 	if err != nil {
 		return fmt.Errorf("read the service restart count: %w", err)
@@ -619,5 +721,6 @@ func (u *Updater) resolve(ctx context.Context) (target, error) {
 	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {
 		return target{}, fmt.Errorf("%w: the source's latest is %s and this is %s", ErrNotNewer, latest, from)
 	}
+	u.to = to
 	return target{from: from, to: to}, nil
 }

@@ -32,6 +32,10 @@ const (
 	keyName    = "credential.key"
 )
 
+// Files names the files a store keeps in its directory, for an installer that
+// restores their access with [securedir.RestoreAccess].
+func Files() []string { return []string{sealedName, keyName} }
+
 var (
 	// ErrUnclaimed means the store holds no account yet.
 	ErrUnclaimed = errors.New("credstore: no account")

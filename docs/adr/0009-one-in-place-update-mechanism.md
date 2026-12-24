@@ -65,13 +65,96 @@ callout gate says. The release it replaced is then held: an automatic run
 skips it (`ErrHeld`) and only an administrator's install request reinstalls
 it.
 
+**An undone update is held (2026-12-23).** A release whose update failed here and
+was undone is held like one that an administrator rolled back: automatic runs would
+otherwise repeat the copy, the two stops and the failure every night. A newer
+release is installed, and so is this one on request; either ends the hold. A
+failure before the new release was put on, a download that does not verify say, holds
+nothing. The verb goes by a record in the rollback directory, written before the
+undoing starts so that a power cut does not lose the reason, and ignores one that
+anyone else could have written or that it cannot read. The next update removes such a
+record, with a warning. If the updater runs as another user than before, the records of
+the first are ignored too: at worst the release is tried once more.
+
+How long it holds depends on whose fault it can be:
+
+- A release that did not get done with its start (`start_limit`, `start_silent`)
+  waits for a newer one.
+- After any other failure the machine may be at fault, a full disk or a port in use
+  say. An automatic run tries the release once more after 7 days, and if that fails
+  too, holds it for another 7. It is held from the start of that attempt, so one that
+  is cut off counts as well.
+  A release that crashes without an answer cannot be told from a port in use, so it is
+  tried again as well: one short interruption a week at most, and it is undone.
+- If the date is further off than 7 days, the clock was ahead when it was written, or is
+  behind now, as on a machine without a clock of its own that has just started. The hold
+  then ends 7 days after a run first finds that, unless the clock is put right before:
+  from then on the date counts again. So a wrong clock neither holds a release for longer
+  nor has it tried at every start. If the new end cannot be saved, a full disk say, each
+  run starts the 7 days again and logs a warning, and Install still works.
+
+A disk too slow, or a step that waits for something on the machine, can end as
+`start_limit` or `start_silent` too. The updater cannot tell, and Install still works.
+
+The UI reads a copy in the data directory (`LoadUndoneUpdate`): which release, when and
+why, whether it is held now (`UndoneUpdate.Held`) and until when (`Until`, empty if it
+waits for a newer release). A product goes by those two and does not work them out from
+the cause. An automatic run that skips a held release writes that copy again and logs a
+warning.
+
+An update that was refused is not one that was undone, and is tried again. So is one
+that was cut off before the new release was on: a power cut is no fault of the
+release. But whatever cuts off two updates to a release in a row, within 7 days, may
+do so every night, so the second one holds it (`cut_short`), on record before the
+service is stopped. Whoever runs the updater must give it time for three copies of the
+data and twice `StartLimit`, or no limit at all.
+
+The record goes when the release it names, or a later one, is installed, also by hand.
+
+`Status.Cause` and `UndoneUpdate.Cause` say why from a closed list: `start_limit`,
+`start_silent`, `cut_short`, and `failed` for the rest and for a value that only
+another release knows. A status can say `cut_short` after one cut, which holds nothing. A
+product goes by these and never by the text of the error.
+
+A status that is `held`, `rolled_back` or `failed` names in `To` the release that is
+not on. If that is the one `LoadUndoneUpdate` names, it failed here; one that is held
+otherwise was rolled back by an administrator.
+
+The last lines the new release wrote to its log are kept too: from the systemd
+journal of the unit, or on macOS from the product's log file (`Product.ServiceLog`)
+and what launchd catches. They are what was written between the stop of the previous
+release and the failure, and are added once the previous release is back, so going
+back does not wait for them. An update that was cut off has none. Neither has
+Windows, where a product's log can be in the data directory that going back
+replaces.
+
+They are plain text without control characters, and pass the product's redactor
+(`CLI.Redact`) and stricter rules. No redaction is certain: a passphrase of words
+gets through, and so can a line of a private key. What protects those is who sees
+them. So the lines are not in the error, in the updater's log, in
+`update-status.json` or in what `LoadUndoneUpdate` returns, which everybody who is
+signed in may read. They have a file and a function of their own, `LoadUndoneLog`,
+and a product answers with it only to somebody who may install updates. The file is
+in the data directory because the service cannot read the record, which only root
+can. `NeverExported` names it for a product's backups and support bundles, which
+leave it out.
+
 **A rollback never waits (2026-12-23).** It discards what was saved since the
 update, so it must not run later, when nobody is looking. One asked for while a
 run or another update is active, or that nothing took for five minutes, is dropped
-and recorded as
-`rollback_refused`, which the UI shows. An install request still waits. A rollback
-that was cut off is finished all the same. A service calls
+and recorded as `rollback_refused`, which the UI shows. The scheduled run ends
+with an error, except when a run or another update was active: then nothing is
+broken. If nothing on the host starts the verb, the service drops the request with
+`DropExpiredRollback` whenever it reports on updates. An install request still
+waits. A rollback that was cut off is finished all the same. A service calls
 `RaiseRequest` when its run ends, which raises only an install.
+
+**An update that was cut off and cannot be read (2026-12-24).** Nothing can
+finish it. `--settle`, and `--scheduled` with nothing else to do, end with an
+error, and the status gives the reason until the folder is gone. A newer release
+still installs over it, or it would keep a security fix away. That update neither
+uses nor deletes what was left, and has its own copy to go back to. If what was
+left is a rollback, no new rollback point is kept while it is there.
 
 **What a rollback keeps, and one that is cut short (2026-12-22).** A product
 names top-level entries of its data directory in `Product.KeepOnRollback` that
@@ -124,6 +207,18 @@ logged. An administrator who installs the older package by hand moves the folder
 himself. The rollback point of that second update is taken over too: it replaces
 what the first rollback left in the place, which only says what automatic runs
 skip. A rollback for which there is no point withdraws the page's offer.
+
+**A new release that is still starting is waited for (2026-12-23).** Sixty
+seconds are enough for a release that only starts, and too few for one that
+first changes a large database. A fixed longer limit would only be wrong for
+another size, and would leave a broken release up for that long. So the service
+says in its instance lock what it is doing, before each step that can take long
+(`Lock.SetStarting`), and the work itself says that it gets on (`Lock.Advance`).
+The updater waits while it does, for up to 30 minutes in all. Sixty seconds
+without progress are a failure, and so is a service that was started again
+meanwhile. A run that settles a cut-off update does not start such a release a
+second time. A host that limits the update job itself has to allow twice the 30
+minutes, because the release an undone update goes back to is waited for too.
 
 **A failed rollback keeps what changed on the older release (2026-12-22).** The
 older release is up while its health is checked, and an operator may revoke
@@ -218,7 +313,9 @@ is moved aside first; Windows Installer could otherwise only replace it at the
 next restart. The operator's firewall choice is read from the installed
 package and passed on, and the certificate trust is left as it is. An MSI
 refuses to go back a version, so a rollback first removes the installed one the
-way an upgrade does, which keeps trust, task and data. An install from the zip
+way an upgrade does, which keeps trust, task and data. If a run of the same
+package was cut off, Windows Installer only undoes that one and answers 1604, so
+the verb then looks again at what is installed, and installs. An install from the zip
 (arm64, or by hand) takes every file the zip ships.
 
 ## Consequences

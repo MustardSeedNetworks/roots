@@ -144,6 +144,27 @@ func (s trustSet) checkObject(d descriptor) error {
 	return s.checkDACL(d, maskModify, false)
 }
 
+// others returns every principal checkObject refuses d for, its owner first. It
+// fails when the descriptor does not say who they are.
+func (s trustSet) others(d descriptor) ([]string, error) {
+	if !d.hasDACL {
+		return nil, fmt.Errorf("%w: NULL DACL grants everyone full access", ErrUnsafeAccess)
+	}
+	var sids []string
+	if !s.has(d.owner) {
+		sids = append(sids, d.owner)
+	}
+	for _, e := range d.aces {
+		switch class := classify(e.typ); {
+		case class == aceUnknown:
+			return nil, fmt.Errorf("%w: unsupported ACE type %#x", ErrUnsafeAccess, e.typ)
+		case class == aceGrant && normalizeMask(e.mask)&maskModify != 0 && !s.has(e.sid) && !slices.Contains(sids, e.sid):
+			sids = append(sids, e.sid)
+		}
+	}
+	return sids, nil
+}
+
 // maskReadControl is READ_CONTROL: the right to read an object's owner and
 // DACL, and nothing of its content.
 const maskReadControl = 0x00020000

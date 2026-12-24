@@ -51,6 +51,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 )
 
 // Errors. Every failure wraps one of these, so a product can map it to a
@@ -361,6 +363,13 @@ func (p *Provider) discover(ctx context.Context) (*metadata, error) {
 	return p.meta, nil
 }
 
+// tokenErrors are the codes of RFC 6749 §5.2. Nothing else of a refusal is
+// passed on: the rest is the provider's own text.
+var tokenErrors = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+	"unsupported_grant_type", "invalid_scope",
+}
+
 func (p *Provider) exchange(ctx context.Context, meta *metadata, code, verifier string) (string, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -391,7 +400,7 @@ func (p *Provider) exchange(ctx context.Context, meta *metadata, code, verifier 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrExchange, err)
+		return "", fmt.Errorf("%w: %s", ErrExchange, redact.RequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -406,9 +415,11 @@ func (p *Provider) exchange(ctx context.Context, meta *metadata, code, verifier 
 		return "", fmt.Errorf("%w: status %d: %w", ErrExchange, resp.StatusCode, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		// error is the RFC 6749 code (invalid_grant and so on): safe to log.
-		// error_description is free text and is not carried.
-		return "", fmt.Errorf("%w: status %d: %q", ErrExchange, resp.StatusCode, body.Error)
+		code := "no known error code"
+		if slices.Contains(tokenErrors, body.Error) {
+			code = body.Error
+		}
+		return "", fmt.Errorf("%w: status %d: %s", ErrExchange, resp.StatusCode, code)
 	}
 	if body.IDToken == "" {
 		return "", fmt.Errorf("%w: no id_token in the response", ErrExchange)
@@ -424,14 +435,14 @@ func (p *Provider) getJSON(ctx context.Context, u string, v any) error {
 	req.Header.Set("Accept", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("GET %s: %s", redact.Address(u), redact.RequestError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: status %d", u, resp.StatusCode)
+		return fmt.Errorf("GET %s: status %d", redact.Address(u), resp.StatusCode)
 	}
 	if err := decodeBounded(resp.Body, v); err != nil {
-		return fmt.Errorf("GET %s: %w", u, err)
+		return fmt.Errorf("GET %s: %w", redact.Address(u), err)
 	}
 	return nil
 }
@@ -447,13 +458,11 @@ func decodeBounded(r io.Reader, v any) error {
 	return json.Unmarshal(b, v)
 }
 
+// requireHTTPS does not quote raw, which can hold a user name and a password.
 func requireHTTPS(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil {
-		return err
-	}
-	if u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("%q is not an https URL", raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("not an https URL")
 	}
 	return nil
 }

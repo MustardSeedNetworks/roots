@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -339,14 +340,16 @@ func (u *Updater) cutShortIn(dir string) bool {
 // it is not up yet. One that is up is given its time first: it may be busy with
 // its data, and stopping it then could cost a release that is in order.
 func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string) bool {
+	limit := time.Now().Add(StartLimit)
 	err := u.Health(ctx, version)
 	if err != nil {
-		err = u.startHealthy(ctx, version)
+		err = u.startHealthy(ctx, version, limit)
 	}
-	if err != nil {
+	again := !errors.Is(err, errStartSilent) && time.Until(limit) >= cmp.Or(u.HealthTimeout, HealthTimeout)
+	if err != nil && again {
 		// It may run and never answer, and Start leaves one that runs alone.
 		if err = u.stop(ctx); err == nil {
-			err = u.startHealthy(ctx, version)
+			err = u.startHealthy(ctx, version, limit)
 		}
 	}
 	if err != nil {
@@ -370,7 +373,8 @@ func (u *Updater) reinstall(
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {
-		return fmt.Errorf("repair the installation of %s: %w", version, err)
+		// This program and this data belong together, so it runs on without the repair.
+		return errors.Join(fmt.Errorf("repair the installation of %s: %w", version, err), u.Method.Start(ctx))
 	}
 	return nil
 }
@@ -458,19 +462,20 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 				"its data is left as it is, and the copy from before the update is in %s",
 				a.To, a.From, err, filepath.Join(work, stateName))
 		}
+		u.tellUndone(ctx)
 		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
 		return "", errors.Join(
-			fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where),
+			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
 			u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 	}
 	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
 	if err != nil {
 		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
 	}
-	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort)
+	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort, nil)
 }
 
 // endAttempt ends an attempt under running, which someone installed since.
@@ -484,6 +489,8 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}); err != nil {
 		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
 	}
+	u.forgetPassed(ctx, running)
+	u.tellUndone(ctx)
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,

@@ -215,8 +215,8 @@ func TestAnUpdateCutBeforeItsInstallKeepsWhatWasSavedSince(t *testing.T) {
 	if got := f.read(t, "widget.db"); got != "saved since" {
 		t.Errorf("widget.db = %q; the settled update went back in time", got)
 	}
-	if left := f.leftovers(t); len(left) != 0 {
-		t.Errorf("left behind %v", left)
+	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
+		t.Errorf("left behind %v, want the record that an update began", left)
 	}
 }
 
@@ -246,6 +246,52 @@ func TestAnUndoneUpdateKeepsWhatWasSavedSince(t *testing.T) {
 		if got := f.read(t, "widget.db"); got != "saved since" {
 			t.Fatalf("step %d: widget.db = %q; the settled update went back in time", steps, got)
 		}
+	}
+}
+
+// brokenInstall is a package manager that refuses every package.
+type brokenInstall struct{ *fakeMethod }
+
+func (brokenInstall) Apply(context.Context, string) error {
+	return errors.New("the package was refused")
+}
+
+// The new release was up when its package was to be put on once more. If that
+// fails, it runs on, and the next run tries again.
+func TestAReleaseThatCannotBeRepairedRunsOn(t *testing.T) {
+	seen := false
+	for steps := 1; ; steps++ {
+		f := beforeUpdate(t)
+		count := 0
+		step := func() {
+			if count++; count == steps {
+				panic(powerCut{})
+			}
+		}
+		f.updater.Method = steppedMethod{f.method, step}
+		if !cutAt(t, f.updater, step) {
+			break
+		}
+		if f.updater.Running = afterCut(f, "0.28.0"); f.updater.Running != "0.29.0" {
+			continue
+		}
+		f.updater.Method = brokenInstall{f.method}
+		f.updater.Source = fakeSource{latest: "v0.29.0"}
+		_, err := f.updater.Run(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "the package was refused") {
+			continue // settled without the package
+		}
+		seen = true
+		if last := f.method.calls[len(f.method.calls)-1]; last != "start" {
+			t.Errorf("step %d: the service was left stopped: %v", steps, f.method.calls)
+		}
+		f.updater.Method = f.method
+		if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+			t.Errorf("step %d: the next run = %q, %v; want 0.29.0 settled", steps, got, err)
+		}
+	}
+	if !seen {
+		t.Error("no repair was refused")
 	}
 }
 

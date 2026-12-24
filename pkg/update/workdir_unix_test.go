@@ -140,6 +140,11 @@ func cutInTheOldPlace(t *testing.T, rollback bool, cuts int) (f *fixture, place 
 	if !cutAt(t, f.updater, step) {
 		return f, place, false
 	}
+	// The older release that used this place made no record that an update began.
+	there := rollbackDir(f)
+	if err := os.Remove(filepath.Join(there, "begun.json")); err == nil {
+		_ = os.Remove(there)
+	}
 	serviceOwns(t, f)
 	f.updater.Method, f.updater.Running = f.method, afterCut(f, before)
 	return f, place, true
