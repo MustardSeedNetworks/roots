@@ -432,11 +432,13 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error, written readLog,
 ) error {
-	log.ErrorContext(ctx, "update failed; rolling back", "event", "update.failed", "error", cause)
+	began := time.Now()
 	if err := u.holdUndone(ctx, a.To, cause); err != nil {
 		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
 	}
 	cause = u.undoing(a.To, cause)
+	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
+		"event", "update.failed", "cause", causeOf(cause), "error", cause)
 	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
 		if restored {
@@ -454,7 +456,8 @@ func (u *Updater) undoFailed(
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
-	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back")
+	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
+		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
 	outcome = errors.Join(outcome, u.unmarkLive(), u.closeAttempt(work), discard(work, moved))
 	u.keepLog(ctx, written)
 	return outcome

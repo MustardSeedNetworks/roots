@@ -463,6 +463,17 @@ func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
+// PuttingBack reports the release that is going back in place of a later one,
+// after an update that failed or for a rollback that was asked for. The service is
+// down meanwhile, for minutes if there is much data. It is not reported before the
+// data starts to go back, nor for a rollback that failed.
+func (st Status) PuttingBack() (version string, ok bool) {
+	if st.Outcome != OutcomeUnsettled || st.To == "" || Newer(st.To, st.From) {
+		return "", false
+	}
+	return st.To, true
+}
+
 // withLeftover is st with the reason of [Updater.leftover], or nil, in place of any
 // earlier one. It follows what st says itself, and an attempt that has one is not
 // under way. A failure that said nothing else is none any more once that is gone.
