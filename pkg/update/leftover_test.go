@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update_test
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/MustardSeedNetworks/roots/pkg/update"
+)
+
+// overLeftover is a host where an earlier run was cut off and left dir, which
+// nobody can read, and the update verb there.
+func overLeftover(t *testing.T, name string, files map[string]string) (f *fixture, c update.CLI, dir string) {
+	t.Helper()
+	f = newFixture(t, "0.28.0", "v0.29.0")
+	dir = filepath.Join(filepath.Dir(f.dataDir), name)
+	if err := update.MakePrivateDir(dir, f.updater.DataDirTrust); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "state", "widget.db"), "of the leftover")
+	for file, body := range files {
+		writeFile(t, filepath.Join(dir, file), body)
+	}
+	c = update.CLI{
+		Product: f.updater.Product, Running: "0.28.0", DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust,
+		Log: slog.New(slog.DiscardHandler), Out: io.Discard,
+	}
+	update.SetUpdater(&c, f.updater)
+	if name == rollbackFolder { // the page offered it when it was asked for
+		writeFile(t, filepath.Join(f.dataDir, update.RollbackName),
+			`{"version":"0.27.0","replacedBy":"0.28.0","at":"2026-12-23T00:00:00Z"}`)
+	}
+	return f, c, dir
+}
+
+const rollbackFolder = ".widget-rollback"
+
+// wantOffered checks whether Settings offers to go back, and that the reason says
+// what to do if a leftover is in the way.
+func wantOffered(t *testing.T, f *fixture, want bool) {
+	t.Helper()
+	if point, offered, err := update.LoadRollbackPoint(f.dataDir); err != nil || offered != want {
+		t.Errorf("going back is offered = %v (%+v, %v), want %v", offered, point, err, want)
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	says := strings.Contains(st.Error, "going back to the previous version is not possible") &&
+		strings.Contains(st.Error, "move it elsewhere, or delete it")
+	if err != nil || says == want {
+		t.Errorf("status = %+v (%v); want the way out = %v", st, err, !want)
+	}
+}
+
+// contents is every file below dir with what is in it.
+func contents(t *testing.T, dir string) string {
+	t.Helper()
+	var all strings.Builder
+	files := os.DirFS(dir)
+	err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		body, err := fs.ReadFile(files, path)
+		all.WriteString(path + ": " + string(body) + "\n")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all.String()
+}
+
+func wantNoted(t *testing.T, f *fixture, dir string, want update.Outcome) {
+	t.Helper()
+	st, _, err := update.LoadStatus(f.dataDir)
+	const says = "What cannot be read is in "
+	_, folder, _ := strings.Cut(st.Error, says)
+	folder, _, _ = strings.Cut(folder, "\n")
+	if err != nil || st.Outcome != want || strings.Count(st.Error, says) != 1 || filepath.Base(folder) != filepath.Base(dir) {
+		t.Errorf("status = %+v (%v); want %s that names %s once", st, err, want, dir)
+	}
+}
+
+// A newer release installs over what an earlier run left and nobody can read, so
+// that the leftover does not keep a security fix away. It neither uses nor deletes
+// it, has its own way back, and goes on saying that it is there.
+func TestUpdateOverADamagedLeftover(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		".widget-update-AAAAAAAAAAAAAAAAAAAAAAAAAA": {"attempt.json": "{"},
+		rollbackFolder: {"point.json": "{", "asked.json": "{}"},
+	} {
+		t.Run("it installs, "+name, func(t *testing.T) {
+			f, c, dir := overLeftover(t, name, files)
+			before := contents(t, dir)
+			if err := c.RunPrivileged(t.Context(), update.Args{}); err != nil {
+				t.Fatalf("Run = %v", err)
+			}
+			if f.read(t, "installed") != "v0.29.0" || f.read(t, "widget.db") != "results" {
+				t.Errorf("%s runs on %q", f.read(t, "installed"), f.read(t, "widget.db"))
+			}
+			if after := contents(t, dir); after != before {
+				t.Errorf("the leftover was\n%s\nand is\n%s", before, after)
+			}
+			wantNoted(t, f, dir, update.OutcomeInstalled)
+			wantOffered(t, f, name != rollbackFolder)
+
+			c.Running = "0.29.0"
+			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); !errors.Is(err, update.ErrCannotTell) {
+				t.Errorf("--settle = %v, want ErrCannotTell", err)
+			}
+			wantNoted(t, f, dir, update.OutcomeInstalled)
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+				t.Errorf("--settle once it is gone = %v", err)
+			}
+			if st, _, err := update.LoadStatus(f.dataDir); err != nil || st.Outcome != update.OutcomeInstalled || st.Error != "" {
+				t.Errorf("once it is gone the status is %+v (%v)", st, err)
+			}
+		})
+		t.Run("it goes back with its own copy, "+name, func(t *testing.T) {
+			f, c, dir := overLeftover(t, name, files)
+			before := contents(t, dir)
+			f.healthy = func(version string) bool { return version != "0.29.0" }
+			if err := c.RunPrivileged(t.Context(), update.Args{}); !errors.Is(err, update.ErrRolledBack) {
+				t.Fatalf("Run = %v, want ErrRolledBack", err)
+			}
+			if f.read(t, "installed") != "v0.28.0" || f.read(t, "widget.db") != "results" {
+				t.Errorf("%s runs on %q", f.read(t, "installed"), f.read(t, "widget.db"))
+			}
+			if after := contents(t, dir); after != before {
+				t.Errorf("the leftover was\n%s\nand is\n%s", before, after)
+			}
+			wantNoted(t, f, dir, update.OutcomeRolledBack)
+			if name == rollbackFolder {
+				wantOffered(t, f, false)
+			}
+		})
+		t.Run("without a way back it changes nothing, "+name, func(t *testing.T) {
+			f, c, dir := overLeftover(t, name, files)
+			before := contents(t, dir)
+			f.updater.Verifier = fakeFetcher{refuse: map[string]bool{"v0.28.0": true}}
+			if err := c.RunPrivileged(t.Context(), update.Args{}); err == nil {
+				t.Fatal("Run = nil without the package of the running version")
+			}
+			if len(f.method.calls) != 0 || f.read(t, "widget.db") != "results" || contents(t, dir) != before {
+				t.Errorf("calls = %v, data = %q, leftover:\n%s", f.method.calls, f.read(t, "widget.db"), contents(t, dir))
+			}
+			wantNoted(t, f, dir, update.OutcomeFailed)
+		})
+	}
+}

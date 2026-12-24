@@ -75,9 +75,7 @@ func (u *Updater) whatIsUnfinished() error {
 		return cannotRead(err)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w\nWhat cannot be read is in %s\n"+
-			"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data.%s",
-			ErrCannotTell, err, damaged, u.suggest("To remove the product all the same, delete it first", damaged))
+		return u.cannotReadFolder(err, damaged, "To remove the product all the same, delete it first")
 	}
 	return nil
 }
@@ -86,6 +84,14 @@ func (u *Updater) whatIsUnfinished() error {
 // There is nothing in it to delete then.
 func cannotRead(err error) error {
 	return fmt.Errorf("%w: %w\nTry again. If that does not help, restart the host, and have its disk checked", ErrCannotTell, err)
+}
+
+// cannotReadFolder is the answer when a folder of the updater's cannot be read. why
+// is when to delete it.
+func (u *Updater) cannotReadFolder(err error, folder, why string) error {
+	return fmt.Errorf("%w: %w\nWhat cannot be read is in %s\n"+
+		"If an update is running, try again when it has ended. The folder may hold the only whole copy of the data.%s",
+		ErrCannotTell, err, folder, u.suggest(why, folder))
 }
 
 // errRunningNow is the answer while an update is under way, from its download

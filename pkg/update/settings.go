@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
@@ -340,6 +341,36 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 	return raise, true, SaveRequest(dataDir, raise)
 }
 
+// rollbackExpired reports a rollback that was not taken when it was asked for, or
+// one from the future: the clock was set since.
+func (r Request) rollbackExpired() bool {
+	age := time.Since(r.RequestedAt)
+	return r.Action == ActionRollback && (age > rollbackPatience || age < -time.Minute)
+}
+
+// DropExpiredRollback removes a waiting rollback that the verb would refuse for its
+// age, and records that as the last attempt of running. A service calls it whenever
+// it reports on updates: if nothing on the host starts the verb, only the service can
+// say so. It returns [ErrRollbackRefused] if it dropped one, an expected answer.
+//
+// The service must not save a request of its own meanwhile.
+func DropExpiredRollback(dataDir, running string) error {
+	req, found, err := PendingRequest(dataDir)
+	if err != nil || !found || !req.rollbackExpired() {
+		return err
+	}
+	if err = dropRequest(dataDir, req); err != nil {
+		return err
+	}
+	refused := refusedError{why: "nothing on this computer started it; ask again", cause: ErrRollbackRefused}
+	// An update that was cut off still has to be finished, and says so.
+	last, _, err := LoadStatus(dataDir)
+	if err != nil || last.Outcome == OutcomeUnsettled {
+		return errors.Join(refused, err)
+	}
+	return errors.Join(refused, SaveStatus(dataDir, StatusFor(time.Now(), running, "", refused)))
+}
+
 // dropInstallRequest removes a saved install request, which an install asked
 // for on the command line answers. A rollback request waits for its own run.
 func dropInstallRequest(dataDir string) error {
@@ -416,6 +447,28 @@ func (st Status) hasCause() bool {
 // finishes it before anything else.
 func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
+}
+
+// withLeftover is st with reason, an [ErrCannotTell] or nil, in place of any earlier
+// one. It follows what st says itself, and an attempt that has one is not under way.
+func (st Status) withLeftover(reason error) Status {
+	own, _, noted := strings.Cut(st.Error, ErrCannotTell.Error())
+	own = strings.TrimSpace(own)
+	if reason == nil {
+		if noted && (own != "" || st.Outcome != OutcomeFailed) {
+			st.Error = own
+		}
+		return st
+	}
+	if st.Outcome == OutcomeUnsettled {
+		st.At, st.Outcome = time.Now().UTC(), OutcomeFailed
+	}
+	// The reason names the folder, so it is what must not be cut.
+	if room := max(0, maxStatusError-len(reason.Error())-1); len(own) > room {
+		own = own[:room]
+	}
+	st.Error = strings.TrimSpace(own + "\n" + reason.Error())
+	return st
 }
 
 // maxStatusError keeps a long error from pushing the file past its cap.

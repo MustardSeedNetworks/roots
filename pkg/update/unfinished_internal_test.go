@@ -96,6 +96,23 @@ func TestCLICannotTell(t *testing.T) {
 			if !strings.Contains(err.Error(), dir) || !strings.HasSuffix(err.Error(), removeCommand(dir)) {
 				t.Fatalf("%q does not name %s and the way out", err, dir)
 			}
+			leftover := listing(t, dir)
+			for flag, args := range map[string]Args{"--settle": {Settle: true}, "--scheduled": {Scheduled: true}} {
+				if saveErr := u.saveUnsettled("1.2.0", "1.3.0"); saveErr != nil {
+					t.Fatal(saveErr)
+				}
+				got := c.Run(t.Context(), args)
+				if !errors.Is(got, ErrCannotTell) || !strings.Contains(got.Error(), dir) {
+					t.Errorf("%s = %v, want ErrCannotTell that names %s", flag, got, dir)
+				}
+				st, _, loadErr := LoadStatus(c.DataDir)
+				if loadErr != nil || st.Outcome != OutcomeFailed || st.To != "1.3.0" || !strings.Contains(st.Error, dir) {
+					t.Errorf("after %s the last attempt is %+v (%v), want one to 1.3.0 that failed and names %s", flag, st, loadErr, dir)
+				}
+			}
+			if after := listing(t, dir); after != leftover {
+				t.Errorf("the leftover changed:\n%s\nis now\n%s", leftover, after)
+			}
 			typeIt(t, err.Error()[strings.LastIndex(err.Error(), ": ")+2:])
 			if err = c.Run(t.Context(), Args{Unfinished: true}); err != nil {
 				t.Errorf("after the command it gives: %v", err)

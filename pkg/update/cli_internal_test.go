@@ -430,6 +430,33 @@ func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
 	}
 }
 
+// One refused for any other reason did not do what was asked, and the run says so.
+func TestCLIScheduledFailsWhenARollbackCannotBeDone(t *testing.T) {
+	t.Parallel()
+	for name, req := range map[string]Request{
+		"none is kept": {RequestedAt: time.Now()},
+		"too old":      {RequestedAt: time.Now().Add(-time.Hour)},
+	} {
+		dataDir := filepath.Join(t.TempDir(), "data")
+		writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+		req.Action, req.Trigger, req.By, req.Version = ActionRollback, TriggerRequest, "admin", "1.1.0"
+		if err := SaveRequest(dataDir, req); err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := testCLI(t, dataDir)
+		c.updater = func(context.Context, string) (*Updater, error) {
+			return &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Log: c.Log}, nil
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); err == nil {
+			t.Errorf("%s: Run = nil; want an error", name)
+		}
+		if st, _, err := LoadStatus(dataDir); err != nil || st.Error == "" {
+			t.Errorf("%s: status = %+v (%v); want the reason", name, st, err)
+		}
+		wantNoRequest(t, dataDir)
+	}
+}
+
 // An administrator's request that arrives while the scheduled run looks up
 // the release is never replaced by, or answered as, the automatic install.
 func TestCLIScheduledLeavesARequestMadeMeanwhile(t *testing.T) {
