@@ -328,6 +328,12 @@ unfinished, so it never undoes an install by hand or an uninstall, and nothing
 if its own version is not the recorded one. The event log then says what to do.
 The record goes when the update or the rollback is over.
 
+A cut can leave Windows Installer with an unfinished run. If the next call is
+for that same package, it only undoes the unfinished one and answers 1604, so
+the verb then installs. If it is for another one, it undoes the unfinished one
+first and goes on, which can leave two releases on record. The verb removes the
+one that it did not install; they share every file and the service, which stay.
+
 This is proven by ending the update's processes, which is not a power cut: what
 Windows had not yet written to the disk survives the one and not the other. The
 record and the program that is put back are flushed before the step that relies

@@ -246,6 +246,15 @@ type changingInstaller struct {
 	fakeInstaller
 
 	lists *[][]string
+	// versions is the release of each code.
+	versions map[string]string
+}
+
+func (c changingInstaller) Property(code, name string) (string, error) {
+	if version, ok := c.versions[code]; ok && name == "VersionString" {
+		return version, nil
+	}
+	return "", errors.New("unknown property " + name)
 }
 
 func (c changingInstaller) Installed() ([]string, error) {
@@ -269,7 +278,7 @@ func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
 	})
 	t.Run("a removal, and another package is on record then", func(t *testing.T) {
 		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{}, msiRun{exe: "previous"})
-		m.installer = changingInstaller{lists: &[][]string{{"{ONE}"}, {"{TWO}"}}}
+		m.installer = changingInstaller{lists: &[][]string{{"{ONE}"}, {"{TWO}"}, {"{THREE}"}}}
 		if err := m.Reapply(t.Context(), fakeMSIPath); err != nil {
 			t.Fatalf("Reapply = %v", err)
 		}
@@ -290,6 +299,34 @@ func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
 			t.Errorf("the service is left as %+v", *service)
 		}
 	})
+}
+
+// After a cut two releases can be on record. Only the one that was installed stays.
+func TestMSILeavesOneReleaseOnRecord(t *testing.T) {
+	versions := map[string]string{"{PREVIOUS}": "1.2.0", "{THIS}": "1.3.0"}
+	both := []string{"{PREVIOUS}", "{THIS}"}
+	for name, tt := range map[string]struct {
+		versions map[string]string
+		exit     int
+		removes  bool
+	}{
+		"the other one goes":               {versions: versions, removes: true},
+		"it cannot be removed":             {versions: versions, exit: 1603, removes: true},
+		"their versions cannot be read":    {},
+		"neither is the installed release": {versions: map[string]string{"{PREVIOUS}": "1.1.0", "{THIS}": "1.2.0"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, calls := msiFixture(t, fakeInstaller{}, msiRun{exe: "new"}, msiRun{exit: tt.exit})
+			m.installer = changingInstaller{lists: &[][]string{nil, both}, versions: tt.versions}
+			if err := m.Reapply(t.Context(), fakeMSIPath); err != nil {
+				t.Errorf("Reapply = %v", err)
+			}
+			removed := len(*calls) == 2 && strings.HasPrefix((*calls)[1], "msiexec.exe /x {PREVIOUS} ")
+			if removed != tt.removes || !removed && len(*calls) != 1 || installedExe(t, m) != "new" {
+				t.Errorf("runs = %q", *calls)
+			}
+		})
+	}
 }
 
 // watchedService is a service that notes whether it was started without a program.
@@ -315,7 +352,7 @@ func (anyPackage) Verify(string, string, string) error { return nil }
 // the firewall rule as it was before the first package went.
 func TestMSIRecordsTheProgramUntilTheUpdateIsOver(t *testing.T) {
 	for _, firewall := range []bool{false, true} {
-		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: firewall},
+		m, calls := msiFixture(t, fakeInstaller{installed: []string{fakeProductCode}, firewall: firewall, properties: previousRelease},
 			msiRun{exe: "new"}, msiRun{}, msiRun{exe: "previous"})
 		want := programRecord{Version: "1.2.0", Firewall: firewall}
 		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {

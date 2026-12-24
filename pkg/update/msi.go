@@ -70,9 +70,13 @@ func (m msiMethod) Asset(version, goarch string) (string, error) {
 // "widget-1.3.0-windows-amd64 (1).msi". If that name cannot be read, the
 // installed package has to go first.
 func (m msiMethod) Apply(ctx context.Context, path string) error {
+	return m.alone(ctx, path, m.upgrade(ctx, path))
+}
+
+func (m msiMethod) upgrade(ctx context.Context, path string) error {
 	name, err := m.installedFrom(path)
 	if err != nil {
-		return m.Reapply(ctx, path)
+		return m.install(ctx, path, true)
 	}
 	if strings.EqualFold(name, filepath.Base(path)) {
 		return m.install(ctx, path, false)
@@ -125,7 +129,47 @@ func (m msiMethod) installedFrom(path string) (string, error) {
 // Reapply removes the installed package first, because an MSI refuses to
 // replace a newer version of itself.
 func (m msiMethod) Reapply(ctx context.Context, path string) error {
-	return m.install(ctx, path, true)
+	return m.alone(ctx, path, m.install(ctx, path, true))
+}
+
+// alone removes every other release that is still on record once the one at path is
+// installed. There is one after a cut: Windows Installer first undoes the removal
+// that was interrupted, and a repair does not remove other releases. They share all
+// their files and the service, which stay with the release that is left. A failure is
+// only logged, since everything works with both on record.
+func (m msiMethod) alone(ctx context.Context, path string, installErr error) error {
+	if installErr != nil {
+		return installErr
+	}
+	if err := m.removeOthers(ctx, filepath.Base(path)); err != nil {
+		slog.WarnContext(ctx, "another release is still listed as installed", "event", "update.leftover", "error", err)
+	}
+	return nil
+}
+
+func (m msiMethod) removeOthers(ctx context.Context, asset string) error {
+	codes, err := m.installer.Installed()
+	if err != nil || len(codes) < 2 {
+		return err
+	}
+	var others []string
+	for _, code := range codes {
+		version, err := m.installer.Property(code, "VersionString")
+		if err != nil {
+			return err
+		}
+		if of, err := m.Asset(version, "amd64"); err != nil || of != asset {
+			others = append(others, code)
+		}
+	}
+	if len(others) == len(codes) {
+		return fmt.Errorf("%s is not on record", asset)
+	}
+	msiexec, err := m.installer.Command()
+	if err != nil {
+		return err
+	}
+	return m.remove(ctx, msiexec, others)
 }
 
 // install runs the package at path, after removing the installed ones if replace says so.
@@ -213,19 +257,25 @@ func (m msiMethod) msiexec(ctx context.Context, msiexec, path string, firewall b
 			return err
 		}
 	}
-	silent := []string{"/qn", "/norestart", "REBOOT=ReallySuppress"}
-	for _, code := range replaced {
-		args := append([]string{"/x", code}, silent...)
-		if err := m.runInstaller(ctx, msiexec, append(args, "UPGRADINGPRODUCTCODE="+code)...); err != nil {
-			return fmt.Errorf("remove the installed package: %w", err)
-		}
+	if err := m.remove(ctx, msiexec, replaced); err != nil {
+		return err
 	}
 	rule := "0"
 	if firewall {
 		rule = "1"
 	}
-	args := append([]string{"/i", path}, silent...)
-	return m.runInstaller(ctx, msiexec, append(args, "FIREWALL="+rule, "TRUSTCERT=0", "OPENSETUP=0")...)
+	return m.runInstaller(ctx, msiexec, "/i", path, "/qn", "/norestart", "REBOOT=ReallySuppress",
+		"FIREWALL="+rule, "TRUSTCERT=0", "OPENSETUP=0")
+}
+
+func (m msiMethod) remove(ctx context.Context, msiexec string, codes []string) error {
+	for _, code := range codes {
+		if err := m.runInstaller(ctx, msiexec, "/x", code, "/qn", "/norestart", "REBOOT=ReallySuppress",
+			"UPGRADINGPRODUCTCODE="+code); err != nil {
+			return fmt.Errorf("remove the installed package: %w", err)
+		}
+	}
+	return nil
 }
 
 // exitCoder is the error of a command that ran and failed, such as
