@@ -125,6 +125,18 @@ himself. The rollback point of that second update is taken over too: it replaces
 what the first rollback left in the place, which only says what automatic runs
 skip. A rollback for which there is no point withdraws the page's offer.
 
+**A new release that is still starting is waited for (2026-12-23).** Sixty
+seconds are enough for a release that only starts, and too few for one that
+first changes a large database. A fixed longer limit would only be wrong for
+another size, and would leave a broken release up for that long. So the service
+says in its instance lock what it is doing, before each step that can take long
+(`Lock.SetStarting`), and the work itself says that it gets on (`Lock.Advance`).
+The updater waits while it does, for up to 30 minutes in all. Sixty seconds
+without progress are a failure, and so is a service that was started again
+meanwhile. A run that settles a cut-off update does not start such a release a
+second time. A host that limits the update job itself has to allow twice the 30
+minutes, because the release an undone update goes back to is waited for too.
+
 **A failed rollback keeps what changed on the older release (2026-12-22).** The
 older release is up while its health is checked, and an operator may revoke
 access on it. When it fails and the newer release goes back, `BeforeForward`
