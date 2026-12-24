@@ -94,12 +94,15 @@ func wantNoted(t *testing.T, f *fixture, dir string, want update.Outcome) {
 // that the leftover does not keep a security fix away. It neither uses nor deletes
 // it, has its own way back, and goes on saying that it is there.
 func TestUpdateOverADamagedLeftover(t *testing.T) {
-	for name, files := range map[string]map[string]string{
-		".widget-update-AAAAAAAAAAAAAAAAAAAAAAAAAA": {"attempt.json": "{"},
-		rollbackFolder: {"point.json": "{", "asked.json": "{}"},
+	for name, tt := range map[string]struct {
+		files  map[string]string
+		staged int // folders with the name of an attempt once the update is on
+	}{
+		".widget-update-AAAAAAAAAAAAAAAAAAAAAAAAAA": {map[string]string{"attempt.json": "{"}, 1},
+		rollbackFolder: {map[string]string{"point.json": "{", "asked.json": "{}"}, 0},
 	} {
 		t.Run("it installs, "+name, func(t *testing.T) {
-			f, c, dir := overLeftover(t, name, files)
+			f, c, dir := overLeftover(t, name, tt.files)
 			before := contents(t, dir)
 			if err := c.RunPrivileged(t.Context(), update.Args{}); err != nil {
 				t.Fatalf("Run = %v", err)
@@ -119,7 +122,7 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			}
 			// This update's own folder is the way back, or gone if there can be none.
 			staged, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*"))
-			if err != nil || len(staged) != strings.Count(name, "-update-") {
+			if err != nil || len(staged) != tt.staged {
 				t.Errorf("staging folders left: %v (%v)", staged, err)
 			}
 			wantNoted(t, f, dir, update.OutcomeInstalled)
@@ -134,7 +137,7 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			}
 		})
 		t.Run("it goes back with its own copy, "+name, func(t *testing.T) {
-			f, c, dir := overLeftover(t, name, files)
+			f, c, dir := overLeftover(t, name, tt.files)
 			before := contents(t, dir)
 			f.healthy = func(version string) bool { return version != "0.29.0" }
 			if err := c.RunPrivileged(t.Context(), update.Args{}); !errors.Is(err, update.ErrRolledBack) {
@@ -152,7 +155,7 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			}
 		})
 		t.Run("without a way back it changes nothing, "+name, func(t *testing.T) {
-			f, c, dir := overLeftover(t, name, files)
+			f, c, dir := overLeftover(t, name, tt.files)
 			before := contents(t, dir)
 			f.updater.Verifier = fakeFetcher{refuse: map[string]bool{"v0.28.0": true}}
 			if err := c.RunPrivileged(t.Context(), update.Args{}); err == nil {

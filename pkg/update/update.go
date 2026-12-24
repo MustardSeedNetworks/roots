@@ -327,7 +327,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	case requested && req.Action == ActionRollback:
 		got, revertErr := u.revert(ctx, base, &req)
 		if errors.Is(revertErr, ErrNoRollbackPoint) {
-			_ = u.forgetRollbackPoint() // or the page would go on offering it
+			u.forgetRollbackPoint(ctx)
 		}
 		return got, revertErr
 	case asked && !requested:

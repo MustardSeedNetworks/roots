@@ -112,10 +112,7 @@ func (u *Updater) leftover(ctx context.Context) error {
 		why := "If the product runs and nobody needs the older data in it any more, move it elsewhere, or delete it"
 		if folder == u.rollbackDir() {
 			why = "While it is there, going back to the previous version is not possible. " + why
-			if err := u.forgetRollbackPoint(); err != nil {
-				u.log().ErrorContext(ctx, "going back is still offered, and cannot be done",
-					"event", "update.rollback_point_failed", "error", err)
-			}
+			u.forgetRollbackPoint(ctx)
 		}
 		rest = u.wayOut(why, folder)
 	}
