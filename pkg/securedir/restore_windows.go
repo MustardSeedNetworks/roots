@@ -81,16 +81,17 @@ func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
 	if err == nil {
 		return false, nil
 	}
-	if _, ok := errors.AsType[*entryError](err); !ok {
+	entry, ok := errors.AsType[*entryError](err)
+	if !ok {
 		return false, err // a link, or a file with a second name
 	}
-	sids, err := trust.others(obj.desc)
-	if err != nil {
-		return false, fmt.Errorf("%s: %w", path, err)
+	sids, unclear := trust.others(obj.desc)
+	if unclear != nil {
+		return false, err
 	}
 	for _, sid := range sids {
 		if adminErr := checkAdministrator(sid); adminErr != nil {
-			return false, fmt.Errorf("%w: %s can be changed by %w", ErrUnsafeAccess, path, adminErr)
+			return false, &entryError{path: path, err: fmt.Errorf("%w; that is %w", entry.err, adminErr)}
 		}
 	}
 	return true, nil
@@ -146,7 +147,7 @@ func checkAdministrator(sid string) error {
 	}
 	groups, err := localGroups(account)
 	if err != nil {
-		return fmt.Errorf("%s, whose groups cannot be read: %w", account, err)
+		return fmt.Errorf("%s, whose groups cannot be read, as when its domain does not answer: %w", account, err)
 	}
 	for _, group := range groups {
 		if strings.EqualFold(group, want) {

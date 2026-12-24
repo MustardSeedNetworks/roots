@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/openurl"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 var (
@@ -233,10 +234,14 @@ func (c CLI) restoreAccess(w io.Writer) error {
 	for _, name := range restored {
 		err = errors.Join(err, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
 	}
-	if err != nil {
-		return fmt.Errorf("setupcode: the %s service will not start over this file; inspect it and move it away: %w", c.Program, err)
+	if err == nil {
+		return nil
 	}
-	return nil
+	err = fmt.Errorf("setupcode: the %s service will not start while this stands: %w", c.Program, err)
+	if advice := securedir.RepairAdvice(err); advice != "" {
+		err = fmt.Errorf("%w\n%s", err, advice)
+	}
+	return err
 }
 
 func (c CLI) removeCode(w io.Writer) error {
