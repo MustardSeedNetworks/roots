@@ -23,3 +23,5 @@ func (Service) Uninstall() error { return ErrUnsupported }
 
 // Run is unavailable off Windows.
 func (Service) Run(func() (func(context.Context) error, error)) error { return ErrUnsupported }
+
+func installedEnvironment(string) ([]string, error) { return nil, nil }

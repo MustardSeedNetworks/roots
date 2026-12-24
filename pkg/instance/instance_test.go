@@ -29,8 +29,8 @@ func TestAcquireRejectsSecondHolderNamingPIDAndPort(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = first.Release() })
 
-	if portErr := first.SetAddr(on(8445)); portErr != nil {
-		t.Fatalf("SetAddr: %v", portErr)
+	if portErr := first.Publish(on(8445), ""); portErr != nil {
+		t.Fatalf("Publish: %v", portErr)
 	}
 
 	second, secondErr := instance.Acquire(dir)
@@ -77,7 +77,7 @@ func TestAcquireBeforePortIsKnown(t *testing.T) {
 		t.Errorf("HeldError.PID = %d; want %d", held.PID, os.Getpid())
 	}
 	if held.Port != 0 {
-		t.Errorf("HeldError.Port = %d; want 0 before SetAddr", held.Port)
+		t.Errorf("HeldError.Port = %d; want 0 before Publish", held.Port)
 	}
 	if strings.Contains(held.Error(), "port") {
 		t.Errorf("HeldError.Error() = %q; must not mention a port it does not know", held.Error())
@@ -129,8 +129,8 @@ func TestProbeReportsHolderWithoutTakingTheLock(t *testing.T) {
 		t.Fatalf("Acquire: %v", acquireErr)
 	}
 	t.Cleanup(func() { _ = first.Release() })
-	if portErr := first.SetAddr(on(8446)); portErr != nil {
-		t.Fatalf("SetAddr: %v", portErr)
+	if portErr := first.Publish(on(8446), ""); portErr != nil {
+		t.Fatalf("Publish: %v", portErr)
 	}
 
 	info, held, probeErr := instance.Probe(dir)
@@ -159,8 +159,8 @@ func TestStaleLockFileIsNotAHolder(t *testing.T) {
 	if acquireErr != nil {
 		t.Fatalf("Acquire: %v", acquireErr)
 	}
-	if portErr := first.SetAddr(on(8447)); portErr != nil {
-		t.Fatalf("SetAddr: %v", portErr)
+	if portErr := first.Publish(on(8447), ""); portErr != nil {
+		t.Fatalf("Publish: %v", portErr)
 	}
 	if releaseErr := first.Release(); releaseErr != nil {
 		t.Fatalf("Release: %v", releaseErr)
@@ -215,10 +215,10 @@ func TestHolderRecordUnreadableStillRefuses(t *testing.T) {
 	}
 }
 
-// SetAddr is called once the listener is up, which may be after a probe has
+// Publish is called once the listener is up, which may be after a probe has
 // already read the record. It must be readable afterwards, and repeatable
 // (the +1..+9 fallback can settle on a different port than first attempted).
-func TestSetAddrIsReadableAndRepeatable(t *testing.T) {
+func TestPublishIsReadableAndRepeatable(t *testing.T) {
 	dir := t.TempDir()
 
 	lock, acquireErr := instance.Acquire(dir)
@@ -228,15 +228,15 @@ func TestSetAddrIsReadableAndRepeatable(t *testing.T) {
 	t.Cleanup(func() { _ = lock.Release() })
 
 	for _, port := range []int{8445, 8446, 8452} {
-		if portErr := lock.SetAddr(on(port)); portErr != nil {
-			t.Fatalf("SetAddr(%d): %v", port, portErr)
+		if portErr := lock.Publish(on(port), ""); portErr != nil {
+			t.Fatalf("Publish(%d): %v", port, portErr)
 		}
 		info, held, probeErr := instance.Probe(dir)
 		if probeErr != nil || !held {
-			t.Fatalf("Probe after SetAddr(%d) = (held %v, err %v)", port, held, probeErr)
+			t.Fatalf("Probe after Publish(%d) = (held %v, err %v)", port, held, probeErr)
 		}
 		if info.Port != port {
-			t.Errorf("Probe after SetAddr(%d) read port %d", port, info.Port)
+			t.Errorf("Probe after Publish(%d) read port %d", port, info.Port)
 		}
 	}
 }
@@ -289,8 +289,8 @@ func TestReleaseIsIdempotent(t *testing.T) {
 	if releaseErr := lock.Release(); releaseErr != nil {
 		t.Fatalf("second Release: %v", releaseErr)
 	}
-	if portErr := lock.SetAddr(on(8445)); portErr == nil {
-		t.Error("SetAddr after Release succeeded; want an error")
+	if portErr := lock.Publish(on(8445), ""); portErr == nil {
+		t.Error("Publish after Release succeeded; want an error")
 	}
 }
 
@@ -298,6 +298,9 @@ func TestReleaseIsIdempotent(t *testing.T) {
 func on(port int) netip.AddrPort {
 	return netip.MustParseAddrPort("[::]:" + strconv.Itoa(port))
 }
+
+// fingerprint is as long as every one is: SHA-256 in pairs with colons.
+var fingerprint = strings.TrimSuffix(strings.Repeat("AB:", 32), ":")
 
 func TestTheHolderSaysWhereItListens(t *testing.T) {
 	const longest = "fe80:1234:5678:9abc:def0:1234:5678:9abc%enp0s31f6np0d12"
@@ -320,7 +323,7 @@ func TestTheHolderSaysWhereItListens(t *testing.T) {
 			t.Cleanup(func() { _ = lock.Release() })
 			// A longer address before it must leave nothing behind.
 			for _, listens := range []string{"[" + longest + "]:1", tc.listens} {
-				if err = lock.SetAddr(netip.MustParseAddrPort(listens)); err != nil {
+				if err = lock.Publish(netip.MustParseAddrPort(listens), ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -335,6 +338,24 @@ func TestTheHolderSaysWhereItListens(t *testing.T) {
 	}
 }
 
+// The service's account writes the record, and its text reaches messages of root's.
+func TestOnlyAFingerprintIsReadAsOne(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	for _, published := range []string{"AB\x1b[31m:CD", "ab:cd", "AB CD"} {
+		if err = lock.Publish(netip.MustParseAddrPort("127.0.0.1:8445"), published); err != nil {
+			t.Fatal(err)
+		}
+		if info, _, probeErr := instance.Probe(dir); probeErr != nil || info.Certificate != "" || info.Port != 8445 {
+			t.Errorf("%q is read as %+v, %v", published, info, probeErr)
+		}
+	}
+}
+
 // An update is checked by the release it replaces. Up to roots 0.76 that one
 // reads the first 64 bytes and takes them for the whole document.
 func TestAnEarlierReleaseStillReadsTheRecord(t *testing.T) {
@@ -344,7 +365,7 @@ func TestAnEarlierReleaseStillReadsTheRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = lock.Release() })
-	if err = lock.SetAddr(netip.MustParseAddrPort("[2001:db8::7]:65535")); err != nil {
+	if err = lock.Publish(netip.MustParseAddrPort("[2001:db8::7]:65535"), fingerprint); err != nil {
 		t.Fatal(err)
 	}
 	record, err := os.ReadFile(filepath.Join(dir, instance.LockFileName))
@@ -356,8 +377,12 @@ func TestAnEarlierReleaseStillReadsTheRecord(t *testing.T) {
 		t.Errorf("it reads %+v, %v", seen, err)
 	}
 
-	// After a rollback it writes its own block over the first one, and leaves the
-	// address behind it as it was.
+	if info, _, probeErr := instance.Probe(dir); probeErr != nil || info.Certificate != fingerprint {
+		t.Errorf("Probe = %+v, %v; want the certificate %s", info, probeErr, fingerprint)
+	}
+
+	// After a rollback it writes its own block over the first one, and leaves what
+	// is behind it as it was.
 	file, err := os.OpenFile(filepath.Join(dir, instance.LockFileName), os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +393,6 @@ func TestAnEarlierReleaseStillReadsTheRecord(t *testing.T) {
 	}
 	info, held, err := instance.Probe(dir)
 	if err != nil || !held || info != (instance.Info{PID: 7, Port: 8445}) {
-		t.Errorf("Probe = %+v, held %v, %v; want its own block and no address", info, held, err)
+		t.Errorf("Probe = %+v, held %v, %v; want its own block alone", info, held, err)
 	}
 }

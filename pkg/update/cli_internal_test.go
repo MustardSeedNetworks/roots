@@ -609,3 +609,95 @@ func TestPolicyNamesTheProvenance(t *testing.T) {
 		t.Errorf("the provenance is looked for as %q", got)
 	}
 }
+
+// Without knowing where the service keeps its data, every form of the verb
+// stops, and an install leaves the reason where Settings shows it.
+func TestCLIBlocked(t *testing.T) {
+	t.Parallel()
+	reason := errors.New("the settings cannot be read")
+	for name, args := range map[string]Args{
+		"install": {}, "scheduled": {Scheduled: true}, "after a boot": {Settle: true},
+		"mode": {ModeSet: true, Mode: ModeAutomatic}, "question": {Unfinished: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, _, _ := testCLI(t, t.TempDir())
+			writeSettingsFile(t, c.DataDir, `{"mode":"automatic","source":"github"}`)
+			c.Blocked = reason
+			c.updater = func(context.Context, string) (*Updater, error) {
+				t.Error("it went on to the update")
+				return nil, errors.New("unused")
+			}
+			if err := c.Run(t.Context(), args); !errors.Is(err, reason) || args.Unfinished != errors.Is(err, ErrCannotTell) {
+				t.Errorf("Run = %v, want the reason", err)
+			}
+			st, saved, err := LoadStatus(c.DataDir)
+			if err != nil || saved == (args.ModeSet || args.Unfinished) {
+				t.Fatalf("outcome saved = %v (%v)", saved, err)
+			}
+			if saved && (st.Outcome != OutcomeFailed || st.Error != reason.Error()) {
+				t.Errorf("outcome = %+v, want the reason", st)
+			}
+		})
+	}
+	t.Run("beside an update under way", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		under := Status{At: time.Now().UTC(), Outcome: OutcomeUnsettled, From: "1.0.0", To: "1.1.0"}
+		if err := SaveStatus(c.DataDir, under); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
+			t.Errorf("Run = %v, want the reason", err)
+		}
+		if st, _, err := LoadStatus(c.DataDir); err != nil || st != under {
+			t.Errorf("outcome = %+v, %v, want that of the update under way", st, err)
+		}
+	})
+	t.Run("while another run holds the lock", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended, err := u.holdRunning()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ended()
+		if err = c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
+			t.Errorf("Run = %v, want the reason", err)
+		}
+		if st, saved, err := LoadStatus(c.DataDir); err != nil || saved {
+			t.Errorf("outcome = %+v, %v, want none beside the other run", st, err)
+		}
+	})
+	t.Run("after a cut that nothing can finish", func(t *testing.T) {
+		t.Parallel()
+		c, _, _ := testCLI(t, t.TempDir())
+		c.Blocked = reason
+		note := leftoverNote + " the record is damaged"
+		if err := SaveStatus(c.DataDir, Status{At: time.Now().UTC(), Outcome: OutcomeFailed, From: "1.0.0", Error: note}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := c.Run(t.Context(), Args{Settle: true}); !errors.Is(err, reason) {
+				t.Errorf("Run = %v, want the reason", err)
+			}
+		}
+		if st, _, err := LoadStatus(c.DataDir); err != nil || st.Error != reason.Error()+"\n"+note {
+			t.Errorf("outcome = %+v, %v, want the reason and then the note", st, err)
+		}
+	})
+	c, _, _ := testCLI(t, filepath.Join(t.TempDir(), "missing"))
+	c.Blocked = reason
+	if err := c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
+		t.Errorf("Run = %v, want the reason", err)
+	}
+	if _, err := os.Stat(c.DataDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("it made the data directory: %v", err)
+	}
+}
