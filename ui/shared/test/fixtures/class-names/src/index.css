@@ -1,0 +1,7 @@
+.stack > * + * {
+  margin-top: 1rem;
+}
+.w-1\/2,
+.hover\:bg-\[\#fff\]:hover {
+  width: 50%;
+}

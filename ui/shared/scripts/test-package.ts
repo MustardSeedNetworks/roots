@@ -118,6 +118,7 @@ try {
     'test/DataTableTestUtils',
     'test/a11y',
     'test/browserStubs',
+    'test/classNames',
     'test/i18nMissingKeyGate',
     'test/i18nParity',
     'test/palette',
