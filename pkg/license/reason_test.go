@@ -73,6 +73,11 @@ func TestActivateCarriesTheReason(t *testing.T) {
 	if res.Success || res.Reason != license.ReasonWrongProduct || res.Hint == "" {
 		t.Errorf("Activate = %+v", res)
 	}
+	ended := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	res = m.Activate(signToken(t, priv, "testprod", "9001", "SER1", 2, ended.Unix()))
+	if res.Reason != license.ReasonExpired || !res.ExpiresAt.Equal(ended) {
+		t.Errorf("a key that ended: %+v", res)
+	}
 }
 
 func TestEveryReasonHasAHint(t *testing.T) {

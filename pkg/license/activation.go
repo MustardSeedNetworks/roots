@@ -58,11 +58,13 @@ type ActivationResult struct {
 	Message string `json:"message"`
 	// Reason and Hint are set when a key was rejected: the typed reason and
 	// the operator's next step.
-	Reason        Reason `json:"reason,omitempty"`
-	Hint          string `json:"hint,omitempty"`
-	Tier          int    `json:"tier,omitempty"`
-	DaysRemaining int    `json:"daysRemaining,omitempty"`
-	IsTrialMode   bool   `json:"isTrialMode"`
+	Reason Reason `json:"reason,omitempty"`
+	Hint   string `json:"hint,omitempty"`
+	// ExpiresAt is when the license ended, if Reason is [ReasonExpired].
+	ExpiresAt     time.Time `json:"expiresAt,omitzero"`
+	Tier          int       `json:"tier,omitempty"`
+	DaysRemaining int       `json:"daysRemaining,omitempty"`
+	IsTrialMode   bool      `json:"isTrialMode"`
 }
 
 // LoadStatus reports the standing of the persisted activation state. Every
@@ -330,11 +332,12 @@ func (m *Manager) StartTrial() *ActivationResult {
 
 	if m.state != nil && m.state.LicenseKey != "" {
 		return &ActivationResult{
-			Success: false,
-			Message: "This license has expired; a trial cannot replace it.",
-			Reason:  ReasonExpired,
-			Hint:    ReasonExpired.Hint(),
-			Tier:    tierInvalid,
+			Success:   false,
+			Message:   "This license has expired; a trial cannot replace it.",
+			Reason:    ReasonExpired,
+			Hint:      ReasonExpired.Hint(),
+			ExpiresAt: m.state.ExpiresAt,
+			Tier:      tierInvalid,
 		}
 	}
 
@@ -408,11 +411,12 @@ func (m *Manager) Activate(licenseKey string) *ActivationResult {
 	info := m.verifier.Validate(licenseKey)
 	if !info.Valid {
 		return &ActivationResult{
-			Success: false,
-			Message: info.ErrorMsg,
-			Reason:  info.Reason,
-			Hint:    info.Hint,
-			Tier:    tierInvalid,
+			Success:   false,
+			Message:   info.ErrorMsg,
+			Reason:    info.Reason,
+			Hint:      info.Hint,
+			ExpiresAt: info.ExpiresAt,
+			Tier:      tierInvalid,
 		}
 	}
 
