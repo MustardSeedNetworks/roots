@@ -196,7 +196,7 @@ export function AppSwitcher({
     // The minimum width sits here, not on the button: there it would become this
     // item's starting size, and the rail footer's other actions would lose their
     // share of the spare width to it.
-    <div ref={rootRef} className="relative flex min-w-9 shrink-0 grow">
+    <div ref={rootRef} className="relative flex min-w-10 shrink-0 grow">
       <Tooltip text={open ? undefined : label}>
         <button
           ref={triggerRef}

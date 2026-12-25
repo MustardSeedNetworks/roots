@@ -237,7 +237,7 @@ describe('RailFooter collapsed', () => {
     expect(screen.getByTestId('rail-help').parentElement?.parentElement?.className).toContain(
       'flex-col',
     );
-    expect(screen.getByTestId('rail-footer').className).toContain('px-2');
+    expect(screen.getByTestId('rail-footer').querySelector('.flex-col.mx-2')).toBeTruthy();
   });
 
   it('gives the collapsed slot a tooltip with its label and value', () => {
@@ -268,7 +268,7 @@ describe('RailFooter in the 390px drawer', () => {
     render(<RailFooter {...full()} variant="drawer" />);
     expect(screen.getByTestId('rail-footer').className).toContain('min-w-0');
     expect(screen.getByTestId('rail-help').className).toContain('grow');
-    expect(screen.getByTestId('rail-help').className).toContain('min-w-9');
+    expect(screen.getByTestId('rail-help').className).toContain('min-w-10');
     expect(screen.getByTestId('rail-product-slot').className).toContain('min-w-0');
     expect(screen.getByText('Mustard Seed Networks').className).toContain('truncate');
   });
@@ -397,7 +397,7 @@ describe('RailFooter touch targets', () => {
     ['collapsed rail', { collapsed: true }],
     ['expanded rail', { collapsed: false }],
     ['drawer', { collapsed: false, variant: 'drawer' as const }],
-  ])('keeps every action at least 24px high and the icon buttons 40px by 36px: %s', (_, props) => {
+  ])('keeps every action at least 24px high and the icon buttons 40px square: %s', (_, props) => {
     render(<RailFooter {...full()} {...props} />);
     for (const id of actionIds) {
       const button = screen.queryByTestId(id);
@@ -410,7 +410,7 @@ describe('RailFooter touch targets', () => {
       if (id !== 'rail-collapse') {
         expect(px(classes, 'h'), id).toBe(40);
         expect(px(classes, 'min-h'), id).toBe(40);
-        expect(px(classes, 'min-w'), id).toBe(36);
+        expect(px(classes, 'min-w'), id).toBe(40);
         expect(classes, id).toContain('shrink-0');
       }
     }
@@ -425,7 +425,7 @@ describe('RailFooter touch targets', () => {
 });
 
 describe('RailFooter apps', () => {
-  it('fits all five actions, equally spaced, in the 199px row of a 224px rail', async () => {
+  it('fits all five actions, equally wide and at least 40px, in the 215px row of a 224px rail', async () => {
     vi.useRealTimers();
     const load = () =>
       Promise.resolve({
@@ -434,16 +434,16 @@ describe('RailFooter apps', () => {
     render(<RailFooter {...full()} apps={{ label: 'Mustard Seed apps', load }} />);
     await act(async () => {});
 
-    const row = screen.getByTestId('rail-help').closest('div.flex.min-w-0') as HTMLElement;
+    const row = screen.getByTestId('rail-help').closest('div.flex.mx-1') as HTMLElement;
     const buttons = [...row.querySelectorAll('button')];
     expect(buttons).toHaveLength(5);
-    expect(row.className).toContain('gap-1');
+    expect(row.className).toContain('gap-0.75');
     // The flex items: the switcher's wrapper, then the four buttons.
     const [apps, ...actions] = buttons;
     const items = [apps?.parentElement?.closest('.grow'), ...actions];
     const widths = items.map((item) => Number(/min-w-(\d+)/.exec(item?.className ?? '')?.[1]) * 4);
-    const needed = widths.reduce((sum, width) => sum + width, 0) + 4 * (items.length - 1);
-    expect(needed).toBeLessThanOrEqual(199);
+    const needed = widths.reduce((sum, width) => sum + width, 0) + 3 * (items.length - 1);
+    expect(needed).toBeLessThanOrEqual(215);
     // Every item has one minimum and one growth factor. A minimum on the switcher's
     // button instead would raise its wrapper's starting size and take the spare width.
     expect(new Set(widths).size).toBe(1);
@@ -463,7 +463,7 @@ describe('RailFooter apps', () => {
     const apps = screen.getByTestId('rail-apps');
     expect(apps.getAttribute('aria-label')).toBe('Mustard Seed apps');
     expect(apps.className).toContain('h-10');
-    const row = apps.closest('div.flex.min-w-0.gap-1');
+    const row = apps.closest('div.flex.mx-1');
     expect(row?.querySelector('button')).toBe(apps);
 
     fireEvent.click(apps);
