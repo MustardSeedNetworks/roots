@@ -34,6 +34,9 @@ pre-commit install        # installs the pre-commit and pre-push hooks
 `pre-commit install` refuses to run when a global `core.hooksPath` is set. In that case the global hook
 must call `pre-commit hook-impl` for this config itself.
 
+The Go tests need umask 022. With 002, the default for `su` and on some Linux systems, the folders they make can be
+written by the group, and `pkg/securedir` refuses those.
+
 ## Releases
 
 release-please opens the release PR and arms it at most once a day: only
