@@ -289,15 +289,23 @@ func (m darwinMethod) Reapply(ctx context.Context, path string) error {
 // is down now can be back while its files and state are being replaced.
 func (m darwinMethod) Stop(ctx context.Context) error {
 	_, bootoutErr := m.run(ctx, "launchctl", "bootout", m.target)
+	if err := m.waitWhile(ctx, func(loaded, _ bool) bool { return loaded }); err != nil {
+		return errors.Join(err, bootoutErr)
+	}
+	return nil
+}
+
+// waitWhile returns once launchd's answer is no longer one to wait for.
+func (m darwinMethod) waitWhile(ctx context.Context, wait func(loaded, ending bool) bool) error {
 	deadline := time.Now().Add(darwinStopTimeout)
 	for {
-		loaded, err := m.loaded(ctx)
-		if err != nil || !loaded {
+		loaded, ending, err := m.state(ctx)
+		if err != nil || !wait(loaded, ending) {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(fmt.Errorf("launchd still runs %s after %s; once it has ended, load it again with"+
-				" `launchctl bootstrap system %s`", m.target, darwinStopTimeout, m.plist), bootoutErr)
+			return fmt.Errorf("launchd still runs %s after %s; once it has ended, load it again with"+
+				" `launchctl bootstrap system %s`", m.target, darwinStopTimeout, m.plist)
 		}
 		select {
 		case <-ctx.Done():
@@ -307,13 +315,24 @@ func (m darwinMethod) Stop(ctx context.Context) error {
 	}
 }
 
-// loaded reports whether launchd knows the daemon.
-func (m darwinMethod) loaded(ctx context.Context) (bool, error) {
+// state reports whether launchd knows the daemon, and whether it has told it to end.
+// Then it takes no order to start it, though kickstart says that it does, and one that
+// is being unloaded is gone once it has ended.
+func (m darwinMethod) state(ctx context.Context) (loaded, ending bool, err error) {
 	out, err := m.run(ctx, "launchctl", "print", m.target)
 	if err != nil && strings.Contains(string(out), "Could not find service") {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, false, err
+	}
+	for line := range strings.Lines(string(out)) {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "state = "); ok {
+			// The first is the daemon's own: SIGTERMed or SIGKILLed.
+			return true, strings.HasPrefix(value, "SIG"), nil
+		}
+	}
+	return true, false, nil
 }
 
 func (m darwinMethod) Down(ctx context.Context) (bool, error) {
@@ -328,7 +347,7 @@ func (m darwinMethod) Down(ctx context.Context) (bool, error) {
 			return false, disabledError(m.name, "sudo launchctl enable "+m.target)
 		}
 	}
-	loaded, err := m.loaded(ctx)
+	loaded, _, err := m.state(ctx)
 	return err == nil && !loaded, err
 }
 
@@ -342,9 +361,13 @@ func (m darwinMethod) Start(ctx context.Context) error {
 	return err
 }
 
-// load gives launchd the daemon, which starts it, unless launchd has it.
+// load gives launchd the daemon, which starts it, unless launchd has it and does not
+// let go of it.
 func (m darwinMethod) load(ctx context.Context) error {
-	loaded, err := m.loaded(ctx)
+	if err := m.waitWhile(ctx, func(_, ending bool) bool { return ending }); err != nil {
+		return err
+	}
+	loaded, _, err := m.state(ctx)
 	if err != nil || loaded {
 		return err
 	}
