@@ -246,7 +246,11 @@ func TestRestoreAccessRefusesWhatIsNotAFileOfItsOwn(t *testing.T) {
 		put  func(t *testing.T, file string) error
 		want error
 	}{
-		"second name":   {func(t *testing.T, file string) error { return os.Link(outside(t), file) }, ErrUnsafeAccess},
+		"second name": {func(t *testing.T, file string) error {
+			// A hard link stays on one drive, and the temp folder can be on another.
+			_, other := serviceDir(t, open)
+			return os.Link(other, file)
+		}, ErrUnsafeAccess},
 		"symbolic link": {func(t *testing.T, file string) error { return os.Symlink(outside(t), file) }, ErrReparsePoint},
 		"junction":      {func(t *testing.T, file string) error { makeJunction(t, file, t.TempDir()); return nil }, ErrReparsePoint},
 		"directory":     {func(_ *testing.T, file string) error { return os.Mkdir(file, 0o700) }, nil},
