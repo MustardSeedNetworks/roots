@@ -332,9 +332,13 @@ func TestServiceLifecycle(t *testing.T) {
 
 	refusing := s
 	open := t.TempDir()
-	advice := securedir.RepairAdvice(securedir.Verify(open, securedir.Options{}))
+	if out, grantErr := exec.CommandContext(t.Context(), "icacls", open, "/grant", "*S-1-1-0:F").CombinedOutput(); grantErr != nil {
+		t.Fatalf("let everybody write to %s: %v: %s", open, grantErr, out)
+	}
+	refusal := securedir.Verify(open, securedir.Options{})
+	advice := securedir.RepairAdvice(refusal)
 	if advice == "" {
-		t.Fatalf("%s is no folder a service refuses with advice; the test shows nothing", open)
+		t.Fatalf("Verify() of a folder everybody may write to = %v, want a refusal with advice", refusal)
 	}
 	refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"="+open)
 	// No recovery, so the SCM does not restart the refusal while this test
