@@ -72,14 +72,18 @@ func termAt(expiresAt, now time.Time) Term {
 	default:
 		return t
 	}
-	unit := "days"
-	if t.DaysRemaining == 1 {
-		unit = "day"
-	}
-	t.Message = fmt.Sprintf("The license ends on %s, in %d %s.",
-		expiresAt.UTC().Format(time.DateOnly), t.DaysRemaining, unit)
+	t.Message = fmt.Sprintf("The license ends on %s, in %s.",
+		expiresAt.UTC().Format(time.DateOnly), inDays(t.DaysRemaining))
 	t.Hint = ReasonExpired.Hint()
 	return t
+}
+
+// inDays names a count from daysBetween, which rounds up: 1 is the last 24 hours.
+func inDays(n int) string {
+	if n == 1 {
+		return "less than a day"
+	}
+	return fmt.Sprintf("%d days", n)
 }
 
 // TrialAvailable reports whether [Manager.StartTrial] would start a trial now,

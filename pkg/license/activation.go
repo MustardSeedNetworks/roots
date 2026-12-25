@@ -360,7 +360,7 @@ func (m *Manager) StartTrial() *ActivationResult {
 		}
 		return &ActivationResult{
 			Success:       true,
-			Message:       fmt.Sprintf("Trial active, days remaining: %d", remaining),
+			Message:       fmt.Sprintf("Trial active: %s remaining", inDays(remaining)),
 			Tier:          m.policy.TrialTier,
 			DaysRemaining: remaining,
 			IsTrialMode:   true,
