@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/stopreason"
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -61,7 +63,9 @@ func drive(t *testing.T, h handler, requests ...svc.Cmd) handlerResult {
 func running(run func(context.Context) error) handler {
 	return handler{
 		prepare: func() (func(context.Context) error, error) { return run, nil },
-		report:  func(error) {},
+		refused: func(error) {},
+		started: func() {},
+		ended:   func(error) {},
 	}
 }
 
@@ -108,7 +112,8 @@ func TestHandlerPrepareRefusalNeverReportsRunning(t *testing.T) {
 	refusal := errors.New("data directory is not private")
 	got := drive(t, handler{
 		prepare: func() (func(context.Context) error, error) { return nil, refusal },
-		report:  func(err error) { reported = err },
+		refused: func(err error) { reported = err },
+		started: func() { t.Error("a refused start counts as one that succeeded") },
 	})
 	if !slices.Equal(got.states, []svc.State{svc.StartPending}) {
 		t.Errorf("states = %v, want StartPending only", got.states)
@@ -118,6 +123,46 @@ func TestHandlerPrepareRefusalNeverReportsRunning(t *testing.T) {
 	}
 	if !errors.Is(reported, refusal) {
 		t.Errorf("reported %v, want the refusal", reported)
+	}
+}
+
+// A start that succeeds drops the reason of an earlier stop, so it has to come
+// before the reason of the next one, however soon that is.
+func TestHandlerSaysWhatToKeep(t *testing.T) {
+	t.Parallel()
+	gone := errors.New("port in use")
+	for name, tt := range map[string]struct {
+		run      func(context.Context) error
+		requests []svc.Cmd
+		want     []string
+	}{
+		"stops by itself": {func(context.Context) error { return gone }, nil, []string{"started", "ended: port in use"}},
+		"is stopped":      {untilCancelled, []svc.Cmd{svc.Stop}, []string{"started"}},
+		"shuts down":      {untilCancelled, []svc.Cmd{svc.Shutdown}, []string{"started"}},
+	} {
+		var got []string
+		h := running(tt.run)
+		h.started = func() { got = append(got, "started") }
+		h.ended = func(err error) { got = append(got, "ended: "+err.Error()) }
+		drive(t, h, tt.requests...)
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+func TestKeepingAReasonNeedsAService(t *testing.T) {
+	requireElevated(t)
+	name := fmt.Sprintf("RootsWinserviceNoService%d", os.Getpid())
+	if err := stopreason.Store(name, stopreason.Reason{At: time.Now(), Text: "x"}); !errors.Is(err, registry.ErrNotExist) {
+		t.Errorf("Store() without a service = %v, want ErrNotExist", err)
+	}
+	if err := stopreason.Clear(name); err != nil {
+		t.Errorf("Clear() without a service = %v", err)
+	}
+	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.QUERY_VALUE); err == nil {
+		_ = key.Close()
+		t.Error("Store() made a key for a service that is not registered")
 	}
 }
 
@@ -250,6 +295,7 @@ func TestRunFromConsoleIsNotAService(t *testing.T) {
 const (
 	helperNameEnv   = "WINSERVICE_TEST_NAME"
 	helperRefuseEnv = "WINSERVICE_TEST_REFUSE"
+	helperEndEnv    = "WINSERVICE_TEST_END"
 )
 
 // TestServiceHelper is the service TestServiceLifecycle registers: the SCM
@@ -264,11 +310,40 @@ func TestServiceHelper(t *testing.T) {
 		if dir := os.Getenv(helperRefuseEnv); dir != "" {
 			return nil, securedir.Verify(dir, securedir.Options{})
 		}
+		if why := os.Getenv(helperEndEnv); why != "" {
+			return func(context.Context) error { return errors.New(why) }, nil
+		}
 		return untilCancelled, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// nobodyElseWrites tries what would let an ordinary user change what is kept for
+// the service, which our own commands show to administrators.
+func nobodyElseWrites(t *testing.T, name string) {
+	windowstest.AsAnotherUser(t, func() {
+		for _, path := range []string{servicesKey + name, servicesKey + name + `\Parameters`} {
+			key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
+			if err != nil {
+				t.Errorf("open %s for reading as an ordinary user: %v", path, err)
+				continue
+			}
+			_ = key.Close()
+			for what, access := range map[string]uint32{
+				"set a value": registry.SET_VALUE, "add a key": registry.CREATE_SUB_KEY,
+				"remove it": windows.DELETE, "change its rights": windows.WRITE_DAC, "own it": windows.WRITE_OWNER,
+			} {
+				if key, err = registry.OpenKey(registry.LOCAL_MACHINE, path, access); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+					t.Errorf("an ordinary user may %s, %s: %v", what, path, err)
+				}
+				if err == nil {
+					_ = key.Close()
+				}
+			}
+		}
+	})
 }
 
 func requireElevated(t *testing.T) {
@@ -318,6 +393,19 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Fatalf("InstalledEnvironment() = %q, %v; want %q", env, err, s.Environment)
 	}
 	mustState(Stopped)
+	mustReason := func(want ...string) {
+		t.Helper()
+		got, err := s.StopReason()
+		if err != nil || len(want) == 0 && got != "" {
+			t.Fatalf("StopReason() = %q, %v; want %q", got, err, want)
+		}
+		for _, part := range want {
+			if !strings.Contains(got, part) {
+				t.Fatalf("StopReason() = %q, want it to have %q", got, part)
+			}
+		}
+	}
+	mustReason()
 	if err = s.Start(); err != nil {
 		t.Fatalf("Start() = %v", err)
 	}
@@ -348,8 +436,9 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Fatalf("Install() with a refusing environment = %v", err)
 	}
 	began := time.Now()
-	if err = refusing.Start(); err == nil || !strings.Contains(err.Error(), "stopped while starting") {
-		t.Fatalf("Start() of a refusing service = %v, want a stopped-while-starting error", err)
+	if err = refusing.Start(); err == nil || !strings.Contains(err.Error(), "stopped while starting at ") ||
+		!strings.Contains(err.Error(), advice) {
+		t.Fatalf("Start() of a refusing service = %v, want a stopped-while-starting error with the advice", err)
 	}
 	if elapsed := time.Since(began); elapsed > StateTimeout/2 {
 		t.Errorf("a refused start took %s to report", elapsed)
@@ -359,12 +448,50 @@ func TestServiceLifecycle(t *testing.T) {
 	if err != nil || !strings.Contains(string(entry), name+" refused to start: ") || !strings.Contains(string(entry), advice) {
 		t.Errorf("the event log has %q (%v), want the refusal and %q", entry, err, advice)
 	}
+	mustReason("refused to start: ", advice, "(exit code 1)")
+	t.Run("an ordinary user cannot change the reason", func(t *testing.T) { nobodyElseWrites(t, name) })
+
+	ending := refusing
+	ending.Environment = append(slices.Clone(s.Environment), helperEndEnv+"=port in use")
+	if _, err = ending.Install(); err != nil {
+		t.Fatalf("Install() with an ending environment = %v", err)
+	}
+	if err = ending.Start(); err != nil && !strings.Contains(err.Error(), "stopped by itself: port in use") {
+		t.Fatalf("Start() of a service that ends = %v", err)
+	}
+	if err = s.withService(func(h *mgr.Service) error { return waitForState(h.Query, Stopped, StateTimeout) }); err != nil {
+		t.Fatal(err)
+	}
+	mustReason("stopped by itself: port in use")
+
+	ending.Environment = s.Environment
+	if _, err = ending.Install(); err != nil {
+		t.Fatalf("Install() with a good environment = %v", err)
+	}
+	if err = s.Start(); err != nil {
+		t.Fatalf("Start() after a failure = %v", err)
+	}
+	mustReason()
+	if kept, readErr := stopreason.Read(name); readErr != nil || kept != (stopreason.Reason{}) {
+		t.Fatalf("a good start left %+v, %v", kept, readErr)
+	}
+	if err = s.Stop(); err != nil {
+		t.Fatalf("Stop() after a failure = %v", err)
+	}
+	mustReason()
+	if err = stopreason.Store(name, stopreason.Reason{At: time.Now(), Code: failureCode, Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	mustReason() // Another stop than the one that was asked for.
 
 	if err = s.Uninstall(); err != nil {
 		t.Fatalf("Uninstall() = %v", err)
 	}
 	if _, err = s.Status(); !errors.Is(err, ErrNotInstalled) {
 		t.Fatalf("Status() after Uninstall = %v, want ErrNotInstalled", err)
+	}
+	if kept, readErr := stopreason.Read(name); readErr != nil || kept != (stopreason.Reason{}) {
+		t.Fatalf("Uninstall() left the reason of a stop: %+v, %v", kept, readErr)
 	}
 	if env, err := InstalledEnvironment(name); err != nil || env != nil {
 		t.Fatalf("InstalledEnvironment() after Uninstall = %q, %v; want none", env, err)

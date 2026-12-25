@@ -18,6 +18,9 @@ func (Service) Stop() error { return ErrUnsupported }
 // Status is unavailable off Windows.
 func (Service) Status() (State, error) { return 0, ErrUnsupported }
 
+// StopReason is unavailable off Windows.
+func (Service) StopReason() (string, error) { return "", ErrUnsupported }
+
 // Uninstall is unavailable off Windows.
 func (Service) Uninstall() error { return ErrUnsupported }
 

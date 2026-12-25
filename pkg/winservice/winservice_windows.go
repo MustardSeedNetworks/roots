@@ -21,10 +21,18 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 const pollInterval = 250 * time.Millisecond
+
+// failureCode is the service's own exit code when it refused to start or stopped
+// by itself, the two that keep a reason. A crash and a stop that was asked for
+// have others.
+const failureCode = 1
+
+var errStoppedStarting = errors.New("winservice: the service stopped while starting")
 
 // Install registers the service, or repoints an existing registration at this
 // binary with every setting reapplied, so a reinstall from a newer release
@@ -83,13 +91,21 @@ func (s Service) Install() (created bool, err error) {
 }
 
 // Start starts the service and waits until it is running. A service that
-// stops while starting has refused to start, and that is reported at once.
+// stops while starting has refused to start, and that is reported at once with
+// the reason it gave.
 func (s Service) Start() error {
 	return s.withService(func(h *mgr.Service) error {
+		began := time.Now()
 		if err := h.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 			return fmt.Errorf("winservice: start service %s: %w", s.Name, err)
 		}
-		return waitForState(h.Query, Running, StateTimeout)
+		err := waitForState(h.Query, Running, StateTimeout)
+		if errors.Is(err, errStoppedStarting) {
+			if reason, readErr := stopreason.Read(s.Name); readErr == nil && reason.At.After(began) {
+				return fmt.Errorf("%w at %s", err, reason)
+			}
+		}
+		return err
 	})
 }
 
@@ -110,6 +126,33 @@ func (s Service) Status() (State, error) {
 		return nil
 	})
 	return state, err
+}
+
+// StopReason is why the service refused to start or stopped by itself, after the
+// local time of that, for the command that shows the service's status. It is
+// empty while the service is not stopped, after a stop that was asked for, and
+// when the service ended without a word, as in a crash.
+func (s Service) StopReason() (string, error) {
+	var text string
+	err := s.withService(func(h *mgr.Service) error {
+		st, err := h.Query()
+		if err != nil {
+			return fmt.Errorf("winservice: query service %s: %w", s.Name, err)
+		}
+		if State(st.State) != Stopped || st.Win32ExitCode != uint32(windows.ERROR_SERVICE_SPECIFIC_ERROR) ||
+			st.ServiceSpecificExitCode != failureCode {
+			return nil
+		}
+		reason, err := stopreason.Read(s.Name)
+		if err != nil {
+			return fmt.Errorf("winservice: read why service %s stopped: %w", s.Name, err)
+		}
+		if reason.Text != "" {
+			text = reason.String()
+		}
+		return nil
+	})
+	return text, err
 }
 
 // Uninstall stops the service and removes its registration, its event log source
@@ -165,12 +208,15 @@ func (s Service) waitGone(timeout time.Duration) error {
 // refusal fails the [Service.Start] that asked for it instead of reporting
 // success and dying a moment later. A refusal is written to the Application
 // event log under the service's name, as the product's own log may not exist
-// yet, with what [securedir.RepairAdvice] says about it. prepare returns the
+// yet, with what [securedir.RepairAdvice] says about it. [Service.Start] and
+// [Service.StopReason] show it from the service's key in the registry, which
+// every local user can read, so it must hold no secrets. prepare returns the
 // function that serves until its context is cancelled by a stop or shutdown
 // request.
 //
 // If that function returns before a stop was requested, the service stops
-// with a failure exit code, which is what lets [Recovery] restart it.
+// with a failure exit code, which is what lets [Recovery] restart it, and its
+// error is kept for [Service.StopReason]. The next start that succeeds drops it.
 func (s Service) Run(prepare func() (run func(context.Context) error, err error)) error {
 	inService, err := svc.IsWindowsService()
 	if err != nil {
@@ -179,20 +225,44 @@ func (s Service) Run(prepare func() (run func(context.Context) error, err error)
 	if !inService {
 		return ErrNotService
 	}
-	return svc.Run(s.Name, handler{prepare: prepare, report: s.reportEvent})
+	return svc.Run(s.Name, handler{
+		prepare: prepare, refused: s.reportRefusal, started: s.forgetStopReason, ended: s.keepEnd,
+	})
 }
 
-func (s Service) reportEvent(cause error) {
+func (s Service) reportRefusal(cause error) {
+	message := "refused to start: " + cause.Error()
+	if advice := securedir.RepairAdvice(cause); advice != "" {
+		message += "\n" + advice
+	}
+	s.keepStopReason(message)
 	log, err := eventlog.Open(s.Name)
 	if err != nil {
 		return
 	}
 	defer func() { _ = log.Close() }()
-	message := s.Name + " refused to start: " + cause.Error()
-	if advice := securedir.RepairAdvice(cause); advice != "" {
-		message += "\n" + advice
+	_ = log.Error(1, s.Name+" "+message)
+}
+
+func (s Service) keepEnd(cause error) {
+	if cause == nil {
+		cause = errors.New("it gave no reason")
 	}
-	_ = log.Error(1, message)
+	s.keepStopReason("stopped by itself: " + cause.Error())
+}
+
+// keepStopReason and forgetStopReason only log what goes wrong: the service must
+// start and stop without them.
+func (s Service) keepStopReason(text string) {
+	if err := stopreason.Store(s.Name, stopreason.Reason{At: time.Now(), Code: failureCode, Text: text}); err != nil {
+		slog.Warn("the reason of the stop could not be kept", "error", err)
+	}
+}
+
+func (s Service) forgetStopReason() {
+	if err := stopreason.Clear(s.Name); err != nil {
+		slog.Warn("the reason of an earlier stop could not be removed", "error", err)
+	}
 }
 
 // executable is the running binary's real path, refused unless it is inside
@@ -360,7 +430,7 @@ func waitForState(query func() (svc.Status, error), want State, timeout time.Dur
 		case got == want:
 			return nil
 		case got == Stopped:
-			return errors.New("winservice: the service stopped while starting")
+			return errStoppedStarting
 		case time.Now().After(deadline):
 			return fmt.Errorf("winservice: timed out after %s in state %s, wanted %s", timeout, got, want)
 		}
@@ -372,7 +442,10 @@ func waitForState(query func() (svc.Status, error), want State, timeout time.Dur
 // loop.
 type handler struct {
 	prepare func() (func(context.Context) error, error)
-	report  func(error)
+	// refused gets why prepare failed, and ended what run returned with before a
+	// stop was asked for. started is called in between, when prepare succeeded.
+	refused, ended func(error)
+	started        func()
 }
 
 // Execute implements svc.Handler.
@@ -382,10 +455,11 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 
 	run, err := h.prepare()
 	if err != nil {
-		h.report(err)
-		return true, 1
+		h.refused(err)
+		return true, failureCode
 	}
 
+	h.started()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -398,7 +472,8 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 			// Nothing asked it to stop, so it failed; the failure code is what
 			// the recovery actions act on.
 			slog.Error("service run function returned before a stop was requested", "error", err)
-			return true, 1
+			h.ended(err)
+			return true, failureCode
 		case req := <-requests:
 			switch req.Cmd {
 			case svc.Interrogate:
