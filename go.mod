@@ -7,6 +7,7 @@ go 1.27.5
 retract v0.28.0
 
 require (
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/mdlayher/genetlink v1.4.0
