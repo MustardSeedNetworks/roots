@@ -77,13 +77,13 @@ func (r Reason) Hint() string {
 	case ReasonMalformed:
 		return "Paste the whole key exactly as issued: it starts with MSN1. and contains two dots, with no spaces or line breaks."
 	case ReasonBadSignature:
-		return "Copy the key again from your license email. If it still fails, contact support with the key."
+		return "Copy the key again from your license email. If it still fails, contact support and name your order. Do not send the key."
 	case ReasonUnsupportedVersion, ReasonUnknownTier:
 		return "Upgrade to the current release, then activate the key again."
 	case ReasonWrongProduct:
 		return "Use the key issued for this product; each product has its own key."
 	case ReasonCodeMismatch:
-		return "Contact support with the key: it was issued incorrectly and needs replacing."
+		return "Contact support and name your order: the key was issued incorrectly and needs replacing. Do not send the key."
 	case ReasonExpired:
 		return "To renew, contact Mustard Seed Networks, then enter the new key here."
 	case ReasonWithdrawn:
@@ -93,9 +93,9 @@ func (r Reason) Hint() string {
 	case ReasonWrongDevice:
 		return "Enter your license key again."
 	case ReasonNoMachineID:
-		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, delete " + machineIDPath +
-			" and run `dbus-uuidgen --ensure=" + machineIDPath + "`. For a container, keep the output of " +
-			"`systemd-id128 new` in a file of its own and mount it at " + machineIDPath +
+		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, run `dbus-uuidgen --ensure=" +
+			machineIDPath + "`, and only if that file is empty or not valid, delete it first. For a container, keep " +
+			"the output of `systemd-id128 new` in a file of its own and mount it at " + machineIDPath +
 			". Then restart the service."
 	case ReasonMachineIDUnreadable:
 		return "Run `chmod 444 " + machineIDPath + "` as root, then restart the service."
