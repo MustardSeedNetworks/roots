@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -177,24 +178,66 @@ func TestRollbackIgnoresAKeptEntryInAnOldCopy(t *testing.T) {
 	}
 }
 
-func TestAKeptEntryThatIsALinkIsRefused(t *testing.T) {
+// An operator can keep an entry elsewhere, such as on another disk, with a link in its
+// place. The link stays theirs through an update and a rollback, and what it leads to is
+// neither copied nor put back.
+func TestAKeptEntryThatIsALinkStays(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a Windows data directory is a securedir tree, which holds no links")
 	}
-	f := keeping(t)
-	notes := filepath.Join(f.dataDir, "notes.txt")
-	if err := errors.Join(os.Remove(notes), os.Symlink("widget.db", notes)); err != nil {
-		t.Fatal(err)
+	ways := map[string]func(*update.Updater){
+		"swapped": func(*update.Updater) {}, "one by one": update.SetOneByOne, "no exchange": update.SetNoExchange,
 	}
-	requestRollback(t, f.dataDir)
-	if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "is a link") {
-		t.Fatalf("Run = %v, want the link refused", err)
-	}
-	if want := []string{"stop", "start"}; !slices.Equal(f.method.calls, want) {
-		t.Errorf("calls = %v, want %v", f.method.calls, want)
-	}
-	if got := f.read(t, "widget.db"); got != "migrated" {
-		t.Errorf("widget.db = %q; the refused rollback changed the state", got)
+	for name, way := range ways {
+		for _, since := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, made after the update %v", name, since), func(t *testing.T) {
+				f := beforeUpdate(t)
+				way(f.updater)
+				elsewhere := t.TempDir()
+				link := func() {
+					for _, kept := range []string{"lists", "notes.txt"} {
+						in, out := filepath.Join(f.dataDir, kept), filepath.Join(elsewhere, kept)
+						if err := errors.Join(os.Rename(in, out), os.Symlink(out, in)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				linked := func(when, want string) {
+					t.Helper()
+					for kept, file := range map[string]string{"lists": "lists/list.json", "notes.txt": "notes.txt"} {
+						if to, err := os.Readlink(filepath.Join(f.dataDir, kept)); err != nil || to != filepath.Join(elsewhere, kept) {
+							t.Errorf("%s, %s leads to %q (%v)", when, kept, to, err)
+						}
+						if got := f.read(t, filepath.FromSlash(file)); got != want {
+							t.Errorf("%s, %s = %q, want %q", when, file, got, want)
+						}
+					}
+				}
+				if !since {
+					link()
+				}
+				if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+					t.Fatalf("the update = %q, %v", got, err)
+				}
+				if since {
+					link()
+				}
+				linked("after the update", "old")
+				for file, body := range newerState() {
+					writeFile(t, filepath.Join(f.dataDir, filepath.FromSlash(file)), body)
+				}
+
+				f.updater.Running = "0.29.0"
+				requestRollback(t, f.dataDir)
+				if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+					t.Fatalf("the rollback = %q, %v", got, err)
+				}
+				linked("after the rollback", "new")
+				if got := f.read(t, filepath.Join("auth", "account")); got != "old" {
+					t.Errorf("auth/account = %q, want the state from before the update", got)
+				}
+			})
+		}
 	}
 }
 

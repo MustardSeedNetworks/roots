@@ -5,7 +5,6 @@ package update
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -26,8 +25,7 @@ import (
 
 // CopyState copies the data directory src to dst, which must not exist,
 // keeping modes, ownership, access control and symlinks. The entries of src
-// named in leaveOut are not copied ([Product.KeepOnRollback]); one that is a
-// link is refused.
+// named in leaveOut are not copied ([Product.KeepOnRollback]).
 func CopyState(src, dst string, leaveOut ...string) error {
 	return copyState(src, dst, leaveOut, func() {})
 }
@@ -42,11 +40,6 @@ func copyState(src, dst string, leaveOut []string, step func()) error {
 	info, err := srcRoot.Lstat(".")
 	if err != nil {
 		return err
-	}
-	for _, name := range leaveOut {
-		if entry, statErr := srcRoot.Lstat(name); statErr == nil && isLink(entry.Mode()) {
-			return fmt.Errorf("%s in the data directory is a link, not the product's own file", name)
-		}
 	}
 	if err = makeStateDir(srcRoot, dst, info.Mode().Perm()); err != nil {
 		return err
@@ -132,6 +125,3 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	}
 	return errors.Join(err, out.Close())
 }
-
-// isLink reports a symbolic link or, on Windows, any other reparse point.
-func isLink(mode fs.FileMode) bool { return mode&(fs.ModeSymlink|fs.ModeIrregular) != 0 }
