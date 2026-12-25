@@ -8,6 +8,8 @@ issues:
 
 run:
   timeout: 5m
+  # Several worktrees lint on one machine at the same time.
+  allow-parallel-runners: true
 
 linters:
   default: standard
