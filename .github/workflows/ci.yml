@@ -278,7 +278,7 @@ jobs:
     runs-on: macos-latest
     needs: [changes]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci_infra == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -291,7 +291,8 @@ jobs:
       # The external _test packages pull the darwin implementations into
       # linked test binaries, so this covers both. The tests are pure decoding,
       # so the runner needs no radio and no Location Services or Bluetooth grant.
-      - run: go test -race ./...
+      # pkg/update has taken over 5 of the 10 minutes go test gives a package.
+      - run: go test -race -timeout 20m ./...
       # macos-latest is arm64; products importing roots still ship a
       # darwin/amd64 slice. Xcode carries both, so link that one too.
       - name: Link darwin/amd64
@@ -355,10 +356,14 @@ jobs:
       - uses: MustardSeedNetworks/.github/.github/actions/setup-go@32773218b1b0fb34f37cc375056677ed3f83788c # v1.39.0
       - name: Install QEMU
         if: matrix.host == 'vm'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
-          sudo chmod 666 /dev/kvm
+        timeout-minutes: 22
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@32773218b1b0fb34f37cc375056677ed3f83788c # v1.39.0
+        with:
+          packages: qemu-system-x86 qemu-utils cloud-image-utils
+          no-install-recommends: 'true'
+      - name: Let the test use KVM
+        if: matrix.host == 'vm'
+        run: sudo chmod 666 /dev/kvm
       - env:
           ENGINE: sudo podman
           HOST: ${{ matrix.host }}
