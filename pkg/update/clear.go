@@ -3,6 +3,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,8 +38,9 @@ func markDisposable(work string, a attempt) error {
 
 // clearDisposable removes the folders that earlier runs were cut off in and that
 // nothing needs. It names the ones it cannot be sure of and leaves them. The
-// caller holds [Updater.holdRunning], so no run is using any of them.
-func (u *Updater) clearDisposable() {
+// caller holds [Updater.holdRunning], so no run is using any of them. If one of the
+// runs had stopped the service, start starts it first; a folder stays until it has.
+func (u *Updater) clearDisposable(ctx context.Context, start func(context.Context) error) {
 	entries, err := os.ReadDir(u.place)
 	if err != nil {
 		u.log().Warn("what earlier updates left could not be looked for",
@@ -61,6 +63,14 @@ func (u *Updater) clearDisposable() {
 		if !disposable {
 			continue
 		}
+		if u.wantsRestart(dir) {
+			if err = start(ctx); err != nil {
+				u.log().Error("an update that was cut off had stopped the service, and it does not start",
+					"event", "update.restart_failed", "error", err)
+				continue
+			}
+			u.log().Info("started the service, which an update that was cut off had stopped", "event", "update.restarted")
+		}
 		if err = removeDisposable(dir, u.DataDirTrust); err != nil {
 			u.log().Warn("what an earlier update left could not be removed",
 				"event", "update.leftover_not_removed", "folder", dir, "error", err)
@@ -68,6 +78,13 @@ func (u *Updater) clearDisposable() {
 		}
 		u.log().Info("removed what an earlier update left", "event", "update.leftover_removed", "folder", dir)
 	}
+}
+
+// wantsRestart reports whether the update of the disposable folder dir was cut off
+// with the service stopped, or about to be.
+func (u *Updater) wantsRestart(dir string) bool {
+	var a attempt
+	return readPrivate(dir, disposableName, u.DataDirTrust, &a) == nil && a.Restart
 }
 
 var (

@@ -67,6 +67,12 @@ const (
 	forwardStateName = "forward"
 )
 
+// askedMark is what askedName holds.
+type askedMark struct {
+	// Down is a service that was stopped before the rollback.
+	Down bool `json:"down,omitempty"`
+}
+
 // ErrNoRollbackPoint reports a rollback asked for when no update this verb
 // installed can be undone: none was kept, it was used, or the running version
 // is not the one it replaced.
@@ -232,6 +238,11 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {
+		var asked askedMark
+		if err := readPrivate(dir, askedName, u.DataDirTrust, &asked); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.WarnContext(ctx, "whether the service was stopped before is not known", "event", "update.asked_unread", "error", err)
+		}
+		u.down = asked.Down
 		u.resumeService(ctx, log, dir)
 	}
 	if u.revertCutShort() && u.installedSince(point, running) {
@@ -450,6 +461,7 @@ func (u *Updater) goForward(
 		return errors.Join(cause, err)
 	}
 	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
+	u.stopAgain(ctx, log)
 	if !moved {
 		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
@@ -500,14 +512,23 @@ func (u *Updater) prepareRevert(
 		}
 	}
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
-	if err = atomicfile.WriteFile(filepath.Join(dir, askedName), []byte("{}\n"), 0o600); err != nil {
-		return "", "", err
+	if !u.revertCutShort() {
+		if u.down, err = u.Method.Down(ctx); err != nil {
+			return "", "", err
+		}
+		asked, encodeErr := json.Marshal(askedMark{Down: u.down})
+		if encodeErr != nil {
+			return "", "", encodeErr
+		}
+		if err = atomicfile.WriteFile(filepath.Join(dir, askedName), asked, 0o600); err != nil {
+			return "", "", err
+		}
+		u.step()
 	}
-	u.step()
 
 	ctx = context.WithoutCancel(ctx)
 	if err = u.stop(ctx); err != nil {
-		return "", "", fmt.Errorf("stop the service: %w", err)
+		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startAgain(ctx))
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
@@ -517,7 +538,7 @@ func (u *Updater) prepareRevert(
 		err = u.keepCurrentState(dir)
 	}
 	if err != nil {
-		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.Method.Start(ctx))
+		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startAgain(ctx))
 	}
 	return previous, next, nil
 }

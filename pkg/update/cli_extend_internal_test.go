@@ -23,6 +23,7 @@ func (i plainInstall) Apply(context.Context, string) error   { return i.fail }
 func (plainInstall) Reapply(context.Context, string) error   { return nil }
 func (plainInstall) Stop(context.Context) error              { return nil }
 func (plainInstall) Start(context.Context) error             { return nil }
+func (plainInstall) Down(context.Context) (bool, error)      { return false, nil }
 func (plainInstall) Restarts(context.Context) (int, error)   { return 0, nil }
 func (plainInstall) Verify(string, string, string) error     { return nil }
 func (plainInstall) Fetch(_ context.Context, _ release.Source, _, asset, dir string) (string, error) {

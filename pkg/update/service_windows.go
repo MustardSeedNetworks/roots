@@ -28,6 +28,7 @@ type serviceHandle interface {
 	Query() (svc.Status, error)
 	Control(c svc.Cmd) (svc.Status, error)
 	Start(args ...string) error
+	Config() (mgr.Config, error)
 }
 
 // scmService drives the product's service through the service control manager.
@@ -42,10 +43,8 @@ type scmService struct {
 	// environment is what the service had at the first Stop. A package that
 	// registers the service again drops it, so Start puts it back.
 	environment []string
-	// stopped records that Stop took a running service down, so Start brings
-	// back only what the update stopped: a service the operator left stopped
-	// stays stopped.
-	stopped bool
+	// known records that there was a service before anything was installed.
+	known bool
 }
 
 func newServiceController(name string) serviceController {
@@ -92,6 +91,7 @@ func (c *scmService) Stop(ctx context.Context) error {
 		return err
 	}
 	defer closeFn()
+	c.known = true
 	if c.environment == nil {
 		if c.environment, err = c.readEnvironment(); err != nil {
 			return err
@@ -105,7 +105,7 @@ func (c *scmService) Environment() []string { return c.environment }
 // Resume keeps an environment the service has now: a package leaves none, so an
 // operator set it after the run was cut short.
 func (c *scmService) Resume(environment []string) {
-	c.stopped = true
+	c.known = true
 	c.environment = environment
 	if current, err := c.readEnvironment(); err == nil && len(current) > 0 {
 		c.environment = current
@@ -123,16 +123,40 @@ func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
 	if _, err = handle.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 		return fmt.Errorf("stop service: %w", err)
 	}
-	if err = waitForState(ctx, c.name, handle, svc.Stopped); err != nil {
-		return err
+	return waitForState(ctx, c.name, handle, svc.Stopped)
+}
+
+// Down takes a service that ended with an error for one that has failed, and one
+// that Windows is still to start after a boot for one that runs.
+func (c *scmService) Down() (bool, error) {
+	handle, closeFn, err := c.open()
+	if err != nil || handle == nil {
+		return false, err
 	}
-	c.stopped = true
-	return nil
+	defer closeFn()
+	config, err := handle.Config()
+	if err != nil {
+		return false, fmt.Errorf("read the settings of service %s: %w", c.name, err)
+	}
+	if config.StartType == mgr.StartDisabled {
+		return false, c.disabled()
+	}
+	st, err := handle.Query()
+	if err != nil {
+		return false, fmt.Errorf("query service: %w", err)
+	}
+	ended := windows.Errno(st.Win32ExitCode)
+	return st.State == svc.Stopped && (ended == windows.ERROR_SUCCESS ||
+		ended == windows.ERROR_SERVICE_NEVER_STARTED && config.StartType != mgr.StartAutomatic), nil
+}
+
+func (c *scmService) disabled() error {
+	return disabledError(c.name, "sc.exe config "+c.name+" start= auto")
 }
 
 func (c *scmService) Start(ctx context.Context) error {
 	handle, closeFn, err := c.open()
-	if err == nil && handle == nil && c.stopped {
+	if err == nil && handle == nil && c.known {
 		err = fmt.Errorf("service %s is not installed any more", c.name) // cut off between two packages
 	}
 	if err != nil || handle == nil {
@@ -142,17 +166,12 @@ func (c *scmService) Start(ctx context.Context) error {
 	if err = c.restoreEnvironment(ctx, handle); err != nil {
 		return err
 	}
-	if !c.stopped {
-		return nil
-	}
-	if err = handle.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+	if err = handle.Start(); errors.Is(err, windows.ERROR_SERVICE_DISABLED) {
+		return c.disabled()
+	} else if err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("start service: %w", err)
 	}
-	if err = waitForState(ctx, c.name, handle, svc.Running); err != nil {
-		return err
-	}
-	c.stopped = false
-	return nil
+	return waitForState(ctx, c.name, handle, svc.Running)
 }
 
 // restoreEnvironment gives the service the environment it had at the first

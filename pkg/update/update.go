@@ -192,6 +192,9 @@ type Updater struct {
 	// stopped records that this run stopped the service, or that one that was
 	// cut off may have.
 	stopped bool
+	// down says that somebody had stopped the service before this update or rollback,
+	// or before the one that is being finished.
+	down bool
 	// to is the release this run is about to install, or to settle an update to.
 	to string
 	// answered records that a release answered in this run.
@@ -216,7 +219,8 @@ func (u *Updater) log() *slog.Logger {
 // the kept rollback point instead and makes no network request. An automatic
 // run, or the request one left behind ([TriggerAutomatic]), that finds only
 // the release an administrator rolled back, or one that is held since its update
-// was undone, returns ErrHeld.
+// was undone, returns ErrHeld. While the service is stopped such a run returns
+// [ErrServiceStopped].
 //
 // The version and hold checks come before the run lock, which only an install
 // needs: a product with nothing to install reports ErrNotNewer or ErrHeld
@@ -245,7 +249,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
-		u.clearDisposable()
+		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error { return u.Method.Start(ctx) })
 	}
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
@@ -263,7 +267,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		var err error
 		tgt, err = u.resolve(ctx)
 		if err == nil && (!waiting || pending.Trigger == TriggerAutomatic) {
-			err = u.checkHold(ctx, tgt.to)
+			err = u.checkAutomatic(ctx, tgt.to)
 		}
 		if err != nil {
 			// This attempt answers the request, whatever its outcome.
@@ -344,7 +348,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	from, to := tgt.from, tgt.to
 	if !requested || req.Trigger == TriggerAutomatic {
-		if err = u.checkHold(ctx, to); err != nil {
+		if err = u.checkAutomatic(ctx, to); err != nil {
 			return "", err
 		}
 	}
@@ -360,6 +364,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	// Before the download, which an automatic update would repeat every day.
 	if err = u.checkServiceDirs(ctx); err != nil {
+		return "", err
+	}
+	if _, err = u.Method.Down(ctx); err != nil {
 		return "", err
 	}
 	work, err = u.stagingDir(attempt{From: from, To: to})
@@ -378,10 +385,18 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	// deadline.
 	ctx = context.WithoutCancel(ctx)
 
+	if u.down, err = u.Method.Down(ctx); err != nil {
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
+	}
+	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
+	if err = markDisposable(work, a); err != nil {
+		return "", errors.Join(fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust))
+	}
+	u.step()
 	takeBack := u.begin(ctx, to)
 	if err = u.stop(ctx); err != nil {
 		takeBack()
-		return "", errors.Join(fmt.Errorf("stop the service: %w", err), removeDisposable(work, u.DataDirTrust))
+		return "", errors.Join(fmt.Errorf("stop the service: %w", err), u.abandon(ctx, work))
 	}
 	state := filepath.Join(work, stateName)
 	copied := u.copied
@@ -390,23 +405,21 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
 		takeBack()
-		return "", errors.Join(
-			fmt.Errorf("copy the state directory: %w", err), removeDisposable(work, u.DataDirTrust), u.Method.Start(ctx))
+		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.abandon(ctx, work))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
-	if err = u.markAttempt(work, attempt{From: from, To: to}); err == nil {
+	if err = u.markAttempt(work, a); err == nil {
 		err = u.saveService(work)
 	}
 	if err != nil {
 		takeBack()
-		return "", errors.Join(
-			fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust), u.Method.Start(ctx))
+		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
 	}
 	failed := u.markLog(ctx)
 	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
-		return "", u.undoFailed(ctx, log, work, previous, attempt{From: from, To: to}, err, failed())
+		return "", u.undoFailed(ctx, log, work, previous, a, err, failed())
 	}
-	return to, u.installed(ctx, log, work, attempt{From: from, To: to})
+	return to, u.installed(ctx, log, work, a)
 }
 
 // refuseWaiting returns cause. If a rollback waits, it drops that and says so.
@@ -465,6 +478,7 @@ func (u *Updater) undoFailed(
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
+	u.stopAgain(ctx, log)
 	outcome = errors.Join(outcome, u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	u.keepLog(ctx, written)
 	return outcome
@@ -476,13 +490,66 @@ func (u *Updater) stop(ctx context.Context) error {
 	return u.Method.Stop(ctx)
 }
 
+// checkAutomatic refuses an install that nobody asked for: one of a release that is
+// held, and one that would start a service that somebody has stopped.
+func (u *Updater) checkAutomatic(ctx context.Context, to string) error {
+	if err := u.checkHold(ctx, to); err != nil {
+		return err
+	}
+	return u.checkStopped(ctx)
+}
+
+func (u *Updater) checkStopped(ctx context.Context) error {
+	down, err := u.Method.Down(ctx)
+	switch {
+	case down:
+		return ErrServiceStopped
+	case errors.Is(err, ErrServiceDisabled):
+		return fmt.Errorf("%w: %w", ErrServiceStopped, err)
+	default:
+		return err
+	}
+}
+
+// abandon ends an update that has changed nothing. Its folder stays until the service
+// runs again, so that otherwise the next run starts it.
+func (u *Updater) abandon(ctx context.Context, work string) error {
+	if err := u.startAgain(ctx); err != nil {
+		return fmt.Errorf("start the service: %w", err)
+	}
+	return removeDisposable(work, u.DataDirTrust)
+}
+
+// startAgain starts the service of a run that has changed nothing, unless it was
+// stopped before.
+func (u *Updater) startAgain(ctx context.Context) error {
+	if u.down {
+		return nil
+	}
+	return u.Method.Start(ctx)
+}
+
+// stopAgain ends an undoing: a service that was down before stays down. The release
+// that is back had to start to show that it runs.
+func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
+	if !u.down {
+		return
+	}
+	if err := u.Method.Stop(ctx); err != nil {
+		log.WarnContext(ctx, "the service was stopped before, and could not be stopped again",
+			"event", "update.stop_failed", "error", err)
+		return
+	}
+	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
+}
+
 // loadAgain ends every run that stopped the service, or found it stopped by one
 // that was cut off. Where stopping takes the service away from the service
 // manager, a run that failed before it started one would leave it unknown there
 // until the next boot. Starting it is what that boot would do.
 func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	method, ok := u.Method.(interface{ load(context.Context) error })
-	if !ok || !u.stopped {
+	if !ok || !u.stopped || u.down {
 		return
 	}
 	if err := method.load(context.WithoutCancel(ctx)); err != nil {

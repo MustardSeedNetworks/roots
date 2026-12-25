@@ -98,7 +98,7 @@ func TestTheSecondCutInARowHolds(t *testing.T) {
 				t.Errorf("shown %+v", got)
 			}
 			f.method.calls = nil
-			if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || len(f.method.calls) != 0 {
+			if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || f.replacedSomething() {
 				t.Errorf("the run after two cuts = %v with calls %v, want ErrHeld", err, f.method.calls)
 			}
 			install(t, f, "0.29.0")
