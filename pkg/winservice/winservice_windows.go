@@ -243,7 +243,7 @@ func (s Service) configure(h *mgr.Service) error {
 	}
 
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE,
-		`SYSTEM\CurrentControlSet\Services\`+s.Name, registry.SET_VALUE)
+		servicesKey+s.Name, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("winservice: open service registry key: %w", err)
 	}
@@ -409,4 +409,20 @@ func awaitShutdown(done <-chan error) {
 	case <-time.After(StateTimeout):
 		slog.Error("service did not shut down in time", "timeout", StateTimeout.String())
 	}
+}
+
+func installedEnvironment(name string) ([]string, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = key.Close() }()
+	env, _, err := key.GetStringsValue("Environment")
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
+	}
+	return env, err
 }

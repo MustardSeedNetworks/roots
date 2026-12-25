@@ -113,6 +113,39 @@ func (s Service) validate() error {
 	return nil
 }
 
+// InstalledEnvironment returns the environment that the service called name was
+// given for itself, by [Service.Install] or by an administrator, as KEY=value
+// entries. Windows passes it to the service's process alone, so another program
+// that works on the service's files, such as its update, has to ask for it.
+//
+// Without such a service, or without an environment of its own, it is empty. An
+// error means that there may be settings which could not be read; acting on the
+// defaults then could reach the wrong files. Off Windows it is always empty.
+func InstalledEnvironment(name string) ([]string, error) {
+	env, err := installedEnvironment(name)
+	if err != nil {
+		return nil, fmt.Errorf("read the settings of the %s service, the value Environment in %s: %w. "+
+			"Run the command in PowerShell as administrator. If it fails there too, "+
+			"correct that value, a list of KEY=value lines (REG_MULTI_SZ), or remove it",
+			name, `HKLM\`+servicesKey+name, err)
+	}
+	return env, nil
+}
+
+// servicesKey is where the SCM keeps its services, below HKEY_LOCAL_MACHINE.
+const servicesKey = `SYSTEM\CurrentControlSet\Services\`
+
+// Setting returns the value of key in env, or "" when it has none. Windows does
+// not tell the case of a name apart.
+func Setting(env []string, key string) string {
+	for _, kv := range env {
+		if name, value, ok := strings.Cut(kv, "="); ok && strings.EqualFold(name, key) {
+			return value
+		}
+	}
+	return ""
+}
+
 // within reports whether path is strictly inside root. filepath.Rel compares
 // case-insensitively on Windows and, unlike a prefix test, rejects a sibling
 // such as root + "evil".
