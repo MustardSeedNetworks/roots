@@ -48,6 +48,9 @@ type attempt struct {
 	To   string `json:"to"`
 	// Down is a service that was stopped before the update.
 	Down bool `json:"down,omitempty"`
+	// Restart is a service that ran and that the update stops next, or has stopped.
+	// Whoever finds the update cut off starts it again.
+	Restart bool `json:"restart,omitempty"`
 }
 
 // restoredMark is what restoredName holds.
@@ -216,7 +219,7 @@ func (u *Updater) endWork(ctx context.Context, log *slog.Logger, work, running s
 	if closed == nil {
 		u.keepForRepair(ctx, log, filepath.Join(work, running), running)
 	}
-	return errors.Join(closed, discard(work, moved))
+	return errors.Join(closed, u.discard(work, moved))
 }
 
 // errUpdateCutShort is the failure of an update whose own went with the run
@@ -241,18 +244,19 @@ func syncDirs(paths ...string) error {
 
 func (u *Updater) stagingPrefix() string { return "." + u.Product.Name + "-update-" }
 
-// markAttempt records a in work. From here until the mark is removed, a later
-// run settles the update.
+// markAttempt starts a, whose folder is work. From here until the mark is removed,
+// a later run settles the update.
 func (u *Updater) markAttempt(work string, a attempt) error {
 	// The files under work are on the disk; make sure their names are.
 	if err := syncDirs(work, filepath.Join(work, a.From), filepath.Join(work, a.To), filepath.Dir(work)); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(a)
-	if err != nil {
+	// Nothing may be installed before this is on the disk: with the first mark back
+	// after a power cut, a later run would remove the copy to go back to.
+	if err := renameDurably(filepath.Join(work, disposableName), filepath.Join(work, attemptName)); err != nil {
 		return err
 	}
-	if err = atomicfile.WriteFile(filepath.Join(work, attemptName), encoded, 0o600); err != nil {
+	if err := syncDirs(work); err != nil {
 		return err
 	}
 	u.step()
@@ -433,6 +437,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
+	u.down = a.Down
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
@@ -475,7 +480,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
-		u.stopAgain(ctx, log, a.Down)
+		u.stopAgain(ctx, log)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))

@@ -2,7 +2,10 @@
 
 package update
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // Cause is why an update failed, for a product that has something of its own to say
 // about it. The error's text can change; this does not.
@@ -20,11 +23,13 @@ const (
 	CauseFailed Cause = "failed"
 )
 
+// Causes are all of them, so that a product's test can hold what it documents and
+// shows against the list.
+func Causes() []Cause { return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseFailed} }
+
 // UnmarshalText takes a cause that only another release knows for [CauseFailed].
 func (c *Cause) UnmarshalText(text []byte) error {
-	switch *c = Cause(text); *c {
-	case CauseStartLimit, CauseStartSilent, CauseCutShort:
-	default:
+	if *c = Cause(text); !slices.Contains(Causes(), *c) {
 		*c = CauseFailed
 	}
 	return nil

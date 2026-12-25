@@ -57,7 +57,7 @@ func TestHoldDataRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		work, err := u.stagingDir()
+		work, err := u.stagingDir(attempt{From: "1.2.0", To: "1.3.0"})
 		if err == nil {
 			err = u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"})
 		}

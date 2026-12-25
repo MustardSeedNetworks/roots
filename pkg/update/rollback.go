@@ -111,11 +111,14 @@ type hold struct {
 	Version string `json:"version"`
 }
 
-// stagingDir creates this attempt's private directory.
-func (u *Updater) stagingDir() (string, error) {
+// stagingDir creates the private directory of a, which has not started yet.
+func (u *Updater) stagingDir(a attempt) (string, error) {
 	dir := filepath.Join(u.place, u.stagingPrefix()+rand.Text())
 	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
 		return "", fmt.Errorf("create the staging directory: %w", err)
+	}
+	if err := markDisposable(dir, a); err != nil {
+		return "", errors.Join(fmt.Errorf("mark the staging directory: %w", err), removeDisposable(dir, u.DataDirTrust))
 	}
 	return dir, nil
 }
@@ -235,6 +238,11 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {
+		var asked askedMark
+		if err := readPrivate(dir, askedName, u.DataDirTrust, &asked); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.WarnContext(ctx, "whether the service was stopped before is not known", "event", "update.asked_unread", "error", err)
+		}
+		u.down = asked.Down
 		u.resumeService(ctx, log, dir)
 	}
 	if u.revertCutShort() && u.installedSince(point, running) {
@@ -453,11 +461,7 @@ func (u *Updater) goForward(
 		return errors.Join(cause, err)
 	}
 	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
-	var asked askedMark
-	if err := readPrivate(dir, askedName, u.DataDirTrust, &asked); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.WarnContext(ctx, "whether the service was stopped before is not known", "event", "update.asked_unread", "error", err)
-	}
-	u.stopAgain(ctx, log, asked.Down)
+	u.stopAgain(ctx, log)
 	if !moved {
 		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
@@ -524,7 +528,7 @@ func (u *Updater) prepareRevert(
 
 	ctx = context.WithoutCancel(ctx)
 	if err = u.stop(ctx); err != nil {
-		return "", "", fmt.Errorf("stop the service: %w", err)
+		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startAgain(ctx))
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.

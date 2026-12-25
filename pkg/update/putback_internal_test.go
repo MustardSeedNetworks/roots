@@ -187,15 +187,21 @@ func TestPutBackLeavesTheProgramAlone(t *testing.T) {
 	}
 }
 
-func TestPutBackLeavesASlowProgram(t *testing.T) {
-	c, exe, _ := cutProgram(t, program(t, "1.3.0"))
-	ctx, cancel := context.WithTimeout(t.Context(), 0)
+func TestPutBackLeavesAProgramThatHadNoTimeToAnswer(t *testing.T) {
+	slow, cancel := context.WithTimeout(t.Context(), 0)
 	defer cancel()
-	if err := c.ensureProgram(ctx, exe); err != nil {
-		t.Errorf("ensureProgram = %v", err)
-	}
-	if got, err := reportedVersion(t.Context(), exe); got != "1.3.0" || err != nil {
-		t.Errorf("installed is %s (%v), want 1.3.0", got, err)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for name, ctx := range map[string]context.Context{"slow": slow, "the run was ended": ended} {
+		t.Run(name, func(t *testing.T) {
+			c, exe, _ := cutProgram(t, program(t, "1.3.0"))
+			if err := c.ensureProgram(ctx, exe); err != nil {
+				t.Errorf("ensureProgram = %v", err)
+			}
+			if got, err := reportedVersion(t.Context(), exe); got != "1.3.0" || err != nil {
+				t.Errorf("installed is %s (%v), want 1.3.0", got, err)
+			}
+		})
 	}
 }
 

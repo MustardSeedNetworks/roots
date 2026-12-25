@@ -108,3 +108,12 @@ func TestCertificateIn(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRuleOf(t *testing.T) {
+	const rule = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Domain|Profile=Private|LPort=8445|Name=NiAC web interface|"
+	for _, text := range []string{rule, rule + "Desc=|"} { // the package's, and the same after a repair
+		if !isRuleOf(text, "NiAC") || isRuleOf(text, "Seed") || isRuleOf(text, "Ni") {
+			t.Errorf("isRuleOf misjudges %s", text)
+		}
+	}
+}

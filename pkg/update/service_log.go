@@ -107,7 +107,7 @@ func (u *Updater) keepLog(ctx context.Context, read readLog) {
 	ctx, cancel := context.WithTimeout(ctx, logTimeout)
 	defer cancel()
 	text, err := read(ctx)
-	log := undoneLog{At: undone.At, Lines: lastLines(u.Redact, text)}
+	log := undoneLog{At: undone.At, Lines: LogLines(u.Redact, text)}
 	for data, tooLong := json.Marshal(log); tooLong == nil && len(data) >= maxFileBytes && len(log.Lines) > 0; data, tooLong = json.Marshal(log) {
 		log.Lines = log.Lines[1:]
 	}
@@ -131,12 +131,42 @@ var (
 	account   = regexp.MustCompile(`[^\s@"'=/]+@([A-Za-z0-9.:\[-])`)
 	setupFile = regexp.MustCompile(`(?i)[^\s"'=]*(?:setup[_-]?code|[/\\](?:auth-)?setup[/\\])[^\s"']*`)
 	longRun   = regexp.MustCompile(`[A-Za-z0-9_+=-]{20,}`)
+	// terminalCode is what a program writes to steer a terminal: a sequence such as
+	// a colour, a string such as a link's address, or a single code. One can be cut
+	// short by the end of its line.
+	terminalCode = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]?|` +
+		`(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}\n]*(?:\x07|\x1b\\|\x{9c})?|` +
+		`\x1b[ -/]*[0-~]?`)
+	// writtenCode is a line end or another character that does not show, as a
+	// structured log writes it.
+	writtenCode = regexp.MustCompile(`(?i)\\+(?:[abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4})`)
+	// notASCII also covers what counts as a letter and shows nothing.
+	notASCII = regexp.MustCompile(`[^\x00-\x7f]`)
 )
 
-func scrub(redactor *redact.Redactor, text string) string {
-	if redactor == nil {
-		redactor = redact.New(redact.Options{})
+// withheld stands for the lines when they are left out.
+const withheld = "The log lines are left out because they may contain secrets. Read them in the service log on the host."
+
+// withoutHidden is text with instead in the place of terminal codes and other
+// characters that do not show. Any space but a line end is a plain one.
+func withoutHidden(text, instead string) string {
+	var b strings.Builder
+	for _, r := range terminalCode.ReplaceAllString(text, instead) {
+		switch {
+		case r == '\n':
+			b.WriteRune(r)
+		case unicode.IsSpace(r):
+			b.WriteByte(' ')
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		default:
+			b.WriteString(instead)
+		}
 	}
+	return b.String()
+}
+
+func scrub(redactor *redact.Redactor, text string) string {
 	text = redactor.Cause(text)
 	text = urlRest.ReplaceAllString(text, "${1}/"+redact.Placeholder)
 	text = namedSecret.ReplaceAllString(text, "${1}${2}${3}"+redact.Placeholder)
@@ -150,17 +180,34 @@ func scrub(redactor *redact.Redactor, text string) string {
 	})
 }
 
-// lastLines are the last lines of a log without secrets. The service wrote them,
-// and perhaps a peer of it, so nothing in them may steer a terminal.
-func lastLines(redactor *redact.Redactor, text []byte) []string {
+// LogLines are the lines an undone update keeps of text, the end of the service's
+// log: the last few, without the secrets that can be recognized, or one sentence
+// instead if what does not show may hide any. A product's test
+// shows with it what goes from the lines it writes itself, and what stays. The
+// service wrote them, and perhaps a peer of it, so nothing in them may steer a
+// terminal.
+func LogLines(redactor *redact.Redactor, text []byte) []string {
+	if redactor == nil {
+		redactor = redact.New(redact.Options{})
+	}
+	// Bytes that are no text do not show either.
+	valid := strings.ToValidUTF8(string(text), "\x00")
+	joined := withoutHidden(valid, "")
+	scrubbed := scrub(redactor, joined)
+	// What does not show can stand inside the name of a credential, which is found
+	// only without it, or between two words, which are found only apart.
+	without := notASCII.ReplaceAllString(joined, "")
+	apart := notASCII.ReplaceAllString(withoutHidden(valid, " "), " ")
+	if without != apart && (scrubbed != joined || scrub(redactor, without) != without || scrub(redactor, apart) != apart) {
+		return []string{withheld}
+	}
+	// The letter of a written one runs into the word after it.
+	if scrub(redactor, writtenCode.ReplaceAllString(joined, " ")) != writtenCode.ReplaceAllString(scrubbed, " ") {
+		return []string{withheld}
+	}
 	var lines []string
-	for line := range strings.Lines(scrub(redactor, strings.ToValidUTF8(string(text), "?"))) {
-		runes := []rune(strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsPrint(r) {
-				return r
-			}
-			return ' '
-		}, line)))
+	for line := range strings.Lines(scrubbed) {
+		runes := []rune(strings.TrimSpace(line))
 		if len(runes) > logLineRunes {
 			runes = append(runes[:logLineRunes-1], '…')
 		}

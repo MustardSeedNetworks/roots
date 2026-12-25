@@ -191,7 +191,7 @@ func TestAStartIsNotWaitedForTwiceWhenAnUpdateIsSettled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
-			if !cutAt(t, f.updater, func() { panic(powerCut{}) }) {
+			if !cutAt(t, f.updater, f.onceBegun) {
 				t.Fatal("the update was not cut short")
 			}
 			synctest.Test(t, func(t *testing.T) {
@@ -227,7 +227,7 @@ func TestAStartIsNotWaitedForTwiceWhenAnUpdateIsSettled(t *testing.T) {
 // Its start is over and it does not answer: what it said before does not matter.
 func TestAReleaseThatDoesNotAnswerAfterItsStartIsStartedAgain(t *testing.T) {
 	f := newFixture(t, "0.28.0", "v0.29.0")
-	if !cutAt(t, f.updater, func() { panic(powerCut{}) }) {
+	if !cutAt(t, f.updater, f.onceBegun) {
 		t.Fatal("the update was not cut short")
 	}
 	synctest.Test(t, func(t *testing.T) {

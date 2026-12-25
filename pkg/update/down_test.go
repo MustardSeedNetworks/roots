@@ -82,10 +82,22 @@ func TestAnUndoneUpdateLeavesAStoppedServiceStopped(t *testing.T) {
 }
 
 // Wherever the power fails, the service ends up as the update would have left it.
-func TestACutUpdateLeavesAStoppedServiceStopped(t *testing.T) {
+func TestACutUpdateLeavesTheServiceAsItWas(t *testing.T) {
+	for name, down := range map[string]bool{"ran": false, "stopped": true} {
+		t.Run(name, func(t *testing.T) { cutEverywhere(t, down) })
+	}
+}
+
+func cutEverywhere(t *testing.T, down bool) {
+	t.Helper()
+	before := "start"
+	if down {
+		before = "stop"
+	}
 	undone, kept := 0, 0
 	for steps := 1; ; steps++ {
 		f := stoppedFixture(t)
+		f.method.down = down
 		f.healthy = func(version string) bool { return version != "0.29.0" || steps%2 == 0 }
 		count := 0
 		step := func() {
@@ -100,24 +112,31 @@ func TestACutUpdateLeavesAStoppedServiceStopped(t *testing.T) {
 		f.updater.Method = f.method
 		f.updater.Running = afterCut(f, "0.28.0")
 		f.updater.Source = fakeSource{latest: "v" + f.updater.Running}
+		last := func() string {
+			if len(f.method.calls) == 0 {
+				return before
+			}
+			return f.method.calls[len(f.method.calls)-1]
+		}
+		f.method.down = last() == "stop"
 		_, err := f.updater.Run(t.Context())
-		last := f.method.calls[len(f.method.calls)-1]
 		switch f.read(t, "installed") {
 		case "v0.29.0":
 			kept++
-			if last != "start" {
+			if last() != "start" {
 				t.Errorf("step %d: 0.29.0 does not run: %v", steps, f.method.calls)
 			}
 		default:
 			undone++
-			if last != "stop" {
-				t.Errorf("step %d: the service runs: %v (%v)", steps, f.method.calls, err)
+			if last() != before {
+				t.Errorf("step %d: the service was not left as it was: %v (%v)", steps, f.method.calls, err)
 			}
 		}
 	}
 	if undone == 0 || kept == 0 {
 		t.Errorf("%d undone and %d kept: the test is not cutting where it thinks", undone, kept)
 	}
+	t.Logf("%d cuts undone, %d cuts with the update kept", undone, kept)
 }
 
 func TestAFailedRollbackLeavesAStoppedServiceStopped(t *testing.T) {
@@ -170,16 +189,21 @@ func TestDownReadsTheServiceManager(t *testing.T) {
 		answers   map[string]string
 		want      bool
 		enable    string
+		fails     string
 	}{
 		"systemd, runs":    {goos: "linux", exe: linux, answers: map[string]string{"show": "LoadState=loaded\nActiveState=active\n"}},
 		"systemd, stopped": {goos: "linux", exe: linux, answers: map[string]string{"show": "LoadState=loaded\nActiveState=inactive\n"}, want: true},
 		"systemd, failed":  {goos: "linux", exe: linux, answers: map[string]string{"show": "LoadState=loaded\nActiveState=failed\n"}},
 		"systemd, masked": {goos: "linux", exe: linux, answers: map[string]string{"show": "LoadState=masked\nActiveState=inactive\n"},
 			enable: "`sudo systemctl unmask widget`"},
+		"systemd, not found": {goos: "linux", exe: linux, answers: map[string]string{"show": "LoadState=not-found\nActiveState=inactive\n"},
+			fails: `"not-found"`},
 		"launchd, loaded": {goos: "darwin", exe: mac, answers: map[string]string{"print": "runs = 1\n",
 			"print-disabled": "\tdisabled services = {\n\t\t\"com.widget\" => enabled\n\t\t\"com.other\" => disabled\n"}},
 		"launchd, not loaded": {goos: "darwin", exe: mac, answers: map[string]string{"print-disabled": "disabled services = {\n"}, want: true},
 		"launchd, disabled": {goos: "darwin", exe: mac, answers: map[string]string{"print-disabled": "\t\t\"com.widget\" => disabled\n"},
+			enable: "`sudo launchctl enable system/com.widget`"},
+		"launchd, disabled on an older system": {goos: "darwin", exe: mac, answers: map[string]string{"print-disabled": "\t\t\"com.widget\" => true\n"},
 			enable: "`sudo launchctl enable system/com.widget`"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -200,6 +224,12 @@ func TestDownReadsTheServiceManager(t *testing.T) {
 			if tc.enable != "" {
 				if !errors.Is(err, update.ErrServiceDisabled) || !strings.Contains(err.Error(), tc.enable) {
 					t.Errorf("Down = %v; want how to enable it", err)
+				}
+				return
+			}
+			if tc.fails != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.fails) {
+					t.Errorf("Down = %v; want an error that names %s", err, tc.fails)
 				}
 				return
 			}

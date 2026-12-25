@@ -179,7 +179,7 @@ func putPackage(t *testing.T, dir string) string {
 // keepPackage puts the package of 1.2.0 where an attempt that ended leaves it.
 func keepPackage(t *testing.T, u *Updater) {
 	t.Helper()
-	work, err := u.stagingDir()
+	work, err := u.stagingDir(attempt{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,12 +505,17 @@ func TestAStoppedServiceKeepsTheOtherEntry(t *testing.T) {
 	if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || host.running || len(host.calls) != 0 {
 		t.Errorf("removeOtherEntries = %v, runs: %v, calls %q", err, host.running, host.calls)
 	}
-	// It ran when a removal began that was cut off, and that is finished.
-	if err := u.saveRemoval(&entryRemoval{Version: "1.2.0", Name: "Widget", Tries: 1, Running: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || !host.running {
-		t.Errorf("after a cut: %v, runs: %v", err, host.running)
+	// A try that was cut off left it stopped, or one whose service ended again.
+	for _, cut := range []bool{true, false} {
+		u, m, host = entriesFixture(t)
+		keepPackage(t, u)
+		host.running, host.down = false, true
+		if err := u.saveRemoval(&entryRemoval{Version: "1.2.0", Name: "Widget", Tries: 1, Running: cut}); err != nil {
+			t.Fatal(err)
+		}
+		if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || !host.running || len(host.releases) != 1 {
+			t.Errorf("after a try, cut off: %v: %v, runs: %v, on record: %v", cut, err, host.running, host.releases)
+		}
 	}
 }
 

@@ -174,11 +174,19 @@ func (s systemd) Down(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	shown := "\n" + string(out) + "\n"
-	if strings.Contains(shown, "\nLoadState=masked\n") {
-		return false, disabledError(s.unit, "sudo systemctl unmask "+s.unit)
+	shown := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		shown[name] = value
 	}
-	return strings.Contains(shown, "\nActiveState=inactive\n"), nil
+	switch state := shown["LoadState"]; state {
+	case "loaded":
+		return shown["ActiveState"] == "inactive", nil
+	case "masked":
+		return false, disabledError(s.unit, "sudo systemctl unmask "+s.unit)
+	default:
+		return false, fmt.Errorf("systemd does not have the unit %s loaded; its state is %q", s.unit, state)
+	}
 }
 
 // replaced reports whether the program that process pid runs was replaced on the
@@ -312,8 +320,10 @@ func (m darwinMethod) Down(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if strings.TrimSpace(line) == strconv.Quote(strings.TrimPrefix(m.target, "system/"))+" => disabled" {
+	label := strconv.Quote(strings.TrimPrefix(m.target, "system/"))
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSpace(line)
+		if line == label+" => disabled" || line == label+" => true" { // as older systems say it
 			return false, disabledError(m.name, "sudo launchctl enable "+m.target)
 		}
 	}

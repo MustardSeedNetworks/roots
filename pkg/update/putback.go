@@ -176,8 +176,8 @@ func (c CLI) ensureProgram(ctx context.Context, exe string) error {
 	}
 	defer ended()
 	_, broken := reportedVersion(ctx, exe)
-	if broken == nil || errors.Is(broken, context.DeadlineExceeded) {
-		return nil // one that is only slow is whole
+	if broken == nil || errors.Is(broken, context.DeadlineExceeded) || errors.Is(broken, context.Canceled) {
+		return nil // one that is slow, or was not given the time, is not known to be broken
 	}
 	version, err := u.restoreProgram(ctx, exe)
 	if err != nil {

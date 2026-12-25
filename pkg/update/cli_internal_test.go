@@ -416,7 +416,7 @@ func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
 			}
 		}
 		c.updater = func(context.Context, string) (*Updater, error) {
-			return &Updater{Product: c.Product, Source: src, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
 		}
 		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 			t.Fatalf("meanwhile %v: Run: %v", meanwhile, err)
@@ -470,7 +470,7 @@ func TestCLIScheduledLeavesARequestMadeMeanwhile(t *testing.T) {
 		admin := Request{Action: ActionInstall, Trigger: TriggerRequest, By: "admin"}
 		c.updater = func(context.Context, string) (*Updater, error) {
 			src := meanwhileSource{latestSource{tag: latest}, func() error { return SaveRequest(dataDir, admin) }}
-			return &Updater{Product: c.Product, Source: src, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
 		}
 		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 			t.Fatalf("%s: Run: %v", latest, err)
