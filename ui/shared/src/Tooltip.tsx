@@ -9,7 +9,7 @@
  * a short close delay) and persistent (it stays until the pointer and focus
  * have both left, or Escape). Escape is swallowed here, so it closes the bubble
  * and not the drawer or dialog behind it, unless a dialog that does not contain
- * the trigger is on top.
+ * the trigger is on top. Without `text` there is no bubble, and Escape passes.
  *
  * `text` is optional: with none there is no bubble and no description, so a
  * caller can wrap unconditionally and pass text only when there is some. The
@@ -183,7 +183,7 @@ export function Tooltip({ text, side = 'top', children }: TooltipProps) {
     const pointer = { over: false, focus: false };
     let listening = false;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || dismissedRef.current) {
+      if (event.key !== 'Escape' || !bubble || dismissedRef.current) {
         return;
       }
       // After the pointer and focus have left, the bubble is on screen only until

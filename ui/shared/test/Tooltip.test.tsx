@@ -144,6 +144,21 @@ describe('Tooltip', () => {
   });
 
   describe('optional text and render-prop child', () => {
+    it('leaves Escape to the dialog around it when there is no text', () => {
+      const onDialogKey = vi.fn();
+      render(
+        <div role="dialog" aria-modal="true" onKeyDown={onDialogKey}>
+          <Tooltip text={undefined}>
+            <button type="button">x</button>
+          </Tooltip>
+        </div>,
+      );
+      const button = screen.getByRole('button');
+      fireEvent.focus(button);
+      fireEvent.keyDown(button, { key: 'Escape' });
+      expect(onDialogKey).toHaveBeenCalledOnce();
+    });
+
     it.each([undefined, null, '', false])('renders no bubble and no description for %j', (text) => {
       render(
         <Tooltip text={text}>
