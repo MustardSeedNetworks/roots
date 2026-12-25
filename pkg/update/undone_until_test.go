@@ -439,12 +439,20 @@ func TestACutBeforeTheRecordOfAnInstalledReleaseGoes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "apply v0.29.0") && !f.unfinished() })
+	attempts := filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "attempt.json")
+	cutWhen(t, f, func() bool {
+		open, err := filepath.Glob(attempts)
+		return err == nil && len(open) == 0 && slices.Contains(f.method.calls, "apply v0.29.0")
+	})
 	if _, held := f.onRecord(t); !held {
 		t.Fatal("it was cut off too late")
 	}
 	f.updater.Running = "0.29.0"
 	wantUndone(t, f, "0.29.0", "")
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("Run = %q, %v; want the way back from 0.29.0 kept", got, err)
+	}
+	f.assertNothingOnRecord(t)
 	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
 		t.Fatalf("Run = %v, want nothing to install", err)
 	}
