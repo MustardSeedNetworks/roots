@@ -249,6 +249,17 @@ meanwhile, on data that was half back. A rollback that failed and is
 putting the running release back is marked, so a second run continues in that
 direction.
 
+**A stopped service (2026-12-24).** An update starts the service, also one that an
+operator had stopped: nothing else shows that the new release runs, and the packages
+start it anyway. If the update is undone, or stops before it has changed anything, the
+service ends up stopped, as it was. The same goes for a rollback. One that has failed
+does not count as stopped. An automatic run that nobody asked for leaves a stopped or
+disabled service alone, installs nothing, and says so in the log only; finishing an
+update that was cut off is no such run. A service that is disabled, or masked under systemd, cannot
+be started, so nothing is downloaded or replaced, and the message says how to enable it. Before
+an update stops the service, it records in its folder that it is about to, so that the
+next run starts what a cut-off one had stopped, and only then removes the folder.
+
 **An update that is cut short (2026-12-22).** After the service has stopped and
 its state is copied, and before the new release goes on, the verb marks the
 attempt in its staging directory, which holds both verified releases. The next

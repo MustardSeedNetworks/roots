@@ -195,15 +195,8 @@ func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrate
 // is settled. What it saved is kept.
 func TestAnUpdateCutBeforeItsInstallKeepsWhatWasSavedSince(t *testing.T) {
 	f := beforeUpdate(t)
-	count := 0
-	step := func() {
-		// Stop, then the mark; Apply never runs.
-		if count++; count == 2 {
-			panic(powerCut{})
-		}
-	}
-	f.updater.Method = steppedMethod{f.method, step}
-	if !cutAt(t, f.updater, step) {
+	f.updater.Method = steppedMethod{f.method, f.onceBegun}
+	if !cutAt(t, f.updater, f.onceBegun) {
 		t.Fatal("the update was not cut short")
 	}
 	f.updater.Method = f.method

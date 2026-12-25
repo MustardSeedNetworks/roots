@@ -28,6 +28,8 @@ type twoEntries struct {
 	exit   int
 	broken bool // no package can be installed
 	stays  bool // the service does not start again
+	// down is a service that somebody has stopped.
+	down bool
 	// staysUp is a service that does not stop.
 	staysUp bool
 	// undone is what comes back on record once Windows undoes the run that was cut off.
@@ -86,6 +88,7 @@ func (s *entriesService) Start(context.Context) error {
 	s.host.environment, s.host.running = s.saved, true
 	return nil
 }
+func (s *entriesService) Down() (bool, error)         { return s.host.down, nil }
 func (s *entriesService) Environment() []string       { return s.saved }
 func (s *entriesService) Resume(environment []string) { s.saved = environment }
 
@@ -492,6 +495,27 @@ func TestRemoveOtherEntriesWithoutAService(t *testing.T) {
 	u.Method, host.running = m, false
 	if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || len(host.releases) != 1 {
 		t.Errorf("removeOtherEntries = %v, on record: %v", err, host.releases)
+	}
+}
+
+func TestAStoppedServiceKeepsTheOtherEntry(t *testing.T) {
+	u, m, host := entriesFixture(t)
+	keepPackage(t, u)
+	host.running, host.down = false, true
+	if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || host.running || len(host.calls) != 0 {
+		t.Errorf("removeOtherEntries = %v, runs: %v, calls %q", err, host.running, host.calls)
+	}
+	// A try that was cut off left it stopped, or one whose service ended again.
+	for _, cut := range []bool{true, false} {
+		u, m, host = entriesFixture(t)
+		keepPackage(t, u)
+		host.running, host.down = false, true
+		if err := u.saveRemoval(&entryRemoval{Version: "1.2.0", Name: "Widget", Tries: 1, Running: cut}); err != nil {
+			t.Fatal(err)
+		}
+		if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil || !host.running || len(host.releases) != 1 {
+			t.Errorf("after a try, cut off: %v: %v, runs: %v, on record: %v", cut, err, host.running, host.releases)
+		}
 	}
 }
 

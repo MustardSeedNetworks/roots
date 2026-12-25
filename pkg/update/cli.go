@@ -309,7 +309,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	}
 	if trigger == TriggerNone {
 		c.Log.InfoContext(ctx, "no update is due", "event", "update.skipped", "reason", "not_due")
-		c.clearDisposable()
+		c.clearDisposable(ctx)
 		return c.reportDamaged(ctx)
 	}
 	if trigger == TriggerRequest {
@@ -330,6 +330,10 @@ func (c CLI) scheduled(ctx context.Context) error {
 		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
 	case errors.Is(err, ErrHeld):
 		c.Log.WarnContext(ctx, "the newest release was not installed", "event", "update.skipped", "reason", "held", "error", err)
+		return c.reportDamaged(ctx)
+	case errors.Is(err, ErrServiceStopped):
+		c.Log.InfoContext(ctx, "no update was installed: the service is stopped or disabled",
+			"event", "update.skipped", "reason", "service_stopped", "detail", err)
 		return c.reportDamaged(ctx)
 	case errors.Is(err, ErrRollbackRefused): // logged and recorded by install
 		if errors.Is(err, ErrRunActive) {
@@ -369,7 +373,7 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		if err := c.sayWhatIsLeft(); err != nil {
 			return err
 		}
-		c.clearDisposable()
+		c.clearDisposable(ctx)
 		return c.reportDamaged(ctx)
 	}
 	// The one that is under way looks unfinished too, and it holds the lock.
@@ -401,7 +405,7 @@ func (c CLI) sayWhatIsLeft() error {
 
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
 // does nothing while another run is under way.
-func (c CLI) clearDisposable() {
+func (c CLI) clearDisposable(ctx context.Context) {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
 		return
@@ -409,7 +413,13 @@ func (c CLI) clearDisposable() {
 	u.Log = c.Log
 	if ended, lockErr := u.holdRunning(); lockErr == nil {
 		defer ended()
-		u.clearDisposable()
+		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error {
+			whole, buildErr := c.build(ctx, DefaultSource)
+			if buildErr != nil {
+				return buildErr
+			}
+			return whole.Method.Start(ctx)
+		})
 	}
 }
 
@@ -604,6 +614,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 			return "", err // the status is that update's to write
 		}
 	}
+	if errors.Is(err, ErrServiceStopped) && extensionErr == nil {
+		return "", err // nothing was tried
+	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
@@ -631,11 +644,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 func (c CLI) runUpdater(
 	ctx context.Context, source string, req *Request,
 ) (installed string, extensionErr, err error) {
-	build := c.newUpdater
-	if c.updater != nil {
-		build = c.updater
-	}
-	updater, err := build(ctx, source)
+	updater, err := c.build(ctx, source)
 	if err != nil {
 		_, _, takeErr := TakeRequest(c.DataDir)
 		return "", nil, errors.Join(err, takeErr)
@@ -647,6 +656,13 @@ func (c CLI) runUpdater(
 	}
 	installed, err = updater.Run(ctx)
 	return installed, finish(), err
+}
+
+func (c CLI) build(ctx context.Context, source string) (*Updater, error) {
+	if c.updater != nil {
+		return c.updater(ctx, source)
+	}
+	return c.newUpdater(ctx, source)
 }
 
 // newUpdater makes no network request, so a rollback never needs the saved

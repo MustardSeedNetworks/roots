@@ -68,6 +68,12 @@ func fails(t *testing.T, f *fixture) {
 	}
 }
 
+// replacedSomething is false also for a run that only started what a cut-off one had
+// stopped.
+func (f *fixture) replacedSomething() bool {
+	return len(f.method.calls) != 0 && !slices.Equal(f.method.calls, []string{"start"})
+}
+
 // wantHeld checks that automatic runs leave 0.29.0 alone, or that the next one does not.
 func wantHeld(t *testing.T, f *fixture, held bool) update.UndoneUpdate {
 	t.Helper()
@@ -79,7 +85,7 @@ func wantHeld(t *testing.T, f *fixture, held bool) update.UndoneUpdate {
 		return got
 	}
 	f.method.calls = nil
-	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || len(f.method.calls) != 0 {
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || f.replacedSomething() {
 		t.Errorf("Run = %v with calls %v, want ErrHeld", err, f.method.calls)
 	}
 	return wantUndone(t, f, "0.28.0", "0.29.0") // as that run left it
