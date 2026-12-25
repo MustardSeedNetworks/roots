@@ -215,10 +215,11 @@ func TestBeside(t *testing.T) {
 		started bool
 		want    bool
 	}{
-		"not installed":   {err: windows.ERROR_SERVICE_DOES_NOT_EXIST},
-		"this process":    {status: status(self, windows.SERVICE_START_PENDING)},
-		"another process": {status: status(8, windows.SERVICE_RUNNING), started: true, want: true},
-		"stopped":         {status: status(0, windows.SERVICE_STOPPED), started: true, want: true},
+		"not installed":           {err: windows.ERROR_SERVICE_DOES_NOT_EXIST},
+		"this process":            {status: status(self, windows.SERVICE_START_PENDING)},
+		"another process":         {status: status(8, windows.SERVICE_RUNNING), started: true, want: true},
+		"stopped, we are started": {status: status(0, windows.SERVICE_STOPPED), started: true},
+		"stopped, by hand":        {status: status(0, windows.SERVICE_STOPPED), want: true},
 		"starting without a process, we are started": {status: status(0, windows.SERVICE_START_PENDING), started: true},
 		"starting without a process, by hand":        {status: status(0, windows.SERVICE_START_PENDING), want: true},
 		"may not ask":                                {err: windows.ERROR_ACCESS_DENIED, want: true},
@@ -235,9 +236,6 @@ func TestCheckByHandWithoutTheService(t *testing.T) {
 	folder := serviceFolder(t)
 	if err := checkOn("RootsByHand-absent", folder, folder); err != nil {
 		t.Errorf("no such service: %v, want the folder allowed", err)
-	}
-	if err := (Service{}).CheckByHand(ByHand{}); err == nil {
-		t.Error("a Service without a name is accepted")
 	}
 }
 
@@ -292,7 +290,7 @@ func TestCheckByHandRefusesTheServicesFolder(t *testing.T) {
 		t.Helper()
 		for what, used := range names(t, folder) {
 			err := checkOn(name, folder, own, "", used)
-			want := used + " belongs to the installed service " + name + ". Nothing was changed."
+			want := used + " belongs to the installed service " + name + ". Nothing was changed. The service is meant to run here. If the service is stopped, start it"
 			if !errors.Is(err, ErrServiceFolder) || !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: %v; want %q", what, err, want)
 			}
@@ -330,7 +328,7 @@ func TestCheckByHandCannotTell(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := checkOn(name, folder, dangling)
-	if !errors.Is(err, ErrServiceFolder) || !strings.Contains(err.Error(), "cannot tell whether "+dangling+" belongs to the installed service "+name) {
+	if !errors.Is(err, ErrServiceFolder) || !strings.Contains(err.Error(), "cannot tell whether "+dangling+" belongs to the service "+name) {
 		t.Errorf("a link to nothing: %v, want it refused", err)
 	}
 }
@@ -351,13 +349,13 @@ func TestCheckByHandAsAnotherUser(t *testing.T) {
 		if _, err := os.ReadDir(folder); err == nil {
 			t.Error("the user can read the service's folder; the test shows nothing")
 		}
-		status, err := queryService(name)
-		t.Logf("the service manager's answer to the user: process %d, %v", status.ProcessId, err)
+		status, askErr := queryService(name)
+		t.Logf("the service manager's answer to the user: process %d, %v", status.ProcessId, askErr)
 		for _, used := range []string{folder, filepath.Join(folder, "certs"), junction, short} {
 			if err := checkOn(name, folder, used); !errors.Is(err, ErrServiceFolder) {
 				t.Errorf("%s: %v, want it refused", used, err)
-			} else {
-				t.Log(err)
+			} else if strings.Contains(err.Error(), "installed service") != (askErr == nil) {
+				t.Errorf("%s: %v, though the service manager answered %v", used, err, askErr)
 			}
 		}
 		for _, used := range []string{shared, filepath.Join(shared, "certs")} {

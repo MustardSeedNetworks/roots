@@ -3,6 +3,7 @@
 package hostservice
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,10 +19,8 @@ import (
 )
 
 func (s Service) checkByHand(h ByHand) error {
-	if s.Name == "" {
-		return errors.New("hostservice: Service needs its Windows name")
-	}
-	if !s.besideInstalled() {
+	status, askErr := queryService(s.Name)
+	if !beside(status, askErr, windows.GetCurrentProcessId(), startedAsService) {
 		return nil
 	}
 	for _, used := range h.Used {
@@ -33,13 +32,12 @@ func (s Service) checkByHand(h ByHand) error {
 			if err == nil && !ours {
 				continue
 			}
-			what := fmt.Sprintf("%s belongs to the installed service %s", used, s.Name)
-			if !ours {
-				what = fmt.Sprintf("cannot tell whether %s belongs to the installed service %s (%v)", used, s.Name, err)
+			what := fmt.Sprintf("%s belongs to the installed service %s. Nothing was changed. The service is meant to run here", used, s.Name)
+			if unclear := cmp.Or(askErr, err); unclear != nil {
+				what = fmt.Sprintf("cannot tell whether %s belongs to the service %s (%v). Nothing was changed", used, s.Name, unclear)
 			}
-			return &byHandError{fmt.Sprintf("%s. Nothing was changed. Start the service from PowerShell as "+
-				"administrator: Start-Service %s. To run it by hand beside the service, give it folders of its own: %s",
-				what, s.Name, h.Own)}
+			return &byHandError{fmt.Sprintf("%s. If the service is stopped, start it from PowerShell as administrator: "+
+				"Start-Service %s. To run it by hand beside the service, give it folders of its own: %s", what, s.Name, h.Own)}
 		}
 	}
 	return nil
@@ -50,28 +48,22 @@ type byHandError struct{ message string }
 func (e *byHandError) Error() string { return e.message }
 func (e *byHandError) Unwrap() error { return ErrServiceFolder }
 
-// besideInstalled reports whether the service is installed and is not this process.
-func (s Service) besideInstalled() bool {
-	status, err := queryService(s.Name)
-	return beside(status, err, windows.GetCurrentProcessId(), func() bool {
-		started, startedErr := svc.IsWindowsService()
-		return startedErr == nil && started
-	})
+func startedAsService() bool {
+	started, err := svc.IsWindowsService()
+	return err == nil && started
 }
 
-// beside judges what the service manager answered to the process called self. It
-// says which process the service is, but only once that process has reported to it.
-// Before that, and wherever its answer is not clear, a process that it started
-// counts as the service: a service that refuses itself is worse than a hand start
-// that is let through.
+// beside reports whether the service is installed and is not the process called
+// self, by what the service manager answered. That says which process the service
+// is, but only once the process has reported to it. Before that, and wherever its
+// answer is not clear, a process that it started counts as the service: a service
+// that refuses itself is worse than a hand start that is let through.
 func beside(status windows.SERVICE_STATUS_PROCESS, err error, self uint32, startedAsService func() bool) bool {
 	switch {
 	case errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST):
 		return false
 	case err == nil && status.ProcessId != 0:
 		return status.ProcessId != self
-	case err == nil && status.CurrentState == windows.SERVICE_STOPPED:
-		return true
 	}
 	return !startedAsService()
 }

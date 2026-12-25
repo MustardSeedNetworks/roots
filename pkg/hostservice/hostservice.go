@@ -87,9 +87,14 @@ type ByHand struct {
 // other names of a folder are followed. This keeps people from a mistake; an
 // administrator who wants to can still get past it.
 //
-// Off Windows it does nothing: files there have no access list that a hand start
+// Off Windows it only insists on [Service.Name]: files there have no access list that a hand start
 // adds an account to.
-func (s Service) CheckByHand(h ByHand) error { return s.checkByHand(h) }
+func (s Service) CheckByHand(h ByHand) error {
+	if s.Name == "" {
+		return errors.New("hostservice: Service needs its Windows name")
+	}
+	return s.checkByHand(h)
+}
 
 // sameDir compares by identity, so a link or another spelling of the same
 // directory passes. One that does not exist yet is compared by name.
