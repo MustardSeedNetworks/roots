@@ -9,9 +9,12 @@
 # The host is a container running systemd. `kill` sends it SIGKILL, which stops
 # every process at once, dpkg or rpm included, and starting it again boots it.
 #
-# HOST=vm uses a virtual machine from the distribution's cloud image instead,
+# HOST=vm uses a virtual machine from the distribution's cloud disk instead,
 # and kills QEMU. The guest then also loses what it had not written to its disk
 # yet, as in a power cut, which a container never does. It needs KVM.
+#
+# The hosts are built in MustardSeedNetworks/.github (tools/update-hosts) and
+# pulled by digest, not from the distributions' mirrors.
 #
 # Needs podman and Go. ENGINE="sudo podman" runs the containers as root.
 set -euo pipefail
@@ -21,12 +24,18 @@ kills=${2:-12}
 engine=${ENGINE:-podman}
 cd "$(dirname "$0")/.."
 
+hosts=ghcr.io/mustardseednetworks/ci-linux
 case $kind in
-deb) base=docker.io/library/ubuntu:26.04 setup='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv curl procps >/dev/null' ;;
-rpm) base=registry.fedoraproject.org/fedora:44 setup='dnf install -y -q systemd curl procps-ng rpm-build >/dev/null' ;;
+deb)
+	image=$hosts:update-host-ubuntu-10f30fba71def2dc614d498314e2373cf5a24608@sha256:c0111381a3ecf2c619526384ab02d9872a02abf1e171e1ef8de5dbb55fdcb2c4
+	disk=$hosts:update-host-ubuntu-disk-10f30fba71def2dc614d498314e2373cf5a24608@sha256:a69b49801307df3ced21585150623f0e56e9183d2078ac48fdfd973db04f4ea7
+	;;
+rpm)
+	image=$hosts:update-host-fedora-10f30fba71def2dc614d498314e2373cf5a24608@sha256:3743995b55f76166b7e56aefd9c3e4162ee35bb84efc6983f6558b2f54399500
+	disk=$hosts:update-host-fedora-disk-10f30fba71def2dc614d498314e2373cf5a24608@sha256:01982e7a4561586d1597489b34294d995fb4c77eb80b0b2d7342298005d8ea9a
+	;;
 *) echo "unknown package kind: $kind" >&2 && exit 2 ;;
 esac
-image=widget-kill-$kind
 host=widget-kill-$kind-$$
 work=$(mktemp -d)
 cleanup() {
@@ -89,31 +98,19 @@ done
 # The script writes beside the packages, and a rootful container made them.
 chmod -R a+rwX /work/releases
 BUILD
-printf 'FROM %s\nRUN %s\nCMD ["/sbin/init"]\n' "$base" "$setup" | $engine build -q -t "$image" - >/dev/null
 $engine run --rm -v "$work:/work:Z" "$image" bash /work/build.sh
 
 # --- the host -----------------------------------------------------------------
 if [[ ${HOST:-container} == vm ]]; then
-	case $kind in
-	deb)
-		images=https://cloud-images.ubuntu.com/releases/26.04/release
-		disk=ubuntu-26.04-server-cloudimg-amd64.img sums=SHA256SUMS
-		;;
-	rpm)
-		images=https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images
-		disk=$(curl -fsSL "$images/" | grep -o 'Fedora-Cloud-Base-Generic-44-[0-9.]*\.x86_64\.qcow2' | head -1)
-		sums=$(curl -fsSL "$images/" | grep -o 'Fedora-Cloud-44-[0-9.]*-x86_64-CHECKSUM' | head -1)
-		;;
-	esac
-	curl -fsSL -o "$work/$disk" "$images/$disk"
-	want=$(curl -fsSL "$images/$sums" | grep -F "$disk" | grep -oE '[0-9a-f]{64}' | head -1)
-	[[ -n $want ]] && echo "$want  $work/$disk" | sha256sum -c --quiet
+	from=$($engine create "$disk" none)
+	$engine cp "$from:/disk.qcow2" - | tar -C "$work" -xf -
+	$engine rm "$from" >/dev/null
 	ssh-keygen -q -t ed25519 -N '' -f "$work/key"
 	printf '#cloud-config\ndisable_root: false\nssh_pwauth: false\nusers:\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' \
 		"$(cat "$work/key.pub")" >"$work/user-data"
 	printf 'instance-id: widget\nlocal-hostname: widget\n' >"$work/meta-data"
 	cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-	qemu-img resize -q "$work/$disk" 8G
+	qemu-img resize -q "$work/disk.qcow2" 8G
 
 	run() {
 		ssh -q -i "$work/key" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
@@ -130,7 +127,7 @@ if [[ ${HOST:-container} == vm ]]; then
 	}
 	host_fresh() {
 		[[ ! -s $work/qemu.pid ]] || host_cut 2>/dev/null || true
-		qemu-img create -q -f qcow2 -F qcow2 -b "$work/$disk" "$work/run.qcow2"
+		qemu-img create -q -f qcow2 -F qcow2 -b "$work/disk.qcow2" "$work/run.qcow2"
 		host_start
 		wait_up || return 1
 		tar -C "$work" -cf - releases | run tar -C /opt -xf -
