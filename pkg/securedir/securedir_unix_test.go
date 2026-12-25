@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,6 +454,9 @@ func TestOpenFileRefusesAHardLinkAndDoesNotTruncateIt(t *testing.T) {
 				_ = file.Close()
 			}
 			t.Errorf("flag %#x: OpenFile(hard link) = %v; want ErrUnsafeAccess", flag, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), linked+": "+securedir.SecondName) {
+			t.Errorf("flag %#x: %v; want it to name the file and say why it has two names", flag, err)
 		}
 	}
 	if got, _ := os.ReadFile(outside); string(got) != "precious" {

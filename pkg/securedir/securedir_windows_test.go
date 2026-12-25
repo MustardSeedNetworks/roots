@@ -510,7 +510,9 @@ func TestHardLinksAreRefused(t *testing.T) {
 	}
 
 	expectErr(t, Verify(dir, userOpts(t)), ErrUnsafeAccess)
-	expectErr(t, Ensure(dir, userOpts(t)), ErrUnsafeAccess)
+	if err := Ensure(dir, userOpts(t)); !errors.Is(err, ErrUnsafeAccess) || !strings.Contains(err.Error(), linked+": "+SecondName) {
+		t.Errorf("Ensure = %v; want ErrUnsafeAccess, the file and why it has two names", err)
+	}
 	for _, flag := range []int{os.O_RDONLY, os.O_WRONLY | os.O_TRUNC} {
 		file, err := OpenFile(linked, flag, userOpts(t))
 		if file != nil {

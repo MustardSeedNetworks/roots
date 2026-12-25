@@ -43,12 +43,12 @@ const LockFileName = ".instance.lock"
 // truncated file, and never trailing bytes from a longer previous record.
 // JSON ignores the trailing padding.
 //
-// The address has a block of its own behind it. An update is checked by the
-// release it replaces, and releases before the address read only the first
-// block, so that one has to stay a whole document within its width. Such a release
-// also writes only the first one, over whatever address is behind it, so the
-// first says whether the second belongs to it. The certificate's fingerprint is a
-// fourth block, for the same reason and in the same way.
+// The address, the step of a start and the certificate's fingerprint each have a
+// block of their own behind it. During an update the release that is being
+// replaced reads this record, to check the one that replaces it. So a block that
+// is there never changes, and something new gets a block at the end. A release
+// that does not know a block leaves the old one there when it writes, so the
+// first block says which of the others belong to it.
 const (
 	recordSize      = 64
 	addressSize     = 128
@@ -243,7 +243,9 @@ func handToService(root *os.Root) error {
 
 // ErrNotLockFile is something else in the lock file's place: a link, a file that
 // has a second name, or no regular file.
-var ErrNotLockFile = errors.New("it is a link or not a file of its own; remove it and try again")
+var ErrNotLockFile = errors.New("it is not a lock file")
+
+const notAFile = "it is a link or not a regular file; remove it and try again"
 
 // openLockFile opens the lock file in the data directory and refuses anything
 // else in its place, before a byte is written. The service's account owns the
@@ -255,7 +257,7 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 	if err != nil {
 		// A link that leads out of the directory ends here.
 		if info, statErr := root.Lstat(LockFileName); statErr == nil && !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: %w", ErrNotLockFile, err)
+			return nil, fmt.Errorf("%w: %s: %w", ErrNotLockFile, notAFile, err)
 		}
 		return nil, err
 	}
@@ -271,8 +273,15 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 	if err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	if !opened.Mode().IsRegular() || !os.SameFile(opened, listed) || names != 1 {
-		return nil, errors.Join(ErrNotLockFile, file.Close())
+	why := ""
+	switch {
+	case !opened.Mode().IsRegular() || !os.SameFile(opened, listed) || names == 0:
+		why = notAFile
+	case names > 1:
+		why = securedir.SecondName
+	}
+	if why != "" {
+		return nil, errors.Join(fmt.Errorf("%w: %s", ErrNotLockFile, why), file.Close())
 	}
 	return file, nil
 }
