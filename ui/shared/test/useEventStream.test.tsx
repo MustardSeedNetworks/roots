@@ -49,11 +49,11 @@ describe('eventParser', () => {
 
   it('refuses an event over the limit, in one line or in many', () => {
     const feed = () => eventParser(() => {}, 10);
-    expect(() => feed()('data: 0123456789')).toThrow('longer than 10');
+    expect(() => feed()('data: 0123456789')).toThrow('too long');
     expect(() => {
       const many = feed();
       for (let i = 0; i < 6; i += 1) many('data: ab\n');
-    }).toThrow('longer than 10');
+    }).toThrow('too long');
     const short = feed();
     for (let i = 0; i < 6; i += 1) short('data: ab\n\n');
   });

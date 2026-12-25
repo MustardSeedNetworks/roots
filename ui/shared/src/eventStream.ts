@@ -69,7 +69,7 @@ export function eventParser(
       line = next;
     }
     if (length + line.length > maxLength) {
-      throw new Error(`An event is longer than ${maxLength} characters`);
+      throw new Error('The event is too long');
     }
   };
 }
@@ -175,7 +175,7 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
     }
     if (!response.ok || !response.body || !isStream(response)) {
       await response.body?.cancel();
-      throw new Error(`No event stream: HTTP ${response.status}`);
+      throw new Error(`HTTP ${response.status}`);
     }
     openedAt = Date.now();
     heard();
