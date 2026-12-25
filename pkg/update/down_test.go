@@ -216,7 +216,7 @@ func TestDownReadsTheServiceManager(t *testing.T) {
 				}
 				return []byte("Could not find service"), errors.New("exit status 113")
 			}
-			m, err := update.Detect(t.Context(), run, widget, tc.goos, tc.exe)
+			m, err := update.Detect(t.Context(), run, widget, tc.goos, tc.exe, "1.0.0")
 			if err != nil {
 				t.Fatal(err)
 			}

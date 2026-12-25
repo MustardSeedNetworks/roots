@@ -56,7 +56,7 @@ func TestDetectPicksTheInstallMethodAndItsAsset(t *testing.T) {
 		{"windows", owns(""), "windows", `C:\widget\widget.exe`, "amd64", "windows", "widget-0.28.0-windows-amd64.zip"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, err := update.Detect(t.Context(), tc.run, widget, tc.goos, tc.exe)
+			m, err := update.Detect(t.Context(), tc.run, widget, tc.goos, tc.exe, "1.0.0")
 			if err != nil {
 				t.Fatalf("Detect: %v", err)
 			}
@@ -78,7 +78,7 @@ func TestDetectRefusesAnIncompleteProduct(t *testing.T) {
 		{Name: "widget", LaunchdLabel: "l", DarwinBinary: "b"},
 		{Name: "widget", Repository: "r"},
 	} {
-		if _, err := update.Detect(t.Context(), owns("dpkg"), p, "linux", "/usr/bin/widget"); err == nil {
+		if _, err := update.Detect(t.Context(), owns("dpkg"), p, "linux", "/usr/bin/widget", "1.0.0"); err == nil {
 			t.Errorf("Detect accepted %+v", p)
 		}
 	}
@@ -167,7 +167,7 @@ func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, e
 
 func (l *launchd) method(t *testing.T) update.Method {
 	t.Helper()
-	m, err := update.Detect(t.Context(), l.run, widget, "darwin", widget.DarwinBinary)
+	m, err := update.Detect(t.Context(), l.run, widget, "darwin", widget.DarwinBinary, "1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestDetectRefusesAnUnownedBinary(t *testing.T) {
 		{"unsupported platform", "freebsd", "/usr/local/bin/widget"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := update.Detect(t.Context(), owns(""), widget, tc.goos, tc.exe)
+			_, err := update.Detect(t.Context(), owns(""), widget, tc.goos, tc.exe, "1.0.0")
 			if !errors.Is(err, update.ErrUnsupportedInstall) {
 				t.Fatalf("Detect = %v; want ErrUnsupportedInstall", err)
 			}
@@ -239,7 +239,7 @@ func TestRestartsReadsTheServiceManager(t *testing.T) {
 				}
 				return nil, errors.New("not owned")
 			}
-			m, err := update.Detect(t.Context(), run, widget, tc.goos, tc.exe)
+			m, err := update.Detect(t.Context(), run, widget, tc.goos, tc.exe, "1.0.0")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +259,7 @@ func TestSystemdStartClearsTheStartLimit(t *testing.T) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		return nil, nil
 	}
-	m, err := update.Detect(t.Context(), run, widget, "linux", "/usr/bin/widget")
+	m, err := update.Detect(t.Context(), run, widget, "linux", "/usr/bin/widget", "1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestDebInstallIsNoninteractive(t *testing.T) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
 		return nil, nil
 	}
-	m, err := update.Detect(t.Context(), run, widget, "linux", "/usr/bin/widget")
+	m, err := update.Detect(t.Context(), run, widget, "linux", "/usr/bin/widget", "1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}

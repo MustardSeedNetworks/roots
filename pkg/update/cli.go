@@ -672,13 +672,9 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if err != nil {
 		return nil, err
 	}
-	method, err := Detect(ctx, ExecRunner, c.Product, runtime.GOOS, exe)
+	method, err := Detect(ctx, ExecRunner, c.Product, runtime.GOOS, exe, c.Running)
 	if err != nil {
 		return nil, err
-	}
-	if packaged, ok := method.(msiMethod); ok {
-		packaged.running = c.Running
-		method = packaged
 	}
 	gate, err := CalloutGate(c.DataDir, c.SetupComplete)
 	if err != nil {

@@ -65,7 +65,7 @@ func (m MSI) Run(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = windows.FreeLibrary(mapped) })
 
-	method, err := update.Detect(t.Context(), update.ExecRunner, m.Product, "windows", h.exe)
+	method, err := update.Detect(t.Context(), update.ExecRunner, m.Product, "windows", h.exe, m.OlderVersion)
 	if err != nil || method.Name() != "msi" {
 		t.Fatalf("Detect = %v, %v; want the MSI", method, err)
 	}
