@@ -287,6 +287,20 @@ describe('useEventStream', () => {
     expect(result.current.status).toBe('open');
   });
 
+  it('waits only briefly when a good connection goes silent after earlier failures', async () => {
+    const { server, initialProps, rerender, result } = start({ enabled: false });
+    server.answerWith(() => Promise.reject(new TypeError('unreachable')));
+    rerender({ ...initialProps, enabled: true });
+    await settle(LAST_RETRY_MS);
+    server.answerWith('stream');
+    // To the moment it opens, or the rest of a longer step would hide a longer wait.
+    while (result.current.status !== 'open') await settle(500);
+    const asked = server.requests.length;
+    await settle(SILENCE_MS);
+    await settle(FIRST_RETRY_MS);
+    expect(server.requests).toHaveLength(asked + 1);
+  });
+
   it('gives up a request that gets no answer, and drops the answer if it comes late', async () => {
     const { server, initialProps, rerender, onConnect } = start({ enabled: false });
     let late: (response: Response) => void = () => {};

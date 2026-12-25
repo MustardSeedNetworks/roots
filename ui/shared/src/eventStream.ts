@@ -117,6 +117,7 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let silence: ReturnType<typeof setTimeout> | undefined;
   let heardAt = 0;
+  let openedAt: number | undefined;
   let failures = 0;
   let connectedBefore = false;
   let refused = false;
@@ -135,6 +136,8 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
   const retry = (): void => {
     stop();
     handlers.onStatus('reconnecting', null);
+    if (openedAt !== undefined && Date.now() - openedAt >= SETTLED_MS) failures = 0;
+    openedAt = undefined;
     const longest = Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS);
     failures += 1;
     // Between half and all of it, so that several tabs do not come back at once.
@@ -174,7 +177,7 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
       await response.body?.cancel();
       throw new Error(`No event stream: HTTP ${response.status}`);
     }
-    const openedAt = Date.now();
+    openedAt = Date.now();
     heard();
     handlers.onStatus('open', null);
     const again = connectedBefore;
@@ -187,22 +190,18 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
     });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (signal.aborted) return;
-        if (done) break;
-        heard();
-        parse(decoder.decode(value, { stream: true }));
-      }
-    } finally {
-      if (Date.now() - openedAt >= SETTLED_MS) failures = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted || done) return;
+      heard();
+      parse(decoder.decode(value, { stream: true }));
     }
   }
 
   function connect(): void {
     stop();
     attempt = new AbortController();
+    openedAt = undefined;
     refused = false;
     const { signal } = attempt;
     // Covers a request that gets no answer, too.
