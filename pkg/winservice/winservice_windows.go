@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 const pollInterval = 250 * time.Millisecond
@@ -164,8 +165,9 @@ func (s Service) waitGone(timeout time.Duration) error {
 // refusal fails the [Service.Start] that asked for it instead of reporting
 // success and dying a moment later. A refusal is written to the Application
 // event log under the service's name, as the product's own log may not exist
-// yet. prepare returns the function that serves until its context is
-// cancelled by a stop or shutdown request.
+// yet, with what [securedir.RepairAdvice] says about it. prepare returns the
+// function that serves until its context is cancelled by a stop or shutdown
+// request.
 //
 // If that function returns before a stop was requested, the service stops
 // with a failure exit code, which is what lets [Recovery] restart it.
@@ -186,7 +188,11 @@ func (s Service) reportEvent(cause error) {
 		return
 	}
 	defer func() { _ = log.Close() }()
-	_ = log.Error(1, s.Name+" refused to start: "+cause.Error())
+	message := s.Name + " refused to start: " + cause.Error()
+	if advice := securedir.RepairAdvice(cause); advice != "" {
+		message += "\n" + advice
+	}
+	_ = log.Error(1, message)
 }
 
 // executable is the running binary's real path, refused unless it is inside

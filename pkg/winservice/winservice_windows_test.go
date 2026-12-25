@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 type handlerResult struct {
@@ -259,8 +261,8 @@ func TestServiceHelper(t *testing.T) {
 		t.Skip("run by the service control manager in TestServiceLifecycle")
 	}
 	err := Service{Name: name}.Run(func() (func(context.Context) error, error) {
-		if os.Getenv(helperRefuseEnv) != "" {
-			return nil, errors.New("refused by the test")
+		if dir := os.Getenv(helperRefuseEnv); dir != "" {
+			return nil, securedir.Verify(dir, securedir.Options{})
 		}
 		return untilCancelled, nil
 	})
@@ -329,7 +331,16 @@ func TestServiceLifecycle(t *testing.T) {
 	mustState(Stopped)
 
 	refusing := s
-	refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"=1")
+	open := t.TempDir()
+	if out, grantErr := exec.CommandContext(t.Context(), "icacls", open, "/grant", "*S-1-1-0:F").CombinedOutput(); grantErr != nil {
+		t.Fatalf("let everybody write to %s: %v: %s", open, grantErr, out)
+	}
+	refusal := securedir.Verify(open, securedir.Options{})
+	advice := securedir.RepairAdvice(refusal)
+	if advice == "" {
+		t.Fatalf("Verify() of a folder everybody may write to = %v, want a refusal with advice", refusal)
+	}
+	refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"="+open)
 	// No recovery, so the SCM does not restart the refusal while this test
 	// goes on; it also covers clearing recovery on an update.
 	refusing.Recovery = Recovery{}
@@ -342,6 +353,11 @@ func TestServiceLifecycle(t *testing.T) {
 	}
 	if elapsed := time.Since(began); elapsed > StateTimeout/2 {
 		t.Errorf("a refused start took %s to report", elapsed)
+	}
+	entry, err := exec.CommandContext(t.Context(), "wevtutil", "qe", "Application",
+		"/q:*[System[Provider[@Name='"+name+"']]]", "/c:1", "/rd:true", "/f:text").CombinedOutput()
+	if err != nil || !strings.Contains(string(entry), name+" refused to start: ") || !strings.Contains(string(entry), advice) {
+		t.Errorf("the event log has %q (%v), want the refusal and %q", entry, err, advice)
 	}
 
 	if err = s.Uninstall(); err != nil {
