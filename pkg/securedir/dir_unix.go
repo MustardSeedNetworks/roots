@@ -464,7 +464,7 @@ func writeFile(path string, data []byte, trust trustSet) error {
 // flushDir is [unix.Fsync], replaced by a test.
 var flushDir = unix.Fsync
 
-func createFile(path string) (*os.File, error) {
+func createFile(path string, _ []string) (*os.File, error) {
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("securedir: %w", err)

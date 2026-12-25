@@ -315,8 +315,13 @@ func WriteFile(path string, data []byte, opts Options) error {
 // descriptor granting SYSTEM, Administrators and the account. An existing
 // file, or a link, is an error matching [fs.ErrExist]. A volume that keeps no
 // access control, such as a FAT memory stick, gives none.
-func CreateFile(path string) (*os.File, error) {
-	return createFile(path)
+//
+// serviceDirs are the directories the product's installed service verifies when it
+// starts, and only Windows needs them. Within one, however path names it, the
+// account gets no access of its own: the service would refuse the file, and not
+// start.
+func CreateFile(path string, serviceDirs []string) (*os.File, error) {
+	return createFile(path, serviceDirs)
 }
 
 // ReplaceFile is [CreateFile] for a file that may already exist: write fills a
@@ -325,7 +330,7 @@ func CreateFile(path string) (*os.File, error) {
 // anything after it fails the old file is left as it was. A link at path is
 // refused with [ErrReparsePoint], since whoever can write to the directory
 // could have planted it, and so is anything else that is not a regular file.
-func ReplaceFile(path string, write func(io.Writer) error) error {
+func ReplaceFile(path string, serviceDirs []string, write func(io.Writer) error) error {
 	base := filepath.Base(path)
 	if err := plainName(base); err != nil {
 		return err
@@ -341,7 +346,7 @@ func ReplaceFile(path string, write func(io.Writer) error) error {
 	}
 
 	tmp := filepath.Join(filepath.Dir(path), "."+base+".tmp-"+rand.Text())
-	file, err := createFile(tmp)
+	file, err := createFile(tmp, serviceDirs)
 	if err != nil {
 		return err
 	}

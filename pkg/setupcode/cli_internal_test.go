@@ -197,7 +197,7 @@ func TestCLIResetRestoresAccess(t *testing.T) {
 			var opened string
 			c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
 			failed := tc.err
-			c.RestoreAccess = func() ([]string, error) { return tc.restored, failed }
+			c.Repairs = []func() ([]string, error){func() ([]string, error) { return tc.restored, failed }}
 			var reported error
 			c.report = func(_ string, cause error) { reported = cause }
 			lost := errors.New("no data directory")
@@ -224,7 +224,7 @@ func TestCLIResetRestoresAccessFirst(t *testing.T) {
 	var opened string
 	c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
 	dir, restored := c.Dir, false
-	c.RestoreAccess = func() ([]string, error) { restored = true; return nil, nil }
+	c.Repairs = []func() ([]string, error){func() ([]string, error) { restored = true; return nil, nil }}
 	c.Dir = func() (string, error) {
 		if !restored {
 			return "", errors.New("a file can be changed by somebody else")
@@ -233,5 +233,31 @@ func TestCLIResetRestoresAccessFirst(t *testing.T) {
 	}
 	if err := c.Reset(t.Context(), io.Discard, nil); err != nil {
 		t.Errorf("Reset = %v", err)
+	}
+}
+
+// One repair that fails keeps neither the others nor what it did itself back.
+func TestCLIResetMakesEveryRepair(t *testing.T) {
+	var opened string
+	c := testCLI(filepath.Join(t.TempDir(), "auth-setup"), false, &opened)
+	first, last := errors.New("first refused"), errors.New("last refused")
+	c.Repairs = []func() ([]string, error){
+		func() ([]string, error) { return []string{"license"}, first },
+		func() ([]string, error) { return []string{"backup.tar.gz"}, nil },
+		func() ([]string, error) { return nil, last },
+	}
+	var reported []error
+	c.report = func(_ string, cause error) { reported = append(reported, cause) }
+	var out bytes.Buffer
+	if err := c.Reset(t.Context(), &out, nil); !errors.Is(err, first) || !errors.Is(err, last) {
+		t.Errorf("Reset = %v; want both refusals", err)
+	}
+	if len(reported) != 1 || !errors.Is(reported[0], first) || !errors.Is(reported[0], last) {
+		t.Errorf("reported %v; want one entry with both refusals", reported)
+	}
+	for _, name := range []string{"license", "backup.tar.gz"} {
+		if !strings.Contains(out.String(), "Restored the access of "+name+" for the ") {
+			t.Errorf("printed %q; want %s in it", out.String(), name)
+		}
 	}
 }

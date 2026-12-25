@@ -17,7 +17,7 @@ import (
 
 func TestCreateFileWritesANewFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "backup.tar.gz")
-	file, err := securedir.CreateFile(path)
+	file, err := securedir.CreateFile(path, nil)
 	if err != nil {
 		t.Fatalf("CreateFile: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestCreateFileWritesANewFile(t *testing.T) {
 // A relative path is what a command line usually gives.
 func TestCreateFileTakesARelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	file, err := securedir.CreateFile("backup.tar.gz")
+	file, err := securedir.CreateFile("backup.tar.gz", nil)
 	if err != nil {
 		t.Fatalf("CreateFile: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{existing, link} {
-		if file, err := securedir.CreateFile(path); !errors.Is(err, fs.ErrExist) {
+		if file, err := securedir.CreateFile(path, nil); !errors.Is(err, fs.ErrExist) {
 			t.Errorf("CreateFile(%s) = %v, %v; want ErrExist", filepath.Base(path), file, err)
 		}
 	}
@@ -85,7 +85,7 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the link was followed: %v", err)
 	}
-	if _, err := securedir.CreateFile(filepath.Join(dir, "missing", "f")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := securedir.CreateFile(filepath.Join(dir, "missing", "f"), nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("CreateFile in a missing directory = %v, want ErrNotExist", err)
 	}
 }
@@ -116,7 +116,7 @@ func TestReplaceFile(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err = securedir.ReplaceFile("map.json", put("new")); err != nil {
+			if err = securedir.ReplaceFile("map.json", nil, put("new")); err != nil {
 				t.Fatalf("ReplaceFile: %v", err)
 			}
 			if got, readErr := os.ReadFile("map.json"); readErr != nil || string(got) != "new" {
@@ -140,7 +140,7 @@ func TestReplaceFileKeepsTheOldFileWhenWritingFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := errors.New("disk full")
-	err := securedir.ReplaceFile("map.json", func(w io.Writer) error {
+	err := securedir.ReplaceFile("map.json", nil, func(w io.Writer) error {
 		return errors.Join(put("half")(w), full)
 	})
 	if !errors.Is(err, full) {
@@ -163,10 +163,10 @@ func TestReplaceFileReplacesOnlyARegularFile(t *testing.T) {
 	if err := os.Mkdir("dir", 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := securedir.ReplaceFile("link", put("new")); !errors.Is(err, securedir.ErrReparsePoint) {
+	if err := securedir.ReplaceFile("link", nil, put("new")); !errors.Is(err, securedir.ErrReparsePoint) {
 		t.Errorf("ReplaceFile on a link = %v, want ErrReparsePoint", err)
 	}
-	if err := securedir.ReplaceFile("dir", put("new")); err == nil {
+	if err := securedir.ReplaceFile("dir", nil, put("new")); err == nil {
 		t.Error("ReplaceFile replaced a directory")
 	}
 	if got, err := os.ReadFile("target"); err != nil || string(got) != "kept" {
