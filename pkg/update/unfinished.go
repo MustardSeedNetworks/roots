@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/opendir"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // ErrCannotTell is the answer to [Args.Unfinished] when what an update left
@@ -234,7 +235,11 @@ func (u *Updater) damageIn(dir string) error {
 		return err
 	}
 	defer folder.Close()
-	if !ownDir(folder, dir, u.DataDirTrust) {
+	// On Windows a link in a folder of the updater's own makes a run pass over it.
+	// Whose the folder itself is has been judged before what is in it.
+	judged := checkOpenedPrivateDir(folder, dir, u.DataDirTrust)
+	linked := errors.Is(judged, securedir.ErrReparsePoint)
+	if !linked && !ownDir(folder, dir, u.DataDirTrust) {
 		return nil
 	}
 	var found bool
@@ -248,7 +253,10 @@ func (u *Updater) damageIn(dir string) error {
 	}
 	if err == nil && found {
 		// It is readable, but a run passes over a folder others may use.
-		err = checkOpenedPrivateDir(folder, dir, u.DataDirTrust)
+		err = judged
+	}
+	if linked && err != nil {
+		err = fmt.Errorf("%w\nRemove that link, and %s to finish it", err, u.Product.runUpdate())
 	}
 	return err
 }
