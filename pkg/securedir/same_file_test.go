@@ -58,4 +58,15 @@ func TestSameFileCannotTellWhereALinkLeads(t *testing.T) {
 	if same, err := SameFile(link, filepath.Join(base, "gone")); err == nil {
 		t.Errorf("SameFile = %v, want an error", same)
 	}
+	if !MayBeSameFile(link, base) {
+		t.Error("MayBeSameFile = false for what nobody can tell")
+	}
+}
+
+func TestMayBeSameFileKnowsWhatSameFileKnows(t *testing.T) {
+	t.Parallel()
+	dir, other := t.TempDir(), t.TempDir()
+	if !MayBeSameFile(dir, dir) || MayBeSameFile(dir, other) {
+		t.Error("want true for one directory, false for two")
+	}
 }

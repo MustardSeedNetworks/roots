@@ -55,6 +55,9 @@ func SameFile(a, b string) (bool, error) {
 // leads nowhere is there, and what it stands for is not known.
 func statIfThere(path string) (os.FileInfo, error) {
 	info, err := os.Stat(path)
+	if err == nil && !os.SameFile(info, info) {
+		return statOpened(path)
+	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return info, err
 	}
@@ -64,6 +67,18 @@ func statIfThere(path string) (os.FileInfo, error) {
 	return nil, nil
 }
 
+// statOpened is for what os.SameFile cannot tell apart. On Windows, os.Stat asks the
+// directory, and os.SameFile calls a file that it may not open another one than any
+// other. Opening it says why.
+func statOpened(path string) (os.FileInfo, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return file.Stat()
+}
+
 // sameNewName reports whether two names in one directory would be one file.
 func sameNewName(a, b string) bool {
 	if runtime.GOOS == "windows" {
@@ -71,3 +86,16 @@ func sameNewName(a, b string) bool {
 	}
 	return a == b
 }
+
+// MayBeSameFile is [SameFile] for whoever has to treat b specially and must not miss
+// it: it is true also when that cannot tell. Not so for a user who may not see one of
+// them ([OutOfSight]).
+func MayBeSameFile(a, b string) bool {
+	same, err := SameFile(a, b)
+	return same || err != nil && !OutOfSight(err)
+}
+
+// OutOfSight reports that err keeps the caller from looking at something, and that
+// the caller is no administrator. Whoever may not see what is a service's could not
+// write it either, so what they do write is their own.
+func OutOfSight(err error) bool { return errors.Is(err, fs.ErrPermission) && !elevated() }
