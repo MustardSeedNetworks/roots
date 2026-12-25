@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.14.0...ui-shared-v0.14.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ui-shared:** keep focus in a dialog when its control is disabled ([#814](https://github.com/MustardSeedNetworks/roots/issues/814)) ([8512254](https://github.com/MustardSeedNetworks/roots/commit/8512254024ab06ca4705638f9cc7e1dc822699bd))
+
 ## [0.14.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.13.0...ui-shared-v0.14.0) (2026-12-23)
 
 

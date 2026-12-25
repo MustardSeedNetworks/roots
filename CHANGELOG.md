@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.78.0](https://github.com/MustardSeedNetworks/roots/compare/v0.77.0...v0.78.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **route:** a product with such a route sets Config.AuthAgain. One with a body cap over 1 MiB also sets SelfRecheck and calls route.Recheck.
+
+### Features
+
+* **nl80211:** add, tune and remove a monitor interface ([#828](https://github.com/MustardSeedNetworks/roots/issues/828)) ([1f9bff9](https://github.com/MustardSeedNetworks/roots/commit/1f9bff9333c4a9d4775756eb97100a7405c46f4d))
+* **route:** check the caller next to the handler too ([#816](https://github.com/MustardSeedNetworks/roots/issues/816)) ([cd30637](https://github.com/MustardSeedNetworks/roots/commit/cd306375b0c3155d41f1ac3862dbdbcdca079186))
+* **update:** do not install an undone update again by itself ([#827](https://github.com/MustardSeedNetworks/roots/issues/827)) ([bcc57aa](https://github.com/MustardSeedNetworks/roots/commit/bcc57aaa205d2cc29eb9b75aa7d318d18d20e089))
+* **update:** say what the service logged when an update is undone ([#830](https://github.com/MustardSeedNetworks/roots/issues/830)) ([2fc96f0](https://github.com/MustardSeedNetworks/roots/commit/2fc96f00382468e7151235bdaf29dc648bef7da9))
+* **update:** wait for a release that is still starting ([#818](https://github.com/MustardSeedNetworks/roots/issues/818)) ([da9aa2f](https://github.com/MustardSeedNetworks/roots/commit/da9aa2fffa8af89d5ab8f5b5a2eef3613b8f94a4))
+
+
+### Bug Fixes
+
+* **oidc:** keep addresses in errors short ([#833](https://github.com/MustardSeedNetworks/roots/issues/833)) ([a10e33c](https://github.com/MustardSeedNetworks/roots/commit/a10e33c17c3320b66cedc3a2eb0e45b810606639))
+* **securedir:** advise a repair only for what an administrator had access to ([#835](https://github.com/MustardSeedNetworks/roots/issues/835)) ([86e09df](https://github.com/MustardSeedNetworks/roots/commit/86e09dfe20194e9d0cbdbca4afd9aef27bb8095a))
+* **securedir:** restore the access of a service's files on setup reset ([#823](https://github.com/MustardSeedNetworks/roots/issues/823)) ([76079b6](https://github.com/MustardSeedNetworks/roots/commit/76079b63e2467a4c02c7696c61fcc2a36ba9c5e0))
+* **update:** clean log lines of terminal codes before they are kept ([#839](https://github.com/MustardSeedNetworks/roots/issues/839)) ([856a4bd](https://github.com/MustardSeedNetworks/roots/commit/856a4bd39dfb325266a05814e55b936b49600aab))
+* **update:** give up on a download that stalls ([#821](https://github.com/MustardSeedNetworks/roots/issues/821)) ([30458df](https://github.com/MustardSeedNetworks/roots/commit/30458df002a989320d3f63be1963e0f7bfd0f117))
+* **update:** install after Windows has undone a cut-off package ([#837](https://github.com/MustardSeedNetworks/roots/issues/837)) ([349416b](https://github.com/MustardSeedNetworks/roots/commit/349416b75d6309f31901bb2e8144c3389bee4f14))
+* **update:** repair a Windows release installed from a renamed file ([#836](https://github.com/MustardSeedNetworks/roots/issues/836)) ([76ee725](https://github.com/MustardSeedNetworks/roots/commit/76ee725a6f005bc3ae894891685d0cf9dd2947af))
+* **update:** say when an update or a rollback cannot be finished ([#831](https://github.com/MustardSeedNetworks/roots/issues/831)) ([1152c67](https://github.com/MustardSeedNetworks/roots/commit/1152c679e10b15c60975f16ab28df01a5d5f2218))
+
+
+### Tests
+
+* **update:** own the files as the products do on Windows ([#813](https://github.com/MustardSeedNetworks/roots/issues/813)) ([cb17f28](https://github.com/MustardSeedNetworks/roots/commit/cb17f285610823ae5ac4b57a75301f3bd226bbb0))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.39.0 ([#739](https://github.com/MustardSeedNetworks/roots/issues/739)) ([a3ffb7a](https://github.com/MustardSeedNetworks/roots/commit/a3ffb7ac8c0cb1058e78afd9f7cfb4f4dc14c5b2))
+
 ## [0.77.0](https://github.com/MustardSeedNetworks/roots/compare/v0.76.1...v0.77.0) (2026-12-23)
 
 
