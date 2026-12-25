@@ -34,6 +34,8 @@ type linuxStore struct {
 	// Suffix is the file extension expected by the distribution
 	// (".crt" for Debian, ".pem" for RHEL/SUSE).
 	Suffix string
+	// SuffixOnly marks a distribution that ignores files without Suffix.
+	SuffixOnly bool
 	// Label is a human-readable name used in Result.Stores.
 	Label string
 	// RefreshLabel is the command string shown in error messages
@@ -54,6 +56,7 @@ func detectLinuxStore() (linuxStore, bool) {
 		{
 			AnchorDir:    "/usr/local/share/ca-certificates",
 			Suffix:       ".crt",
+			SuffixOnly:   true,
 			Label:        "Debian/Ubuntu system CA bundle",
 			RefreshLabel: "update-ca-certificates",
 			Refresh: func(ctx context.Context) ([]byte, error) {
@@ -191,28 +194,38 @@ func installToStore(ctx context.Context, store linuxStore, name string, cd certD
 	}, nil
 }
 
+// uninstallFromStore removes every anchor that is exactly cd's certificate,
+// under the product's file name or one an administrator chose.
 func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd certData) (Result, error) {
-	dst := store.anchorPath(name)
-	anchor := store.anchorName(name)
-	res := Result{}
-
 	root, err := os.OpenRoot(store.AnchorDir)
 	if err != nil {
 		return Result{}, fmt.Errorf("open %s: %w", store.AnchorDir, err)
 	}
 	defer func() { _ = root.Close() }()
+	anchors, err := store.anchors(root)
+	if err != nil {
+		return Result{}, err
+	}
 
-	if _, statErr := root.Stat(anchor); statErr == nil {
+	res := Result{}
+	for _, anchor := range anchors {
+		dst := filepath.Join(store.AnchorDir, anchor)
 		if !anchorHolds(root, anchor, cd) {
-			res.Skipped = append(res.Skipped, store.Label+": "+dst+" holds a different certificate, left in place")
-			return res, nil
+			if anchor == store.anchorName(name) {
+				res.Skipped = append(res.Skipped, store.Label+": "+dst+" holds a different certificate, left in place")
+			}
+			continue
 		}
 		if removeErr := root.Remove(anchor); removeErr != nil {
 			return Result{}, fmt.Errorf("remove %s: %w", dst, removeErr)
 		}
 		res.Stores = append(res.Stores, store.Label+" ("+dst+")")
-	} else {
-		res.Skipped = append(res.Skipped, store.Label+": "+dst+" not present")
+	}
+	if len(res.Stores) == 0 {
+		if len(res.Skipped) > 0 {
+			return res, nil
+		}
+		res.Skipped = append(res.Skipped, store.Label+": "+store.anchorPath(name)+" not present")
 	}
 
 	prune := store.Prune
@@ -227,6 +240,23 @@ func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd c
 	return res, nil
 }
 
+// anchors lists the files in the anchor directory that the distribution reads
+// certificates from. One that is no regular file, or lies deeper, is not
+// install-ca's and is left out.
+func (s linuxStore) anchors(root *os.Root) ([]string, error) {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", s.AnchorDir, err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && (!s.SuffixOnly || filepath.Ext(entry.Name()) == s.Suffix) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
 // anchorHolds reports whether the anchor file is exactly cd's certificate, so
 // uninstalling one certificate never removes another that was written under
 // the same file name.
@@ -239,28 +269,32 @@ func anchorHolds(root *os.Root, anchor string, cd certData) bool {
 	return err == nil && have.cert.Equal(cd.cert)
 }
 
-// trustedPlatform returns the product's anchor file when it holds a
-// certificate named commonName: install-ca has only ever written there.
-func trustedPlatform(_ context.Context, name, commonName string) ([]certData, error) {
+// trustedPlatform lists the anchors whose subject common name is commonName.
+func trustedPlatform(_ context.Context, _, commonName string) ([]certData, error) {
 	store, ok := detectLinuxStore()
 	if !ok {
 		return nil, errNoStore
 	}
-	return trustedInStore(store, name, commonName)
+	return trustedInStore(store, commonName)
 }
 
-func trustedInStore(store linuxStore, name, commonName string) ([]certData, error) {
+func trustedInStore(store linuxStore, commonName string) ([]certData, error) {
 	root, err := os.OpenRoot(store.AnchorDir)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", store.AnchorDir, err)
 	}
 	defer func() { _ = root.Close() }()
-	data, err := root.ReadFile(store.anchorName(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	anchors, err := store.anchors(root)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", store.anchorPath(name), err)
+		return nil, err
 	}
-	return parseCerts(data, commonName), nil
+	var found []certData
+	for _, anchor := range anchors {
+		data, err := root.ReadFile(anchor)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", filepath.Join(store.AnchorDir, anchor), err)
+		}
+		found = append(found, parseCerts(data, commonName)...)
+	}
+	return found, nil
 }

@@ -208,12 +208,12 @@ func TestInstallToStore(t *testing.T) {
 
 func TestUninstallFromStore(t *testing.T) {
 	t.Parallel()
-	t.Run("removes only this product's anchor", func(t *testing.T) {
+	t.Run("removes every copy of the certificate and no other", func(t *testing.T) {
 		t.Parallel()
 		store, calls := fakeStore(t, nil)
 		cert := writeCert(t)
-		for _, product := range []string{"seed", "stem"} {
-			if _, err := installToStore(t.Context(), store, product, cert); err != nil {
+		for name, anchor := range map[string]certData{"seed": cert, "by-hand": cert, "stem": writeCert(t)} {
+			if _, err := installToStore(t.Context(), store, name, anchor); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -221,13 +221,15 @@ func TestUninstallFromStore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("uninstallFromStore: %v", err)
 		}
-		if pathExists(filepath.Join(store.AnchorDir, "seed-root.crt")) {
-			t.Error("seed anchor still present")
+		for _, name := range []string{"seed-root.crt", "by-hand-root.crt"} {
+			if pathExists(filepath.Join(store.AnchorDir, name)) {
+				t.Errorf("%s is still present", name)
+			}
 		}
 		if !pathExists(filepath.Join(store.AnchorDir, "stem-root.crt")) {
 			t.Error("stem anchor was removed")
 		}
-		if len(res.Stores) != 1 || len(res.Skipped) != 0 || *calls != 3 {
+		if len(res.Stores) != 2 || len(res.Skipped) != 0 || *calls != 4 {
 			t.Errorf("res = %+v, refresh calls = %d", res, *calls)
 		}
 	})
@@ -297,30 +299,35 @@ func TestDetectLinuxStore_MatchesFirstPresentAnchorDir(t *testing.T) {
 	}
 }
 
-// The Linux store holds the product's anchor under its own file name; a
-// certificate there is listed only when it carries the product's name.
+// Every anchor the distribution reads is listed under the product's name, not
+// only the file install-ca writes.
 func TestTrustedInStore(t *testing.T) {
 	t.Parallel()
 	own := newCertData(t)
+	const productCN = "The Seed Self-Signed"
 	tests := map[string]struct {
-		anchor     []byte
+		file       string
+		suffixOnly bool
 		commonName string
 		want       int
 	}{
-		"no anchor":        {nil, "The Seed Self-Signed", 0},
-		"the product's":    {own.pem, "The Seed Self-Signed", 1},
-		"a different name": {own.pem, "stemd", 0},
+		"no anchor":                  {"", true, productCN, 0},
+		"the product's":              {"seed-root.crt", true, productCN, 1},
+		"a different name":           {"seed-root.crt", true, "stemd", 0},
+		"one added by hand":          {"other-host.crt", true, productCN, 1},
+		"a suffix Debian ignores":    {"other-host.pem", true, productCN, 0},
+		"the same suffix, on Fedora": {"other-host.pem", false, productCN, 1},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			store := linuxStore{AnchorDir: t.TempDir(), Suffix: ".crt"}
-			if tt.anchor != nil {
-				if err := os.WriteFile(store.anchorPath("seed"), tt.anchor, 0o600); err != nil {
+			store := linuxStore{AnchorDir: t.TempDir(), Suffix: ".crt", SuffixOnly: tt.suffixOnly}
+			if tt.file != "" {
+				if err := os.WriteFile(filepath.Join(store.AnchorDir, tt.file), own.pem, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			got, err := trustedInStore(store, "seed", tt.commonName)
+			got, err := trustedInStore(store, tt.commonName)
 			if err != nil || len(got) != tt.want {
 				t.Fatalf("trustedInStore = %d, %v; want %d", len(got), err, tt.want)
 			}

@@ -249,8 +249,8 @@ func (c CLI) checkUntrusted(ctx context.Context, opts CAOptions, e env) error {
 	if err != nil {
 		return err
 	}
-	trusted, err := isTrusted(ctx, opts, e.backend, cd)
-	if err != nil || !trusted {
+	store, err := listTrusted(ctx, opts, e.backend)
+	if err != nil || !holds(store, cd) {
 		return err
 	}
 	return &Error{
@@ -259,7 +259,7 @@ func (c CLI) checkUntrusted(ctx context.Context, opts CAOptions, e env) error {
 		Next: fmt.Sprintf("run this, then the same command again:\n  %s\n"+
 			"If nobody can answer the window in which macOS may ask for a password, delete %s by hand and restart %s. "+
 			"This computer then trusts the old authority until someone removes it. %s",
-			c.adminCommand(loc, true, e.executable), loc.CertPath, opts.Product, removeByHand(e.goos, opts)),
+			c.adminCommand(loc, true, e.executable), loc.CertPath, opts.Product, removeByHand(e.goos, opts, cd.cert)),
 	}
 }
 

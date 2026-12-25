@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"io"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -176,14 +175,5 @@ func TestValidateCertFile_FollowsSymlink(t *testing.T) {
 	}
 	if _, err := truststore.ValidateCertFile(link); err != nil {
 		t.Errorf("ValidateCertFile through a symlink: %v", err)
-	}
-}
-
-// A product without its own common name has nothing RemoveUnrecorded may
-// sweep: "localhost" is shared with other tools.
-func TestRemoveUnrecordedNeedsACommonName(t *testing.T) {
-	removed, err := truststore.RemoveUnrecorded(t.Context(), io.Discard, "niac", "", nil)
-	if removed != 0 || err != nil {
-		t.Fatalf("RemoveUnrecorded with no common name = %d, %v; want 0, nil", removed, err)
 	}
 }
