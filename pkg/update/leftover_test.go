@@ -45,6 +45,9 @@ func overLeftover(t *testing.T, name string, files map[string]string) (f *fixtur
 
 const rollbackFolder = ".widget-rollback"
 
+// noWayBack is what an update says that is on and cannot be taken back.
+const noWayBack = "going back to 0.28.0 is not possible: "
+
 // wantOffered checks whether Settings offers to go back, and that the reason says
 // what to do if a leftover is in the way.
 func wantOffered(t *testing.T, f *fixture, want bool) {
@@ -134,7 +137,9 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
 				t.Errorf("--settle once it is gone = %v", err)
 			}
-			if st, _, err := update.LoadStatus(f.dataDir); err != nil || st.Outcome != update.OutcomeInstalled || st.Error != "" {
+			if st, _, err := update.LoadStatus(f.dataDir); err != nil || st.Outcome != update.OutcomeInstalled ||
+				strings.Contains(st.Error, dir) || strings.HasPrefix(st.Error, noWayBack) != (name == rollbackFolder) ||
+				name != rollbackFolder && st.Error != "" {
 				t.Errorf("once it is gone the status is %+v (%v)", st, err)
 			}
 		})

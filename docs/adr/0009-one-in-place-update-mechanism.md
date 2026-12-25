@@ -156,6 +156,12 @@ still installs over it, or it would keep a security fix away. That update neithe
 uses nor deletes what was left, and has its own copy to go back to. If what was
 left is a rollback, no new rollback point is kept while it is there.
 
+**The way back is kept across a power cut (2026-12-25).** Once an update is on, its
+record becomes `keeping.json` and goes along until the staging directory is the
+rollback point and is offered. A run that finds the record only finishes that. It
+stops no service and changes no data, and the product can be removed without it. If
+the way back cannot be kept, the log and the update's outcome say so.
+
 **What a rollback keeps, and one that is cut short (2026-12-22).** A product
 names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and

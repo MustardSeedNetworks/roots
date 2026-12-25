@@ -656,7 +656,7 @@ func (c CLI) runUpdater(
 		finish = c.Extend(ctx, updater)
 	}
 	installed, err = updater.Run(ctx)
-	return installed, finish(), err
+	return installed, errors.Join(finish(), updater.noWayBack), err
 }
 
 func (c CLI) build(ctx context.Context, source string) (*Updater, error) {

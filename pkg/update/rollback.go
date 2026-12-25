@@ -131,40 +131,6 @@ func (u *Updater) rollbackName() string { return "." + u.Product.Name + "-rollba
 
 func (u *Updater) rollbackDir() string { return filepath.Join(u.place, u.rollbackName()) }
 
-// keepRollbackPoint turns the finished update's staging directory into the
-// rollback point, replacing the last one, but never one that a rollback was cut off
-// on and nobody can read. A failure leaves the update installed and only loses the
-// way back, so it is logged, not returned.
-func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, work, from, to string) {
-	point := RollbackPoint{Version: from, ReplacedBy: to, At: time.Now().UTC()}
-	err := errors.Join(
-		rename(filepath.Join(work, from), filepath.Join(work, previousName)),
-		rename(filepath.Join(work, to), filepath.Join(work, nextName)),
-	)
-	if err == nil {
-		err = writePrivate(filepath.Join(work, pointName), point)
-	}
-	if err == nil {
-		err = u.damageIn(u.rollbackDir())
-	}
-	if err == nil {
-		err = os.RemoveAll(u.rollbackDir())
-	}
-	if err == nil {
-		err = rename(work, u.rollbackDir())
-	}
-	if err == nil {
-		err = writeFile(u.DataDir, RollbackName, point)
-	}
-	if err != nil {
-		log.ErrorContext(ctx, "the rollback point was not kept", "event", "update.rollback_point_failed", "error", err)
-		_ = os.RemoveAll(work)
-		u.forgetRollbackPoint(ctx)
-		return
-	}
-	log.InfoContext(ctx, "rollback point kept", "event", "update.rollback_point_kept", "version", from)
-}
-
 // forgetRollbackPoint removes the daemon's copy of the rollback point, or the page
 // would go on offering it. A rollback without a point is refused in any case, so a
 // failure is only logged.
