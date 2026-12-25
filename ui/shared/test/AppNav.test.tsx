@@ -8,24 +8,9 @@ import { MobileNav } from '../src/MobileNav.js';
 import { RightDrawer } from '../src/RightDrawer.js';
 import { SkipLink } from '../src/SkipLink.js';
 import { createSafeStorage } from '../src/storage.js';
+import { installBrowserStubs, setMediaMatches } from '../src/test/browserStubs.js';
 
-let growToRail: (matches: boolean) => void;
-
-beforeEach(() => {
-  const listeners = new Set<() => void>();
-  const query = {
-    matches: false,
-    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
-    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
-  };
-  vi.stubGlobal('matchMedia', () => query);
-  growToRail = (matches) => {
-    query.matches = matches;
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-});
+beforeEach(installBrowserStubs);
 
 afterEach(() => {
   cleanup();
@@ -161,7 +146,7 @@ it.each([
   ['Help', () => fireEvent.click(screen.getByTestId('rail-help'))],
   ['Settings', () => fireEvent.click(screen.getByTestId('rail-settings'))],
   ['sign-out', () => fireEvent.click(screen.getByTestId('rail-sign-out'))],
-  ['a wide window', () => act(() => growToRail(true))],
+  ['a wide window', () => act(() => setMediaMatches('(min-width: 64rem)', true))],
 ])('closes the menu on %s and gives the focus back', (_, closeIt) => {
   render(<MobileNav {...nav()} />);
   screen.getByRole('button', { name: 'Open menu' }).focus();
@@ -176,7 +161,7 @@ it('stays open on a theme change and while the window stays narrow', () => {
   render(<MobileNav {...nav()} />);
   openMenu();
   fireEvent.click(screen.getByTestId('rail-theme'));
-  act(() => growToRail(false));
+  act(() => setMediaMatches('(min-width: 64rem)', false));
   expect(menu()).not.toBeNull();
 });
 
@@ -254,4 +239,61 @@ it('offers a way past the navigation', () => {
   render(<SkipLink label="Skip to main content" />);
   const link = screen.getByRole('link', { name: 'Skip to main content' });
   expect(link.getAttribute('href')).toBe('#main-content');
+});
+
+it('scrolls the list just far enough to show the current page', () => {
+  // A list 100px high; each page is 40px, in the order of the list.
+  let resized: () => void = () => undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {
+        resized();
+      }
+      disconnect() {}
+    },
+  );
+  let height = 100;
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element,
+  ) {
+    const list = this.closest('nav');
+    if (!list || this === list) {
+      return new DOMRect(0, 0, 200, height);
+    }
+    const links = [...list.querySelectorAll('a')];
+    return new DOMRect(0, links.indexOf(this as HTMLAnchorElement) * 40 - list.scrollTop, 200, 40);
+  });
+  const view = rail();
+  const on = (currentPath: string) =>
+    view.rerender(<AppRail {...nav({ currentPath })} storage={storage} />);
+  const list = screen.getByRole('navigation');
+  const scrolledTo = () => list.scrollTop;
+
+  expect(scrolledTo()).toBe(0);
+  on('/logs'); // the fourth, 120 to 160
+  expect(scrolledTo()).toBe(60);
+  on('/reports'); // the third is in view already
+  expect(scrolledTo()).toBe(60);
+  on('/');
+  expect(scrolledTo()).toBe(0);
+
+  on('/logs');
+  list.scrollTop = 0;
+  on('/logs'); // the reader scrolled away; drawing again must not pull them back
+  expect(scrolledTo()).toBe(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+  expect(scrolledTo()).toBe(60);
+  height = 50;
+  resized();
+  expect(scrolledTo()).toBe(110);
+
+  view.unmount();
+  render(<MobileNav {...nav({ currentPath: '/logs' })} />);
+  openMenu();
+  expect(within(menu() as HTMLElement).getByRole('navigation').scrollTop).toBe(110);
+  rects.mockRestore();
 });

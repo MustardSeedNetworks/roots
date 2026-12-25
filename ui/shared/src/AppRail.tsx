@@ -52,13 +52,17 @@ export function AppRail({
       >
         <AppBrand brand={brand} collapsed={collapsed} place="rail" />
       </div>
-      <AppNavList
-        groups={groups}
-        currentPath={currentPath}
-        renderLink={renderLink}
-        collapsed={collapsed}
-        className="min-h-0 flex-1 overflow-y-auto"
-      />
+      {/* The open list has its full width from the start, or its names would wrap
+          and the list would scroll while the rail widens. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <AppNavList
+          groups={groups}
+          currentPath={currentPath}
+          renderLink={renderLink}
+          collapsed={collapsed}
+          className={cx('min-h-0 flex-1 overflow-y-auto', !collapsed && 'w-[calc(14rem-1px)]')}
+        />
+      </div>
       <RailFooter
         {...footer}
         collapsed={collapsed}

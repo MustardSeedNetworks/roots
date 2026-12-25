@@ -8,7 +8,7 @@
  * navigation, and nothing here knows which router is in play.
  */
 import { ChevronDown, type LucideIcon } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { cx } from './cx.js';
 import type { RailFooterProps } from './RailFooter.js';
 import { Tooltip } from './Tooltip.js';
@@ -101,6 +101,41 @@ interface ListProps extends Pick<AppNavProps, 'currentPath' | 'renderLink'> {
   onNavigate?: (() => void) | undefined;
 }
 
+/**
+ * The bar on the current page, which also scrolls the list, never the page, just
+ * far enough to show it. A key per path and rail state mounts it anew when either
+ * changes. The observer reports the list's first size and each later one: a
+ * footer that grows, a lower window, the rail appearing as the window widens.
+ */
+function CurrentBar() {
+  const bar = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const entry = bar.current?.parentElement;
+    const list = entry?.closest('nav');
+    if (!entry || !list) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const shown = entry.getBoundingClientRect();
+      const view = list.getBoundingClientRect();
+      if (shown.top < view.top) {
+        list.scrollTop -= Math.ceil(view.top - shown.top);
+      } else if (shown.bottom > view.bottom) {
+        list.scrollTop += Math.ceil(shown.bottom - view.bottom);
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <span
+      ref={bar}
+      aria-hidden="true"
+      className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-brand-primary"
+    />
+  );
+}
+
 function NavLink({
   item,
   currentPath,
@@ -134,12 +169,7 @@ function NavLink({
           ),
           children: (
             <>
-              {current ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-brand-primary"
-                />
-              ) : null}
+              {current ? <CurrentBar key={`${currentPath} ${collapsed}`} /> : null}
               <Icon
                 aria-hidden="true"
                 className={cx(
