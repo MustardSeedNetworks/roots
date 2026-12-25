@@ -111,6 +111,9 @@ func judgeFolder(dir, running string, trust securedir.Options) (disposable bool,
 		err = a.startedBy(running)
 		return err == nil, err
 	}
+	if err = readMark(folder, keepingName, &a); !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
 	// A run that was cut off before the mark was there had put nothing else in it.
 	entries, err := fs.ReadDir(folder.FS(), ".")
 	if err != nil {

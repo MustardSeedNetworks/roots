@@ -197,6 +197,9 @@ type Updater struct {
 	down bool
 	// to is the release this run is about to install, or to settle an update to.
 	to string
+	// noWayBack is why the update that this run installed or finished cannot be taken
+	// back, or nil.
+	noWayBack error
 	// answered records that a release answered in this run.
 	answered bool
 	// AfterStep is called after each change that putting a state back makes. It
@@ -227,7 +230,7 @@ func (u *Updater) log() *slog.Logger {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	u.to = ""
+	u.to, u.noWayBack = "", nil
 	installed, err := u.run(ctx)
 	if err != nil && u.to != "" {
 		err = &attemptError{error: err, to: u.to}
@@ -306,7 +309,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	work, cut, updateCut := u.cutShortUpdate()
-	unfinished = updateCut || u.revertCutShort()
+	keeping, on, keepCut := u.keepCutShort()
+	u.stopped = updateCut || u.revertCutShort()
+	unfinished = u.stopped || keepCut
 	if !unfinished && u.mixed() {
 		// Its folder was not taken, or is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()
@@ -314,7 +319,6 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if !updateCut {
 		u.forgetPassed(ctx, strings.TrimPrefix(u.Running, "v"))
 	}
-	u.stopped = updateCut || unfinished
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
 	// whatever its outcome, and a request made during a run waited for it.
@@ -330,8 +334,11 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	case updateCut:
 		u.to = cut.To
 		return u.resume(ctx, base, work, cut)
-	case unfinished:
+	case u.stopped:
 		return u.revert(ctx, base, nil)
+	case keepCut:
+		u.to = on.To
+		return u.finishKeeping(ctx, base, keeping, on)
 	case requested && req.Action == ActionRollback:
 		got, revertErr := u.revert(ctx, base, &req)
 		if errors.Is(revertErr, ErrNoRollbackPoint) {
@@ -437,14 +444,11 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
-	if err := u.closeAttempt(work); err != nil {
+	if err := u.closeInstalled(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
-	u.step()
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
-	u.forget(ctx, undoneFile)
-	u.tellUndone(ctx)
-	u.keepRollbackPoint(ctx, log, work, a.From, a.To)
+	u.keepRollbackPoint(ctx, log, work, a)
 	return nil
 }
 

@@ -202,10 +202,22 @@ func (u *Updater) dropService(dir string) error {
 // longer undo it. The service has its environment again by now. The mark goes
 // last, so that a later run finds what could not be removed.
 func (u *Updater) closeAttempt(work string) error {
+	return u.endAttemptRecord(work, func(path string) error { return os.Remove(path) })
+}
+
+// closeInstalled is closeAttempt for an update that is on. Its record becomes the one
+// that the way back has yet to be kept ([Updater.keepRollbackPoint]).
+func (u *Updater) closeInstalled(work string) error {
+	return u.endAttemptRecord(work, func(path string) error {
+		return errors.Join(renameDurably(path, filepath.Join(work, keepingName)), syncDirs(work))
+	})
+}
+
+func (u *Updater) endAttemptRecord(work string, end func(path string) error) error {
 	if err := errors.Join(u.dropService(work), u.forgetProgram()); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(work, attemptName)); err != nil {
+	if err := end(filepath.Join(work, attemptName)); err != nil {
 		return err
 	}
 	u.step()
@@ -313,11 +325,13 @@ func lookAt(product Product, dataDir, running string, trust securedir.Options) (
 // unfinished reports an update or a rollback that was cut short.
 func (u *Updater) unfinished() bool {
 	dir, _ := u.unfinishedFolder()
-	return dir != ""
+	_, _, keeping := u.keepCutShort()
+	return dir != "" || keeping
 }
 
 // unfinishedFolder is the folder an update or a rollback that was cut short is
-// finished from, or empty. Only the verb's own folders count, never what the
+// finished from, or empty. An update that is on, and of which only the way back is
+// still to be kept, has none: the data does not wait for that. Only the verb's own folders count, never what the
 // service account can write.
 func (u *Updater) unfinishedFolder() (string, error) {
 	if _, err := os.ReadDir(u.place); err != nil {
