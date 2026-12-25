@@ -19,6 +19,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -208,6 +209,67 @@ func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	}
 }
 
+// --new-certificate untrusts the authority it deletes and the recorded one,
+// which an earlier certificate may have had. The same product on another computer
+// has an authority of the same name, which stays. One that cannot be removed is an
+// error, after the certificate is gone.
+func TestNewCertificateEndsTheTrust(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		current, recorded bool // whether the store holds it
+		backendErr        error
+	}{
+		"the current one":      {current: true},
+		"the recorded one":     {recorded: true},
+		"both":                 {current: true, recorded: true},
+		"neither":              {},
+		"it cannot be removed": {current: true, backendErr: errors.New("the store is locked")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			earlierDir := t.TempDir()
+			writeServerCert(t, earlierDir, fixedNow.Add(time.Hour))
+			earlier := readPEM(t, filepath.Join(earlierDir, "server.crt"))
+			if err := o.Record.Write(earlier); err != nil {
+				t.Fatal(err)
+			}
+			fb := &fakeBackend{store: []certData{oldShapeCert(t, o.Cert.CommonName, true)}, err: tt.backendErr}
+			var want []string
+			if tt.current {
+				current := readPEM(t, certPath)
+				fb.store, want = append(fb.store, parsed(t, current)...), append(want, "seed "+fingerprintOf(t, current))
+			}
+			if tt.recorded {
+				fb.store, want = append(fb.store, parsed(t, earlier)...), append(want, "seed "+fingerprintOf(t, earlier))
+			}
+
+			var out bytes.Buffer
+			err := newCertificate(t.Context(), &out, o, fb.backend(), "linux")
+			if _, statErr := os.Stat(certPath); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("the certificate is still there: %v", statErr)
+			}
+			if !slices.Equal(fb.uninstalled, want) {
+				t.Errorf("untrusted %q, want %q", fb.uninstalled, want)
+			}
+			_, _, found, readErr := o.Record.Read(acceptAny)
+			if readErr != nil || found != (tt.backendErr != nil) {
+				t.Errorf("recorded = %v, %v; the record goes only with the trust", found, readErr)
+			}
+			if !errors.Is(err, tt.backendErr) {
+				t.Fatalf("err = %v, want %v", err, tt.backendErr)
+			}
+			if tt.backendErr != nil {
+				for _, part := range []string{"the certificate is deleted", "the store is locked", "restart seed", "install-ca --uninstall"} {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("the error does not say %q:\n%v", part, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 // A product without its own common name has only its record: uninstall removes
 // that root and no other.
 func TestUninstallCAWithoutACommonNameUsesTheRecord(t *testing.T) {
@@ -278,7 +340,7 @@ func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
 	}
-	for _, op := range []string{"install", "uninstall"} {
+	for _, op := range []string{"install", "uninstall", "new-certificate"} {
 		t.Run(op, func(t *testing.T) {
 			t.Parallel()
 			o, certPath := recordedOpts(t)
@@ -291,11 +353,14 @@ func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {
 			}
 			fb := &fakeBackend{store: parsed(t, current)}
 			err := runOp(t, op, o, fb.backend(), &bytes.Buffer{})
-			if err == nil || !strings.Contains(err.Error(), "sudo seed install-ca") {
-				t.Fatalf("err = %v, want the sudo command", err)
+			if err == nil || !strings.Contains(err.Error(), "with sudo") {
+				t.Fatalf("err = %v, want sudo as the next step", err)
 			}
 			if len(fb.installed)+len(fb.uninstalled) != 0 {
 				t.Fatalf("installs %v, uninstalls %v; want no change", fb.installed, fb.uninstalled)
+			}
+			if _, err = os.Stat(certPath); err != nil {
+				t.Fatalf("the certificate is gone: %v", err)
 			}
 		})
 	}
@@ -315,23 +380,14 @@ func TestRemoveByHand(t *testing.T) {
 
 func runOp(t *testing.T, op string, o CAOptions, b backend, out *bytes.Buffer) error {
 	t.Helper()
-	if op == "install" {
+	switch op {
+	case "install":
 		return installCA(t.Context(), out, o, b, func() time.Time { return fixedNow })
+	case "new-certificate":
+		return newCertificate(t.Context(), out, o, b, "linux")
+	default:
+		return uninstallCA(t.Context(), out, o, b)
 	}
-	return uninstallCA(t.Context(), out, o, b)
-}
-
-// parsed is the trust store holding the certificate in data, or nothing.
-func parsed(t *testing.T, data []byte) []certData {
-	t.Helper()
-	if data == nil {
-		return nil
-	}
-	cd, err := parseCert(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []certData{cd}
 }
 
 func acceptAny(*x509.Certificate) error { return nil }

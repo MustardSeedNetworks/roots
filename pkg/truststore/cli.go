@@ -51,7 +51,7 @@ type Flags struct {
 	Uninstall        bool
 	PrintFingerprint bool
 	// NewCertificate discards the generated certificate, so the service makes
-	// another when it next starts.
+	// another when it next starts, and ends this host's trust in it.
 	NewCertificate bool
 	// Wait is how long an install waits for the service to write its
 	// certificate: an installer starts the service and trusts its
@@ -69,8 +69,8 @@ func (f *Flags) Register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.PrintFingerprint, "print-fingerprint", false,
 		"print the certificate's SHA-256 fingerprint and change nothing")
 	fs.BoolVar(&f.NewCertificate, "new-certificate", false,
-		"delete the certificate the service generated, so it makes a new one when it restarts; "+
-			"every computer then has to trust the new one")
+		"delete the certificate the service generated, so it makes a new one when it restarts, and stop "+
+			"trusting it on this computer; every computer then has to trust the new one")
 	fs.DurationVar(&f.Wait, "wait", 0,
 		"how long to wait for the service to write its certificate before trusting it")
 }
@@ -144,12 +144,18 @@ func (c CLI) exec(ctx context.Context, w io.Writer, f Flags, e env) error {
 	if err != nil {
 		return err
 	}
+	unprivileged := c.AdminCommand && e.goos != "windows" && e.euid != 0
 	switch {
 	case f.PrintFingerprint:
 		return PrintFingerprint(w, opts)
 	case f.NewCertificate:
-		return discardCertificate(w, opts)
-	case c.AdminCommand && e.goos != "windows" && e.euid != 0 && f.Cert == "":
+		if unprivileged {
+			if err = c.checkUntrusted(ctx, opts, e); err != nil {
+				return err
+			}
+		}
+		return newCertificate(ctx, w, opts, e.backend, e.goos)
+	case unprivileged && f.Cert == "":
 		return c.printAdminCommand(w, opts, f.Uninstall, e.executable)
 	case f.Uninstall:
 		announcePasswordWindow(w, e.goos)
@@ -219,6 +225,11 @@ func (c CLI) printAdminCommand(w io.Writer, opts CAOptions, uninstall bool, exec
 	if err != nil {
 		return err
 	}
+	write(w, "Changing the trust store needs an administrator. Run:\n  %s\n", c.adminCommand(loc, uninstall, executable))
+	return nil
+}
+
+func (c CLI) adminCommand(loc httpserver.Location, uninstall bool, executable func() (string, error)) string {
 	exe, err := executable()
 	if err != nil {
 		exe = c.Program
@@ -227,9 +238,29 @@ func (c CLI) printAdminCommand(w io.Writer, opts CAOptions, uninstall bool, exec
 	if uninstall {
 		action = " --uninstall"
 	}
-	write(w, "Changing the trust store needs an administrator. Run:\n  sudo %s install-ca%s --cert %s\n",
-		shellQuote(exe), action, shellQuote(loc.CertPath))
-	return nil
+	return fmt.Sprintf("sudo %s install-ca%s --cert %s", shellQuote(exe), action, shellQuote(loc.CertPath))
+}
+
+// checkUntrusted stops an unprivileged --new-certificate while this host trusts
+// the certificate's authority. The administrator command that ends the trust
+// reads the certificate, so it has to run before the certificate is deleted.
+func (c CLI) checkUntrusted(ctx context.Context, opts CAOptions, e env) error {
+	loc, cd, err := loadGenerated(opts)
+	if err != nil {
+		return err
+	}
+	trusted, err := isTrusted(ctx, opts, e.backend, cd)
+	if err != nil || !trusted {
+		return err
+	}
+	return &Error{
+		What: "nothing was deleted: this computer still trusts the authority that signed " + loc.CertPath,
+		Why:  "until that ends, whoever has the old key can pose as this host here, and ending it needs an administrator",
+		Next: fmt.Sprintf("run this, then the same command again:\n  %s\n"+
+			"If nobody can answer the window in which macOS may ask for a password, delete %s by hand and restart %s. "+
+			"This computer then trusts the old authority until someone removes it. %s",
+			c.adminCommand(loc, true, e.executable), loc.CertPath, opts.Product, removeByHand(e.goos, opts)),
+	}
 }
 
 func (c CLI) usageError(msg string) error {

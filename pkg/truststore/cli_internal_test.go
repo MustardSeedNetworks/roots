@@ -111,7 +111,8 @@ func TestCLIRunPrintFingerprint(t *testing.T) {
 }
 
 // --new-certificate deletes only a certificate the service generated, never the
-// key or an operator's certificate, and leaves the trust store alone.
+// key or an operator's certificate, and touches no trust store that does not
+// hold it.
 func TestCLINewCertificate(t *testing.T) {
 	t.Parallel()
 	run := func(t *testing.T, dir string) (string, error) {
@@ -163,6 +164,66 @@ func TestCLINewCertificate(t *testing.T) {
 			t.Errorf("the operator's certificate is gone: %v", err)
 		}
 	})
+}
+
+// Without a record only the deleted certificate's own authority is untrusted:
+// others of that name may belong to another account's service. An unprivileged
+// run cannot do that, so it deletes nothing while the authority is trusted.
+func TestCLINewCertificateWithoutARecord(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		trusted, admin bool
+		euid           int
+		backendErr     error
+		wantDeleted    bool
+		wantUntrusted  int
+		wantOut        []string // in the output, or in the error if there is one
+		wantErr        bool
+	}{
+		"administrator":              {trusted: true, wantDeleted: true, wantUntrusted: 1, wantOut: []string{"Removed the previously", "password; this command waits", "Other computers"}},
+		"administrator, not trusted": {wantDeleted: true, wantOut: []string{"did not hold its authority"}},
+		"administrator, window unanswered": {trusted: true, backendErr: errors.New("nobody answered"), wantDeleted: true, wantUntrusted: 1, wantErr: true,
+			wantOut: []string{"the certificate is deleted", "nobody answered", "restart seed", "Keychain Access"}},
+		"user, not trusted": {admin: true, euid: 501, wantDeleted: true, wantOut: []string{"did not hold its authority"}},
+		"user, trusted": {trusted: true, admin: true, euid: 501, wantErr: true,
+			wantOut: []string{"nothing was deleted", "sudo /usr/local/bin/seed install-ca --uninstall --cert ", "by hand and restart seed", "Keychain Access"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			authority := writeCertWith(t, dir, opts(dir).Cert)
+			fb := &fakeBackend{store: []certData{oldShapeCert(t, opts(dir).Cert.CommonName, true)}, err: tt.backendErr}
+			if tt.trusted {
+				fb.store = append(fb.store, parsed(t, authority)...)
+			}
+			var gotCert string
+			var out bytes.Buffer
+			cli := testCLI(dir, &gotCert)
+			cli.AdminCommand = tt.admin
+			err := cli.exec(t.Context(), &out, Flags{NewCertificate: true}, testEnv(fb, "darwin", tt.euid))
+			said := out.String()
+			if err != nil {
+				said = err.Error()
+			}
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want one: %v", err, tt.wantErr)
+			}
+			for _, want := range tt.wantOut {
+				if !strings.Contains(said, want) {
+					t.Errorf("does not say %q:\n%s", want, said)
+				}
+			}
+			_, statErr := os.Stat(filepath.Join(dir, "server.crt"))
+			if deleted := errors.Is(statErr, fs.ErrNotExist); deleted != tt.wantDeleted {
+				t.Errorf("deleted = %v, want %v", deleted, tt.wantDeleted)
+			}
+			if len(fb.uninstalled) != tt.wantUntrusted ||
+				(tt.wantUntrusted == 1 && fb.uninstalled[0] != "seed "+fingerprintOf(t, authority)) {
+				t.Errorf("untrusted %q, want only this certificate's authority: %v", fb.uninstalled, tt.wantUntrusted)
+			}
+		})
+	}
 }
 
 func TestCLIExecChoosesTheAction(t *testing.T) {

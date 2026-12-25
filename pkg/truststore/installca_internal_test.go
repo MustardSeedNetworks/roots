@@ -332,10 +332,10 @@ func TestNeedsElevation(t *testing.T) {
 
 func TestElevationHint(t *testing.T) {
 	t.Parallel()
-	if got := elevationHint("linux", "seed"); !strings.Contains(got, "sudo seed install-ca") {
+	if got := elevationHint("linux"); !strings.Contains(got, "with sudo") {
 		t.Errorf("unix hint = %q", got)
 	}
-	if got := elevationHint("windows", "seed"); !strings.Contains(got, "elevated prompt") || strings.Contains(got, "sudo") {
+	if got := elevationHint("windows"); !strings.Contains(got, "elevated prompt") || strings.Contains(got, "sudo") {
 		t.Errorf("windows hint = %q", got)
 	}
 }

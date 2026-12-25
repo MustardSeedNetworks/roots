@@ -192,22 +192,21 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 	return nil
 }
 
-// discardCertificate deletes the certificate the service generated, which makes
-// it generate another when it next starts ([httpserver.EnsureCertificate]). It
-// deletes nothing an operator supplied. The key can stay: it is replaced with
-// the certificate, and on Windows an administrator may not open it.
-func discardCertificate(w io.Writer, opts CAOptions) error {
-	loc, cd, err := load(opts)
+// newCertificate deletes the certificate the service generated, which makes it
+// generate another when it next starts ([httpserver.EnsureCertificate]), and
+// ends this host's trust in its authority. It deletes nothing an operator
+// supplied. The key can stay: it is replaced with the certificate, and on
+// Windows an administrator may not open it.
+//
+// The certificate goes first, so an old authority that cannot be removed never
+// keeps a key that may have been copied in service.
+func newCertificate(ctx context.Context, w io.Writer, opts CAOptions, b backend, goos string) error {
+	loc, cd, err := loadGenerated(opts)
 	if err != nil {
 		return err
 	}
-	if err = httpserver.CheckSelfSignedShape(cd.cert, opts.Cert.CommonName); err != nil {
-		return &Error{
-			What: "leaving " + loc.CertPath + " as it is",
-			Why:  opts.Product + " did not generate it: " + err.Error(),
-			Next: "replace it where you got it, and copy the new certificate and key over the old ones",
-			Err:  err,
-		}
+	if err = checkRecordAccess(opts); err != nil {
+		return err
 	}
 	dir, err := os.OpenRoot(loc.Dir)
 	if err == nil {
@@ -217,9 +216,104 @@ func discardCertificate(w io.Writer, opts CAOptions) error {
 		return failure(opts, "deleting the certificate failed", err)
 	}
 	write(w, "Deleted %s (SHA-256 %s)\n", loc.CertPath, Fingerprint(cd.cert))
+
+	announcePasswordWindow(w, goos)
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	removed, err := untrustReplaced(ctx, w, opts, b, cd)
+	if err != nil {
+		return &Error{
+			What: "the certificate is deleted, but this computer may still trust the authority that signed it",
+			Why:  withoutNext(err),
+			Next: fmt.Sprintf("restart %s, which makes a new certificate. %s", opts.Product, removeOld(goos, opts)),
+			Err:  err,
+		}
+	}
+	if removed == 0 {
+		write(w, "This computer's trust store did not hold its authority.\n")
+	}
 	write(w, "Next: restart %s, which makes a new certificate, then trust the new one again on every computer that trusted this one: "+
 		"download it from Trust this certificate, or run install-ca on this host.\n", opts.Product)
+	write(w, "Other computers trust the old one until you remove it there. So does a browser or an account "+
+		"on this computer that you imported it into.\n")
 	return nil
+}
+
+// loadGenerated is load for a certificate about to be deleted: it refuses one
+// the product did not generate.
+func loadGenerated(opts CAOptions) (httpserver.Location, certData, error) {
+	loc, cd, err := load(opts)
+	if err != nil {
+		return loc, cd, err
+	}
+	if err = httpserver.CheckSelfSignedShape(cd.cert, opts.Cert.CommonName); err != nil {
+		return loc, cd, &Error{
+			What: "leaving " + loc.CertPath + " as it is",
+			Why:  opts.Product + " did not generate it: " + err.Error(),
+			Next: "replace it where you got it, and copy the new certificate and key over the old ones",
+			Err:  err,
+		}
+	}
+	return loc, cd, nil
+}
+
+// untrustReplaced ends this host's trust in the authority of cd, the deleted
+// certificate, and in the one install-ca recorded, and returns how many it
+// removed. Others of the product's name stay: they may belong to its service on
+// another computer or in another account.
+func untrustReplaced(ctx context.Context, w io.Writer, opts CAOptions, b backend, cd certData) (int, error) {
+	old := []certData{cd}
+	recorded, found, err := readRecord(opts)
+	if err != nil {
+		write(w, "Ignoring the trust record: %s\n", withoutNext(err))
+	}
+	if found && !recorded.cert.Equal(cd.cert) {
+		old = append(old, recorded)
+	}
+	removed := 0
+	for _, cert := range old {
+		trusted, err := isTrusted(ctx, opts, b, cert)
+		if err != nil {
+			return removed, err
+		}
+		if !trusted {
+			continue
+		}
+		if _, err = b.uninstall(ctx, opts.Product, cert); err != nil {
+			return removed, failure(opts, "removing the certificate from the trust store failed", err)
+		}
+		removed++
+		write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(cert.cert))
+	}
+	if found {
+		if err = opts.Record.Remove(); err != nil {
+			return removed, failure(opts, "removing the trust record failed", err)
+		}
+	}
+	return removed, nil
+}
+
+// isTrusted reports whether the trust store holds exactly cd.
+func isTrusted(ctx context.Context, opts CAOptions, b backend, cd certData) (bool, error) {
+	found, err := b.trusted(ctx, opts.Product, cd.cert.Subject.CommonName)
+	if errors.Is(err, ErrUnsupportedPlatform) {
+		return false, nil
+	}
+	if err != nil {
+		return false, failure(opts, "listing the trusted "+opts.Product+" certificates failed", err)
+	}
+	return slices.ContainsFunc(found, func(have certData) bool { return have.cert.Equal(cd.cert) }), nil
+}
+
+// removeOld is how to end the trust --new-certificate could not. Both commands
+// find the old authority by the product's name, which a product without a record
+// does not search for.
+func removeOld(goos string, opts CAOptions) string {
+	if opts.Record.Dir == "" || opts.Cert.CommonName == "" {
+		return removeByHand(goos, opts)
+	}
+	return "Then run install-ca on this host, which removes the old authority and trusts the new one. " +
+		"To only remove the old one, run install-ca --uninstall"
 }
 
 func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) error {
@@ -542,7 +636,7 @@ func failure(opts CAOptions, what string, err error) error {
 	}
 	e := &Error{What: what, Why: err.Error(), Err: err}
 	if needsElevation(runtime.GOOS, os.Geteuid(), err) {
-		e.Next = elevationHint(runtime.GOOS, opts.Product)
+		e.Next = elevationHint(runtime.GOOS)
 	} else {
 		e.Next = "fix the cause above and run the command again"
 	}
@@ -563,11 +657,12 @@ func needsElevation(goos string, euid int, err error) bool {
 	return euid > 0
 }
 
-func elevationHint(goos, product string) string {
+// elevationHint names no whole command, since install-ca has more than one action.
+func elevationHint(goos string) string {
 	if goos == "windows" {
-		return fmt.Sprintf("run `%s install-ca` again from an elevated prompt (Run as administrator)", product)
+		return "run the same command again from an elevated prompt (Run as administrator)"
 	}
-	return fmt.Sprintf("run it with sudo: `sudo %s install-ca`", product)
+	return "run the same command again with sudo"
 }
 
 func describe(w io.Writer, cert *x509.Certificate, res Result) {
