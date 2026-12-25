@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -18,7 +19,8 @@ import (
 // deletion; nothing live changes until [Swap.Commit], which moves every
 // original aside, installs the staged files by rename and, if any step fails,
 // puts every original back. A restore that fails therefore leaves the files
-// exactly as they were, apart from the commit's own renames being undone.
+// exactly as they were, apart from the commit's own renames being undone. One
+// that is cut off, by a power failure for instance, is ended by [Recover].
 //
 // Destinations are given as a name under an [os.Root], so a product whose
 // files live in several directories opens a root on each. Staging beside the
@@ -28,9 +30,10 @@ import (
 // [SideFile] recognises, so a product that lists a directory to back it up or
 // to decide what a restore removes skips them.
 //
-// The zero Swap is ready to use. Defer [Swap.Abort], which removes whatever
-// was staged and does nothing once Commit has run.
+// Make one with [NewSwap]. Defer [Swap.Abort], which removes whatever was
+// staged and does nothing once Commit has run.
 type Swap struct {
+	home    string // where the commit's record goes
 	items   []*swapItem
 	created []createdDir
 	done    bool
@@ -40,15 +43,24 @@ type swapItem struct {
 	dir     *os.Root
 	name    string
 	staged  string // the staged file; empty for a removal
-	aside   string // where the original went during Commit
+	aside   string // where the original goes during Commit; empty without one
 	existed bool
-	// moved and installed record how far Commit got, for the rollback.
-	moved, installed bool
 }
 
 type createdDir struct {
 	dir  *os.Root
 	name string
+}
+
+// NewSwap starts a swap that keeps the record of its commit in dir, after ending
+// one there that was cut off ([Recover]). dir has to exist when the swap commits,
+// and every later start and restore has to name it too: it is the directory
+// whose instance lock the caller holds, since taking that lock calls Recover.
+func NewSwap(dir string) (*Swap, error) {
+	if err := Recover(dir); err != nil {
+		return nil, err
+	}
+	return &Swap{home: dir}, nil
 }
 
 // Write stages body as the new content of name under dir, with mode as its
@@ -137,6 +149,32 @@ func (s *Swap) Remove(dir *os.Root, name string) error {
 	return nil
 }
 
+// databaseLogs are the endings of what SQLite keeps beside a database. It applies
+// what it finds there to the database it opens, whichever they came from.
+var databaseLogs = []string{"-wal", "-shm", "-journal"}
+
+// RemoveDatabaseLogs marks for deletion what SQLite keeps beside the database
+// name, which this swap replaces, except the files that the swap writes: a log
+// from the backup holds rows that its database lacks. So it comes after every
+// Write.
+func (s *Swap) RemoveDatabaseLogs(dir *os.Root, name string) error {
+	for _, ending := range databaseLogs {
+		if s.holds(dir, name+ending) {
+			continue
+		}
+		if err := s.Remove(dir, name+ending); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Swap) holds(dir *os.Root, name string) bool {
+	return slices.ContainsFunc(s.items, func(it *swapItem) bool {
+		return it.dir == dir && strings.EqualFold(it.name, name)
+	})
+}
+
 // admit refuses a call after Commit or Abort, an unsafe name (a side file
 // included), and a second change to the same file. It also lets an elevated
 // administrator move and remove files that are kept from Administrators.
@@ -147,92 +185,76 @@ func (s *Swap) admit(dir *os.Root, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	for _, it := range s.items {
-		if it.dir != dir {
-			continue
-		}
-		if strings.EqualFold(it.name, name) {
-			return fmt.Errorf("supportbundle: %s is already part of this swap", name)
-		}
+	if s.holds(dir, name) {
+		return fmt.Errorf("supportbundle: %s is already part of this swap", name)
 	}
 	return securedir.EnableBackupPrivileges()
 }
 
 // Commit installs every staged file and removes every marked one. If any step
 // fails, each original is moved back and the error says so; an error from the
-// rollback itself is joined to it, with the name an original was left under.
-// Once Commit returns, the swap is finished either way.
+// rollback itself is joined to it, with the name an original was left under,
+// and the next [Recover] tries again. Once Commit returns, the swap is finished
+// either way.
 func (s *Swap) Commit() error {
 	if s.done {
 		return errors.New("supportbundle: swap already committed or aborted")
 	}
 	defer s.Abort()
-	// A link planted, or a file replaced, while the swap was being staged is
-	// caught here, before the first rename.
+	if s.home == "" {
+		return errors.New("supportbundle: the swap was not made with NewSwap")
+	}
+	if err := s.checkAgain(); err != nil {
+		return err
+	}
+	if len(s.items) == 0 {
+		return nil
+	}
+	home, err := os.OpenRoot(s.home)
+	if err != nil {
+		return fmt.Errorf("supportbundle: %w", err)
+	}
+	defer func() { _ = home.Close() }()
+
+	c := &commit{home: home, items: s.items}
+	err = c.begin()
+	if c.name == "" {
+		return err
+	}
+	s.items = nil // the record accounts for the side files from here on
+	if err == nil {
+		err = c.install()
+	}
+	if err == nil {
+		err = c.mark(recordClean)
+	}
+	if err != nil {
+		return errors.Join(err, c.rollback())
+	}
+	c.clean()
+	s.created = nil
+	return nil
+}
+
+// checkAgain catches a link planted, or a file replaced, while the swap was being
+// staged, before the first rename.
+func (s *Swap) checkAgain() error {
 	for _, it := range s.items {
 		own, err := rootOwner(it.dir)
 		if err == nil {
 			err = checkParents(it.dir, it.name, own)
 		}
+		if err == nil {
+			it.existed, err = checkTarget(it.dir, it.name, own)
+		}
 		if err != nil {
 			return err
 		}
-		if it.existed, err = checkTarget(it.dir, it.name, own); err != nil {
-			return err
+		if it.existed {
+			it.aside = sideName(it.name, asideTag)
 		}
 	}
-	for _, it := range s.items {
-		if err := it.commit(); err != nil {
-			return errors.Join(err, s.rollback())
-		}
-	}
-	// The originals are no longer needed. One that cannot be removed is a
-	// stale owner-only file beside the restored one, not a failed restore.
-	for _, it := range s.items {
-		if it.moved {
-			_ = it.dir.Remove(it.aside)
-		}
-	}
-	s.created = nil
 	return nil
-}
-
-func (it *swapItem) commit() error {
-	if it.existed {
-		it.aside = sideName(it.name, asideTag)
-		if err := it.dir.Rename(it.name, it.aside); err != nil {
-			return fmt.Errorf("supportbundle: move aside %s: %w", it.name, err)
-		}
-		it.moved = true
-	}
-	if it.staged == "" {
-		return nil
-	}
-	if err := it.dir.Rename(it.staged, it.name); err != nil {
-		return fmt.Errorf("supportbundle: install %s: %w", it.name, err)
-	}
-	it.installed = true
-	return nil
-}
-
-// rollback undoes Commit's renames, last first.
-func (s *Swap) rollback() error {
-	var errs []error
-	for i := len(s.items) - 1; i >= 0; i-- {
-		it := s.items[i]
-		var err error
-		switch {
-		case it.moved:
-			err = it.dir.Rename(it.aside, it.name)
-		case it.installed:
-			err = it.dir.Remove(it.name)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("supportbundle: roll back %s (the original is at %s): %w",
-				it.name, it.aside, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // Abort removes every staged file and every directory Write created that is
@@ -243,7 +265,7 @@ func (s *Swap) Abort() {
 	}
 	s.done = true
 	for _, it := range s.items {
-		if it.staged != "" && !it.installed {
+		if it.staged != "" {
 			_ = it.dir.Remove(it.staged)
 		}
 	}

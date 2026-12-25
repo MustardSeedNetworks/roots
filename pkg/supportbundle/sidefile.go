@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -26,13 +27,13 @@ func sideName(name, tag string) string {
 	return path.Join(path.Dir(name), "."+path.Base(name)+"."+tag+"-"+rand.Text())
 }
 
-// SideFile reports whether the last element of name is a file a [Swap] put
-// beside a destination: a staged file, or an original set aside during a
-// commit. A product skips these when it lists a directory to back it up or to
+// SideFile reports whether the last element of name is a file of a [Swap]'s own:
+// a staged file, an original set aside during a commit, or a commit's record. A product skips these when it lists a directory to back it up or to
 // decide what a restore removes, and an archive entry may never be one.
 func SideFile(name string) bool {
-	_, _, ok := parseSide(path.Base(name))
-	return ok
+	base := path.Base(name)
+	_, _, ok := parseSide(base)
+	return ok || slices.Contains(recordNames, base)
 }
 
 // parseSide splits a side file's base name into the destination's base name

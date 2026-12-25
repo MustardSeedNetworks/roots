@@ -14,6 +14,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -59,6 +60,28 @@ func TestARefusedServiceDirStopsNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// A copy made now would keep files of two states as the way back.
+func TestAnUnfinishedRestoreStopsNothing(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	record := filepath.Join(f.dataDir, ".restore-install")
+	if err := os.WriteFile(record, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := slices.Clone(f.method.calls)
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, supportbundle.ErrUnfinished) {
+		t.Fatalf("Run = %v; want a refusal", err)
+	}
+	if !slices.Equal(f.method.calls, before) {
+		t.Fatalf("the service was touched: %v", f.method.calls[len(before):])
+	}
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 

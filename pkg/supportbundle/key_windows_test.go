@@ -114,7 +114,7 @@ func TestBackupReadsAKeyKeptFromAdministrators(t *testing.T) {
 
 func TestSwapReplacesAKeyKeptFromAdministrators(t *testing.T) {
 	root := serviceTree(t)
-	var swap supportbundle.Swap
+	swap := newSwap(t, root.Name())
 	defer swap.Abort()
 	if err := swap.WriteKey(root, "server.key", strings.NewReader("restored"), securedir.Options{}); err != nil {
 		t.Fatalf("WriteKey: %v", err)
@@ -142,7 +142,7 @@ func TestFailedSwapPutsTheKeyBackAsItWas(t *testing.T) {
 	if err := root.WriteFile("busy", []byte("busy"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var swap supportbundle.Swap
+	swap := newSwap(t, root.Name())
 	defer swap.Abort()
 	if err := swap.WriteKey(root, "server.key", strings.NewReader("restored"), securedir.Options{}); err != nil {
 		t.Fatal(err)

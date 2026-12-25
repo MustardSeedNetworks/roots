@@ -32,6 +32,7 @@ import (
 	"unicode"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
 
 // LockFileName is the lock file's name inside the data directory.
@@ -178,6 +179,10 @@ var ErrReleased = errors.New("instance lock already released")
 // Taken by root on a directory another account owns, the lock file it creates
 // is given to that account.
 //
+// A restore into dir that was cut off is ended before Acquire returns
+// ([supportbundle.Recover]). If that fails, so does Acquire: files can be missing
+// then, and the caller must not open its data or create any.
+//
 // Callers take the lock before binding a listener, so the port is not known
 // yet; call Publish once it is.
 func Acquire(dir string) (*Lock, error) { return acquire(dir, acquirePatience) }
@@ -213,6 +218,9 @@ func acquire(dir string, patience time.Duration) (*Lock, error) {
 	writeErr := lock.write(Info{PID: os.Getpid()})
 	if writeErr == nil {
 		writeErr = handToService(root)
+	}
+	if writeErr == nil {
+		writeErr = supportbundle.Recover(dir)
 	}
 	if writeErr != nil {
 		_ = unlock(file)
