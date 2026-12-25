@@ -28,8 +28,9 @@ func sideName(name, tag string) string {
 }
 
 // SideFile reports whether the last element of name is a file of a [Swap]'s own:
-// a staged file, an original set aside during a commit, or a commit's record. A product skips these when it lists a directory to back it up or to
-// decide what a restore removes, and an archive entry may never be one.
+// a staged file, an original set aside during a commit, or a commit's record. A
+// product skips these when it lists a directory to back it up or to decide what a
+// restore removes, and an archive entry may never be one.
 func SideFile(name string) bool {
 	base := path.Base(name)
 	_, _, ok := parseSide(base)

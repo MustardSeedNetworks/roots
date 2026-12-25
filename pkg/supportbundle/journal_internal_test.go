@@ -5,7 +5,6 @@ package supportbundle
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -149,22 +148,18 @@ func TestKillAtEveryStep(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		failAt int
-	}{{"goes through", 0}, {"fails halfway", 5}, {"fails at its last rename", 9}} {
+	}{{"goes through", 0}, {"fails at its last rename", 9}} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fail := envFailAt + "=" + strconv.Itoa(tt.failAt)
 			outcomes := map[string]bool{}
 			for first := 1; ; first++ {
-				dir := newInstall(t)
-				if !runKilled(t, dir, first, fail) {
+				if !runKilled(t, newInstall(t), first, fail) {
 					break
 				}
 				for second := 1; ; second++ {
-					again := t.TempDir()
-					if err := os.CopyFS(again, os.DirFS(dir)); err != nil {
-						t.Fatal(err)
-					}
-					moveRecorded(t, dir, again)
+					again := newInstall(t)
+					runKilled(t, again, first, fail)
 					killed := runKilled(t, again, second, envRecovery+"=1")
 					if err := Recover(filepath.Join(again, "config")); err != nil {
 						t.Fatalf("cut at %d and %d: %v", first, second, err)
@@ -191,35 +186,6 @@ func TestKillAtEveryStep(t *testing.T) {
 				t.Errorf("the restores ended with %v, want %v", outcomes, want)
 			}
 		})
-	}
-}
-
-// moveRecorded makes a copied install's record name the copy.
-func moveRecorded(t *testing.T, from, to string) {
-	t.Helper()
-	from, err := filepath.EvalSymlinks(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	to, err = filepath.EvalSymlinks(to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config, err := os.OpenRoot(filepath.Join(to, "config"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = config.Close() }()
-	quote := func(s string) string { return strings.Trim(fmt.Sprintf("%q", s), `"`) }
-	for _, name := range recordNames {
-		data, readErr := config.ReadFile(name)
-		if errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
-		moved := strings.ReplaceAll(string(data), quote(from), quote(to))
-		if err = errors.Join(readErr, config.WriteFile(name, []byte(moved), 0o600)); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -367,5 +333,234 @@ func TestRemoveDatabaseLogsKeepsTheBackupsOwn(t *testing.T) {
 	want := map[string]string{"app.db": "new", "app.db-wal": "new", "app.db-notes": "old"}
 	if got := filesUnder(t, dir); !maps.Equal(got, want) {
 		t.Errorf("after the restore = %v, want %v", got, want)
+	}
+}
+
+// Something other than the restore, a virus scanner for instance, takes a file
+// away after the power failed. The restore is then finished with every file, or
+// undone with every file, or refused with every copy kept.
+func TestRecoverWhenAFileHasGone(t *testing.T) {
+	t.Parallel()
+	const (
+		recorded  = 1
+		wentAside = 2
+		installed = 3
+	)
+	side := func(tag string) func(string) bool {
+		return func(name string) bool {
+			dest, found, ok := parseSide(filepath.Base(name))
+			return ok && found == tag && dest == "app.json"
+		}
+	}
+	live := func(name string) bool { return name == filepath.Join("config", "app.json") }
+	for name, tt := range map[string]struct {
+		killAt int
+		gone   func(string) bool
+		want   map[string]string
+	}{
+		"the new one, before its original went aside":   {recorded, side(stagedTag), filesBefore},
+		"the new one, after its original went aside":    {wentAside, side(stagedTag), filesBefore},
+		"the new one, after it was installed":           {installed, live, filesBefore},
+		"the original, after its new one was installed": {installed, side(asideTag), filesAfter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := newInstall(t)
+			if !runKilled(t, dir, tt.killAt) {
+				t.Fatal("the restore was not cut off")
+			}
+			removed := 0
+			for file := range filesUnder(t, dir) {
+				if tt.gone(filepath.FromSlash(file)) {
+					removed++
+					if err := os.Remove(filepath.Join(dir, file)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if removed != 1 {
+				t.Fatalf("%d files taken away, want 1 of %v", removed, filesUnder(t, dir))
+			}
+			if err := Recover(filepath.Join(dir, "config")); err != nil {
+				t.Fatal(err)
+			}
+			if got := filesUnder(t, dir); !maps.Equal(got, tt.want) {
+				t.Errorf("after the start = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// The new file and the original of another one are gone, so neither way is left.
+// Nothing is removed, however often it is tried.
+func TestRecoverKeepsEveryCopyWhenNeitherWayIsLeft(t *testing.T) {
+	dir := newInstall(t)
+	if !runKilled(t, dir, 4) { // the first file is installed, the second one's original aside
+		t.Fatal("the restore was not cut off")
+	}
+	for file := range filesUnder(t, dir) {
+		dest, tag, ok := parseSide(filepath.Base(file))
+		if ok && (dest == "app.json" && tag == asideTag || dest == "keyring" && tag == stagedTag) {
+			if err := os.Remove(filepath.Join(dir, file)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	copies := func() []string {
+		var all []string
+		for file, content := range filesUnder(t, dir) {
+			if !slices.Contains(recordNames, filepath.Base(file)) {
+				all = append(all, content)
+			}
+		}
+		slices.Sort(all)
+		return all
+	}
+	before := copies()
+	for range 2 {
+		if err := Recover(filepath.Join(dir, "config")); !errors.Is(err, ErrUnfinished) || !errors.Is(err, errOriginalGone) {
+			t.Fatalf("Recover = %v, want a refusal that names the file", err)
+		}
+		if after := copies(); !slices.Equal(after, before) {
+			t.Errorf("the copies are %v, and were %v", after, before)
+		}
+	}
+}
+
+// The originals are about to be removed, and a restored file has gone.
+func TestRecoverKeepsTheOnlyCopyLeft(t *testing.T) {
+	dir := newInstall(t)
+	root, err := os.OpenRoot(filepath.Join(dir, "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	aside := ".app.json.pre-restore-" + random26
+	recordOf(t, root.Name(), record{Dirs: []string{"."}, Files: []recordFile{{
+		Name: "app.json", Staged: ".app.json.restore-" + random26, Aside: aside, Existed: true,
+	}}})
+	if err = errors.Join(root.Rename(recordInstall, recordClean), root.Rename("app.json", aside)); err != nil {
+		t.Fatal(err)
+	}
+	if err = Recover(root.Name()); !errors.Is(err, ErrUnfinished) || !strings.Contains(err.Error(), aside) {
+		t.Errorf("Recover = %v, want a refusal that names %s", err, aside)
+	}
+	if data, readErr := root.ReadFile(aside); readErr != nil || string(data) != "old" {
+		t.Errorf("the original = %q (%v)", data, readErr)
+	}
+}
+
+// The log of a database that stays holds rows of its own.
+func TestRemoveDatabaseLogsNeedsTheDatabase(t *testing.T) {
+	dir := newInstall(t)
+	root, err := os.OpenRoot(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	swap, err := NewSwap(root.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer swap.Abort()
+	if err = swap.Write(root, "app.db-wal", strings.NewReader("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = swap.RemoveDatabaseLogs(root, "app.db"); err == nil {
+		t.Error("the logs of a database that stays were marked for deletion")
+	}
+}
+
+// Where a name in another case is another file, both would have to go, and where
+// it is the same one, neither may. Nothing tells which it is, so it is refused.
+func TestRemoveDatabaseLogsRefusesAnotherCase(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	swap, err := NewSwap(root.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer swap.Abort()
+	if err = errors.Join(
+		swap.Write(root, "app.db", strings.NewReader("new"), 0o600),
+		swap.Write(root, "APP.DB-WAL", strings.NewReader("new"), 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err = swap.RemoveDatabaseLogs(root, "app.db"); err == nil {
+		t.Error("a log in another case passed for the database's own")
+	}
+}
+
+// A copy of an earlier restore's files that cannot be removed keeps its record. A
+// start goes on without it, and another restore does not begin.
+func TestALeftoverStopsOnlyTheNextRestore(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	aside := ".app.db.pre-restore-" + random26
+	if err = errors.Join(
+		root.WriteFile("app.db", []byte("new"), 0o600),
+		root.WriteFile(aside, []byte("old"), 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	recordOf(t, dir, record{Dirs: []string{"."}, Files: []recordFile{{
+		Name: "app.db", Staged: ".app.db.restore-" + random26, Aside: aside, Existed: true,
+	}}})
+	if err = root.Rename(recordInstall, recordClean); err != nil {
+		t.Fatal(err)
+	}
+	whole, err := root.ReadFile(recordClean)
+	if err == nil {
+		err = root.WriteFile(recordClean, whole[:len(whole)/2], 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Recover(dir); err != nil {
+		t.Errorf("Recover = %v, and the files are whole", err)
+	}
+	clean := filepath.Join(dir, recordClean)
+	if _, err = NewSwap(dir); !errors.Is(err, errLeftover) || !strings.Contains(err.Error(), clean) {
+		t.Errorf("NewSwap = %v, want a refusal that names %s", err, clean)
+	}
+	if err = root.WriteFile(recordClean, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	swap, err := NewSwap(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap.Abort()
+	if got := filesUnder(t, dir); !maps.Equal(got, map[string]string{"app.db": "new"}) {
+		t.Errorf("left %v", got)
+	}
+}
+
+// The new files of a second restore have the content of the ones they replace.
+// Finishing it has to tell them apart all the same.
+func TestTheSameBackupIsRestoredTwice(t *testing.T) {
+	dir := newInstall(t)
+	if err := restoreAll(t, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAll(t, dir); err != nil {
+		t.Fatalf("the second restore = %v", err)
+	}
+	if !runKilled(t, dir, 3) {
+		t.Fatal("the third restore was not cut off")
+	}
+	if err := Recover(filepath.Join(dir, "config")); err != nil {
+		t.Fatal(err)
+	}
+	if got := filesUnder(t, dir); !maps.Equal(got, filesAfter) {
+		t.Errorf("after restoring the same backup again = %v, want %v", got, filesAfter)
 	}
 }

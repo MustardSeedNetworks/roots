@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
@@ -91,7 +92,7 @@ func ReplaceIn(root *os.Root, name, scratch string, data []byte, perm os.FileMod
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("atomicfile: write out the name %s: %w", name, err)
 	}
-	return syncDir(root, dir)
+	return SyncDir(root, dir)
 }
 
 func fill(f *os.File, data []byte, perm os.FileMode) error {
@@ -102,8 +103,11 @@ func fill(f *os.File, data []byte, perm os.FileMode) error {
 	return f.Chmod(perm)
 }
 
-// syncDir makes the rename durable, except on Windows.
-func syncDir(root *os.Root, dir string) error {
+// SyncDir makes a rename in dir, a directory under root, durable. Windows cannot
+// flush a directory that [os.Root] has opened; NTFS journals the rename's metadata
+// itself. A file system that cannot flush a directory at all has nothing more to
+// offer, so that is no failure.
+func SyncDir(root *os.Root, dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -115,6 +119,9 @@ func syncDir(root *os.Root, dir string) error {
 		return fmt.Errorf("atomicfile: open directory: %w", err)
 	}
 	err = flush.File(d)
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
+		err = nil
+	}
 	if closeErr := d.Close(); err == nil {
 		err = closeErr
 	}

@@ -45,6 +45,8 @@ type swapItem struct {
 	staged  string // the staged file; empty for a removal
 	aside   string // where the original goes during Commit; empty without one
 	existed bool
+	// original describes the file that was there when Commit began.
+	original stamp
 }
 
 type createdDir struct {
@@ -56,8 +58,14 @@ type createdDir struct {
 // one there that was cut off ([Recover]). dir has to exist when the swap commits,
 // and every later start and restore has to name it too: it is the directory
 // whose instance lock the caller holds, since taking that lock calls Recover.
+//
+// It fails while copies of an earlier restore's files cannot be removed: the next
+// record would take the place of the one that knows them.
+//
+// On Windows a product calls [securedir.OwnFilesAsAdministrators] first, so that
+// the service trusts a record that an administrator's command left.
 func NewSwap(dir string) (*Swap, error) {
-	if err := Recover(dir); err != nil {
+	if err := finishEarlier(dir); err != nil {
 		return nil, err
 	}
 	return &Swap{home: dir}, nil
@@ -154,12 +162,15 @@ func (s *Swap) Remove(dir *os.Root, name string) error {
 var databaseLogs = []string{"-wal", "-shm", "-journal"}
 
 // RemoveDatabaseLogs marks for deletion what SQLite keeps beside the database
-// name, which this swap replaces, except the files that the swap writes: a log
-// from the backup holds rows that its database lacks. So it comes after every
-// Write.
+// name, except the files that the swap writes: a log from the backup holds rows
+// that its database lacks. It comes after every Write, and fails for a database
+// that the swap does not write, whose log holds rows of its own.
 func (s *Swap) RemoveDatabaseLogs(dir *os.Root, name string) error {
+	if !s.writes(dir, name) {
+		return fmt.Errorf("supportbundle: the swap does not write %s, whose logs were to be removed", name)
+	}
 	for _, ending := range databaseLogs {
-		if s.holds(dir, name+ending) {
+		if s.writes(dir, name+ending) {
 			continue
 		}
 		if err := s.Remove(dir, name+ending); err != nil {
@@ -169,9 +180,11 @@ func (s *Swap) RemoveDatabaseLogs(dir *os.Root, name string) error {
 	return nil
 }
 
-func (s *Swap) holds(dir *os.Root, name string) bool {
+// writes goes by the exact name. Where another case is another file, one does not
+// stand for the other; where it is not, admit refuses the second.
+func (s *Swap) writes(dir *os.Root, name string) bool {
 	return slices.ContainsFunc(s.items, func(it *swapItem) bool {
-		return it.dir == dir && strings.EqualFold(it.name, name)
+		return it.dir == dir && it.name == name && it.staged != ""
 	})
 }
 
@@ -185,7 +198,7 @@ func (s *Swap) admit(dir *os.Root, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	if s.holds(dir, name) {
+	if slices.ContainsFunc(s.items, func(it *swapItem) bool { return it.dir == dir && strings.EqualFold(it.name, name) }) {
 		return fmt.Errorf("supportbundle: %s is already part of this swap", name)
 	}
 	return securedir.EnableBackupPrivileges()
@@ -231,9 +244,11 @@ func (s *Swap) Commit() error {
 	if err != nil {
 		return errors.Join(err, c.rollback())
 	}
-	c.clean()
 	s.created = nil
-	return nil
+	if err = c.clean(); errors.Is(err, errLeftover) {
+		return nil // the next start tries again
+	}
+	return err
 }
 
 // checkAgain catches a link planted, or a file replaced, while the swap was being
@@ -252,6 +267,9 @@ func (s *Swap) checkAgain() error {
 		}
 		if it.existed {
 			it.aside = sideName(it.name, asideTag)
+			if it.original, _, err = stampOf(it.dir, it.name); err != nil {
+				return fmt.Errorf("supportbundle: inspect %s: %w", it.name, err)
+			}
 		}
 	}
 	return nil
