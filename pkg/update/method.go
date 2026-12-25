@@ -70,8 +70,9 @@ type Method interface {
 	Restarts(ctx context.Context) (int, error)
 }
 
-// Detect returns the install method that owns exe on goos.
-func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Method, error) {
+// Detect returns the install method that owns exe on goos. running is the release of
+// exe: a Windows package's update notes it, to bring exe back if it is cut off.
+func Detect(ctx context.Context, run Runner, p Product, goos, exe, running string) (Method, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -98,7 +99,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe string) (Metho
 		if err != nil || packaged == nil {
 			return zipped, err
 		}
-		return msiMethod{windowsMethod: zipped, run: run, installer: packaged}, nil
+		return msiMethod{windowsMethod: zipped, run: run, installer: packaged, running: running}, nil
 	default:
 		return nil, fmt.Errorf("%w: no install method for %s", ErrUnsupportedInstall, goos)
 	}
