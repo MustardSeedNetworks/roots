@@ -110,7 +110,11 @@ func (u *Updater) moveToPoint(work string, point RollbackPoint) error {
 	if err != nil {
 		return err
 	}
-	if err = atomicfile.WriteFile(filepath.Join(work, pointName), append(encoded, '\n'), 0o600); err != nil {
+	path := filepath.Join(work, pointName)
+	if err = u.failing(path); err != nil {
+		return err
+	}
+	if err = atomicfile.WriteFile(path, append(encoded, '\n'), 0o600); err != nil {
 		return err
 	}
 	u.step()

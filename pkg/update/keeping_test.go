@@ -86,3 +86,29 @@ func TestAWayBackThatCannotBeKeptIsRemoved(t *testing.T) {
 		t.Errorf("left behind %v, want the record that an update began", left)
 	}
 }
+
+// A disk that stays full is no reason to try for ever: that would keep every later
+// update away, a security fix too.
+func TestAFullDiskIsTriedOnceForTheWayBack(t *testing.T) {
+	f, folder := onceOn(t)
+	update.SetFault(f.updater, fullDisk("point.json"))
+	f.updater.Running = "0.29.0"
+	f.updater.Source = fakeSource{latest: "v0.30.0"}
+	if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+		t.Fatalf("the first run = %v; the update is on", err)
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil || st.Outcome != update.OutcomeInstalled || st.To != "0.29.0" ||
+		st.Error != noWayBack+errDiskFull.Error() {
+		t.Errorf("status = %+v (%v), want why there is no way back", st, err)
+	}
+	if _, err = os.Lstat(folder); !errors.Is(err, os.ErrNotExist) || f.unfinished() {
+		t.Errorf("the folder is still there (%v), unfinished = %v", err, f.unfinished())
+	}
+	if _, offered, loadErr := update.LoadRollbackPoint(f.dataDir, "0.29.0"); loadErr != nil || offered {
+		t.Errorf("going back is offered = %v (%v)", offered, loadErr)
+	}
+	if err = update.RunScheduled(t.Context(), f.updater); err != nil || f.read(t, "installed") != "v0.30.0" {
+		t.Errorf("the next run = %v and %s is on, want 0.30.0", err, f.read(t, "installed"))
+	}
+}
