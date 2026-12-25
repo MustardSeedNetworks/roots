@@ -81,25 +81,50 @@ func (e *entryError) Unwrap() error { return e.err }
 // place of the command.
 //
 // It is empty for any other refusal, such as a link. Verify stops at the first
-// entry it refuses, so another can follow. Asking who is an administrator can take
-// a few seconds.
+// entry it refuses, so another can follow. An err that joins several refusals gets
+// a line for each. Asking who is an administrator can take a few seconds.
 func RepairAdvice(err error) string {
-	entry, ok := errors.AsType[*entryError](err)
-	if !ok {
-		return ""
+	var advice []string
+	for _, entry := range refusals(err) {
+		advice = append(advice, entry.advice())
 	}
-	if entry.administrators == nil || !entry.administrators() {
-		return "Somebody else may have put " + printable(entry.path) + " there or changed it. " +
+	return strings.Join(advice, "\n")
+}
+
+type joinedError interface {
+	error
+	Unwrap() []error
+}
+
+func refusals(err error) []*entryError {
+	if joined, ok := errors.AsType[joinedError](err); ok {
+		var all []*entryError
+		for _, one := range joined.Unwrap() {
+			all = append(all, refusals(one)...)
+		}
+		if len(all) > 0 {
+			return all
+		}
+	}
+	if entry, ok := errors.AsType[*entryError](err); ok {
+		return []*entryError{entry}
+	}
+	return nil
+}
+
+func (e *entryError) advice() string {
+	if e.administrators == nil || !e.administrators() {
+		return "Somebody else may have put " + printable(e.path) + " there or changed it. " +
 			"Inspect it. If you did not put it there, move it away; if you need what it holds, restore it from a backup."
 	}
-	path := powershellQuote(entry.path)
+	path := powershellQuote(e.path)
 	command, words := "icacls "+path+" /reset /L",
 		"remove the access entries of its own, so that it only inherits its folder's"
-	if errors.Is(entry.err, ErrUntrustedOwner) {
+	if errors.Is(e.err, ErrUntrustedOwner) {
 		command, words = "takeown /A /F "+path, "make the Administrators group its owner"
 	}
-	if !plainPath(entry.path) {
-		return "The name of " + printable(entry.path) + " has unusual characters, so there is no command to copy. " +
+	if !plainPath(e.path) {
+		return "The name of " + printable(e.path) + " has unusual characters, so there is no command to copy. " +
 			"In its Properties, under Security and Advanced, " + words + ", then try again."
 	}
 	return "To repair it, run this in PowerShell as administrator, then try again: " + command

@@ -91,13 +91,14 @@ type CLI struct {
 	// Claimed reports whether the installed service has its administrator.
 	Claimed func() (bool, error)
 
-	// RestoreAccess, when set, is [securedir.RestoreAccess] over the files that
-	// the product's own commands write where its service keeps them. Reset calls
-	// it, because the service refuses to start over a file a command left open to
-	// the account of whoever ran it. It returns the names it changed. On Windows
-	// Reset also writes its refusal to the Application event log: an installer
-	// started by hand keeps no log and shows only that the service did not start.
-	RestoreAccess func() ([]string, error)
+	// Repairs restore the access of what the product's own commands wrote where
+	// its service keeps it, such as [securedir.RestoreAccess] over a file and
+	// [securedir.RestoreArchives]. Reset calls them all, because the service
+	// refuses to start over a file a command left open to the account of whoever
+	// ran it. Each returns the names it changed. On Windows Reset also writes what
+	// they refuse to the Application event log: an installer started by hand keeps
+	// no log and shows only that the service did not start.
+	Repairs []func() (restored []string, err error)
 
 	// Open shows the link in the console user's browser; nil means
 	// [openurl.Open].
@@ -220,7 +221,7 @@ func freshLink(path, host string, port uint16, since time.Time) (string, error) 
 // an earlier manual run left with the wrong owner (FR-F6). The directory only
 // ever holds the one-time code, which the service replaces when it starts.
 //
-// It then calls RestoreAccess, whether or not the directory could be removed.
+// Before that it calls every one of Repairs, whether or not another fails.
 func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	flags := flag.NewFlagSet(c.Program+" setup reset", flag.ContinueOnError)
 	if help, err := parse(flags, w, args); help || err != nil {
@@ -228,17 +229,17 @@ func (c CLI) Reset(_ context.Context, w io.Writer, args []string) error {
 	}
 	// First, so that Dir may refuse a data directory whose files are open to
 	// somebody else.
-	return errors.Join(c.restoreAccess(w), c.removeCode(w))
+	return errors.Join(c.repair(w), c.removeCode(w))
 }
 
-func (c CLI) restoreAccess(w io.Writer) error {
-	if c.RestoreAccess == nil {
-		return nil
-	}
-	restored, err := c.RestoreAccess()
-	var printed error
-	for _, name := range restored {
-		printed = errors.Join(printed, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
+func (c CLI) repair(w io.Writer) error {
+	var printed, err error
+	for _, repair := range c.Repairs {
+		restored, refused := repair()
+		err = errors.Join(err, refused)
+		for _, name := range restored {
+			printed = errors.Join(printed, write(w, "Restored the access of %s for the %s service.\n", name, c.Program))
+		}
 	}
 	if err == nil {
 		return printed

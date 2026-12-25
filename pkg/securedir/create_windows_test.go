@@ -28,7 +28,7 @@ func sharedDir(t *testing.T) string {
 func createdIn(t *testing.T, dir string) string {
 	t.Helper()
 	path := filepath.Join(dir, "created")
-	file, err := CreateFile(path)
+	file, err := CreateFile(path, nil)
 	if err != nil {
 		t.Fatalf("CreateFile: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestReplaceFileDropsALooserACL(t *testing.T) {
 			t.Errorf("the other user cannot read the old file, so this proves nothing: %v", err)
 		}
 	})
-	if err := ReplaceFile(path, func(w io.Writer) error {
+	if err := ReplaceFile(path, nil, func(w io.Writer) error {
 		_, err := io.WriteString(w, "secret")
 		return err
 	}); err != nil {

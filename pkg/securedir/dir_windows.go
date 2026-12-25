@@ -12,11 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/MustardSeedNetworks/roots/internal/winpath"
 )
 
 // object is an open handle on a directory or file together with what was read
@@ -698,17 +701,9 @@ func markForDeletion(handle windows.Handle) {
 // what [os.File]'s Stat and Chmod ask for.
 const newFileAccess = windows.GENERIC_WRITE | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES
 
-func createFile(path string) (*os.File, error) {
+func createFile(path string, serviceDirs []string) (*os.File, error) {
 	base := filepath.Base(path)
 	if err := plainName(base); err != nil {
-		return nil, err
-	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return nil, fmt.Errorf("securedir: read this process's account: %w", err)
-	}
-	sd, err := trustSet{extras: []string{user.User.Sid.String()}}.descriptor(false)
-	if err != nil {
 		return nil, err
 	}
 	dir, err := os.Open(filepath.Dir(path))
@@ -716,12 +711,50 @@ func createFile(path string) (*os.File, error) {
 		return nil, fmt.Errorf("securedir: %w", err)
 	}
 	defer dir.Close()
+	var trust trustSet
+	if !within(dir, serviceDirs) {
+		user, userErr := windows.GetCurrentProcessToken().GetTokenUser()
+		if userErr != nil {
+			return nil, fmt.Errorf("securedir: read this process's account: %w", userErr)
+		}
+		trust.extras = []string{user.User.Sid.String()}
+	}
+	sd, err := trust.descriptor(false)
+	if err != nil {
+		return nil, err
+	}
 	handle, err := ntOpen(windows.Handle(dir.Fd()), base, newFileAccess,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_CREATE, windows.FILE_NON_DIRECTORY_FILE, sd)
 	if err != nil {
 		return nil, fmt.Errorf("securedir: %w", &os.PathError{Op: "create", Path: path, Err: err})
 	}
 	return os.NewFile(uintptr(handle), path), nil
+}
+
+// within reports whether dir is one of trees or below it. It asks Windows where
+// the open directory is, so a short name, another case or a link on the way to it
+// makes no difference.
+func within(dir *os.File, trees []string) bool {
+	at, err := winpath.Name(func(buf *uint16, size uint32) (uint32, error) {
+		return windows.GetFinalPathNameByHandle(windows.Handle(dir.Fd()), buf, size, 0)
+	})
+	if err != nil { // some volumes cannot say
+		if at, err = filepath.Abs(dir.Name()); err != nil {
+			return false
+		}
+	}
+	for at = winpath.Plain(at); ; at = filepath.Dir(at) {
+		info, statErr := os.Stat(at)
+		if statErr == nil && slices.ContainsFunc(trees, func(tree string) bool {
+			top, topErr := os.Stat(tree)
+			return topErr == nil && os.SameFile(top, info)
+		}) {
+			return true
+		}
+		if at == filepath.Dir(at) {
+			return false
+		}
+	}
 }
 
 func openFile(path string, flag int, trust trustSet) (*os.File, error) {
