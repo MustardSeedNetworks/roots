@@ -274,11 +274,15 @@ func (m *Manager) isTrialValidLocked() bool {
 	if !m.stateTrustedLocked() || !m.state.IsTrialMode {
 		return false
 	}
-	trialEnd := m.state.TrialStartedAt.AddDate(0, 0, m.policy.TrialDays)
-	return time.Now().Before(trialEnd)
+	return time.Now().Before(m.trialEndLocked())
 }
 
-// TrialDaysRemaining returns days left in trial.
+func (m *Manager) trialEndLocked() time.Time {
+	return m.state.TrialStartedAt.Add(time.Duration(m.policy.TrialDays) * day)
+}
+
+// TrialDaysRemaining returns the days left in the trial, rounded up: it is 0
+// only without a trial in force.
 func (m *Manager) TrialDaysRemaining() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -289,12 +293,7 @@ func (m *Manager) trialDaysRemainingLocked() int {
 	if !m.stateTrustedLocked() || !m.state.IsTrialMode {
 		return 0
 	}
-	trialEnd := m.state.TrialStartedAt.AddDate(0, 0, m.policy.TrialDays)
-	remaining := int(time.Until(trialEnd).Hours() / hoursPerDay)
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
+	return daysUntil(m.trialEndLocked())
 }
 
 // StartTrial begins the trial period.
@@ -342,7 +341,7 @@ func (m *Manager) StartTrial() *ActivationResult {
 		}
 		return &ActivationResult{
 			Success:       true,
-			Message:       fmt.Sprintf("Trial active: %d days remaining", remaining),
+			Message:       fmt.Sprintf("Trial active, days remaining: %d", remaining),
 			Tier:          m.policy.TrialTier,
 			DaysRemaining: remaining,
 			IsTrialMode:   true,
