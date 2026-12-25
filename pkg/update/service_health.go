@@ -84,17 +84,23 @@ func ServiceHealth(lockDir string, pin func() (string, error)) func(ctx context.
 				return err
 			}
 		}
-		return anyHealthy(targets, func(target string) error {
-			build, askErr := askBuild(ctx, target, served)
-			if askErr != nil {
-				return fmt.Errorf("ask the service at %s: %w", target, askErr)
-			}
-			if build.UIBuildHash == buildinfo.Unknown {
-				build.UIBuildHash = ""
-			}
-			return CheckBuild(want, build.Version, build.UIBuildHash)
-		})
+		return askTargets(ctx, targets, served, want)
 	}
+}
+
+// askTargets returns nil once one of targets answers with the certificate served
+// that it is the version want.
+func askTargets(ctx context.Context, targets []string, served, want string) error {
+	return anyHealthy(targets, func(target string) error {
+		build, askErr := askBuild(ctx, target, served)
+		if askErr != nil {
+			return fmt.Errorf("ask the service at %s: %w", target, askErr)
+		}
+		if build.UIBuildHash == buildinfo.Unknown {
+			build.UIBuildHash = ""
+		}
+		return CheckBuild(want, build.Version, build.UIBuildHash)
+	})
 }
 
 // StartingError is the answer of a service that is alive and does not listen yet.
