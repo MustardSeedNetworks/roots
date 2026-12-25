@@ -57,10 +57,7 @@ func (p *probe) ask(when string) {
 	p.answers = append(p.answers, a)
 	data, err := json.Marshal(p.answers)
 	if err == nil {
-		err = os.WriteFile(p.out+".part", data, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(p.out+".part", p.out)
+		err = os.WriteFile(p.out, data, 0o600)
 	}
 	if err != nil {
 		panic(err) // nobody would learn of the answer
@@ -134,15 +131,16 @@ func installed(t *testing.T, folder string) (name string, stop func() []answer) 
 			t.Errorf("stop the service: %v", err)
 			return nil
 		}
-		var answers []answer
-		waitFor(t, "what the service found out", func() bool {
-			data, err := os.ReadFile(out)
-			return err == nil && json.Unmarshal(data, &answers) == nil && len(answers) == 4
-		})
 		waitFor(t, "the service to end", func() bool {
 			status, queryErr := service.Query()
 			return queryErr == nil && status.State == svc.Stopped
 		})
+		// Not before: a file that is being read cannot be written.
+		var answers []answer
+		data, err := os.ReadFile(out)
+		if err = errors.Join(err, json.Unmarshal(data, &answers)); err != nil || len(answers) != 4 {
+			t.Errorf("the service found out %+v, %v; want four answers", answers, err)
+		}
 		return answers
 	}
 	t.Cleanup(func() { stop() })
