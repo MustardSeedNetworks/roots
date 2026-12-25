@@ -383,6 +383,33 @@ func TestUninstallCARecordsWhatStays(t *testing.T) {
 	}
 }
 
+// The new certificate is trusted before the old one is removed: macOS asks for a
+// password when the last trusted certificate goes.
+func TestInstallCATrustsBeforeItRemoves(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	previous := readPEM(t, certPath)
+	if err := o.Record.Write(previous); err != nil {
+		t.Fatal(err)
+	}
+	writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+	fb := &fakeBackend{store: parsed(t, previous)}
+	b := fb.backend()
+	uninstall := b.uninstall
+	b.uninstall = func(ctx context.Context, name string, cd certData) (Result, error) {
+		if len(fb.installed) != 1 {
+			t.Error("the old certificate was removed before the new one was trusted")
+		}
+		if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, previous) {
+			t.Error("the record does not name the certificate that is about to be removed")
+		}
+		return uninstall(ctx, name, cd)
+	}
+	if err := runOp(t, "install", o, b, &bytes.Buffer{}); err != nil || len(fb.uninstalled) != 1 {
+		t.Fatalf("err = %v, untrusted %v", err, fb.uninstalled)
+	}
+}
+
 // Without the privilege to read the record, a run stops with the way to get it
 // before it touches the trust store.
 func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {

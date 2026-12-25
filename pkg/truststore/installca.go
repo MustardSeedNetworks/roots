@@ -182,9 +182,6 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 			return failure(opts, "recording the certificate to trust failed", err)
 		}
 	}
-	if err = replacePrevious(ctx, w, opts, b, cd, previous); err != nil {
-		return err
-	}
 	timed, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	res, err := b.install(timed, opts.Product, cd)
@@ -196,7 +193,7 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 	describe(w, cert, res)
 	write(w, "\nVerify the running service serves this certificate (the fingerprints must match):\n")
 	write(w, "  curl -sk https://localhost:%d/__version | jq -r .tlsFingerprint\n", opts.Port)
-	return nil
+	return replacePrevious(ctx, w, opts, b, cd, previous)
 }
 
 // recordedBefore is the certificate an earlier install-ca recorded, or nothing
@@ -220,11 +217,13 @@ func recordedBefore(w io.Writer, opts CAOptions, cd certData) ([]certData, error
 	return []certData{recorded}, nil
 }
 
-// replacePrevious ends the trust in previous before cd is trusted.
+// replacePrevious ends the trust in previous, now that cd is trusted. In this
+// order previous is never the last trusted certificate, for whose removal macOS
+// asks a password.
 //
 // The record names previous until it is gone, so the next run or an uninstall
 // tries again; cd is found by the certificate the service serves. A trust that
-// does not end is reported, not returned: the current certificate is trusted anyway.
+// does not end is reported, not returned: the current certificate is trusted.
 func replacePrevious(ctx context.Context, w io.Writer, opts CAOptions, b backend, cd certData, previous []certData) error {
 	store, err := listTrusted(ctx, opts, b)
 	if err == nil {
@@ -233,7 +232,7 @@ func replacePrevious(ctx context.Context, w io.Writer, opts CAOptions, b backend
 	if err != nil {
 		write(w, "\nWarning: %s\n", withoutNext(err))
 		for _, old := range previous {
-			write(w, "The current certificate is trusted anyway, and so may be the one before it. Run install-ca again to remove that one. %s\n",
+			write(w, "The current certificate is trusted, and so may be the one before it. Run install-ca again to remove that one. %s\n",
 				removeByHand(runtime.GOOS, opts, old.cert))
 		}
 		return nil
