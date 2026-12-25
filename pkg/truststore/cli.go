@@ -242,24 +242,47 @@ func (c CLI) adminCommand(loc httpserver.Location, uninstall bool, executable fu
 }
 
 // checkUntrusted stops an unprivileged --new-certificate while this host trusts
-// the certificate's authority. The administrator command that ends the trust
-// reads the certificate, so it has to run before the certificate is deleted.
+// the certificate's authority or a recorded one. The administrator command that
+// ends the trust reads the certificate, so it has to run before the certificate
+// is deleted.
 func (c CLI) checkUntrusted(ctx context.Context, opts CAOptions, e env) error {
 	loc, cd, err := loadGenerated(opts)
 	if err != nil {
 		return err
 	}
-	store, err := listTrusted(ctx, opts, e.backend)
-	if err != nil || !holds(store, cd) {
+	if err = checkRecordAccess(opts); err != nil {
 		return err
 	}
+	// newCertificate reports what is refused.
+	recorded, _, _ := readRecord(opts)
+	store, err := listTrusted(ctx, io.Discard, opts, e.backend)
+	if errors.Is(err, ErrUnsupportedPlatform) {
+		return nil
+	}
+	if err != nil {
+		return &Error{
+			What: "nothing was deleted: cannot tell whether this computer trusts the authority that signed " + loc.CertPath,
+			Why:  withoutNext(err),
+			Next: fmt.Sprintf("fix the cause above and run the command again, or delete %s by hand and restart %s", loc.CertPath, opts.Product),
+			Err:  err,
+		}
+	}
+	var byHand strings.Builder
+	for _, old := range withCert(recorded, cd) {
+		if holds(store, old) {
+			byHand.WriteString(" " + removeByHand(e.goos, old.cert))
+		}
+	}
+	if byHand.Len() == 0 {
+		return nil
+	}
 	return &Error{
-		What: "nothing was deleted: this computer still trusts the authority that signed " + loc.CertPath,
+		What: "nothing was deleted: this computer still trusts the authority that signed " + loc.CertPath + ", or one before it",
 		Why:  "until that ends, whoever has the old key can pose as this host here, and ending it needs an administrator",
 		Next: fmt.Sprintf("run this, then the same command again:\n  %s\n"+
 			"If nobody can answer the window in which macOS may ask for a password, delete %s by hand and restart %s. "+
-			"This computer then trusts the old authority until someone removes it. %s",
-			c.adminCommand(loc, true, e.executable), loc.CertPath, opts.Product, removeByHand(e.goos, opts, cd.cert)),
+			"This computer then trusts the old authority until someone removes it.%s",
+			c.adminCommand(loc, true, e.executable), loc.CertPath, opts.Product, byHand.String()),
 	}
 }
 

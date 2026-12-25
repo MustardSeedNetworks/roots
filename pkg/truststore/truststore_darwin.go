@@ -74,15 +74,15 @@ func uninstallPlatform(ctx context.Context, _ string, cd certData) (Result, erro
 // trustedPlatform lists the system keychain's certificates named commonName.
 // find-certificate -c matches a substring, so parseCerts keeps exact names
 // only; it exits non-zero when nothing matches.
-func trustedPlatform(ctx context.Context, _, commonName string) ([]certData, error) {
+func trustedPlatform(ctx context.Context, _, commonName string) (found []certData, skipped []string, err error) {
 	out, err := exec.CommandContext(ctx, "security", "find-certificate", "-a", "-p", "-c", commonName,
 		systemKeychain).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(bytes.TrimSpace(out)) == 0 {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, fmt.Errorf("security find-certificate: %w", err)
+		return nil, nil, fmt.Errorf("security find-certificate: %w", err)
 	}
-	return parseCerts(out, commonName), nil
+	return parseCerts(out, commonName), nil, nil
 }

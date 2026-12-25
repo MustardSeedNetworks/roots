@@ -6,6 +6,7 @@ package truststore
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -194,8 +195,8 @@ func installToStore(ctx context.Context, store linuxStore, name string, cd certD
 	}, nil
 }
 
-// uninstallFromStore removes every anchor that is exactly cd's certificate,
-// under the product's file name or one an administrator chose.
+// uninstallFromStore removes every anchor that is exactly cd's certificate: the
+// product's file, and a copy of the same bytes someone added by hand.
 func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd certData) (Result, error) {
 	root, err := os.OpenRoot(store.AnchorDir)
 	if err != nil {
@@ -241,8 +242,8 @@ func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd c
 }
 
 // anchors lists the files in the anchor directory that the distribution reads
-// certificates from. One that is no regular file, or lies deeper, is not
-// install-ca's and is left out.
+// certificates from. install-ca writes a regular file there, so a link or a
+// deeper file is left out, although the distribution may trust it too.
 func (s linuxStore) anchors(root *os.Root) ([]string, error) {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
@@ -270,31 +271,37 @@ func anchorHolds(root *os.Root, anchor string, cd certData) bool {
 }
 
 // trustedPlatform lists the anchors whose subject common name is commonName.
-func trustedPlatform(_ context.Context, _, commonName string) ([]certData, error) {
+func trustedPlatform(_ context.Context, name, commonName string) (found []certData, skipped []string, err error) {
 	store, ok := detectLinuxStore()
 	if !ok {
-		return nil, errNoStore
+		return nil, nil, errNoStore
 	}
-	return trustedInStore(store, commonName)
+	return trustedInStore(store, name, commonName)
 }
 
-func trustedInStore(store linuxStore, commonName string) ([]certData, error) {
+// trustedInStore skips a file it can read no certificate from: one that is not
+// the product's never stops the product from being uninstalled. The product's own
+// is an error, since its certificate may still be trusted.
+func trustedInStore(store linuxStore, name, commonName string) (found []certData, skipped []string, err error) {
 	root, err := os.OpenRoot(store.AnchorDir)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", store.AnchorDir, err)
+		return nil, nil, fmt.Errorf("open %s: %w", store.AnchorDir, err)
 	}
 	defer func() { _ = root.Close() }()
 	anchors, err := store.anchors(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var found []certData
 	for _, anchor := range anchors {
-		data, err := root.ReadFile(anchor)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", filepath.Join(store.AnchorDir, anchor), err)
+		data, readErr := root.ReadFile(anchor)
+		if readErr != nil && anchor == store.anchorName(name) {
+			return nil, nil, fmt.Errorf("read %s: %w", store.anchorPath(name), readErr)
+		}
+		if block, _ := pem.Decode(data); block == nil {
+			skipped = append(skipped, filepath.Join(store.AnchorDir, anchor))
+			continue
 		}
 		found = append(found, parseCerts(data, commonName)...)
 	}
-	return found, nil
+	return found, skipped, nil
 }

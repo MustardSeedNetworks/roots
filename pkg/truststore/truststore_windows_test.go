@@ -62,7 +62,7 @@ func TestPowershellUnderPwsh7Env(t *testing.T) {
 
 	cd := unusedCert(t)
 	t.Run("list", func(t *testing.T) {
-		found, err := trustedPlatform(t.Context(), "", cd.cert.Subject.CommonName)
+		found, _, err := trustedPlatform(t.Context(), "", cd.cert.Subject.CommonName)
 		if err != nil {
 			t.Fatalf("trustedPlatform: %v", err)
 		}

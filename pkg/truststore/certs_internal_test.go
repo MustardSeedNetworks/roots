@@ -27,9 +27,9 @@ func fingerprintOf(t *testing.T, data []byte) string {
 	return Fingerprint(cd.cert)
 }
 
-// oldShapeCert is a self-signed CA of the kind releases before v0.29.2
-// generated: the product's name, no name constraints.
-func oldShapeCert(t *testing.T, commonName string, selfSigned bool) certData {
+// unconstrainedCert is a CA with the name commonName and no name constraints,
+// which no product generates.
+func unconstrainedCert(t *testing.T, commonName string, selfSigned bool) certData {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

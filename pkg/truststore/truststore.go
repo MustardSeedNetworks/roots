@@ -147,20 +147,9 @@ func readCertFile(path string) ([]byte, error) {
 // authority [httpserver.SelfSignedCertificate] generates, of which it returns
 // the authority; and nothing but whitespace after them.
 func parseCert(data []byte) (certData, error) {
-	var chain []*x509.Certificate
-	for len(chain) == 0 || len(bytes.TrimSpace(data)) != 0 {
-		block, rest := pem.Decode(data)
-		if block == nil || block.Type != "CERTIFICATE" {
-			if len(chain) > 0 {
-				return certData{}, errExtraData
-			}
-			return certData{}, ErrInvalidCertificate
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return certData{}, fmt.Errorf("%w: %w", ErrInvalidCertificate, err)
-		}
-		chain, data = append(chain, cert), rest
+	chain, err := parseChain(data)
+	if err != nil {
+		return certData{}, err
 	}
 	cert := httpserver.Anchor(chain)
 	if len(chain) > 2 || (len(chain) == 2 && cert == chain[0]) {
@@ -170,6 +159,26 @@ func parseCert(data []byte) (certData, error) {
 		cert: cert,
 		pem:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}),
 	}, nil
+}
+
+// parseChain reads data as PEM certificates and nothing else, at least one.
+func parseChain(data []byte) ([]*x509.Certificate, error) {
+	var chain []*x509.Certificate
+	for len(chain) == 0 || len(bytes.TrimSpace(data)) != 0 {
+		block, rest := pem.Decode(data)
+		if block == nil || block.Type != "CERTIFICATE" {
+			if len(chain) > 0 {
+				return nil, errExtraData
+			}
+			return nil, ErrInvalidCertificate
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidCertificate, err)
+		}
+		chain, data = append(chain, cert), rest
+	}
+	return chain, nil
 }
 
 // Install adds the certificate at certPath to the host's root trust store.

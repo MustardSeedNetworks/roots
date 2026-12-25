@@ -42,6 +42,31 @@ func recordedOpts(t *testing.T) (CAOptions, string) {
 	return o, filepath.Join(certDir, "server.crt")
 }
 
+func record(t *testing.T, o CAOptions, pems ...[]byte) {
+	t.Helper()
+	var certs []*x509.Certificate
+	for _, data := range pems {
+		certs = append(certs, parsed(t, data)[0].cert)
+	}
+	if err := o.Record.Write(certs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordOf is what the record names, one PEM block after another.
+func recordOf(t *testing.T, o CAOptions) []byte {
+	t.Helper()
+	certs, _, err := o.Record.Read(acceptAny)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []byte
+	for _, cert := range certs {
+		list = append(list, PEM(cert)...)
+	}
+	return list
+}
+
 func readPEM(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -63,22 +88,19 @@ func TestInstallCARecordsTheBytesItTrusts(t *testing.T) {
 		install: func(_ context.Context, _ string, cd certData) (Result, error) {
 			writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
 			trusted = cd.pem
-			recordedAtTrust, _, _, _ = o.Record.Read(acceptAny)
+			recordedAtTrust = recordOf(t, o)
 			return Result{}, nil
 		},
 		uninstall: func(context.Context, string, certData) (Result, error) {
 			t.Fatal("nothing was recorded, so nothing should be untrusted")
 			return Result{}, nil
 		},
-		trusted: func(context.Context, string, string) ([]certData, error) { return nil, nil },
+		trusted: func(context.Context, string, string) ([]certData, []string, error) { return nil, nil, nil },
 	}
 	if err := installCA(t.Context(), &bytes.Buffer{}, o, b, func() time.Time { return fixedNow }); err != nil {
 		t.Fatal(err)
 	}
-	recorded, _, found, err := o.Record.Read(acceptAny)
-	if err != nil || !found {
-		t.Fatalf("record after install: found %v, %v", found, err)
-	}
+	recorded := recordOf(t, o)
 	if bytes.Equal(readPEM(t, certPath), validated) {
 		t.Fatal("the test did not swap the certificate file")
 	}
@@ -112,9 +134,7 @@ func TestInstallCAReplacesTheRecordedRoot(t *testing.T) {
 			current := readPEM(t, certPath)
 			prev := tt.previous(t, o, current)
 			if prev != nil {
-				if err := o.Record.Write(prev); err != nil {
-					t.Fatal(err)
-				}
+				record(t, o, prev)
 			}
 			fb := &fakeBackend{store: parsed(t, prev)}
 			if err := installCA(t.Context(), &bytes.Buffer{}, o, fb.backend(), func() time.Time { return fixedNow }); err != nil {
@@ -126,7 +146,7 @@ func TestInstallCAReplacesTheRecordedRoot(t *testing.T) {
 			if tt.wantUntrusted && fb.uninstalled[0] != "seed "+fingerprintOf(t, prev) {
 				t.Fatalf("untrusted %v, want the previously recorded root", fb.uninstalled)
 			}
-			if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, current) {
+			if recorded := recordOf(t, o); !bytes.Equal(recorded, current) {
 				t.Fatal("the record does not hold the newly trusted certificate")
 			}
 		})
@@ -152,10 +172,8 @@ func TestForeignRecordIsNeverActedOn(t *testing.T) {
 				writeCertWith(t, filepath.Dir(certPath), o.Cert)
 			}
 			foreign := readPEM(t, makeForeignCert(t))
-			if err := o.Record.Write(foreign); err != nil {
-				t.Fatal(err)
-			}
-			old := oldShapeCert(t, "The Seed Self-Signed", true)
+			record(t, o, foreign)
+			old := unconstrainedCert(t, "The Seed Self-Signed", true)
 			fb := &fakeBackend{store: append(parsed(t, foreign), old)}
 			var out bytes.Buffer
 			err := runOp(t, tt.op, o, fb.backend(), &out)
@@ -171,7 +189,7 @@ func TestForeignRecordIsNeverActedOn(t *testing.T) {
 			if len(fb.uninstalled) != 0 {
 				t.Fatalf("untrusted %v, want nothing", fb.uninstalled)
 			}
-			for _, want := range []string{"Ignoring the trust record", "Still trusted: SHA-256 " + Fingerprint(old.cert)} {
+			for _, want := range []string{"Taking a certificate off the trust record that is not seed's own: SHA-256 " + fingerprintOf(t, foreign), "It stays trusted. To remove it", "Still trusted: SHA-256 " + Fingerprint(old.cert)} {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("output lacks %q:\n%s", want, out.String())
 				}
@@ -181,7 +199,7 @@ func TestForeignRecordIsNeverActedOn(t *testing.T) {
 }
 
 // An uninstall ends the trust in the recorded certificate and in the served one,
-// which an install that was cut off trusted without a record.
+// which a lost record does not name.
 func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	t.Parallel()
 	o, certPath := recordedOpts(t)
@@ -191,9 +209,7 @@ func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	}
 
 	recorded := readPEM(t, certPath)
-	if err := o.Record.Write(recorded); err != nil {
-		t.Fatal(err)
-	}
+	record(t, o, recorded)
 	writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
 	served := readPEM(t, certPath)
 	fb.store = append(parsed(t, recorded), parsed(t, served)...)
@@ -204,7 +220,7 @@ func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	if !slices.Equal(fb.uninstalled, want) {
 		t.Fatalf("untrusted %v, want %v", fb.uninstalled, want)
 	}
-	if _, _, found, _ := o.Record.Read(acceptAny); found {
+	if recordOf(t, o) != nil {
 		t.Fatal("the record survived uninstall")
 	}
 }
@@ -231,10 +247,8 @@ func TestNewCertificateEndsTheTrust(t *testing.T) {
 			earlierDir := t.TempDir()
 			writeServerCert(t, earlierDir, fixedNow.Add(time.Hour))
 			earlier := readPEM(t, filepath.Join(earlierDir, "server.crt"))
-			if err := o.Record.Write(earlier); err != nil {
-				t.Fatal(err)
-			}
-			fb := &fakeBackend{store: []certData{oldShapeCert(t, o.Cert.CommonName, true)}, err: tt.backendErr}
+			record(t, o, earlier)
+			fb := &fakeBackend{store: []certData{unconstrainedCert(t, o.Cert.CommonName, true)}, err: tt.backendErr}
 			var want []string
 			current := readPEM(t, certPath)
 			if tt.recorded {
@@ -252,12 +266,12 @@ func TestNewCertificateEndsTheTrust(t *testing.T) {
 			if !slices.Equal(fb.uninstalled, want) {
 				t.Errorf("untrusted %q, want %q", fb.uninstalled, want)
 			}
-			recorded, _, found, readErr := o.Record.Read(acceptAny)
-			if readErr != nil || found != (tt.backendErr != nil) {
-				t.Errorf("recorded = %v, %v; the record goes only with the trust", found, readErr)
+			var stays []byte
+			if tt.backendErr != nil {
+				stays = current
 			}
-			if found && !bytes.Equal(recorded, current) {
-				t.Error("the record does not name the authority that is still trusted, whose certificate is deleted")
+			if !bytes.Equal(recordOf(t, o), stays) {
+				t.Error("the record does not name exactly the authority that is still trusted")
 			}
 			if !errors.Is(err, tt.backendErr) {
 				t.Fatalf("err = %v, want %v", err, tt.backendErr)
@@ -280,10 +294,8 @@ func TestUninstallCAWithoutACommonNameUsesTheRecord(t *testing.T) {
 	o, certPath := recordedOpts(t)
 	o.Cert.CommonName = ""
 	recorded := writeCertWith(t, filepath.Dir(certPath), o.Cert)
-	if err := o.Record.Write(recorded); err != nil {
-		t.Fatal(err)
-	}
-	fb := &fakeBackend{store: append(parsed(t, recorded), oldShapeCert(t, "localhost", true))}
+	record(t, o, recorded)
+	fb := &fakeBackend{store: append(parsed(t, recorded), unconstrainedCert(t, "localhost", true))}
 	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +314,7 @@ func TestOldRootThatCannotBeRemoved(t *testing.T) {
 			t.Parallel()
 			o, certPath := recordedOpts(t)
 			previous := readPEM(t, certPath)
-			if err := o.Record.Write(previous); err != nil {
-				t.Fatal(err)
-			}
+			record(t, o, previous)
 			writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
 			current := readPEM(t, certPath)
 			fb := &fakeBackend{store: append(parsed(t, previous), parsed(t, current)...)}
@@ -314,8 +324,8 @@ func TestOldRootThatCannotBeRemoved(t *testing.T) {
 			}
 			var out bytes.Buffer
 			err := runOp(t, op, o, b, &out)
-			if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, previous) {
-				t.Fatal("the record does not name the old root, which is still trusted")
+			if recorded := recordOf(t, o); !bytes.Equal(recorded, slices.Concat(previous, current)) {
+				t.Fatal("the record does not name both roots, which are still trusted")
 			}
 			if op == "uninstall" {
 				if err == nil || !strings.Contains(err.Error(), "SecItemDelete failed") {
@@ -341,7 +351,7 @@ func TestOldRootThatCannotBeRemoved(t *testing.T) {
 			if !slices.Equal(fb.uninstalled, []string{"seed " + fingerprintOf(t, previous)}) {
 				t.Errorf("the second run untrusted %v, want the old root", fb.uninstalled)
 			}
-			if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, current) {
+			if recorded := recordOf(t, o); !bytes.Equal(recorded, current) {
 				t.Error("the record does not name the current certificate after the second run")
 			}
 		})
@@ -357,9 +367,7 @@ func TestUninstallCARecordsWhatStays(t *testing.T) {
 			t.Parallel()
 			o, certPath := recordedOpts(t)
 			certs := map[string][]byte{"recorded": readPEM(t, certPath)}
-			if err := o.Record.Write(certs["recorded"]); err != nil {
-				t.Fatal(err)
-			}
+			record(t, o, certs["recorded"])
 			writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
 			certs["served"] = readPEM(t, certPath)
 			fb := &fakeBackend{store: append(parsed(t, certs["recorded"]), parsed(t, certs["served"])...)}
@@ -376,8 +384,228 @@ func TestUninstallCARecordsWhatStays(t *testing.T) {
 			if len(fb.uninstalled) != 1 {
 				t.Errorf("untrusted %v, want the other one", fb.uninstalled)
 			}
-			if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, certs[stays]) {
+			if recorded := recordOf(t, o); !bytes.Equal(recorded, certs[stays]) {
 				t.Error("the record does not name the one that stays")
+			}
+		})
+	}
+}
+
+// Roots that could not be removed over several renewals are all remembered, and
+// an uninstall that can remove them ends every trust.
+func TestEveryRootThatStaysIsRemembered(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	fb := &fakeBackend{}
+	stuck := fb.backend()
+	stuck.uninstall = func(context.Context, string, certData) (Result, error) {
+		return Result{}, errors.New("SecItemDelete failed")
+	}
+	var all []byte
+	var want []string
+	for range 3 {
+		writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+		current := readPEM(t, certPath)
+		if err := runOp(t, "install", o, stuck, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		fb.store = append(fb.store, parsed(t, current)...)
+		all, want = append(all, current...), append(want, "seed "+fingerprintOf(t, current))
+		if !bytes.Equal(recordOf(t, o), all) {
+			t.Fatalf("the record does not name all %d trusted roots", len(want))
+		}
+	}
+	if err := os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fb.uninstalled, want) {
+		t.Errorf("untrusted %v, want %v", fb.uninstalled, want)
+	}
+}
+
+// Without a record of it nothing is trusted, deleted or removed.
+func TestUnwritableRecordChangesNothing(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"install", "uninstall", "new-certificate"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			current := readPEM(t, certPath)
+			if err := os.WriteFile(o.Record.Dir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			o.Record.Dir = filepath.Join(o.Record.Dir, "below a file")
+			fb := &fakeBackend{store: parsed(t, current)}
+			if err := runOp(t, op, o, fb.backend(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "recording the certificate") {
+				t.Fatalf("err = %v, want the failed write", err)
+			}
+			if len(fb.installed)+len(fb.uninstalled) != 0 {
+				t.Errorf("installs %v, uninstalls %v; want no change", fb.installed, fb.uninstalled)
+			}
+			if _, err := os.Stat(certPath); err != nil {
+				t.Errorf("the certificate is gone: %v", err)
+			}
+		})
+	}
+}
+
+// One recorded certificate that is not the product's is named, once, and taken off
+// the list. The others on it are removed, and stay recorded until they are gone.
+func TestRefusedCertificateKeepsTheOthers(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"install", "uninstall", "new-certificate"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			earlier := readPEM(t, certPath)
+			writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+			// The product's name, but not the shape it generates.
+			refused := unconstrainedCert(t, o.Cert.CommonName, true)
+			record(t, o, refused.pem, earlier)
+			fb := &fakeBackend{store: append(parsed(t, earlier), refused)}
+			stuck := fb.backend()
+			stuck.uninstall = func(context.Context, string, certData) (Result, error) {
+				return Result{}, errors.New("SecItemDelete failed")
+			}
+			var out bytes.Buffer
+			_ = runOp(t, op, o, stuck, &out)
+			if got := strings.Count(out.String(), Fingerprint(refused.cert)+"."); got == 0 ||
+				strings.Contains(out.String(), "Still trusted: SHA-256 "+Fingerprint(refused.cert)) {
+				t.Errorf("the refused certificate is not named once:\n%s", out.String())
+			}
+			if list := recordOf(t, o); !bytes.HasPrefix(list, earlier) || bytes.Contains(list, refused.pem) {
+				t.Error("the record does not name what could not be removed, or still names the refused one")
+			}
+
+			if op == "new-certificate" { // the first run deleted it
+				writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+			}
+			if err := runOp(t, op, o, fb.backend(), &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(fb.uninstalled, []string{"seed " + fingerprintOf(t, earlier)}) {
+				t.Errorf("untrusted %v, want the accepted one", fb.uninstalled)
+			}
+			if bytes.Contains(recordOf(t, o), earlier) {
+				t.Error("the record still names the removed certificate")
+			}
+		})
+	}
+}
+
+// A full record refuses another certificate to trust, and never a removal.
+func TestFullRecord(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	var store []certData
+	var pems [][]byte
+	for range maxRecorded {
+		writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+		pems = append(pems, readPEM(t, certPath))
+		store = append(store, parsed(t, pems[len(pems)-1])...)
+	}
+	record(t, o, pems...)
+	writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+	fb := &fakeBackend{store: append(store, parsed(t, readPEM(t, certPath))...)}
+	err := runOp(t, "install", o, fb.backend(), &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "already names 32") || len(fb.installed)+len(fb.uninstalled) != 0 {
+		t.Fatalf("err = %v, installs %v; want a refusal that changes nothing", err, fb.installed)
+	}
+	if err = runOp(t, "uninstall", o, fb.backend(), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fb.uninstalled) != maxRecorded+1 {
+		t.Errorf("untrusted %d, want all %d", len(fb.uninstalled), maxRecorded+1)
+	}
+}
+
+// A run that is cut off once the certificate is deleted leaves a record of its
+// authority, also when nothing had recorded it, so an uninstall still ends it.
+func TestNewCertificateCutOff(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	current := readPEM(t, certPath)
+	fb := &fakeBackend{store: parsed(t, current)}
+	b := fb.backend()
+	b.uninstall = func(context.Context, string, certData) (Result, error) { panic("cut off") }
+	func() {
+		defer func() { _ = recover() }()
+		_ = runOp(t, "new-certificate", o, b, &bytes.Buffer{})
+	}()
+	if _, err := os.Stat(certPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("cut off before the certificate was deleted: %v", err)
+	}
+	if err := uninstallCA(t.Context(), &bytes.Buffer{}, o, fb.backend()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fb.uninstalled, []string{"seed " + fingerprintOf(t, current)}) {
+		t.Errorf("untrusted %v, want the authority of the deleted certificate", fb.uninstalled)
+	}
+}
+
+// Where this package cannot tell what is trusted, the record stays.
+func TestUnsupportedPlatformKeepsTheRecord(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"uninstall", "new-certificate"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			current := readPEM(t, certPath)
+			record(t, o, current)
+			b := (&fakeBackend{}).backend()
+			b.trusted = func(context.Context, string, string) ([]certData, []string, error) {
+				return nil, nil, ErrUnsupportedPlatform
+			}
+			var out bytes.Buffer
+			if err := runOp(t, op, o, b, &out); (err != nil) != (op == "uninstall") {
+				t.Fatalf("err = %v", err)
+			}
+			if op == "new-certificate" && (!strings.Contains(out.String(), "Could not check whether this computer trusts it") ||
+				strings.Contains(out.String(), "did not hold")) {
+				t.Errorf("the output claims to know what is trusted:\n%s", out.String())
+			}
+			if !bytes.Equal(recordOf(t, o), current) {
+				t.Error("the record is gone")
+			}
+		})
+	}
+}
+
+// An unprivileged --new-certificate deletes nothing while a recorded authority is
+// trusted, or while it cannot tell.
+func TestCheckUntrusted(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		listErr error
+		want    string
+	}{
+		"an earlier one is trusted": {want: "still trusts the authority"},
+		"no trust store":            {listErr: errors.New("no supported system CA directory found"), want: "no supported system CA directory found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			earlier := readPEM(t, certPath)
+			record(t, o, earlier)
+			writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+			e := testEnv(&fakeBackend{store: parsed(t, earlier)}, "linux", 501)
+			if tt.listErr != nil {
+				e.backend.trusted = func(context.Context, string, string) ([]certData, []string, error) {
+					return nil, nil, tt.listErr
+				}
+			}
+			cli := CLI{Program: "seed", AdminCommand: true, Options: func(string) (CAOptions, error) { return o, nil }}
+			err := cli.exec(t.Context(), &bytes.Buffer{}, Flags{NewCertificate: true}, e)
+			for _, want := range []string{"nothing was deleted", tt.want, "delete " + certPath + " by hand"} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("err = %v, want it to say %q", err, want)
+				}
+			}
+			if _, err = os.Stat(certPath); err != nil {
+				t.Errorf("the certificate is gone: %v", err)
 			}
 		})
 	}
@@ -389,9 +617,7 @@ func TestInstallCATrustsBeforeItRemoves(t *testing.T) {
 	t.Parallel()
 	o, certPath := recordedOpts(t)
 	previous := readPEM(t, certPath)
-	if err := o.Record.Write(previous); err != nil {
-		t.Fatal(err)
-	}
+	record(t, o, previous)
 	writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
 	fb := &fakeBackend{store: parsed(t, previous)}
 	b := fb.backend()
@@ -400,8 +626,8 @@ func TestInstallCATrustsBeforeItRemoves(t *testing.T) {
 		if len(fb.installed) != 1 {
 			t.Error("the old certificate was removed before the new one was trusted")
 		}
-		if recorded, _, _, _ := o.Record.Read(acceptAny); !bytes.Equal(recorded, previous) {
-			t.Error("the record does not name the certificate that is about to be removed")
+		if recorded := recordOf(t, o); !bytes.Equal(recorded, slices.Concat(previous, readPEM(t, certPath))) {
+			t.Error("the record does not name both certificates before one is removed")
 		}
 		return uninstall(ctx, name, cd)
 	}
@@ -422,9 +648,7 @@ func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {
 			t.Parallel()
 			o, certPath := recordedOpts(t)
 			current := readPEM(t, certPath)
-			if err := o.Record.Write(current); err != nil {
-				t.Fatal(err)
-			}
+			record(t, o, current)
 			if err := os.Chmod(filepath.Join(o.Record.Dir, recordFileName), 0); err != nil {
 				t.Fatal(err)
 			}
@@ -446,13 +670,13 @@ func TestUnreadableRecordStopsBeforeTheTrustStore(t *testing.T) {
 func TestRemoveByHand(t *testing.T) {
 	t.Parallel()
 	o := opts("")
-	cert := oldShapeCert(t, o.Cert.CommonName, true).cert
+	cert := unconstrainedCert(t, o.Cert.CommonName, true).cert
 	for goos, want := range map[string][]string{
 		"darwin":  {"Keychain Access", Fingerprint(cert)},
-		"windows": {"certlm.msc", "serial number 9"},
+		"windows": {"certlm.msc", "serial number 09"},
 		"linux":   {"update-ca-trust", Fingerprint(cert)},
 	} {
-		got := removeByHand(goos, o, cert)
+		got := removeByHand(goos, cert)
 		for _, part := range want {
 			if !strings.Contains(got, part) {
 				t.Errorf("removeByHand(%s) = %q, want it to name %s", goos, got, part)
@@ -522,7 +746,7 @@ func TestOthersOfTheProductsNameStay(t *testing.T) {
 					writeCertWith(t, filepath.Dir(certPath), o.Cert)
 				}
 				current := readPEM(t, certPath)
-				other := oldShapeCert(t, tt.commonName, tt.selfSigned)
+				other := unconstrainedCert(t, tt.commonName, tt.selfSigned)
 				fb := &fakeBackend{store: append(parsed(t, current), other)}
 				var out bytes.Buffer
 				if err := runOp(t, op, o, fb.backend(), &out); err != nil {
@@ -544,8 +768,8 @@ func TestOthersOfTheProductsNameStay(t *testing.T) {
 
 func TestParseListed(t *testing.T) {
 	t.Parallel()
-	own := oldShapeCert(t, "The Seed Self-Signed", true)
-	other := oldShapeCert(t, "stemd", true)
+	own := unconstrainedCert(t, "The Seed Self-Signed", true)
+	other := unconstrainedCert(t, "stemd", true)
 	b64 := func(cd certData) string { return base64.StdEncoding.EncodeToString(cd.cert.Raw) }
 	out := []byte("noise\r\ncert=" + b64(own) + "\r\ncert=" + b64(other) + "\ncert=!!notbase64\ncert=Zm9v\n")
 	got := parseListed(out, "The Seed Self-Signed")

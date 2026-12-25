@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -327,10 +328,47 @@ func TestTrustedInStore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got, err := trustedInStore(store, tt.commonName)
-			if err != nil || len(got) != tt.want {
-				t.Fatalf("trustedInStore = %d, %v; want %d", len(got), err, tt.want)
+			got, skipped, err := trustedInStore(store, "seed", tt.commonName)
+			if err != nil || len(got) != tt.want || len(skipped) != 0 {
+				t.Fatalf("trustedInStore = %d, skipped %q, %v; want %d", len(got), skipped, err, tt.want)
 			}
 		})
+	}
+}
+
+// A file that is not the product's never stops the listing; it is named instead.
+func TestTrustedInStoreSkipsWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+	store := linuxStore{AnchorDir: t.TempDir(), Suffix: ".pem"}
+	want := []string{filepath.Join(store.AnchorDir, "notes.txt")}
+	files := map[string]os.FileMode{"notes.txt": 0o600}
+	if os.Geteuid() != 0 { // root reads every file
+		files["other-host.pem"] = 0
+		want = append(want, filepath.Join(store.AnchorDir, "other-host.pem"))
+	}
+	for name, mode := range files {
+		if err := os.WriteFile(filepath.Join(store.AnchorDir, name), []byte("not a certificate"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own := newCertData(t)
+	if err := os.WriteFile(store.anchorPath("seed"), own.pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, skipped, err := trustedInStore(store, "seed", own.cert.Subject.CommonName)
+	if err != nil || len(got) != 1 || !slices.Equal(skipped, want) {
+		t.Fatalf("trustedInStore = %d, skipped %q, %v; want 1, skipped %q", len(got), skipped, err, want)
+	}
+	if _, _, err = trustedInStore(linuxStore{AnchorDir: filepath.Join(store.AnchorDir, "gone")}, "seed", ""); err == nil {
+		t.Error("no error for a directory that cannot be read")
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	if err = os.Chmod(store.anchorPath("seed"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = trustedInStore(store, "seed", ""); err == nil {
+		t.Error("no error although the product's own anchor cannot be read")
 	}
 }

@@ -154,7 +154,7 @@ func TestCLINewCertificate(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		path := filepath.Join(dir, "server.crt")
-		if err := os.WriteFile(path, oldShapeCert(t, "someone-else", true).pem, 0o600); err != nil {
+		if err := os.WriteFile(path, unconstrainedCert(t, "someone-else", true).pem, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := run(t, dir); !errors.Is(err, httpserver.ErrNotTrustable) {
@@ -193,7 +193,7 @@ func TestCLINewCertificateWithoutARecord(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			authority := writeCertWith(t, dir, opts(dir).Cert)
-			fb := &fakeBackend{store: []certData{oldShapeCert(t, opts(dir).Cert.CommonName, true)}, err: tt.backendErr}
+			fb := &fakeBackend{store: []certData{unconstrainedCert(t, opts(dir).Cert.CommonName, true)}, err: tt.backendErr}
 			if tt.trusted {
 				fb.store = append(fb.store, parsed(t, authority)...)
 			}
