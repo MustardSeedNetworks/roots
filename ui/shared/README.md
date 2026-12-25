@@ -85,6 +85,8 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `SettingsTabs` | Settings and Help sections inside a `RightDrawer`; wraps, never scrolls. | niac `SettingsDrawer` tabs, niac `HelpTabs` |
 | `Toggle` | An on/off setting. | stem `Toggle`, track reworked |
 | `RadioGroup` | One choice from a few, as native radios in a labelled fieldset with a hint and a group error. | new, from stem's setup wizard and reflector profile |
+| `AppRail`, `MobileNav`, `SkipLink` | The navigation: the left rail from `lg` up, the top bar with its menu below that, and the link past both. A product passes one `AppNavProps` (its groups, texts, current path and `renderLink`) to the first two; see `AppRail.tsx` for the layout. | the four products' `Sidebar`s |
+| `productIcons` | The icon of a thing that several products have (alerts, dashboard, devices, help, reports, settings, topology). Never pick another icon for one of these. | new |
 | `RailFooter` | The bottom of the left rail, identical in all four products: status, one product control, Help, Settings, theme, sign-out, version, mark, collapse. | niac's `SidebarFooter` (see below) |
 | `Select` | A choice from a short list, from an `options` array or JSX `<option>` children. Native, themed; `onValueChange(value)`. | seed `Select` |
 | `Button`, `ButtonLink` | `primary`, `secondary`, `ghost`, `destructive`, `link` (an action that reads as text: seed's caption-styled and stem's text-link buttons); `xs`, `sm`, `md`; `loading`; `disabledReason` (disabled but focusable, with the reason in a tooltip); icon-only (needs an `aria-label`); the same control as an `<a>` or a router link. | niac `Button`, `IconButton`, `LinkButton`; trellis `LinkButton` |

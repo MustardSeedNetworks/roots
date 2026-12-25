@@ -30,10 +30,10 @@ const COLOR_PREFIX =
   /^(bg|text|border|ring|divide|fill|stroke|outline|from|via|to|shadow|accent|caret|placeholder)-(.+)$/;
 
 const NOT_A_COLOR =
-  /^(xs|sm|base|md|lg|xl|\d?xl|left|right|center|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|none|inner|auto|\d+(\.\d+)?|\[.*\]|[tblrxyse]|[tblrxyse]-.*|inherit|current|transparent|solid|dashed|dotted|hidden|collapse|separate|opacity.*|offset-.*)$/;
+  /^(xs|sm|base|md|lg|xl|\d?xl|left|right|center|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip|none|inner|auto|\d+(\.\d+)?|\[.*\]|[tblrxyse]|[tblrxyse]-.*|inherit|current|transparent|solid|dashed|dotted|hidden|collapse|separate|opacity.*|offset-.*|gradient-to-[tblr]+)$/;
 
 const TOKEN_COLOR =
-  /^(surface-(base|raised|border|hover|sunken|deep)|text-(primary|secondary|muted|disabled|inverse)|status-(success|warning|error|info)(-strong)?|brand-(primary|primary-strong|accent)|on-(brand|danger)|hairline(-strong)?|scrim|knob)$/;
+  /^(surface-(base|raised|border|hover|sunken|deep)|text-(primary|secondary|muted|disabled|inverse)|status-(success|warning|error|info)(-strong)?|brand-(primary|primary-strong|accent)|on-(brand|danger)|hairline(-strong)?|scrim|knob|rail-(from|to))$/;
 
 const PRODUCT_LOCAL = [
   /^(heading-[1-4]|body|body-small|body-large|caption|section-title|label|card)$/,

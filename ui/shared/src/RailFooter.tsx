@@ -46,10 +46,11 @@
  * `rail-mark`, `rail-collapse`) so a spec reads the same in every product. The
  * footer does not own the rail's width, scrolling or the product mark at its top.
  */
-import { ChevronLeft, ChevronRight, CircleHelp, LogOut, Moon, Settings, Sun } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, Moon, Sun } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { AppSwitcher, type AppSwitcherProps } from './AppSwitcher.js';
 import { cx } from './cx.js';
+import { productIcons } from './productIcons.js';
 import { RailProductSlot, type RailProductSlotProps } from './RailProductSlot.js';
 import { buildDetail, formatVersion } from './railVersion.js';
 import { StatusIndicator, StatusPill, type StatusTone } from './StatusPill.js';
@@ -198,12 +199,12 @@ export function RailFooter({
           <ActionButton
             action={help}
             testId="rail-help"
-            icon={<CircleHelp className={glyph} aria-hidden="true" />}
+            icon={<productIcons.help className={glyph} aria-hidden="true" />}
           />
           <ActionButton
             action={settings}
             testId="rail-settings"
-            icon={<Settings className={glyph} aria-hidden="true" />}
+            icon={<productIcons.settings className={glyph} aria-hidden="true" />}
           />
           <ActionButton
             action={theme}
