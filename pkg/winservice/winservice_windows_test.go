@@ -428,7 +428,11 @@ func TestServiceLifecycle(t *testing.T) {
 	mustState(Stopped)
 
 	refusing := s
-	open := t.TempDir()
+	// The redactor takes these digits for a card number.
+	open := filepath.Join(t.TempDir(), "config-20261225101112")
+	if err = os.Mkdir(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if out, grantErr := exec.CommandContext(t.Context(), "icacls", open, "/grant", "*S-1-1-0:F").CombinedOutput(); grantErr != nil {
 		t.Fatalf("let everybody write to %s: %v: %s", open, grantErr, out)
 	}
@@ -436,6 +440,9 @@ func TestServiceLifecycle(t *testing.T) {
 	advice := securedir.RepairAdvice(refusal)
 	if advice == "" {
 		t.Fatalf("Verify() of a folder everybody may write to = %v, want a refusal with advice", refusal)
+	}
+	if redact.String(advice) == advice {
+		t.Fatalf("the redactor leaves %q alone, so this does not test the command", advice)
 	}
 	refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"="+open)
 	// No recovery, so the SCM does not restart the refusal while this test

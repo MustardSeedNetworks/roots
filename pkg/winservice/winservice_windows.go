@@ -247,7 +247,9 @@ func (s Service) Run(prepare func() (run func(context.Context) error, err error)
 
 func (s Service) reportRefusal(cause error) {
 	message := "refused to start: " + redact.Cause(cause.Error())
-	advice := redact.String(securedir.RepairAdvice(cause))
+	// Advice holds paths only, and the redactor can take the digits in a name for a
+	// card number, which would give a wrong command.
+	advice := securedir.RepairAdvice(cause)
 	keepErr := s.keepStopReason(message, advice)
 	if advice != "" {
 		message += "\n" + advice
