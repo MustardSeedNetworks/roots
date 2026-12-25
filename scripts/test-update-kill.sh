@@ -13,6 +13,9 @@
 # and kills QEMU. The guest then also loses what it had not written to its disk
 # yet, as in a power cut, which a container never does. It needs KVM.
 #
+# PART=2/3 runs every third scenario, from the second on, so that machines can
+# share them out.
+#
 # The hosts are built in MustardSeedNetworks/.github (tools/update-hosts) and
 # pulled by digest, not from the distributions' mirrors.
 #
@@ -22,6 +25,11 @@ set -euo pipefail
 kind=${1:?usage: test-update-kill.sh deb|rpm [kills]}
 kills=${2:-12}
 engine=${ENGINE:-podman}
+part=${PART:-1/1}
+if [[ ! $part =~ ^([1-9])/([1-9])$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+	echo "unknown part: $part" >&2 && exit 2
+fi
+nth=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]} scenario=0
 cd "$(dirname "$0")/.."
 
 hosts=ghcr.io/mustardseednetworks/ci-linux
@@ -205,23 +213,34 @@ check_settled() {
 	[[ -z $leftover ]] || fail "an attempt is still open: $leftover"
 }
 
+# ours says whether the next scenario belongs to this part.
+ours() {
+	scenario=$((scenario + 1))
+	(((scenario - nth) % parts == 0))
+}
+
 # --- one start each -------------------------------------------------------------
 # The package's script starts the service. The updater must not do it again, or
 # whoever has just come back is cut off.
 starts() { run bash -c 'journalctl -b --no-pager -o cat _PID=1 | grep -c "^Started widget.service" || true'; }
-start_host
-latest v2.0.0
-for step in "update 2.0.0" "rollback 1.0.0"; do
-	before=$(starts)
-	run /usr/bin/widget "${step% *}" >"$work/once.log" 2>&1 || { cat "$work/once.log" >&2 && fail "the ${step% *} failed"; }
-	[[ $(serving) == "${step#* }" ]] || fail "the ${step% *} did not end on ${step#* }"
-	started=$(($(starts) - before))
-	((started == 1)) || fail "the ${step% *} started the service $started times"
-	echo "ok: the ${step% *} started the service once"
-done
+started_once() {
+	local step before started
+	start_host
+	latest v2.0.0
+	for step in "update 2.0.0" "rollback 1.0.0"; do
+		before=$(starts)
+		run /usr/bin/widget "${step% *}" >"$work/once.log" 2>&1 || { cat "$work/once.log" >&2 && fail "the ${step% *} failed"; }
+		[[ $(serving) == "${step#* }" ]] || fail "the ${step% *} did not end on ${step#* }"
+		started=$(($(starts) - before))
+		((started == 1)) || fail "the ${step% *} started the service $started times"
+		echo "ok: the ${step% *} started the service once"
+	done
+}
+if ours; then started_once; fi
 
 ended_old=0 ended_new=0
 for ((n = 0; n < kills; n++)); do
+	ours || continue
 	target=$((n % 2 + 2)).0.0
 	delay=$(awk -v n="$n" -v of="$kills" 'BEGIN { printf "%.2f", 0.15 + n * 9 / of }')
 	start_host
@@ -231,11 +250,12 @@ for ((n = 0; n < kills; n++)); do
 	[[ $version == 1.0.0 ]] && ended_old=$((ended_old + 1)) || ended_new=$((ended_new + 1))
 	echo "ok: to $target, killed after ${delay}s, settled on $version"
 done
-echo "$kind on a ${HOST:-container}: $kills kills, $ended_old settled on the old release and $ended_new on the new one"
+echo "$kind on a ${HOST:-container}: $((ended_old + ended_new)) of $kills kills, $ended_old settled on the old release and $ended_new on the new one"
 
 # --- a rollback, with access rules that were tightened since the update -------
 # No release may come up on the older rules, whenever the host comes back.
 for delay in 0.40 1.20 1.80 2.60 4.00 6.50; do
+	ours || continue
 	target=2.0.0
 	start_host
 	latest v2.0.0
@@ -252,6 +272,7 @@ for delay in 0.40 1.20 1.80 2.60 4.00 6.50; do
 done
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
+ours || exit 0
 target=4.0.0 delay=6
 start_host
 cut_update

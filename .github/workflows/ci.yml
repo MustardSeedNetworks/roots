@@ -339,12 +339,17 @@ jobs:
   # hand with the steps in docs/update-recovery.md. The step-by-step tests in
   # pkg/update cannot cut off the package manager itself.
   update-kill:
-    name: Update Cut Off (${{ matrix.kind }}, ${{ matrix.host }})
+    name: Update Cut Off (${{ matrix.kind }}, ${{ matrix.host }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         kind: [deb, rpm]
-        host: [container, vm]
+        host: [vm]
+        # Each scenario boots a machine of its own, about 50 seconds.
+        part: [1/3, 2/3, 3/3]
+        include:
+          - { kind: deb, host: container, part: 1/1 }
+          - { kind: rpm, host: container, part: 1/1 }
     runs-on: ubuntu-latest
     needs: [changes]
     if: needs.changes.outputs.update == 'true'
@@ -368,6 +373,7 @@ jobs:
           ENGINE: sudo podman
           HOST: ${{ matrix.host }}
           KIND: ${{ matrix.kind }}
+          PART: ${{ matrix.part }}
         run: ./scripts/test-update-kill.sh "$KIND" 6
 
   # The same recovery by hand on macOS, with a real package and launchd.
