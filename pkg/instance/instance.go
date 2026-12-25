@@ -297,6 +297,10 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 // Publish records where the holder ended up listening and the fingerprint of the
 // certificate it serves there. The +1..+9 fallback means that is not known at
 // Acquire time and can settle more than once, so Publish is repeatable.
+//
+// The fingerprint is that of the start. A certificate renewed while the holder
+// runs is not in it, so it is for asking a service that has just started, as an
+// update does, and never for the certificate that is served now.
 func (l *Lock) Publish(addr netip.AddrPort, certificate string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
