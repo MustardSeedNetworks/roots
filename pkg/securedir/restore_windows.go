@@ -178,15 +178,23 @@ func inPrivateDir(refusal error, obj *object, trust trustSet) error {
 }
 
 // onlyAdministrators returns nil when sids, the accounts behind refusal, are all
-// administrators of this computer. A refusal with no account behind it stands.
+// administrators of this computer. refusal names the first of them. A refusal with
+// no account behind it stands.
 func onlyAdministrators(refusal *entryError, sids []string) error {
 	if len(sids) == 0 {
 		return refusal
 	}
-	for _, sid := range sids {
-		if err := checkAdministrator(sid); err != nil {
-			return &entryError{path: refusal.path, err: fmt.Errorf("%w; that is %w", refusal.err, err)}
+	for i, sid := range sids {
+		err := checkAdministrator(sid)
+		switch {
+		case err == nil:
+			continue
+		case i == 0:
+			err = fmt.Errorf("%w; that is %w", refusal.err, err)
+		default:
+			err = fmt.Errorf("%w; it is also open to %w", refusal.err, err)
 		}
+		return &entryError{path: refusal.path, err: err}
 	}
 	return nil
 }

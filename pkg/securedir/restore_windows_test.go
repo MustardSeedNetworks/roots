@@ -125,6 +125,12 @@ func TestRestoreAccessRefusesAnybodyElse(t *testing.T) {
 			if restored != nil || !strings.Contains(err.Error(), file) || !strings.Contains(RepairAdvice(err), "Inspect it") {
 				t.Errorf("RestoreAccess = %v, %v; want nothing changed, the file named and no command", restored, err)
 			}
+			if name == "a user who is no administrator" && !strings.Contains(err.Error(), "; that is ") {
+				t.Errorf("RestoreAccess = %v; want it to say who that account is", err)
+			}
+			if name == "beside an administrator" && !strings.Contains(err.Error(), "; it is also open to ") {
+				t.Errorf("RestoreAccess = %v; want the two accounts kept apart", err)
+			}
 			if name == "a group" && !strings.Contains(err.Error(), "not a user account") {
 				t.Errorf("RestoreAccess = %v; want it to say that this is no user", err)
 			}
