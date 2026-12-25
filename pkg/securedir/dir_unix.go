@@ -535,3 +535,5 @@ func needsAdminReadControl(string, trustSet) (bool, error) { return false, nil }
 // restoreAccess has nothing to do: a command run as root owns what it writes, and
 // the products hand it over themselves.
 func restoreAccess(string, []string, trustSet) ([]string, error) { return nil, nil }
+
+func restoreDirAccess(string, trustSet) (bool, error) { return false, nil }

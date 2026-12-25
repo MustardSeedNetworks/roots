@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/MustardSeedNetworks/roots/internal/winpath"
 )
 
 func ownerOf([]string) error { return nil }
@@ -54,7 +56,7 @@ func checkHandle(handle windows.Handle, full string) error {
 	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 {
 		return ErrNotServiceFile
 	}
-	is, err := pathName(func(buf *uint16, size uint32) (uint32, error) {
+	is, err := winpath.Name(func(buf *uint16, size uint32) (uint32, error) {
 		return windows.GetFinalPathNameByHandle(handle, buf, size, 0)
 	})
 	if err != nil {
@@ -65,38 +67,14 @@ func checkHandle(handle windows.Handle, full string) error {
 		return err
 	}
 	// The handle knows no short names (PROGRA~1), the caller may use them.
-	asked, err := pathName(func(buf *uint16, size uint32) (uint32, error) {
+	asked, err := winpath.Name(func(buf *uint16, size uint32) (uint32, error) {
 		return windows.GetLongPathName(name, buf, size)
 	})
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(plainPath(is), plainPath(asked)) {
-		return fmt.Errorf("%w (a link leads to %s; name the real path)", ErrNotServiceFile, plainPath(is))
+	if !strings.EqualFold(winpath.Plain(is), winpath.Plain(asked)) {
+		return fmt.Errorf("%w (a link leads to %s; name the real path)", ErrNotServiceFile, winpath.Plain(is))
 	}
 	return nil
-}
-
-// pathName calls ask with a buffer that is large enough for its answer.
-func pathName(ask func(buf *uint16, size uint32) (uint32, error)) (string, error) {
-	size := uint32(windows.MAX_PATH)
-	for {
-		buf := make([]uint16, size)
-		n, err := ask(&buf[0], size)
-		if err != nil {
-			return "", err
-		}
-		if n < size {
-			return windows.UTF16ToString(buf), nil
-		}
-		size = n + 1
-	}
-}
-
-// plainPath is path without the prefix that turns off its interpretation.
-func plainPath(path string) string {
-	if share, ok := strings.CutPrefix(path, `\\?\UNC\`); ok {
-		return `\\` + share
-	}
-	return strings.TrimPrefix(path, `\\?\`)
 }

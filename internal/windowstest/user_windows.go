@@ -5,6 +5,7 @@
 package windowstest
 
 import (
+	"context"
 	"crypto/rand"
 	"os"
 	"os/exec"
@@ -20,25 +21,7 @@ import (
 // skips the test outside CI.
 func AsAnotherUser(t *testing.T, f func()) {
 	t.Helper()
-	if os.Getenv("CI") == "" {
-		t.Skip("adds a local user account; runs on CI only")
-	}
-	const name = "roots-test"
-	// net.exe asks a question about a password over 14 characters.
-	password := rand.Text()[:10] + "-aA1"
-	net := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(t.Context(), "net.exe")
-		cmd.Args = append(append(cmd.Args, "user", name), args...)
-		return cmd.CombinedOutput()
-	}
-	if out, err := net(password, "/add"); err != nil {
-		t.Fatalf("add a local user: %v: %s", err, out)
-	}
-	defer func() {
-		if out, err := net("/delete"); err != nil {
-			t.Errorf("remove the local user: %v: %s", err, out)
-		}
-	}()
+	name, password := addUser(t)
 
 	token := logOn(t, name, password)
 	defer token.Close()
@@ -62,6 +45,55 @@ func AsAnotherUser(t *testing.T, f func()) {
 		}
 	}()
 	f()
+}
+
+// AnotherAdministrator adds a second administrator for the test and returns the
+// account's SID. It skips the test outside CI, as [AsAnotherUser] does.
+func AnotherAdministrator(t *testing.T) string {
+	t.Helper()
+	name, _ := addUser(t)
+	sid, _, _, err := windows.LookupSID("", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	administrators, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, _, _, err := administrators.LookupAccount("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), "net.exe", "localgroup", group, name, "/add").CombinedOutput(); err != nil {
+		t.Fatalf("make the local user an administrator: %v: %s", err, out)
+	}
+	return sid.String()
+}
+
+// addUser adds a local account that is gone when the test ends.
+func addUser(t *testing.T) (name, password string) {
+	t.Helper()
+	if os.Getenv("CI") == "" {
+		t.Skip("adds a local user account; runs on CI only")
+	}
+	// Its own name each time: go test runs packages side by side.
+	name = "roots-" + rand.Text()[:10]
+	// net.exe asks a question about a password over 14 characters.
+	password = rand.Text()[:10] + "-aA1"
+	net := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), "net.exe")
+		cmd.Args = append(append(cmd.Args, "user", name), args...)
+		return cmd.CombinedOutput()
+	}
+	if out, err := net(password, "/add"); err != nil {
+		t.Fatalf("add a local user: %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		if out, err := net("/delete"); err != nil {
+			t.Errorf("remove the local user: %v: %s", err, out)
+		}
+	})
+	return name, password
 }
 
 func logOn(t *testing.T, name, password string) windows.Token {

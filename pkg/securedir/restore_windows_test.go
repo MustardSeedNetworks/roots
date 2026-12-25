@@ -321,3 +321,85 @@ func TestRestoreAccessTakesPlainNamesOnly(t *testing.T) {
 		}
 	}
 }
+
+const dirForTheService = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+func TestRestoreDirAccessTakesAnAdministratorsAccountOff(t *testing.T) {
+	user := currentUserSID(t)
+	for name, owner := range map[string]string{"grantee": sidAdministrators, "owner too": user} {
+		t.Run(name, func(t *testing.T) {
+			parent, _ := serviceDir(t, forTheService)
+			dir := filepath.Join(parent, "certs")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			setDACL(t, dir, dirForTheService+"(A;OICI;FA;;;"+user+")")
+			setOwner(t, dir, owner)
+			if err := Verify(parent, Options{}); err == nil {
+				t.Fatal("Verify accepts the directory as it is; the test shows nothing")
+			}
+			if changed, err := RestoreDirAccess(dir, Options{}); err != nil || !changed {
+				t.Fatalf("RestoreDirAccess = %v, %v; want it changed", changed, err)
+			}
+			if err := Verify(parent, Options{}); err != nil {
+				t.Errorf("Verify: %v", err)
+			}
+			d, control := readNamed(t, dir)
+			if d.owner != sidAdministrators || !slices.Equal(grantees(d), wantGrantees(sidSystem, sidAdministrators)) || control&windows.SE_DACL_PROTECTED == 0 {
+				t.Errorf("the directory has %+v, control %#x; want what Ensure gives", d, control)
+			}
+			if changed, err := RestoreDirAccess(dir, Options{}); err != nil || changed {
+				t.Errorf("second RestoreDirAccess = %v, %v; want nothing to do", changed, err)
+			}
+		})
+	}
+}
+
+func TestRestoreDirAccessRefuses(t *testing.T) {
+	admin := "(A;OICI;FA;;;" + currentUserSID(t) + ")"
+	for name, tc := range map[string]struct {
+		put  func(t *testing.T, parent, dir string)
+		want error
+	}{
+		"a user who is no administrator": {func(t *testing.T, _, dir string) {
+			setDACL(t, dir, dirForTheService+admin+"(A;OICI;FA;;;"+guestOf(t)+")")
+		}, ErrUnsafeAccess},
+		"a junction": {func(t *testing.T, _, dir string) {
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
+			}
+			makeJunction(t, dir, t.TempDir())
+		}, ErrReparsePoint},
+		"a parent others can change": {func(t *testing.T, parent, dir string) {
+			setDACL(t, dir, dirForTheService+admin)
+			setDACL(t, parent, dirForTheService+"(A;OICI;FA;;;"+guestOf(t)+")")
+		}, ErrUnsafeAccess},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent, _ := serviceDir(t, forTheService)
+			dir := filepath.Join(parent, "certs")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			setOwner(t, dir, sidAdministrators)
+			tc.put(t, parent, dir)
+			before, _ := readNamed(t, dir)
+			changed, err := RestoreDirAccess(dir, Options{})
+			if changed || !errors.Is(err, tc.want) {
+				t.Errorf("RestoreDirAccess = %v, %v; want %v", changed, err, tc.want)
+			}
+			if after, _ := readNamed(t, dir); !slices.Equal(grantees(after), grantees(before)) {
+				t.Errorf("it changed from %+v to %+v", before, after)
+			}
+		})
+	}
+}
+
+func TestRestoreDirAccessOfAnInstallWithoutData(t *testing.T) {
+	parent, _ := serviceDir(t, forTheService)
+	for _, dir := range []string{filepath.Join(parent, "absent"), filepath.Join(parent, "not", "there")} {
+		if changed, err := RestoreDirAccess(dir, Options{}); err != nil || changed {
+			t.Errorf("RestoreDirAccess(%s) = %v, %v; want nothing to do", dir, changed, err)
+		}
+	}
+}

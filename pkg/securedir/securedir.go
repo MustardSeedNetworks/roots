@@ -434,3 +434,19 @@ func RestoreAccess(dir string, names []string, opts Options) ([]string, error) {
 	}
 	return restoreAccess(filepath.Clean(dir), names, trust)
 }
+
+// RestoreDirAccess gives the directory dir the access [Ensure] gives a new one, by
+// the rule of [RestoreAccess]: only where everybody else who has access to it is an
+// administrator of this computer. It reports whether it changed dir, and judges
+// nothing in it. A dir that is not there is left out. Windows only; elsewhere it
+// does nothing. The path must be absolute.
+func RestoreDirAccess(dir string, opts Options) (bool, error) {
+	trust, err := newTrustSet(opts)
+	if err != nil {
+		return false, err
+	}
+	if err := requireAbs(dir); err != nil {
+		return false, err
+	}
+	return restoreDirAccess(filepath.Clean(dir), trust)
+}

@@ -29,6 +29,14 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 		return nil, err
 	}
 	defer c.close()
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE)
+	if trust.noAdmin {
+		// The file denies an administrator its content, and is to belong to SYSTEM.
+		if err = enableBackupPrivileges(); err != nil {
+			return nil, err
+		}
+		options |= windows.FILE_OPEN_FOR_BACKUP_INTENT
+	}
 
 	type file struct {
 		name string
@@ -48,7 +56,7 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 		// Without FILE_SHARE_DELETE, so the name stays this file's until the end.
 		// Windows keeps to that only for a handle that can also reach the data.
 		handle, openErr := ntOpen(c.leaf.handle, name, inspectAccess|windows.FILE_READ_DATA|windows.WRITE_DAC|windows.WRITE_OWNER,
-			shareNoDelete, windows.FILE_OPEN, windows.FILE_NON_DIRECTORY_FILE, nil)
+			shareNoDelete, windows.FILE_OPEN, options, nil)
 		if errors.Is(openErr, fs.ErrNotExist) {
 			continue
 		}
@@ -60,7 +68,7 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 			_ = windows.CloseHandle(handle)
 			return nil, fmt.Errorf("securedir: %s: %w", path, describeErr)
 		}
-		wrong, judgeErr := needsRestoring(path, obj, trust)
+		wrong, judgeErr := needsRestoring(path, obj, false, trust)
 		if judgeErr != nil || !wrong {
 			obj.close()
 			if judgeErr != nil {
@@ -74,7 +82,7 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 		afterJudge()
 	}
 	for _, f := range open {
-		if err = trust.restore(f.handle); err != nil {
+		if err = trust.restore(f.handle, false); err != nil {
 			return restored, fmt.Errorf("securedir: restore the access of %s: %w", filepath.Join(dir, f.name), err)
 		}
 		restored = append(restored, f.name)
@@ -82,10 +90,46 @@ func restoreAccess(dir string, names []string, trust trustSet) (restored []strin
 	return restored, nil
 }
 
-// needsRestoring reports whether checkOne refuses the file only for giving
-// administrators of this computer access of their own.
-func needsRestoring(path string, obj *object, trust trustSet) (bool, error) {
-	refusal := checkOne(path, obj, false, trust)
+func restoreDirAccess(dir string, trust trustSet) (bool, error) {
+	c, err := openChain(filepath.Dir(dir), true, false, trust)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer c.close()
+	if err = trust.checkParent(c.leaf.desc); err != nil {
+		return false, fmt.Errorf("ancestor %s: %w", filepath.Dir(dir), err)
+	}
+	handle, err := ntOpen(c.leaf.handle, filepath.Base(dir), dirAccess|windows.WRITE_DAC|windows.WRITE_OWNER,
+		shareNoDelete, windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE, nil)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("securedir: open %s: %w", dir, err)
+	}
+	obj, err := describe(handle)
+	if err != nil {
+		_ = windows.CloseHandle(handle)
+		return false, fmt.Errorf("securedir: %s: %w", dir, err)
+	}
+	defer obj.close()
+	wrong, err := needsRestoring(dir, obj, true, trust)
+	if err != nil || !wrong {
+		return false, err
+	}
+	if err = trust.restore(handle, true); err != nil {
+		return false, fmt.Errorf("securedir: restore the access of %s: %w", dir, err)
+	}
+	return true, nil
+}
+
+// needsRestoring reports whether checkOne refuses the file or directory only for
+// giving administrators of this computer access of their own.
+func needsRestoring(path string, obj *object, dir bool, trust trustSet) (bool, error) {
+	refusal := checkOne(path, obj, dir, trust)
 	if refusal == nil {
 		return false, nil
 	}
@@ -148,9 +192,9 @@ func onlyAdministrators(refusal *entryError, sids []string) error {
 }
 
 // restore replaces the owner and the DACL of an open file with those of a file
-// WriteFile creates.
-func (s trustSet) restore(handle windows.Handle) error {
-	sd, err := windows.SecurityDescriptorFromString(s.sddl(false, false))
+// WriteFile creates, or of an open directory with those Ensure gives.
+func (s trustSet) restore(handle windows.Handle, dir bool) error {
+	sd, err := windows.SecurityDescriptorFromString(s.sddl(dir, false))
 	if err != nil {
 		return err
 	}
@@ -160,7 +204,7 @@ func (s trustSet) restore(handle windows.Handle) error {
 		return err
 	}
 	owner := sidAdministrators
-	if s.noAdmin {
+	if s.noAdmin && !dir {
 		owner = sidSystem
 	}
 	ownerSID, err := windows.StringToSid(owner)
