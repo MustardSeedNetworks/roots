@@ -165,7 +165,7 @@ func selfUpdate() error {
 	if err != nil {
 		return err
 	}
-	method, err := update.Detect(context.Background(), update.ExecRunner, product(), runtime.GOOS, exe)
+	method, err := update.Detect(context.Background(), update.ExecRunner, product(), runtime.GOOS, exe, version)
 	if err != nil {
 		return err
 	}
