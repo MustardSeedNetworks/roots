@@ -63,6 +63,8 @@ repos:
         language: system
         types: [go]
 
+      # Without require_serial, pre-commit splits a long list of files and starts
+      # the tool once for each part, all at the same time.
       - id: biome
         name: biome (staged ui files)
         # Biome resolves its config from the working directory; from the repo
@@ -71,6 +73,7 @@ repos:
         language: system
         files: ^ui/
         types_or: [ts, tsx, javascript, json, css]
+        require_serial: true
 
       - id: go-vet
         name: go vet
@@ -103,4 +106,5 @@ repos:
         language: system
         files: ^ui/src/
         types_or: [ts, tsx]
+        require_serial: true
         stages: [pre-push]
