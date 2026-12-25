@@ -50,6 +50,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3",
+    "vite": "^8.0.0",
     "vitest": "^5.1.2"
   },
   "peerDependenciesMeta": {
@@ -66,6 +67,9 @@
       "optional": true
     },
     "react-i18next": {
+      "optional": true
+    },
+    "vite": {
       "optional": true
     },
     "vitest": {
@@ -96,6 +100,7 @@
     "react-i18next": "18.0.3",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
+    "vite": "8.4.2",
     "vitest": "5.1.2"
   }
 }
