@@ -10,7 +10,7 @@
  * gate needs no build. Run it in Vitest's node environment.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { type ESTree, parseAst, preprocessCSS, resolveConfig } from 'vite';
 import { describe, expect, it } from 'vitest';
 
@@ -203,11 +203,12 @@ export async function undefinedClasses({
     .filter((name) => /\.tsx?$/.test(name) && !skipped.test(name))
     .map((name) => join(root, source, name))
     .sort();
-  return files.flatMap((path) =>
-    classesIn(readFileSync(path, 'utf8'), path.endsWith('x') ? 'tsx' : 'ts')
+  return files.flatMap((path) => {
+    const shown = relative(root, path).replaceAll(sep, '/');
+    return classesIn(readFileSync(path, 'utf8'), path.endsWith('x') ? 'tsx' : 'ts')
       .filter(({ name }) => !defined.has(name) && !marker.test(name) && !unstyled.includes(name))
-      .map(({ name, line }) => `${relative(root, path)}:${line} ${name}`),
-  );
+      .map(({ name, line }) => `${shown}:${line} ${name}`);
+  });
 }
 
 export function describeClassNames(options: ClassNamesOptions): void {
