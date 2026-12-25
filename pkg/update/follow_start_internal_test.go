@@ -159,11 +159,11 @@ func TestFollowExitCodeAndLine(t *testing.T) {
 func TestOneLine(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
-		"plain":                     "plain",
-		"refused\r\nRun this:\n\nx": "refused | Run this: | x",
-		"a\x1b[2Jb\tc":              "a (2Jb c",
-		"ask [::1]:8443":            "ask (::1):8443",
-		strings.Repeat("ä", 1001):   strings.Repeat("ä", 1000) + "...",
+		"plain":                        "plain",
+		"refused\r\nRun this:\n\nx":    "refused | Run this: | x",
+		"a\x1b[2Jb\tc":                 "a (2Jb c",
+		"ask [::1]:8443":               "ask (::1):8443",
+		strings.Repeat("ä", maxLine+1): strings.Repeat("ä", maxLine) + "...",
 	} {
 		if got := oneLine(text); got != want {
 			t.Errorf("oneLine(%q) = %q, want %q", text, got, want)

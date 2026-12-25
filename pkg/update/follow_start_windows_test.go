@@ -64,8 +64,8 @@ func TestExplainShowsTheKeptReasonOnly(t *testing.T) {
 	explain := func() string {
 		var out strings.Builder
 		StartedService{Name: name}.Explain(&out)
-		if got := out.String(); strings.Count(got, "\n") != 2 || strings.Contains(got, "run this") {
-			t.Errorf("Explain wrote %q, want two lines without the event log's", got)
+		if got := out.String(); strings.Count(got, "\n") < 2 || strings.Contains(got, "run this") {
+			t.Errorf("Explain wrote %q, want two or more lines without the event log's", got)
 		}
 		return out.String()
 	}
@@ -76,7 +76,7 @@ func TestExplainShowsTheKeptReasonOnly(t *testing.T) {
 	for _, tt := range []struct {
 		ago  time.Duration
 		want string
-	}{{recentStop + time.Second, none}, {0, "refused to start: Ä | repair it (exit code 1)"}} {
+	}{{recentStop + time.Second, none}, {0, ", exit code 1: refused to start: Ä\n" + name + ": repair it\n"}} {
 		reason := stopreason.Reason{At: time.Now().Add(-tt.ago), Code: 1, Text: "refused to start: Ä\r\nrepair it"}
 		if err := stopreason.Store(name, reason); err != nil {
 			t.Fatal(err)

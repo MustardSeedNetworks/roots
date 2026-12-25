@@ -15,19 +15,40 @@ import (
 	"unicode"
 )
 
-// maxText is how much of a reason is kept, in characters.
-const maxText = 1000
+const (
+	// maxText is how long a reason may be, in characters. Advice is kept whole even
+	// if it is longer, since half a command helps nobody.
+	maxText = 1000
+	// minCause is how much of the cause stays beside long advice.
+	minCause = 200
+)
 
-// Reason is why a service stopped, and with which code. The zero value is none.
+// Reason is why a service stopped, and with which code of its own. The zero value is
+// none.
 type Reason struct {
 	At   time.Time
 	Code uint32
 	Text string
 }
 
-// String is the reason after its local time and before its code.
+// String is the reason after its local time and its code.
 func (r Reason) String() string {
-	return fmt.Sprintf("%s: %s (exit code %d)", r.At.Local().Format(time.DateTime), r.Text, r.Code)
+	at := r.At.Local().Format(time.DateTime)
+	if r.Code == 0 {
+		return at + ": " + r.Text
+	}
+	return fmt.Sprintf("%s, exit code %d: %s", at, r.Code, r.Text)
+}
+
+// Text is a cause with the advice for it in the lines below. A long cause is
+// shortened.
+func Text(cause, advice string) string {
+	cause, advice = clean(cause), clean(advice)
+	room := max(minCause, maxText-len([]rune(advice)))
+	if shown := []rune(cause); len(shown) > room {
+		cause = string(shown[:room-3]) + "..."
+	}
+	return strings.TrimSpace(cause + "\n" + advice)
 }
 
 // clean is text without empty lines, and with nothing in it that a terminal does
@@ -45,11 +66,7 @@ func clean(text string) string {
 			lines = append(lines, line)
 		}
 	}
-	text = strings.Join(lines, "\n")
-	if shown := []rune(text); len(shown) > maxText {
-		return string(shown[:maxText-3]) + "..."
-	}
-	return text
+	return strings.Join(lines, "\n")
 }
 
 // encode is r as the lines of one registry value, so that it is never half

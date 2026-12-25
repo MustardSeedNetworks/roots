@@ -36,7 +36,8 @@ const (
 	// shows. An older one is about another start.
 	recentStop = 2 * time.Minute
 	// maxLine is how long a line in the installer's log may be, in characters.
-	maxLine = 1000
+	// Windows Installer takes one of 2000 whole.
+	maxLine = 2000
 )
 
 // StartedService is a Windows service that an installer has just started without
@@ -112,8 +113,8 @@ func (s StartedService) outcome(out io.Writer, note string, err error) int {
 }
 
 // Explain writes to out, for the installer's log, how the service is and what it
-// gave as its reason if it stopped by itself in the last two minutes, each in one
-// line.
+// gave as its reason if it stopped by itself in the last two minutes. The advice
+// that comes with a reason has lines of its own.
 func (s StartedService) Explain(out io.Writer) {
 	line := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(out, "%s: %s\n", s.Name, oneLine(fmt.Sprintf(format, args...)))
@@ -132,7 +133,9 @@ func (s StartedService) Explain(out io.Writer) {
 	case time.Since(reason.At) > recentStop:
 		line("it gave no reason for a stop in the last %s", recentStop)
 	default:
-		line("%s", reason)
+		for text := range strings.Lines(reason.String()) {
+			line("%s", text)
+		}
 	}
 }
 

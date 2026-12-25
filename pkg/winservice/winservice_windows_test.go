@@ -24,6 +24,7 @@ import (
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/internal/windowstest"
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -296,6 +297,7 @@ const (
 	helperNameEnv   = "WINSERVICE_TEST_NAME"
 	helperRefuseEnv = "WINSERVICE_TEST_REFUSE"
 	helperEndEnv    = "WINSERVICE_TEST_END"
+	helperCrash     = "crash"
 )
 
 // TestServiceHelper is the service TestServiceLifecycle registers: the SCM
@@ -310,7 +312,11 @@ func TestServiceHelper(t *testing.T) {
 		if dir := os.Getenv(helperRefuseEnv); dir != "" {
 			return nil, securedir.Verify(dir, securedir.Options{})
 		}
-		if why := os.Getenv(helperEndEnv); why != "" {
+		switch why := os.Getenv(helperEndEnv); why {
+		case "":
+		case helperCrash:
+			return func(context.Context) error { os.Exit(failureCode); return nil }, nil
+		default:
 			return func(context.Context) error { return errors.New(why) }, nil
 		}
 		return untilCancelled, nil
@@ -349,6 +355,9 @@ func nobodyElseWrites(t *testing.T, name string) {
 func requireElevated(t *testing.T) {
 	t.Helper()
 	if !windows.GetCurrentProcessToken().IsElevated() {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI must run this test, and its token is not elevated")
+		}
 		t.Skip("needs an elevated token to register a service")
 	}
 }
@@ -448,11 +457,11 @@ func TestServiceLifecycle(t *testing.T) {
 	if err != nil || !strings.Contains(string(entry), name+" refused to start: ") || !strings.Contains(string(entry), advice) {
 		t.Errorf("the event log has %q (%v), want the refusal and %q", entry, err, advice)
 	}
-	mustReason("refused to start: ", advice, "(exit code 1)")
+	mustReason("refused to start: ", advice, ", exit code 1: ")
 	t.Run("an ordinary user cannot change the reason", func(t *testing.T) { nobodyElseWrites(t, name) })
 
 	ending := refusing
-	ending.Environment = append(slices.Clone(s.Environment), helperEndEnv+"=port in use")
+	ending.Environment = append(slices.Clone(s.Environment), helperEndEnv+"=port in use, password=hunter2")
 	if _, err = ending.Install(); err != nil {
 		t.Fatalf("Install() with an ending environment = %v", err)
 	}
@@ -462,7 +471,23 @@ func TestServiceLifecycle(t *testing.T) {
 	if err = s.withService(func(h *mgr.Service) error { return waitForState(h.Query, Stopped, StateTimeout) }); err != nil {
 		t.Fatal(err)
 	}
-	mustReason("stopped by itself: port in use")
+	mustReason("stopped by itself: port in use, password=" + redact.Placeholder)
+
+	// A crash leaves no reason, and the one of an earlier stop is not its own.
+	ending.Environment = append(slices.Clone(s.Environment), helperEndEnv+"="+helperCrash)
+	if _, err = ending.Install(); err != nil {
+		t.Fatalf("Install() with a crashing environment = %v", err)
+	}
+	if err = ending.Start(); err != nil && !errors.Is(err, errStoppedStarting) {
+		t.Fatalf("Start() of a service that crashes = %v", err)
+	}
+	if err = s.withService(func(h *mgr.Service) error { return waitForState(h.Query, Stopped, StateTimeout) }); err != nil {
+		t.Fatal(err)
+	}
+	if err = stopreason.Store(name, stopreason.Reason{At: time.Now(), Code: failureCode, Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	mustReason()
 
 	ending.Environment = s.Environment
 	if _, err = ending.Install(); err != nil {
@@ -483,6 +508,10 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustReason() // Another stop than the one that was asked for.
+	if err = stopreason.Store(name, stopreason.Reason{At: time.Now(), Text: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	mustReason("x")
 
 	if err = s.Uninstall(); err != nil {
 		t.Fatalf("Uninstall() = %v", err)

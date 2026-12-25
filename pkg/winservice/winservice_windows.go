@@ -22,14 +22,14 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/stopreason"
+	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 const pollInterval = 250 * time.Millisecond
 
 // failureCode is the service's own exit code when it refused to start or stopped
-// by itself, the two that keep a reason. A crash and a stop that was asked for
-// have others.
+// by itself. A crash and a stop that was asked for have others.
 const failureCode = 1
 
 var errStoppedStarting = errors.New("winservice: the service stopped while starting")
@@ -131,7 +131,8 @@ func (s Service) Status() (State, error) {
 // StopReason is why the service refused to start or stopped by itself, after the
 // local time of that, for the command that shows the service's status. It is
 // empty while the service is not stopped, after a stop that was asked for, and
-// when the service ended without a word, as in a crash.
+// when the service ended without a word, as in a crash. Advice for the reason is in
+// lines below it.
 func (s Service) StopReason() (string, error) {
 	var text string
 	err := s.withService(func(h *mgr.Service) error {
@@ -139,20 +140,33 @@ func (s Service) StopReason() (string, error) {
 		if err != nil {
 			return fmt.Errorf("winservice: query service %s: %w", s.Name, err)
 		}
-		if State(st.State) != Stopped || st.Win32ExitCode != uint32(windows.ERROR_SERVICE_SPECIFIC_ERROR) ||
-			st.ServiceSpecificExitCode != failureCode {
+		code, own := ownExitCode(st)
+		if State(st.State) != Stopped || !own {
 			return nil
 		}
 		reason, err := stopreason.Read(s.Name)
 		if err != nil {
 			return fmt.Errorf("winservice: read why service %s stopped: %w", s.Name, err)
 		}
-		if reason.Text != "" {
+		// One with another code is from an earlier stop.
+		if reason.Text != "" && reason.Code == code {
 			text = reason.String()
 		}
 		return nil
 	})
 	return text, err
+}
+
+// ownExitCode is the code the service itself ended with, unless Windows has one of
+// its own for it, as after a crash or before the first start.
+func ownExitCode(st svc.Status) (code uint32, own bool) {
+	switch windows.Errno(st.Win32ExitCode) {
+	case windows.ERROR_SUCCESS:
+		return 0, true
+	case windows.ERROR_SERVICE_SPECIFIC_ERROR:
+		return st.ServiceSpecificExitCode, true
+	}
+	return 0, false
 }
 
 // Uninstall stops the service and removes its registration, its event log source
@@ -209,8 +223,9 @@ func (s Service) waitGone(timeout time.Duration) error {
 // success and dying a moment later. A refusal is written to the Application
 // event log under the service's name, as the product's own log may not exist
 // yet, with what [securedir.RepairAdvice] says about it. [Service.Start] and
-// [Service.StopReason] show it from the service's key in the registry, which
-// every local user can read, so it must hold no secrets. prepare returns the
+// [Service.StopReason] show it from the service's key in the registry. Every
+// local user can read both places, so what [redact.Cause] knows as a secret is
+// removed, and an error must hold no other. prepare returns the
 // function that serves until its context is cancelled by a stop or shutdown
 // request.
 //
@@ -231,11 +246,15 @@ func (s Service) Run(prepare func() (run func(context.Context) error, err error)
 }
 
 func (s Service) reportRefusal(cause error) {
-	message := "refused to start: " + cause.Error()
-	if advice := securedir.RepairAdvice(cause); advice != "" {
+	message := "refused to start: " + redact.Cause(cause.Error())
+	advice := redact.String(securedir.RepairAdvice(cause))
+	keepErr := s.keepStopReason(message, advice)
+	if advice != "" {
 		message += "\n" + advice
 	}
-	s.keepStopReason(message)
+	if keepErr != nil {
+		message += "\nThe commands of the service cannot show this: " + keepErr.Error()
+	}
 	log, err := eventlog.Open(s.Name)
 	if err != nil {
 		return
@@ -248,15 +267,21 @@ func (s Service) keepEnd(cause error) {
 	if cause == nil {
 		cause = errors.New("it gave no reason")
 	}
-	s.keepStopReason("stopped by itself: " + cause.Error())
+	_ = s.keepStopReason("stopped by itself: "+redact.Cause(cause.Error()), "")
 }
 
 // keepStopReason and forgetStopReason only log what goes wrong: the service must
-// start and stop without them.
-func (s Service) keepStopReason(text string) {
-	if err := stopreason.Store(s.Name, stopreason.Reason{At: time.Now(), Code: failureCode, Text: text}); err != nil {
+// start and stop without them. The error is for the event log, since a refusal can
+// come before the product has a log.
+func (s Service) keepStopReason(cause, advice string) error {
+	reason := stopreason.Reason{At: time.Now(), Code: failureCode, Text: stopreason.Text(cause, advice)}
+	err := stopreason.Store(s.Name, reason)
+	if err != nil {
+		// An older one must not pass for this stop's.
+		err = errors.Join(err, stopreason.Clear(s.Name))
 		slog.Warn("the reason of the stop could not be kept", "error", err)
 	}
+	return err
 }
 
 func (s Service) forgetStopReason() {
