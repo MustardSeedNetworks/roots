@@ -48,6 +48,9 @@ const rollbackFolder = ".widget-rollback"
 // noWayBack is what an update says that is on and cannot be taken back.
 const noWayBack = "going back to 0.28.0 is not possible: "
 
+// cannotReadIn is what the status says before the folder of a leftover that is there.
+const cannotReadIn = "What cannot be read is in "
+
 // wantOffered checks whether Settings offers to go back, and that the reason says
 // what to do if a leftover is in the way.
 func wantOffered(t *testing.T, f *fixture, want bool) {
@@ -87,10 +90,9 @@ func contents(t *testing.T, dir string) string {
 func wantNoted(t *testing.T, f *fixture, dir string, want update.Outcome) {
 	t.Helper()
 	st, _, err := update.LoadStatus(f.dataDir)
-	const says = "What cannot be read is in "
-	_, folder, _ := strings.Cut(st.Error, says)
+	_, folder, _ := strings.Cut(st.Error, cannotReadIn)
 	folder, _, _ = strings.Cut(folder, "\n")
-	if err != nil || st.Outcome != want || strings.Count(st.Error, says) != 1 || filepath.Base(folder) != filepath.Base(dir) {
+	if err != nil || st.Outcome != want || strings.Count(st.Error, cannotReadIn) != 1 || filepath.Base(folder) != filepath.Base(dir) {
 		t.Errorf("status = %+v (%v); want %s that names %s once", st, err, want, dir)
 	}
 }
@@ -138,7 +140,7 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 				t.Errorf("--settle once it is gone = %v", err)
 			}
 			if st, _, err := update.LoadStatus(f.dataDir); err != nil || st.Outcome != update.OutcomeInstalled ||
-				strings.Contains(st.Error, dir) || strings.HasPrefix(st.Error, noWayBack) != (name == rollbackFolder) ||
+				strings.Contains(st.Error, cannotReadIn) || strings.HasPrefix(st.Error, noWayBack) != (name == rollbackFolder) ||
 				name != rollbackFolder && st.Error != "" {
 				t.Errorf("once it is gone the status is %+v (%v)", st, err)
 			}
