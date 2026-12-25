@@ -45,6 +45,18 @@ describe('classesIn', () => {
       ['b'],
     ],
     ['nothing it cannot see', '<p className={props.className} id="no" {...rest} />', []],
+    [
+      'a constant used twice, once',
+      "const box = 'a'; <p className={box}><b className={box} /></p>",
+      ['a'],
+    ],
+    [
+      'the entries a table spells out, not those it spreads',
+      "const t = { ...base, x: 'a' }; <><p className={t.x} /><p className={t[k]} /></>",
+      ['a'],
+    ],
+    ['no member of a list', "const l = ['a', 'b']; <p className={l[0]} />", []],
+    ['no number', '<p className={cn(0, x && 1)} />', []],
     ['a constant that names itself', 'const a = a; <p className={a} />', []],
   ])('reads %s', (_, code, expected) => {
     expect(names(code)).toEqual(expected);

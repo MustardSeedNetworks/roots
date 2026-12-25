@@ -121,7 +121,7 @@ export function classesIn(code: string, lang: 'ts' | 'tsx' = 'tsx'): ClassUse[] 
         case 'TemplateLiteral':
           source.quasis.forEach((quasi, index) => {
             // A word that touches a hole is only part of a class.
-            let text = quasi.value.cooked ?? '';
+            let text = quasi.value.raw;
             if (index > 0) text = text.replace(/^\S+/, '');
             if (!quasi.tail) text = text.replace(/\S+$/, '');
             add(text, quasi.start);
