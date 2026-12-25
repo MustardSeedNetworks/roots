@@ -212,7 +212,7 @@ func TestEveryCauseHasATextCode(t *testing.T) {
 	}
 }
 
-// The values are what a sentence needs, and never a path.
+// The values are what a sentence needs: a path only where the message names it.
 func TestClassifyText_Values(t *testing.T) {
 	inUse := errors.New("bind: address already in use")
 	tests := []struct {
@@ -228,7 +228,13 @@ func TestClassifyText_Values(t *testing.T) {
 		{"a Unix socket", &net.OpError{Op: "listen", Addr: &net.UnixAddr{Name: "/run/stem:1", Net: "unix"}, Err: inUse},
 			TextAddressInUse, apierr.Values{"os": "darwin"}},
 		{"a path", &fs.PathError{Op: "open", Path: "/etc/stem/config.yaml", Err: fs.ErrPermission}, TextAccessDenied,
-			apierr.Values{"os": "darwin"}},
+			apierr.Values{"os": "darwin", "path": "/etc/stem/config.yaml"}},
+		{"a missing path", &fs.PathError{Op: "open", Path: "/srv/x", Err: fs.ErrNotExist}, TextNotFound,
+			apierr.Values{"os": "darwin", "path": "/srv/x"}},
+		{"a read-only path", &fs.PathError{Op: "mkdir", Path: "/srv/x", Err: errors.New("read-only file system")},
+			TextReadOnly, apierr.Values{"os": "darwin", "path": "/srv/x"}},
+		{"a path the message leaves out", &fs.PathError{Op: "open", Path: "/dev/x", Err: errors.New("no such device")},
+			TextInterfaceMissing, apierr.Values{"os": "darwin"}},
 		{"no path", errors.New("socket: operation not permitted"), TextNoCapturePrivilege, apierr.Values{"os": "darwin"}},
 	}
 	for _, tc := range tests {

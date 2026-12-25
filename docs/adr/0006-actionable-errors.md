@@ -52,7 +52,8 @@ One wire shape, one closed code set, and one place that logs.
 - `text` (amended 2026-12-25), `{code, values?}`, names what `message` says, so
   a product can word it in the reader's language. The code names the cause, not
   a sentence. Values are strings or finite numbers, never a raw system error, a
-  path or a secret, and whoever shows them escapes them. `message` and `hint`
+  secret or a path (only the path that `message` already names), and whoever
+  shows them escapes them. `message` and `hint`
   are still always sent, in English: a script loses nothing, and a client that
   does not know the code shows them. `apierr` does not interpret the code. Each
   product keeps its own, and those of `classify` (`classify.TextCodes()`) start

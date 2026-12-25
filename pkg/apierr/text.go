@@ -22,9 +22,9 @@ type Text struct {
 }
 
 // Values are the named parts of a [Text]: strings and finite numbers only, and
-// never a raw system error, a path or a secret. A number stays a number, so
-// each language can write it its own way. A string can come from another
-// device: it is sent as it is, and whoever shows it escapes it.
+// never a raw system error, a secret or a path that Message does not name. A
+// number stays a number, so each language can write it its own way. A string can
+// come from another device: it is sent as it is, and whoever shows it escapes it.
 type Values map[string]any
 
 // WithText returns a copy of e that also names its text by code.

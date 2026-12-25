@@ -77,7 +77,9 @@ const (
 //
 // Each comes with the value "os" (linux, darwin or windows), because the next
 // step differs by platform, and with "address", "host" and "port" when the
-// error names a network address. A path is never a value.
+// error names a network address. TextReadOnly, TextAccessDenied and TextNotFound
+// also have "path" when the error carries it: only the path that Message already
+// names. Every value but "os" can be missing, so a text needs a wording without it.
 func TextCodes() []string {
 	return []string{
 		TextAddressInUse, TextAddressNotAssigned, TextReadOnly, TextAccessDenied, TextNoCapturePrivilege,
@@ -114,10 +116,13 @@ func textCode(k kind, hasPath bool) string {
 	return ""
 }
 
-// textValues are the values every code comes with. Only an address with a port
-// counts: a Unix socket's address is a path.
-func textValues(goos, addr string) apierr.Values {
+// textValues are the values of cause k. path counts only where the message names
+// it too, and of the addresses only one with a port: a Unix socket's is a path.
+func textValues(k kind, goos, addr, path string) apierr.Values {
 	values := apierr.Values{"os": goos}
+	if path != "" && (k == kindReadOnly || k == kindPermission || k == kindNotExist) {
+		values["path"] = path
+	}
 	h, p, err := net.SplitHostPort(addr)
 	if err != nil {
 		return values
@@ -144,12 +149,13 @@ func classify(err error, goos, exe string) *apierr.Error {
 	var pathErr *fs.PathError
 	hasPath := errors.As(err, &pathErr) && pathErr.Path != ""
 	addr := opAddr(err)
+	path := pathOf(pathErr, hasPath)
 	k := kindOf(err)
-	e := describe(err, k, hintsFor(goos, exe), addr, pathOf(pathErr, hasPath))
+	e := describe(err, k, hintsFor(goos, exe), addr, path)
 	if e == nil {
 		return nil
 	}
-	return e.WithText(textCode(k, hasPath), textValues(goos, addr))
+	return e.WithText(textCode(k, hasPath), textValues(k, goos, addr, path))
 }
 
 // describe words the cause k of err in English, or returns nil for one it
