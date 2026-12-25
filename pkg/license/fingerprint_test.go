@@ -21,11 +21,8 @@ func TestFingerprintCacheConcurrentAndCopySafe(t *testing.T) {
 	generate := func() (DeviceFingerprint, error) {
 		call := calls.Add(1)
 		return DeviceFingerprint{
-			MACAddress: fmt.Sprintf("00:00:00:00:00:%02d", call),
-			CPUSerial:  "cpu",
-			DiskSerial: "disk",
-			Hostname:   "host",
-			Platform:   "test",
+			machineID: fmt.Sprintf("machine %d", call),
+			Platform:  "test",
 		}, nil
 	}
 
@@ -61,13 +58,13 @@ func TestFingerprintCacheConcurrentAndCopySafe(t *testing.T) {
 		t.Fatalf("generator calls = %d, want 1", got)
 	}
 
-	first.Hostname = "mutated"
+	first.Platform = "mutated"
 	again, err := cache.get(generate)
 	if err != nil {
 		t.Fatalf("cache.get: %v", err)
 	}
-	if again.Hostname != "host" {
-		t.Fatalf("cached hostname = %q after caller mutation, want host", again.Hostname)
+	if again.Platform != "test" {
+		t.Fatalf("cached platform = %q after caller mutation, want test", again.Platform)
 	}
 }
 
@@ -83,7 +80,7 @@ func TestFingerprintCacheDoesNotKeepAFailure(t *testing.T) {
 		if fail {
 			return DeviceFingerprint{}, probeErr
 		}
-		return DeviceFingerprint{MACAddress: "aa", CPUSerial: "cpu", Hostname: "host", Platform: "test"}, nil
+		return DeviceFingerprint{machineID: "machine", Platform: "test"}, nil
 	}
 
 	fp, err := cache.get(generate)
@@ -96,8 +93,8 @@ func TestFingerprintCacheDoesNotKeepAFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cache.get after recovery: %v", err)
 	}
-	if fp.CPUSerial != "cpu" {
-		t.Fatalf("CPUSerial = %q, want cpu", fp.CPUSerial)
+	if fp.machineID != "machine" {
+		t.Fatalf("machineID = %q, want machine", fp.machineID)
 	}
 
 	fail = true
@@ -123,6 +120,7 @@ func TestReadMachineID(t *testing.T) {
 		{name: "empty file", content: new(""), wantErr: true},
 		{name: "first boot placeholder", content: new("uninitialized\n"), wantErr: true},
 		{name: "uppercase digits", content: new(strings.ToUpper(id)), wantErr: true},
+		{name: "all zeros", content: new(strings.Repeat("0", 32)), wantErr: true},
 		{name: "short id", content: new(id[:31]), wantErr: true},
 	}
 	for _, tt := range tests {
@@ -138,9 +136,39 @@ func TestReadMachineID(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("readMachineID() error = %v, wantErr %v", err, tt.wantErr)
 			}
+			if refused, ok := errors.AsType[*RejectError](err); err != nil && (!ok || refused.Reason != ReasonNoMachineID ||
+				!strings.Contains(refused.Message, path) || !strings.Contains(err.Error(), refused.Hint())) {
+				t.Errorf("the error lacks its reason, the file or the fix: %v", err)
+			}
 			if got != tt.want {
 				t.Fatalf("readMachineID() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// A folder stands in for a file without read permission, which root would read.
+func TestAMachineIDThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir()
+	_, err := readMachineID(path)
+	refused, ok := errors.AsType[*RejectError](err)
+	if !ok || refused.Reason != ReasonMachineIDUnreadable || !strings.Contains(err.Error(), refused.Hint()) {
+		t.Errorf("readMachineID(a folder) = %v", err)
+	}
+}
+
+func TestAMachineGUIDMustBeOne(t *testing.T) {
+	t.Parallel()
+	const id = "0123abcd-4567-89ab-cdef-0123456789ab"
+	if got, err := checkMachineGUID(id); got != strings.ToUpper(id) || err != nil {
+		t.Errorf("checkMachineGUID(%q) = %q, %v", id, got, err)
+	}
+	for _, wrong := range []string{"", "nonsense", id[:35], "00000000-0000-0000-0000-000000000000", "{" + id + "}"} {
+		_, err := checkMachineGUID(wrong)
+		refused, ok := errors.AsType[*RejectError](err)
+		if !ok || refused.Reason != ReasonNoMachineGUID || !strings.Contains(err.Error(), refused.Hint()) {
+			t.Errorf("checkMachineGUID(%q) = %v", wrong, err)
+		}
 	}
 }

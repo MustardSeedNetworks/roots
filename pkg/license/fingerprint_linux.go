@@ -2,7 +2,7 @@
 
 package license
 
-// getCPUSerial returns the systemd machine ID.
-func getCPUSerial() (string, error) {
+// machineID returns the systemd machine ID.
+func machineID() (string, error) {
 	return readMachineID(machineIDPath)
 }

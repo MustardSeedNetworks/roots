@@ -83,3 +83,39 @@ func TestTrialAvailable(t *testing.T) {
 		}
 	})
 }
+
+// A trial counts its days like a license: rounded up, so its last hours are a
+// day and "expired" is said only once it has ended.
+func TestTrialDaysLastAsLongAsTheTrial(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		pub, _ := testKeyPair(t)
+		mgr, err := license.NewManagerWithDir(license.NewVerifier(pub, testPolicy()), testPolicy(), t.TempDir(), testTrust(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := mgr.StartTrial(); !res.Success {
+			t.Fatalf("StartTrial: %+v", res)
+		}
+
+		for _, tc := range []struct {
+			wait time.Duration
+			days int
+		}{
+			{0, 14},
+			{12*24*time.Hour + time.Hour, 2},
+			{24 * time.Hour, 1},
+			{23*time.Hour - time.Second, 1},
+			{time.Second, 0},
+		} {
+			time.Sleep(tc.wait)
+			res := mgr.StartTrial()
+			if got := mgr.TrialDaysRemaining(); got != tc.days || res.DaysRemaining != tc.days {
+				t.Errorf("days remaining = %d, StartTrial says %d, want %d", got, res.DaysRemaining, tc.days)
+			}
+			if active := tc.days > 0; mgr.IsTrialValid() != active || res.Success != active {
+				t.Errorf("with %d days left: valid = %v, StartTrial = %+v", tc.days, mgr.IsTrialValid(), res)
+			}
+		}
+	})
+}

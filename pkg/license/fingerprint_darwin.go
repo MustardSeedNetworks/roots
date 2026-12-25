@@ -21,19 +21,19 @@ const sysGethostuuid = 142
 // published early in boot; a running daemon gets it immediately.
 const hostUUIDWait = 5
 
-// getCPUSerial returns the hardware UUID, the value ioreg reports as
+// machineID returns the hardware UUID, the value ioreg reports as
 // IOPlatformUUID. It is read with the gethostuuid system call rather than by
 // running ioreg: on macOS an exec from a daemon can wedge the child in
 // nw_settings_child_has_forked (seed#2530). The raw syscall keeps roots
 // free of cgo, which stem's darwin build does not enable.
-func getCPUSerial() (string, error) {
+func machineID() (string, error) {
 	var id [16]byte
 	wait := unix.Timespec{Sec: hostUUIDWait}
 	_, _, errno := unix.Syscall(sysGethostuuid, uintptr(unsafe.Pointer(&id[0])), uintptr(unsafe.Pointer(&wait)), 0)
 	if errno != 0 {
-		return "", fmt.Errorf("read hardware UUID: %w", errno)
+		return "", noIdentity(ReasonNoPlatformUUID,
+			"macOS did not give this Mac's hardware UUID, so a license cannot be bound to it.", errno)
 	}
-	// Uppercase 8-4-4-4-12, the form IOPlatformUUID takes, so the fingerprint
-	// of an existing activation does not change.
+	// Uppercase 8-4-4-4-12, the form IOPlatformUUID takes.
 	return fmt.Sprintf("%X-%X-%X-%X-%X", id[0:4], id[4:6], id[6:8], id[8:10], id[10:16]), nil
 }

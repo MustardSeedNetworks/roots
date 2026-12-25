@@ -40,9 +40,21 @@ const (
 	ReasonExpired Reason = "expired"
 	// ReasonWrongDevice: the saved activation will not open on this device. It
 	// is sealed with a key derived from the device fingerprint, so a file
-	// copied from another machine and a damaged file fail identically; the
-	// message names both.
+	// copied from another machine, one from before that fingerprint changed and
+	// a damaged one fail identically; the message names no cause.
 	ReasonWrongDevice Reason = "wrong_device"
+
+	// The rest are in the error of [GenerateFingerprint] and [NewManagerWithDir]:
+	// this host gives no machine identity to bind a license to.
+
+	// ReasonNoMachineID: a Linux host or container has no valid machine ID.
+	ReasonNoMachineID Reason = "no_machine_id"
+	// ReasonMachineIDUnreadable: a Linux host has one that cannot be read.
+	ReasonMachineIDUnreadable Reason = "machine_id_unreadable"
+	// ReasonNoMachineGUID: Windows gives no valid MachineGuid.
+	ReasonNoMachineGUID Reason = "no_machine_guid"
+	// ReasonNoPlatformUUID: macOS gives no platform UUID.
+	ReasonNoPlatformUUID Reason = "no_platform_uuid"
 )
 
 // Hint is the operator's next step for r.
@@ -61,7 +73,20 @@ func (r Reason) Hint() string {
 	case ReasonExpired:
 		return "To renew, contact Mustard Seed Networks, then enter the new key here."
 	case ReasonWrongDevice:
-		return "Activate your license key again on this device."
+		return "Enter your license key again."
+	case ReasonNoMachineID:
+		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, delete " + machineIDPath +
+			" and run `dbus-uuidgen --ensure=" + machineIDPath + "`. For a container, keep the output of " +
+			"`systemd-id128 new` in a file of its own and mount it at " + machineIDPath +
+			". Then restart the service."
+	case ReasonMachineIDUnreadable:
+		return "Run `chmod 444 " + machineIDPath + "` as root, then restart the service."
+	case ReasonNoMachineGUID:
+		return "In 64-bit PowerShell as an administrator, run `Get-ItemProperty HKLM:\\" + machineGUIDKey +
+			" MachineGuid`. If it shows no GUID, run `New-ItemProperty HKLM:\\" + machineGUIDKey +
+			" MachineGuid -Value (New-Guid).Guid -Force`. Then restart the service."
+	case ReasonNoPlatformUUID:
+		return "Restart the Mac. If the problem continues, contact support."
 	}
 	return ""
 }

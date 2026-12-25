@@ -3,32 +3,33 @@
 package license
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"net"
+	"io/fs"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 )
 
-// Fingerprint constants.
 const (
-	defaultMAC      = "00:00:00:00:00:00"
 	hashLength      = 16 // First 16 hex characters (64 bits of entropy).
-	unknownSerial   = "UNKNOWN"
+	hashLabel       = "mustardseed-license-v1"
 	machineIDPath   = "/etc/machine-id"
 	machineIDLength = 32 // machine-id(5): 128-bit ID as lowercase hex.
+	machineGUIDKey  = `SOFTWARE\Microsoft\Cryptography`
 )
 
-// DeviceFingerprint contains hardware identifiers for device binding.
+// DeviceFingerprint identifies the host a license is bound to: by the operating
+// system's own machine identity and nothing else. An address or a name changes in
+// normal use, and a license must not end with it (#843).
 type DeviceFingerprint struct {
-	MACAddress string `json:"mac"`
-	CPUSerial  string `json:"cpu"`
-	DiskSerial string `json:"disk"`
-	Hostname   string `json:"hostname"`
-	Platform   string `json:"platform"`
+	machineID string
+	Platform  string
 }
 
 // fingerprintCache keeps the first successful fingerprint. A failed probe is
@@ -55,130 +56,67 @@ func (c *fingerprintCache) get(generate func() (DeviceFingerprint, error)) (*Dev
 
 var processFingerprint fingerprintCache
 
-// GenerateFingerprint creates a unique device fingerprint.
-// The result is cached after the first success since hardware IDs don't change.
-// It returns an error rather than a substitute identity when a required probe
-// fails: a daemon that adopted a different, valid-looking fingerprint would
-// silently lose its activation.
+// GenerateFingerprint returns this host's fingerprint, read once per process. A
+// host without a machine identity is an error rather than a substitute: a daemon
+// that adopted another valid-looking identity would silently lose its activation.
 func GenerateFingerprint() (*DeviceFingerprint, error) {
 	return processFingerprint.get(generateFingerprint)
 }
 
 func generateFingerprint() (DeviceFingerprint, error) {
-	fp := DeviceFingerprint{
-		MACAddress: "",
-		CPUSerial:  "",
-		DiskSerial: "",
-		Hostname:   "",
-		Platform:   runtime.GOOS,
-	}
-
-	hostname, err := os.Hostname()
-	if err == nil {
-		fp.Hostname = hostname
-	}
-
-	fp.MACAddress = getPrimaryMAC()
-	cpu, err := getCPUSerial()
+	id, err := machineID()
 	if err != nil {
 		return DeviceFingerprint{}, err
 	}
-	fp.CPUSerial = cpu
-	fp.DiskSerial = getDiskSerial()
-
-	return fp, nil
+	return DeviceFingerprint{machineID: id, Platform: runtime.GOOS}, nil
 }
 
-// Hash returns a 16-character hash of the fingerprint.
+// Hash returns a 16-character hash of the fingerprint, keyed with the machine ID as
+// machine-id(5) asks, so that it matches nothing another program shows for this
+// host. The machine ID itself is never shown.
 func (fp *DeviceFingerprint) Hash() string {
-	data := fmt.Sprintf("%s|%s|%s|%s|%s",
-		fp.MACAddress,
-		fp.CPUSerial,
-		fp.DiskSerial,
-		fp.Hostname,
-		fp.Platform,
-	)
-
-	hash := sha256.Sum256([]byte(data))
-	hexHash := hex.EncodeToString(hash[:])
-
-	// Return first 16 characters (64 bits of entropy).
-	return strings.ToUpper(hexHash[:hashLength])
+	mac := hmac.New(sha256.New, []byte(fp.machineID))
+	mac.Write([]byte(hashLabel + "|" + fp.Platform))
+	return strings.ToUpper(hex.EncodeToString(mac.Sum(nil))[:hashLength])
 }
 
-// String returns a human-readable representation.
-func (fp *DeviceFingerprint) String() string {
-	const maskShowChars = 8
-	const cpuDiskMaskChars = 4
-	return fmt.Sprintf("MAC=%s CPU=%s DISK=%s HOST=%s",
-		maskString(fp.MACAddress, maskShowChars),
-		maskString(fp.CPUSerial, cpuDiskMaskChars),
-		maskString(fp.DiskSerial, cpuDiskMaskChars),
-		fp.Hostname,
-	)
-}
-
-// getPrimaryMAC returns the MAC address of the first non-loopback interface.
-func getPrimaryMAC() string {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return defaultMAC
-	}
-
-	for _, iface := range interfaces {
-		// Skip loopback and interfaces without MAC.
-		if iface.Flags&net.FlagLoopback != 0 || len(iface.HardwareAddr) == 0 {
-			continue
-		}
-		// Skip virtual interfaces (common patterns).
-		name := strings.ToLower(iface.Name)
-		if strings.HasPrefix(name, "veth") ||
-			strings.HasPrefix(name, "docker") ||
-			strings.HasPrefix(name, "br-") ||
-			strings.HasPrefix(name, "virbr") {
-			continue
-		}
-		return iface.HardwareAddr.String()
-	}
-
-	return defaultMAC
-}
-
-// readMachineID returns the systemd machine ID. It replaces the CPU and disk
-// probes on Linux: a packaged daemon runs as a non-root user without device
-// access, where dmidecode, product_serial and udevadm are unreadable, and a
-// probe that timed out fell through to a different source. machine-id is
-// world-readable and stable for the life of the install.
+// readMachineID returns the systemd machine ID, which is world-readable and
+// stable for the life of the install.
 func readMachineID(path string) (string, error) {
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read machine ID: %w", err)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", noIdentity(ReasonMachineIDUnreadable,
+			path+" cannot be read, so a license cannot be bound to this host.", err)
 	}
 	id := strings.TrimSpace(string(data))
-	if len(id) != machineIDLength || strings.Trim(id, "0123456789abcdef") != "" {
-		return "", fmt.Errorf("read machine ID: %s does not hold a 32-digit hex ID", path)
+	if id == "" {
+		return "", noIdentity(ReasonNoMachineID,
+			path+" is missing or empty, so a license cannot be bound to this host.", nil)
+	}
+	if len(id) != machineIDLength || strings.Trim(id, "0123456789abcdef") != "" || strings.Trim(id, "0") == "" {
+		return "", noIdentity(ReasonNoMachineID, path+" does not hold a machine ID (32 lowercase hex digits, "+
+			"not all 0), so a license cannot be bound to this host.", nil)
 	}
 	return id, nil
 }
 
-// getDiskSerial returns root disk serial number.
-func getDiskSerial() string {
-	switch runtime.GOOS {
-	case "linux", "darwin":
-		// No disk input: the probes need privileges a packaged daemon lacks
-		// or can pass their timeout under launchd, and either way the identity
-		// changed between daemon starts. The machine ID already identifies
-		// the host.
-		return ""
-	default:
-		return unknownSerial
+var machineGUIDForm = regexp.MustCompile(`^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$`)
+
+// checkMachineGUID returns value in capitals if it is a GUID, and not all 0.
+func checkMachineGUID(value string) (string, error) {
+	id := strings.ToUpper(value)
+	if !machineGUIDForm.MatchString(id) || strings.Trim(id, "0-") == "" {
+		return "", noIdentity(ReasonNoMachineGUID, "MachineGuid in HKLM\\"+machineGUIDKey+
+			" is not a GUID, so a license cannot be bound to this computer.", nil)
 	}
+	return id, nil
 }
 
-// maskString masks a string for display, showing only first N chars.
-func maskString(s string, show int) string {
-	if len(s) <= show {
-		return s
+// noIdentity is a host without a machine identity. Its text has the cause and the
+// next step too, for the log.
+func noIdentity(reason Reason, message string, cause error) error {
+	if cause != nil {
+		return fmt.Errorf("%w (%w) %s", reject(reason, message, cause), cause, reason.Hint())
 	}
-	return s[:show] + "****"
+	return fmt.Errorf("%w %s", reject(reason, message, nil), reason.Hint())
 }
