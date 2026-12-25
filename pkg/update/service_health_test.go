@@ -165,6 +165,42 @@ func TestServiceHealthRefusesWhatIsNotTheRelease(t *testing.T) {
 	})
 }
 
+// A crash leaves the record behind. It must not count as a service that runs, or
+// as one that is still starting.
+func TestServiceHealthIgnoresWhatAGoneHolderWrote(t *testing.T) {
+	for name, tc := range map[string]struct{ step, says string }{
+		"where it listened": {says: "ask the service"},
+		"its last step":     {step: "updating the database", says: "not serving"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lockDir := t.TempDir()
+			lock, err := instance.Acquire(lockDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.step != "" {
+				err = lock.SetStarting(tc.step)
+			} else {
+				err = lock.Publish(ln.Addr().(*net.TCPAddr).AddrPort(), "AA:BB")
+			}
+			if err = errors.Join(err, ln.Close(), lock.Release()); err != nil {
+				t.Fatal(err)
+			}
+			err = update.ServiceHealth(lockDir, at(""))(t.Context(), "2.0.0")
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("health = %v, want it to say %q", err, tc.says)
+			}
+			if _, starting := errors.AsType[*update.StartingError](err); starting {
+				t.Errorf("a holder that is gone counts as starting: %v", err)
+			}
+		})
+	}
+}
+
 // elsewhere is the first of the documentation addresses that this host does not
 // have: a lab may use one.
 func elsewhere(t *testing.T, addrs ...string) netip.Addr {

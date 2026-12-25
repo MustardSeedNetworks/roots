@@ -58,6 +58,9 @@ const (
 )
 
 const (
+	// acquirePatience is how long Acquire tries, and acquirePoll how often.
+	acquirePatience = time.Second
+	acquirePoll     = 10 * time.Millisecond
 	// startingBeat is how often a holder that is starting says so.
 	startingBeat = 5 * time.Second
 	// maxStep is how much of a step is shown, in characters. Its block holds that
@@ -169,14 +172,17 @@ var ErrReleased = errors.New("instance lock already released")
 
 // Acquire takes the single-instance lock on dir, creating dir if it does not
 // exist, and records this process's PID. It returns a *HeldError if another
-// instance holds it.
+// instance holds it, after trying for a second: [Probe] holds the lock for a
+// moment, and an update asks with it while the new release starts.
 //
 // Taken by root on a directory another account owns, the lock file it creates
 // is given to that account.
 //
 // Callers take the lock before binding a listener, so the port is not known
 // yet; call Publish once it is.
-func Acquire(dir string) (*Lock, error) {
+func Acquire(dir string) (*Lock, error) { return acquire(dir, acquirePatience) }
+
+func acquire(dir string, patience time.Duration) (*Lock, error) {
 	if mkdirErr := os.MkdirAll(dir, 0o700); mkdirErr != nil {
 		return nil, fmt.Errorf("create data directory %s: %w", dir, mkdirErr)
 	}
@@ -192,7 +198,7 @@ func Acquire(dir string) (*Lock, error) {
 		return nil, fmt.Errorf("open instance lock %s: %w", path, openErr)
 	}
 
-	locked, lockErr := tryLock(file)
+	locked, lockErr := lockWithin(file, patience)
 	if lockErr != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("lock %s: %w", path, lockErr)
@@ -214,6 +220,15 @@ func Acquire(dir string) (*Lock, error) {
 		return nil, writeErr
 	}
 	return lock, nil
+}
+
+func lockWithin(file *os.File, patience time.Duration) (bool, error) {
+	for deadline := time.Now().Add(patience); ; time.Sleep(acquirePoll) {
+		locked, err := tryLock(file)
+		if locked || err != nil || !time.Now().Before(deadline) {
+			return locked, err
+		}
+	}
 }
 
 // handToService gives a lock file root created to the directory's owner. Root
