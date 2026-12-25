@@ -99,8 +99,14 @@ export interface EventStreamConnection {
   close: () => void;
 }
 
-/** Statuses a later try can get past; any other 4xx is an answer. */
-const passing = new Set([408, 425, 429]);
+/**
+ * An answer a later try will not change: no content, or a 4xx other than those
+ * for a busy daemon. A page in place of a stream often comes from a proxy or a
+ * captive portal, and passes.
+ */
+function isFinal({ status }: Response): boolean {
+  return status === 204 || (status >= 400 && status < 500 && ![408, 425, 429].includes(status));
+}
 
 function isStream(response: Response): boolean {
   return (response.headers.get('Content-Type') ?? '').startsWith('text/event-stream');
@@ -146,7 +152,8 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
     try {
       handler();
     } catch (error) {
-      reportError(error);
+      if (typeof reportError === 'function') reportError(error);
+      else console.error(error);
     }
   };
 
@@ -156,16 +163,16 @@ export function connectEventStream(handlers: EventStreamHandlers): EventStreamCo
       await response.body?.cancel();
       return;
     }
-    if (!response.ok || !response.body || !isStream(response)) {
-      if (response.status >= 500 || passing.has(response.status)) {
-        await response.body?.cancel();
-        throw new Error(`HTTP ${response.status}`);
-      }
+    if (isFinal(response)) {
       // Not aborted: the product may still read why.
       rest();
       refused = true;
       handlers.onStatus('refused', response);
       return;
+    }
+    if (!response.ok || !response.body || !isStream(response)) {
+      await response.body?.cancel();
+      throw new Error(`No event stream: HTTP ${response.status}`);
     }
     const openedAt = Date.now();
     heard();

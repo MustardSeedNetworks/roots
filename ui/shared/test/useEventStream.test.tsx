@@ -1,4 +1,5 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   eventParser,
@@ -321,14 +322,26 @@ describe('useEventStream', () => {
     expect(result.current).toMatchObject({ status: 'open', refusal: null });
   });
 
-  it('takes a page in place of a stream for a refusal', async () => {
+  it('stops at an answer without content', async () => {
+    const { server, initialProps, rerender, result } = start({ enabled: false });
+    server.answerWith(() => Promise.resolve(new Response(null, { status: 204 })));
+    rerender({ ...initialProps, enabled: true });
+    await settle(LAST_RETRY_MS);
+    expect(result.current.status).toBe('refused');
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it('tries again after a page in place of a stream', async () => {
     const { server, initialProps, rerender, result } = start({ enabled: false });
     server.answerWith(() =>
       Promise.resolve(new Response('<html>', { headers: { 'Content-Type': 'text/html' } })),
     );
     rerender({ ...initialProps, enabled: true });
     await settle();
-    expect(result.current.status).toBe('refused');
+    expect(result.current.status).toBe('reconnecting');
+    server.answerWith('stream');
+    await settle(FIRST_RETRY_MS);
+    expect(result.current.status).toBe('open');
   });
 
   it.each([408, 429, 500, 503])('tries again after %i', async (status) => {
@@ -340,6 +353,73 @@ describe('useEventStream', () => {
     server.answerWith('stream');
     await settle(FIRST_RETRY_MS);
     expect(result.current.status).toBe('open');
+  });
+
+  it.each([
+    ['no answer', new TypeError('unreachable')],
+    // A client that aborts its requests while the user is asked about leaving.
+    ['an abort that is not its own', new DOMException('leaving', 'AbortError')],
+  ])('tries again after %s', async (_, reason) => {
+    const { server, initialProps, rerender, result } = start({ enabled: false });
+    server.answerWith(() => Promise.reject(reason));
+    rerender({ ...initialProps, enabled: true });
+    await settle();
+    expect(result.current.status).toBe('reconnecting');
+    server.answerWith('stream');
+    await settle(FIRST_RETRY_MS);
+    expect(result.current.status).toBe('open');
+  });
+
+  it('closes in the commit that disables it, before passive effects run', async () => {
+    const server = daemon();
+    let abortedAtCommit: boolean | undefined;
+    const { rerender } = renderHook(
+      ({ enabled }) => {
+        useEventStream({ url: '/events', open: server.open, enabled, onEvent: () => {} });
+        useLayoutEffect(() => {
+          if (!enabled) abortedAtCommit = server.requests[0]?.signal.aborted;
+        }, [enabled]);
+      },
+      { initialProps: { enabled: true } },
+    );
+    await settle();
+    rerender({ enabled: false });
+    expect(abortedAtCommit).toBe(true);
+  });
+
+  it('hands an event to a store that has signed out but not yet rendered, and none after', async () => {
+    const server = daemon();
+    let signedIn = true;
+    const listeners = new Set<() => void>();
+    const seenSignedIn: boolean[] = [];
+    renderHook(() => {
+      const enabled = useSyncExternalStore(
+        (changed) => {
+          listeners.add(changed);
+          return () => listeners.delete(changed);
+        },
+        () => signedIn,
+      );
+      useEventStream({
+        url: '/events',
+        open: server.open,
+        enabled,
+        onEvent: () => seenSignedIn.push(signedIn),
+      });
+    });
+    await settle();
+    signedIn = false;
+    server.send('data: before the commit\n\n');
+    await settle();
+    expect(seenSignedIn).toEqual([false]);
+
+    act(() => {
+      for (const changed of listeners) changed();
+    });
+    expect(server.requests[0]?.signal.aborted).toBe(true);
+    await settle(LAST_RETRY_MS);
+    expect(seenSignedIn).toEqual([false]);
+    expect(server.requests).toHaveLength(1);
   });
 
   describe('when the computer or the network comes back', () => {
@@ -376,6 +456,15 @@ describe('useEventStream', () => {
       expect(server.requests).toHaveLength(asked);
     });
 
+    it('also replaces a silent stream while the page is hidden', async () => {
+      const { server, result } = start();
+      await settle();
+      act(() => show('hidden'));
+      await settle(SILENCE_MS + FIRST_RETRY_MS);
+      expect(server.requests).toHaveLength(2);
+      expect(result.current.status).toBe('open');
+    });
+
     it('replaces a stream that slept, and keeps one that is alive', async () => {
       const { server, result } = start();
       await settle();
@@ -393,21 +482,25 @@ describe('useEventStream', () => {
     });
   });
 
-  it('reports a handler that throws and keeps the stream', async () => {
-    const reported = vi.fn();
-    vi.stubGlobal('reportError', reported);
-    const fault = new Error('handler');
-    const onEvent = vi.fn(() => {
-      throw fault;
-    });
-    const { server, result } = start({ onEvent });
-    await settle();
-    server.send('data: a\n\ndata: b\n\n');
-    await settle();
-    expect(onEvent).toHaveBeenCalledTimes(2);
-    expect(reported).toHaveBeenCalledWith(fault);
-    expect(result.current.status).toBe('open');
-  });
+  it.each(['reportError', 'console.error'])(
+    'reports a handler that throws through %s and keeps the stream',
+    async (through) => {
+      const reported = vi.fn();
+      vi.stubGlobal('reportError', through === 'reportError' ? reported : undefined);
+      if (through === 'console.error') vi.spyOn(console, 'error').mockImplementation(reported);
+      const fault = new Error('handler');
+      const onEvent = vi.fn(() => {
+        throw fault;
+      });
+      const { server, result } = start({ onEvent });
+      await settle();
+      server.send('data: a\n\ndata: b\n\n');
+      await settle();
+      expect(onEvent).toHaveBeenCalledTimes(2);
+      expect(reported).toHaveBeenCalledWith(fault);
+      expect(result.current.status).toBe('open');
+    },
+  );
 
   it('closes on unmount and listens to nothing afterwards', async () => {
     const { server, unmount } = start();
