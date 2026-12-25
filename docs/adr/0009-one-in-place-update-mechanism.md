@@ -208,6 +208,17 @@ himself. The rollback point of that second update is taken over too: it replaces
 what the first rollback left in the place, which only says what automatic runs
 skip. A rollback for which there is no point withdraws the page's offer.
 
+**A folder that nothing needs says so itself (2026-12-24).** An update's folder is
+marked disposable before anything goes into it, and that mark becomes the
+attempt's in one rename, just before the first change to the product. A run that
+is cut off earlier, in the download or in the copy of the data, leaves a folder
+that the next run removes, a run that installs nothing included. It does so only
+while it holds the updater's own lock, follows no link, and removes the mark last.
+The disposable mark alone is not enough: if the version it names is installed, or
+the installed version is not known, a power cut may have taken the rename back,
+and the folder stays. A folder with neither mark, or with a damaged one, can hold
+the only whole copy of the data. It stays, and every run logs where it is.
+
 **A new release that is still starting is waited for (2026-12-23).** Sixty
 seconds are enough for a release that only starts, and too few for one that
 first changes a large database. A fixed longer limit would only be wrong for

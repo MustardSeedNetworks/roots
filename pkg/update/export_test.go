@@ -28,6 +28,9 @@ func SetNoExchange(u *Updater) { u.noExchange = true }
 // SetFault makes keeping a copy at a path fail where fault says so.
 func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 
+// SetCopied calls fn after each entry that an update by u copies.
+func SetCopied(u *Updater, fn func()) { u.copied = fn }
+
 // SetFreeSpace is what u believes is free.
 func SetFreeSpace(u *Updater, free uint64) {
 	u.freeSpace = func(string) (uint64, error) { return free, nil }

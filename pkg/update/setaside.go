@@ -148,11 +148,11 @@ func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, relea
 }
 
 // discard removes dir if the replaced data in it was moved.
-func discard(dir string, moved bool) error {
+func (u *Updater) discard(dir string, moved bool) error {
 	if !moved {
 		return nil
 	}
-	return os.RemoveAll(dir)
+	return removeDisposable(dir, u.DataDirTrust)
 }
 
 // errAsideFailed says that the copies of the replaced data in dir stay there, and

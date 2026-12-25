@@ -55,6 +55,24 @@ func TestRenameWaitsForAFileInUse(t *testing.T) {
 	}
 }
 
+func TestRenameDurablyMovesAndWaits(t *testing.T) {
+	from := filepath.Join(t.TempDir(), "disposable.json")
+	if err := os.WriteFile(from, []byte("mark"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, holdOpen(t, from))
+	to := filepath.Join(filepath.Dir(from), "attempt.json")
+	if err := renameDurably(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(to); err != nil || string(got) != "mark" || exists(from) {
+		t.Errorf("moved %q, %v; the old name is there: %v", got, err, exists(from))
+	}
+	if err := renameDurably(from, to); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("renameDurably without a file = %v", err)
+	}
+}
+
 func TestRenameGivesUp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "widget.exe")
 	if err := os.WriteFile(path, []byte("new"), 0o600); err != nil {
