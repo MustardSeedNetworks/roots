@@ -36,6 +36,7 @@ type Body struct {
 	RequestID  string   `json:"requestId"`
 	RetryAfter int      `json:"retryAfter,omitempty"`
 	Details    []Detail `json:"details,omitempty"`
+	Text       *Text    `json:"text,omitempty"`
 }
 
 // Resolver logs and answers failures for one product. Scrub, when set,
@@ -90,6 +91,10 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 	}
 	if e.Field != "" {
 		attrs = append(attrs, "field", e.Field)
+	}
+	if e.Text != nil {
+		// The code only: a value can come from another device.
+		attrs = append(attrs, "text_code", e.Text.Code, "text_sent", e.Text.wire() != nil)
 	}
 	if e.cause != nil {
 		attrs = append(attrs, "error", r.scrubbed(e.cause))
@@ -255,7 +260,7 @@ func hintForStatus(status int) string {
 func (e *Error) body(id string) Body {
 	b := Body{
 		Code: e.Code, Message: e.Message, Hint: e.Hint, Field: e.Field, RequestID: id,
-		Details: boundedDetails(e.Details),
+		Details: boundedDetails(e.Details), Text: e.Text.wire(),
 	}
 	if e.RetryAfter > 0 {
 		b.RetryAfter = int(math.Ceil(e.RetryAfter.Seconds()))
@@ -265,7 +270,7 @@ func (e *Error) body(id string) Body {
 
 // ConnectMetaKey is the Connect error-metadata header carrying the fields a
 // Connect error has no slot for (code, hint, field, request ID, retry advice,
-// details).
+// details, text).
 const ConnectMetaKey = "Msn-Error"
 
 // ConnectMeta returns the [ConnectMetaKey] value for e: the JSON [Body]
@@ -287,7 +292,8 @@ func (e *Error) ConnectMeta(requestID string) string {
 		RequestID  string   `json:"requestId"`
 		RetryAfter int      `json:"retryAfter,omitempty"`
 		Details    []Detail `json:"details,omitempty"`
-	}{b.Code, b.Hint, b.Field, b.RequestID, b.RetryAfter, b.Details})
+		Text       *Text    `json:"text,omitempty"`
+	}{b.Code, b.Hint, b.Field, b.RequestID, b.RetryAfter, b.Details, b.Text})
 	return url.PathEscape(string(raw))
 }
 

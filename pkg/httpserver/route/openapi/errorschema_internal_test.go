@@ -22,6 +22,7 @@ func TestErrorSchemaMatchesTheWire(t *testing.T) {
 	full, err := json.Marshal(apierr.Body{
 		Code: apierr.Internal, Message: "m", Hint: "h", Field: "f", RequestID: "r", RetryAfter: 1,
 		Details: []apierr.Detail{{Field: "f", Reason: "r"}},
+		Text:    &apierr.Text{Code: "c", Values: apierr.Values{"v": 1}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +62,12 @@ func TestErrorSchemaMatchesTheWire(t *testing.T) {
 	detail := props["details"].(map[string]any)["items"].(map[string]any)
 	if detail["type"] != "object" || !slices.Equal(detail["required"].([]any), []any{"reason"}) {
 		t.Errorf("details item schema %v", detail)
+	}
+	text := props["text"].(map[string]any)
+	values := text["properties"].(map[string]any)["values"].(map[string]any)
+	if text["type"] != "object" || !slices.Equal(text["required"].([]any), []any{"code"}) ||
+		values["type"] != "object" || values["additionalProperties"] == nil {
+		t.Errorf("text schema %v", text)
 	}
 	if props["retryAfter"].(map[string]any)["type"] != "integer" {
 		t.Errorf("retryAfter schema %v", props["retryAfter"])

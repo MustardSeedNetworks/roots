@@ -34,7 +34,7 @@ Each product has its own envelope: seed `{error, code, details}`, stem
 
 One wire shape, one closed code set, and one place that logs.
 
-**Shape.** `{code, message, hint, field?, requestId, retryAfter?, details?}`:
+**Shape.** `{code, message, hint, field?, requestId, retryAfter?, details?, text?}`:
 
 - `message` says what happened and why.
 - `hint` gives the next step, with the exact command in backticks when one
@@ -49,6 +49,14 @@ One wire shape, one closed code set, and one place that logs.
   (`apierr.MaxDetails` entries, each reason cut at 500 bytes, and a last
   entry "and N more"), travels in the Connect `Msn-Error` metadata too, and
   `toApiError` reads it, including the legacy `{field, issue}` entries.
+- `text` (amended 2026-12-25), `{code, values?}`, names what `message` says, so
+  a product can word it in the reader's language. The code names the cause, not
+  a sentence. Values are strings or finite numbers, never a raw system error, a
+  path or a secret, and whoever shows them escapes them. `message` and `hint`
+  are still always sent, in English: a script loses nothing, and a client that
+  does not know the code shows them. `apierr` does not interpret the code. Each
+  product keeps its own, and those of `classify` (`classify.TextCodes()`) start
+  with `os_`. The log line carries the code, not the values.
 
 **Code set** (`pkg/apierr`). Each code maps to one HTTP status and one Connect
 code:

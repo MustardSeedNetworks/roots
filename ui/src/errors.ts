@@ -27,6 +27,16 @@ export interface ApiErrorDetail {
   reason: string;
 }
 
+/**
+ * Names the message for an interface that words it itself: a code for the cause
+ * and the values in the sentence. For a code it does not know it shows
+ * `message` and `hint`, which are always there. Values are not escaped.
+ */
+export interface ApiErrorText {
+  code: string;
+  values?: Readonly<Record<string, string | number>>;
+}
+
 export interface ApiError {
   code: ApiErrorCode;
   message: string;
@@ -34,6 +44,8 @@ export interface ApiError {
   field?: string;
   /** One entry per offending input, when the server listed them. */
   details?: readonly ApiErrorDetail[];
+  /** What the message says, for wording it in the reader's language. */
+  text?: ApiErrorText;
   requestId?: string;
   /** Seconds. */
   retryAfter?: number;
@@ -100,6 +112,7 @@ function make(
   if (extra.hint !== undefined) out.hint = extra.hint;
   if (extra.field !== undefined) out.field = extra.field;
   if (extra.details !== undefined) out.details = extra.details;
+  if (extra.text !== undefined) out.text = extra.text;
   if (extra.requestId !== undefined) out.requestId = extra.requestId;
   if (extra.retryAfter !== undefined) out.retryAfter = extra.retryAfter;
   if (extra.status !== undefined) out.status = extra.status;
@@ -152,6 +165,21 @@ function detailsFrom(value: unknown): ApiErrorDetail[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+/** The text as the server sent it; one with an unusable part is dropped whole. */
+function namedText(value: unknown): ApiErrorText | undefined {
+  if (!isRecord(value)) return undefined;
+  const code = text(value.code);
+  if (code === undefined) return undefined;
+  if (value.values === undefined) return { code };
+  if (!isRecord(value.values)) return undefined;
+  const values: Record<string, string | number> = {};
+  for (const [name, entry] of Object.entries(value.values)) {
+    if (typeof entry !== 'string' && typeof entry !== 'number') return undefined;
+    values[name] = entry;
+  }
+  return { code, values };
+}
+
 function retryAfterSeconds(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : undefined;
   return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined;
@@ -191,6 +219,8 @@ function fromConnect(err: ConnectLike): ApiError {
   const field = text(meta.field);
   const details = detailsFrom(meta.details);
   if (details !== undefined) extra.details = details;
+  const named = namedText(meta.text);
+  if (named !== undefined) extra.text = named;
   const requestId = text(meta.requestId);
   const retryAfter = retryAfterSeconds(meta.retryAfter);
   if (hint !== undefined) extra.hint = hint;
@@ -247,6 +277,8 @@ export function apiErrorFromBody(
   const field = text(record.field);
   const details = detailsFrom(record.details);
   if (details !== undefined) extra.details = details;
+  const named = namedText(record.text);
+  if (named !== undefined) extra.text = named;
   const retryAfter =
     retryAfterSeconds(record.retryAfter) ?? retryAfterSeconds(headers?.get('Retry-After'));
   if (hint !== undefined) extra.hint = hint;

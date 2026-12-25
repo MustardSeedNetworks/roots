@@ -44,6 +44,9 @@ screen can say what happened and the next step. Use `responseToApiError` for a
 non-OK `fetch` response, `apiErrorFromBody` when the body is already parsed, and
 `toApiError` for a thrown value (Connect error, network failure, abort). A
 non-OK response is never reported as `network`; that code means no response at all.
+When the server names the message by code, `text` holds that code and its values, so
+a product can word it in the page's language; for a code it does not know it shows
+`message`.
 The few messages the package words itself, such as the one for no response, are in
 English or Spanish by the page's `<html lang>`.
 

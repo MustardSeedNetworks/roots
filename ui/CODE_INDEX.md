@@ -8,7 +8,7 @@ Its exports are `supportsPasskeys`, `createPasskeyCredential` and
 
 ## Error normalisation
 
-`src/errors.ts` exports `ApiErrorCode`, `ApiError`, `toApiError`,
+`src/errors.ts` exports `ApiErrorCode`, `ApiError`, `ApiErrorText`, `toApiError`,
 `apiErrorFromBody` and `responseToApiError`. It turns Connect errors, the shared
 `pkg/apierr` body and the older seed and stem bodies into one `ApiError`. No
 rendering or transport belongs here.

@@ -138,6 +138,8 @@ type Error struct {
 	// three places says so three times rather than once. At most
 	// [MaxDetails] are sent.
 	Details []Detail
+	// Text names the message for a client that words it itself. Optional.
+	Text *Text
 
 	cause error
 }
