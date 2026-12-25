@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
@@ -30,6 +31,8 @@ const (
 	maxBuildDoc = 4 << 10
 )
 
+var errNotServing = errors.New("the service is not serving its API yet")
+
 // ServiceHealth is the [CLI.DaemonHealth] of a product that holds the instance
 // lock in lockDir: the service that holds it must report the wanted version, with
 // its web UI embedded.
@@ -51,14 +54,25 @@ func ServiceHealth(lockDir string, pin func() (string, error)) func(ctx context.
 	return func(ctx context.Context, want string) error {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		holder, running, err := instance.Probe(lockDir)
+		// Testing the lock can refuse the start this waits for, of an older release
+		// that tries once. An address left behind by a holder that is gone does not
+		// answer, so only a step needs the test, and that holder has the lock.
+		holder, err := instance.Published(lockDir)
+		if err == nil && holder.Port == 0 && holder.Starting.Step != "" {
+			var running bool
+			if holder, running, err = instance.Probe(lockDir); err == nil && !running {
+				return errNotServing
+			}
+		}
 		switch {
+		case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, instance.ErrNotLockFile):
+			return errNotServing
 		case err != nil:
 			return err
-		case running && holder.Port == 0 && holder.Starting.Step != "":
+		case holder.Port == 0 && holder.Starting.Step != "":
 			return &StartingError{holder.Starting}
-		case !running || holder.Port == 0:
-			return errors.New("the service is not serving its API yet")
+		case holder.Port == 0:
+			return errNotServing
 		}
 		targets, err := healthTargets(holder)
 		if err != nil {
