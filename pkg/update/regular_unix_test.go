@@ -60,7 +60,7 @@ func TestUpdateFilesAreRegularFiles(t *testing.T) {
 	files := map[string]func(dataDir string) error{
 		update.SettingsName: func(dir string) error { _, err := update.LoadSettings(dir); return err },
 		update.StatusName:   func(dir string) error { _, _, err := update.LoadStatus(dir); return err },
-		update.RollbackName: func(dir string) error { _, _, err := update.LoadRollbackPoint(dir); return err },
+		update.RollbackName: func(dir string) error { _, _, err := update.LoadRollbackPoint(dir, "0.29.0"); return err },
 		update.RequestName:  func(dir string) error { _, _, err := update.PendingRequest(dir); return err },
 	}
 	for name, read := range files {

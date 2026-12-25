@@ -208,6 +208,17 @@ himself. The rollback point of that second update is taken over too: it replaces
 what the first rollback left in the place, which only says what automatic runs
 skip. A rollback for which there is no point withdraws the page's offer.
 
+**Going back is offered only when it can work (2026-12-24).** A rollback point is of
+one update. It can restore nothing once another release was installed by hand, or
+when it does not hold the packages that the installed release's updater needs,
+which happens when a product changes how it is packaged. `LoadRollbackPoint` takes
+the running release and offers only that release's own point. The next run of the
+update verb withdraws the offer and removes the point with its copy of the data. It
+keeps the records of which releases automatic runs skip. It touches nothing while an
+update is unfinished, or when the installed release is not known. If the older
+release was installed by hand, only the offer goes: the copy is of that release's own
+data, and may be the only one it can read. The next update replaces it.
+
 **A folder that nothing needs says so itself (2026-12-24).** An update's folder is
 marked disposable before anything goes into it, and that mark becomes the
 attempt's in one rename, just before the first change to the product. A run that

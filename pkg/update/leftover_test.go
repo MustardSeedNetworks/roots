@@ -49,7 +49,7 @@ const rollbackFolder = ".widget-rollback"
 // what to do if a leftover is in the way.
 func wantOffered(t *testing.T, f *fixture, want bool) {
 	t.Helper()
-	if point, offered, err := update.LoadRollbackPoint(f.dataDir); err != nil || offered != want {
+	if point, offered, err := update.LoadRollbackPoint(f.dataDir, f.read(t, "installed")); err != nil || offered != want {
 		t.Errorf("going back is offered = %v (%+v, %v), want %v", offered, point, err, want)
 	}
 	st, _, err := update.LoadStatus(f.dataDir)

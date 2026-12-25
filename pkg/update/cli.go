@@ -420,6 +420,7 @@ func (c CLI) clearDisposable(ctx context.Context) {
 			}
 			return whole.Method.Start(ctx)
 		})
+		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return c.build(ctx, DefaultSource) })
 	}
 }
 

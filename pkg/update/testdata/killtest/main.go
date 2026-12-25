@@ -52,7 +52,7 @@ func main() {
 		err = selfUpdate()
 	case len(os.Args) == 2 && os.Args[1] == "rollback":
 		var point update.RollbackPoint
-		if point, _, err = update.LoadRollbackPoint(dataDir); err == nil {
+		if point, _, err = update.LoadRollbackPoint(dataDir, version); err == nil {
 			err = update.SaveRequest(dataDir, update.Request{
 				Action: update.ActionRollback, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "test",
 				Version: point.Version,

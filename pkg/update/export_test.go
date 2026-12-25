@@ -121,8 +121,10 @@ func (m LoggedMethod) markLog(context.Context) func() readLog {
 	}
 }
 
-// SetUpdater makes c run u in place of one for the installed package.
+// SetUpdater makes c run u in place of one for the installed package, as an
+// administrator would.
 func SetUpdater(c *CLI, u *Updater) {
+	c.privileged = func() bool { return true }
 	c.updater = func(context.Context, string) (*Updater, error) { return u, nil }
 }
 
