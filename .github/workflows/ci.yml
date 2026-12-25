@@ -339,6 +339,10 @@ jobs:
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
       # pkg/update cuts every step off once, and each one writes access rules.
       - run: go test -race -timeout 20m ./...
+        env:
+          # pkg/truststore adds and removes throwaway certificates in this
+          # runner's own root store, and checks that it is as it was.
+          ROOTS_TEST_TRUST_STORE: '1'
 
   # Kills a host in the middle of real package installs, and puts one right by
   # hand with the steps in docs/update-recovery.md. The step-by-step tests in

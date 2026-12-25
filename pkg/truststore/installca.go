@@ -22,7 +22,7 @@ import (
 )
 
 // installTimeout bounds the platform utilities (`security`,
-// `update-ca-certificates`, `certutil`), so one that hangs does not hang the
+// `update-ca-certificates`), so one that hangs does not hang the
 // command. It is generous because running out kills the utility while it
 // rewrites the system's bundle: Fedora's needs over a minute on a busy machine.
 const installTimeout = 5 * time.Minute
@@ -408,14 +408,17 @@ func untrust(ctx context.Context, w io.Writer, opts CAOptions, b backend, store,
 	for _, cd := range old {
 		if holds(store, cd) {
 			res, err := b.uninstall(ctx, opts.Product, cd)
-			if err == nil && len(res.Stores) == 0 {
+			if err == nil && len(res.Stores) == 0 && res.Elsewhere == "" {
 				err = errors.New(strings.Join(res.Skipped, "; "))
 			}
 			if err != nil {
 				failed = errors.Join(failed, err)
 				continue
 			}
-			write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(cd.cert))
+			if len(res.Stores) > 0 {
+				write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(cd.cert))
+			}
+			reportElsewhere(w, cd, res)
 		}
 		stay = withoutCert(stay, cd)
 		if err := writeRecord(opts, slices.Concat(stay, current)); err != nil {
@@ -456,8 +459,13 @@ func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) er
 	if err != nil {
 		return failure(opts, "removing the certificate from the trust store failed", err)
 	}
-	write(w, "Removed %s from the trust store\n", loc.CertPath)
+	if len(res.Stores) > 0 {
+		write(w, "Removed %s from the trust store\n", loc.CertPath)
+	} else {
+		write(w, "%s was not in this computer's own trust store\n", loc.CertPath)
+	}
 	describe(w, cert, res)
+	reportElsewhere(w, cd, res)
 	store, err := listTrusted(ctx, w, opts, b)
 	if err != nil {
 		write(w, "Warning: %s\n", withoutNext(err))
@@ -706,7 +714,7 @@ func failure(opts CAOptions, what string, err error) error {
 		}
 	}
 	e := &Error{What: what, Why: err.Error(), Err: err}
-	if needsElevation(runtime.GOOS, os.Geteuid(), err) {
+	if needsElevation(os.Geteuid(), err) {
 		e.Next = elevationHint(runtime.GOOS)
 	} else {
 		e.Next = "fix the cause above and run the command again"
@@ -715,17 +723,16 @@ func failure(opts CAOptions, what string, err error) error {
 }
 
 // needsElevation reports whether err is probably a missing-privilege failure:
-// a permission error, any failure of a non-root Unix process (the trust-store
-// utilities report privilege problems in free text), or certutil's "denied".
-func needsElevation(goos string, euid int, err error) bool {
-	if errors.Is(err, fs.ErrPermission) {
-		return true
+// a permission error, or any failure of a non-root Unix process, whose trust-store
+// utilities report privilege problems in free text. Windows has no user id (-1).
+func needsElevation(euid int, err error) bool {
+	return errors.Is(err, fs.ErrPermission) || euid > 0
+}
+
+func reportElsewhere(w io.Writer, cd certData, res Result) {
+	if res.Elsewhere != "" {
+		write(w, "This computer still trusts the certificate with SHA-256 %s: %s.\n", Fingerprint(cd.cert), res.Elsewhere)
 	}
-	if goos == "windows" {
-		msg := strings.ToLower(err.Error())
-		return strings.Contains(msg, "denied") || strings.Contains(msg, "0x5")
-	}
-	return euid > 0
 }
 
 // elevationHint names no whole command, since install-ca has more than one action.

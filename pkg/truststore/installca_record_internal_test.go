@@ -15,7 +15,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -282,6 +281,38 @@ func TestNewCertificateEndsTheTrust(t *testing.T) {
 						t.Errorf("the error does not say %q:\n%v", part, err)
 					}
 				}
+			}
+		})
+	}
+}
+
+// A certificate that a part of the trust store outside this computer's own holds
+// too is said to be still trusted, and is not a failure: the record goes.
+func TestUninstallCASaysWhatIsTrustedElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string][]string{"beside its own": {"Fake store"}, "only there": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			trusted := readPEM(t, certPath)
+			record(t, o, trusted)
+			b := (&fakeBackend{store: parsed(t, trusted)}).backend()
+			b.uninstall = func(context.Context, string, certData) (Result, error) {
+				return Result{Stores: own, Elsewhere: "it comes from group policy"}, nil
+			}
+			var out bytes.Buffer
+			if err := uninstallCA(t.Context(), &out, o, b); err != nil {
+				t.Fatal(err)
+			}
+			want := "This computer still trusts the certificate with SHA-256 " + fingerprintOf(t, trusted) + ": it comes from group policy.\n"
+			if strings.Count(out.String(), want) != 1 {
+				t.Errorf("output lacks %q:\n%s", want, out.String())
+			}
+			if got := strings.Contains(out.String(), "Removed the previously trusted certificate"); got != (own != nil) {
+				t.Errorf("says it removed one: %v\n%s", got, out.String())
+			}
+			if len(recordOf(t, o)) != 0 {
+				t.Error("the record still names it")
 			}
 		})
 	}
@@ -763,34 +794,5 @@ func TestOthersOfTheProductsNameStay(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestParseListed(t *testing.T) {
-	t.Parallel()
-	own := unconstrainedCert(t, "The Seed Self-Signed", true)
-	other := unconstrainedCert(t, "stemd", true)
-	b64 := func(cd certData) string { return base64.StdEncoding.EncodeToString(cd.cert.Raw) }
-	out := []byte("noise\r\ncert=" + b64(own) + "\r\ncert=" + b64(other) + "\ncert=!!notbase64\ncert=Zm9v\n")
-	got := parseListed(out, "The Seed Self-Signed")
-	if len(got) != 1 || !got[0].cert.Equal(own.cert) {
-		t.Fatalf("parseListed = %d certificates, want only the named one", len(got))
-	}
-}
-
-// The common name travels in the environment, never into the script, so a
-// name with quotes or `$(...)` cannot change what PowerShell runs.
-func TestPowershellListCmd(t *testing.T) {
-	t.Parallel()
-	const name = `x'; Remove-Item C:\ -Recurse; '$(evil)`
-	args, env := powershellListCmd(name)
-	if args[len(args)-1] != listScript || strings.Contains(strings.Join(args, " "), name) {
-		t.Errorf("argv must be the constant script: %q", args)
-	}
-	if want := []string{"TRUSTSTORE_CN=" + name}; !slices.Equal(env, want) {
-		t.Errorf("env = %q, want %q", env, want)
-	}
-	if !strings.Contains(listScript, "-ceq $want") {
-		t.Error("the script must compare the name exactly")
 	}
 }

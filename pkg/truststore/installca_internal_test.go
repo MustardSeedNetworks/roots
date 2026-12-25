@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -277,6 +276,30 @@ func TestUninstallCA(t *testing.T) {
 	}
 }
 
+// Nothing is said to be removed when only a part of the trust store outside this
+// computer's own holds the certificate.
+func TestUninstallCAOfACertificateTrustedOnlyElsewhere(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeServerCert(t, dir, fixedNow.Add(time.Hour))
+	b := (&fakeBackend{}).backend()
+	b.uninstall = func(context.Context, string, certData) (Result, error) {
+		return Result{Skipped: []string{"Fake store: certificate not present"}, Elsewhere: "it comes from group policy"}, nil
+	}
+	var out bytes.Buffer
+	if err := uninstallCA(t.Context(), &out, opts(dir), b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"was not in this computer's own trust store", "still trusts the certificate", "it comes from group policy."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Removed") {
+		t.Errorf("says it removed one:\n%s", out.String())
+	}
+}
+
 func TestPrintFingerprint(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -307,22 +330,19 @@ func TestNeedsElevation(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		goos string
 		euid int
 		err  error
 		want bool
 	}{
-		{"permission error as root", "linux", 0, fs.ErrPermission, true},
-		{"any failure as non-root unix", "darwin", 501, errors.New("security: SecTrustSettingsSetTrustSettings"), true},
-		{"non-permission failure as root", "linux", 0, errors.New("update-ca-certificates: exit 1"), false},
-		{"windows access denied", "windows", -1, errors.New("certutil -addstore Root: Access is denied. 0x5"), true},
-		{"windows other failure", "windows", -1, errors.New("certutil: file not found"), false},
-		{"windows euid is not consulted", "windows", 0, errors.New("certutil: file not found"), false},
+		{"permission error as root", 0, fs.ErrPermission, true},
+		{"any failure as non-root unix", 501, errors.New("security: SecTrustSettingsSetTrustSettings"), true},
+		{"non-permission failure as root", 0, errors.New("update-ca-certificates: exit 1"), false},
+		{"other failure on Windows, which has no user id", -1, errors.New("add to LocalMachine\\Root"), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := needsElevation(tt.goos, tt.euid, tt.err); got != tt.want {
+			if got := needsElevation(tt.euid, tt.err); got != tt.want {
 				t.Errorf("needsElevation = %v, want %v", got, tt.want)
 			}
 		})
@@ -451,70 +471,6 @@ func TestSecurityDeleteArgs(t *testing.T) {
 		if a == "-c" || a == cert.Subject.CommonName {
 			t.Errorf("argv selects by name: %q", a)
 		}
-	}
-}
-
-// Two certificates can share a serial number; the removal must be keyed on the
-// whole DER, so a different certificate with the same serial is never matched.
-func TestPowershellRemoveCmd(t *testing.T) {
-	t.Parallel()
-	a := writeServerCert(t, t.TempDir(), fixedNow.Add(time.Hour))
-	b := writeServerCert(t, t.TempDir(), fixedNow.Add(time.Hour))
-	if a.SerialNumber.Cmp(b.SerialNumber) != 0 || bytes.Equal(a.Raw, b.Raw) {
-		t.Fatal("fixture must be two different certificates with the same serial")
-	}
-
-	argsA, envA := powershellRemoveCmd(a)
-	argsB, envB := powershellRemoveCmd(b)
-	wantArgs := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", removeScript}
-	if !slices.Equal(argsA, wantArgs) || !slices.Equal(argsB, wantArgs) {
-		t.Errorf("argv must be the constant script for every certificate: %q", argsA)
-	}
-	if slices.Equal(envA, envB) {
-		t.Error("two different certificates produced the same match key")
-	}
-	if want := []string{"TRUSTSTORE_DER_B64=" + base64.StdEncoding.EncodeToString(a.Raw)}; !slices.Equal(envA, want) {
-		t.Errorf("env = %q, want %q", envA, want)
-	}
-	for _, banned := range []string{"SerialNumber", "Subject", "Thumbprint", "-ceq $want"} {
-		if banned == "-ceq $want" {
-			if !strings.Contains(removeScript, banned) {
-				t.Errorf("script must compare raw bytes case-sensitively (%s)", banned)
-			}
-			continue
-		}
-		if strings.Contains(removeScript, banned) {
-			t.Errorf("script matches on %s", banned)
-		}
-	}
-	if strings.Contains(strings.Join(argsA, " "), base64.StdEncoding.EncodeToString(a.Raw)) {
-		t.Error("certificate bytes were interpolated into the script")
-	}
-}
-
-func TestParseRemoved(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		out     string
-		want    int
-		wantErr bool
-	}{
-		{"one", "removed=1\r\n", 1, false},
-		{"none", "noise\nremoved=0\n", 0, false},
-		{"more than one", "removed=2\n", 0, true},
-		{"negative", "removed=-1", 0, true},
-		{"garbage count", "removed=x", 0, true},
-		{"no marker", "Access denied", 0, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := parseRemoved([]byte(tt.out))
-			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Errorf("parseRemoved(%q) = %d, %v; want %d, err=%v", tt.out, got, err, tt.want, tt.wantErr)
-			}
-		})
 	}
 }
 

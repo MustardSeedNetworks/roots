@@ -14,10 +14,11 @@
 //
 // # Trust store
 //
-// The implementation is intentionally small: it shells out to the platform
-// utility that is already required to maintain the trust store on each
-// supported OS (the same approach mkcert takes). That keeps error reporting
-// under our control and avoids pulling in mkcert's command-line surface.
+// The implementation is intentionally small: on macOS and Linux it shells out to
+// the platform utility that is already required to maintain the trust store (the
+// same approach mkcert takes), and on Windows it calls the system's own
+// functions. That keeps error reporting under our control and avoids pulling in
+// mkcert's command-line surface.
 //
 //   - macOS: `security add-trusted-cert -d -k /Library/Keychains/System.keychain`
 //   - Linux (Debian/Ubuntu): `update-ca-certificates`, cert copied into
@@ -28,8 +29,8 @@
 //     /etc/ca-certificates/trust-source/anchors/.
 //   - Linux (openSUSE): `update-ca-certificates`, cert copied into
 //     /usr/share/pki/trust/anchors/.
-//   - Windows: `certutil.exe -addstore Root` against the LocalMachine ROOT
-//     store. Requires an elevated shell.
+//   - Windows: the LocalMachine ROOT store, through crypt32. Starts no program;
+//     requires an administrator.
 //
 // NSS, Firefox and Chrome per-user trust stores are out of scope: they need
 // libnss3-tools and per-profile installation.
@@ -72,6 +73,9 @@ type Result struct {
 	// Skipped lists trust stores that could not be modified (missing tool,
 	// unsupported distribution, etc.) along with the reason.
 	Skipped []string
+	// Elsewhere says why the certificate is still trusted after its removal: a
+	// part of the trust store that is not this computer's own holds it as well.
+	Elsewhere string
 }
 
 // ErrUnsupportedPlatform is returned when the host OS is not one of the
@@ -195,9 +199,9 @@ func Install(ctx context.Context, name, certPath string) (Result, error) {
 }
 
 // Uninstall removes the certificate at certPath from the host's root trust
-// store. Cert identity is exact on every platform: macOS and Windows match the
-// SHA-1 hash of the certificate, Linux the anchor file named from name, and
-// only when it holds the same certificate.
+// store. Cert identity is exact on every platform: macOS matches the SHA-256 hash
+// of the certificate, Windows its bytes, and Linux the anchor file named from
+// name, and only when it holds the same certificate.
 func Uninstall(ctx context.Context, name, certPath string) (Result, error) {
 	cd, err := prepare(name, certPath)
 	if err != nil {
