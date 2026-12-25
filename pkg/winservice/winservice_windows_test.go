@@ -67,6 +67,7 @@ func running(run func(context.Context) error) handler {
 		refused: func(error) {},
 		started: func() {},
 		ended:   func(error) {},
+		asked:   func() {},
 	}
 }
 
@@ -138,13 +139,14 @@ func TestHandlerSaysWhatToKeep(t *testing.T) {
 		want     []string
 	}{
 		"stops by itself": {func(context.Context) error { return gone }, nil, []string{"started", "ended: port in use"}},
-		"is stopped":      {untilCancelled, []svc.Cmd{svc.Stop}, []string{"started"}},
-		"shuts down":      {untilCancelled, []svc.Cmd{svc.Shutdown}, []string{"started"}},
+		"is stopped":      {untilCancelled, []svc.Cmd{svc.Stop}, []string{"started", "asked"}},
+		"shuts down":      {untilCancelled, []svc.Cmd{svc.Shutdown}, []string{"started", "asked"}},
 	} {
 		var got []string
 		h := running(tt.run)
 		h.started = func() { got = append(got, "started") }
 		h.ended = func(err error) { got = append(got, "ended: "+err.Error()) }
+		h.asked = func() { got = append(got, "asked") }
 		drive(t, h, tt.requests...)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %q, want %q", name, got, tt.want)
@@ -164,6 +166,36 @@ func TestKeepingAReasonNeedsAService(t *testing.T) {
 	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.QUERY_VALUE); err == nil {
 		_ = key.Close()
 		t.Error("Store() made a key for a service that is not registered")
+	}
+}
+
+// The SCM restarts what stops with a failure code. What only an administrator can
+// change ends without one, before and after the service ran.
+func TestHandlerEndsForAnOperator(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("a later version changed the data")
+	for name, before := range map[string]bool{"prepare": true, "run": false} {
+		for _, marked := range []bool{false, true} {
+			err := cause
+			if marked {
+				err = fmt.Errorf("start: %w", NeedsOperator(cause))
+			}
+			var told []error
+			tell := func(err error) { told = append(told, err) }
+			h := running(func(context.Context) error { return err })
+			h.ended = tell
+			if before {
+				h.prepare = func() (func(context.Context) error, error) { return nil, err }
+				h.refused, h.ended = tell, nil
+			}
+			got := drive(t, h)
+			if got.svcSpecific == marked || (got.code == 0) != marked {
+				t.Errorf("%s: Execute = (%v, %d) for %v", name, got.svcSpecific, got.code, err)
+			}
+			if len(told) != 1 || !errors.Is(told[0], cause) {
+				t.Errorf("%s: told %v, want the cause once", name, told)
+			}
+		}
 	}
 }
 
@@ -298,6 +330,13 @@ const (
 	helperRefuseEnv = "WINSERVICE_TEST_REFUSE"
 	helperEndEnv    = "WINSERVICE_TEST_END"
 	helperCrash     = "crash"
+	// helperPrepareMarked and helperRunMarked end the service before and after it
+	// runs, for a reason that needs an operator.
+	helperPrepareMarked = "prepare, needs an operator"
+	helperRunMarked     = "run, needs an operator"
+	// helperStartsEnv is the folder where startsName has a line for each start.
+	helperStartsEnv = "WINSERVICE_TEST_STARTS"
+	startsName      = "starts"
 )
 
 // TestServiceHelper is the service TestServiceLifecycle registers: the SCM
@@ -312,10 +351,17 @@ func TestServiceHelper(t *testing.T) {
 		if dir := os.Getenv(helperRefuseEnv); dir != "" {
 			return nil, securedir.Verify(dir, securedir.Options{})
 		}
+		if err := countStart(os.Getenv(helperStartsEnv)); err != nil {
+			return nil, err
+		}
 		switch why := os.Getenv(helperEndEnv); why {
 		case "":
 		case helperCrash:
 			return func(context.Context) error { os.Exit(failureCode); return nil }, nil
+		case helperPrepareMarked:
+			return nil, NeedsOperator(errors.New(why))
+		case helperRunMarked:
+			return func(context.Context) error { return NeedsOperator(errors.New(why)) }, nil
 		default:
 			return func(context.Context) error { return errors.New(why) }, nil
 		}
@@ -324,6 +370,23 @@ func TestServiceHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func countStart(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	file, err := root.OpenFile(startsName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString("started\n")
+	return errors.Join(err, file.Close())
 }
 
 // nobodyElseWrites tries what would let an ordinary user change what is kept for
@@ -556,6 +619,90 @@ func TestServiceLifecycle(t *testing.T) {
 	}
 	if folder, err := keptsettings.Folder(name); err != nil || folder != "" {
 		t.Fatalf("Uninstall() without a service left the record in %q, %v", folder, err)
+	}
+}
+
+// With the real SCM: what needs an operator stays stopped with one event, and what
+// may pass is started again.
+func TestWhatNeedsAnOperatorIsNotRestarted(t *testing.T) {
+	requireElevated(t)
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const delay, restarts = time.Second, 2
+	for i, tc := range []struct {
+		how            string
+		starts, events int
+		reason         string
+	}{
+		{helperPrepareMarked, 1, 1, ": refused to start, and stays stopped: " + helperPrepareMarked},
+		{helperRunMarked, 1, 1, ": stopped by itself, and stays stopped: " + helperRunMarked},
+		{"may pass", 1 + restarts, 0, ", exit code 1: stopped by itself: may pass"},
+	} {
+		t.Run(tc.how, func(t *testing.T) {
+			name := fmt.Sprintf("RootsWinserviceEnds%d-%d", os.Getpid(), i)
+			dir := t.TempDir()
+			s := Service{
+				Name: name, DisplayName: name, Args: []string{"-test.run=^TestServiceHelper$"},
+				InstallDir: filepath.Dir(exe), StartType: StartManual,
+				Recovery: Recovery{RestartDelay: delay, MaxRestarts: restarts, ResetPeriod: time.Hour},
+				Environment: []string{
+					helperNameEnv + "=" + name, helperEndEnv + "=" + tc.how, helperStartsEnv + "=" + dir,
+				},
+			}
+			t.Cleanup(func() { _ = s.Uninstall() })
+			if _, err := s.Install(); err != nil {
+				t.Fatal(err)
+			}
+			count := func() int {
+				lines, _ := os.ReadFile(filepath.Join(dir, startsName))
+				return strings.Count(string(lines), "started")
+			}
+			_ = s.Start() // it may see the service stop
+			for deadline := time.Now().Add(StateTimeout); count() < tc.starts && time.Now().Before(deadline); {
+				time.Sleep(pollInterval)
+			}
+			time.Sleep(5 * delay) // a restart too many would come now
+			if got := count(); got != tc.starts {
+				t.Errorf("it was started %d times, want %d", got, tc.starts)
+			}
+			if state, err := s.Status(); err != nil || state != Stopped {
+				t.Errorf("Status() = %s, %v; want it stopped", state, err)
+			}
+			entries, err := exec.CommandContext(t.Context(), "wevtutil", "qe", "Application",
+				"/q:*[System[Provider[@Name='"+name+"']]]", "/f:text").CombinedOutput()
+			if got := strings.Count(string(entries), "stays stopped: "+tc.how); err != nil || got != tc.events {
+				t.Errorf("%d events (%v), want %d: %s", got, err, tc.events, entries)
+			}
+			wantReason := func(when, want string) {
+				t.Helper()
+				if got, err := s.StopReason(); err != nil || want == "" && got != "" || !strings.HasSuffix(got, want) {
+					t.Errorf("%s: StopReason() = %q, %v; want %q", when, got, err, want)
+				}
+			}
+			wantReason("after its end", tc.reason)
+
+			s.Environment = []string{helperNameEnv + "=" + name}
+			if _, err := s.Install(); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Start(); err != nil {
+				t.Fatal(err)
+			}
+			wantReason("while it runs", "")
+			// As if the good start had not been able to remove it.
+			if err := stopreason.Store(name, stopreason.Reason{At: time.Now(), Text: "of an earlier stop"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			wantReason("after a stop that was asked for", "")
+		})
 	}
 }
 
