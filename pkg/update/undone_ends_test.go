@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -145,9 +146,11 @@ func TestANewerReleaseIsInstalledAfterTwoCuts(t *testing.T) {
 var endsEarly = map[string]func(*testing.T, *fixture){
 	"the service does not stop": func(_ *testing.T, f *fixture) { f.method.failStop = f.method.stops + 1 },
 	"the data cannot be copied": func(t *testing.T, f *fixture) {
-		kept := filepath.Join(f.dataDir, "notes.txt")
-		if err := errors.Join(os.Remove(kept), os.Symlink("widget.db", kept)); err != nil {
-			t.Skip("no links here:", err)
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("the mode does not keep this account out")
+		}
+		if err := os.WriteFile(filepath.Join(f.dataDir, "unreadable"), nil, 0); err != nil {
+			t.Fatal(err)
 		}
 	},
 }
