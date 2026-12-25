@@ -37,7 +37,7 @@ func TestValidateReportsTheReason(t *testing.T) {
 		{"another product", signToken(t, priv, "seed", "9001", "SER1", 2, 0), license.ReasonWrongProduct, "for seed, not testprod"},
 		{"unknown tier", signToken(t, priv, "testprod", "9001", "SER1", 99, 0), license.ReasonUnknownTier, "tier (99)"},
 		{"code mismatch", signToken(t, priv, "testprod", "1234", "SER1", 2, 0), license.ReasonCodeMismatch, "product code does not match"},
-		{"expired", signToken(t, priv, "testprod", "9001", "SER1", 2, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).Unix()), license.ReasonExpired, "expired on 2026-01-02"},
+		{"expired", signToken(t, priv, "testprod", "9001", "SER1", 2, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).Unix()), license.ReasonExpired, "expired on 2026-01-02 (UTC)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

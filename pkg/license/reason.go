@@ -149,5 +149,5 @@ func rejectBadSignature() *RejectError {
 
 func rejectExpired(at time.Time) *RejectError {
 	return reject(ReasonExpired,
-		fmt.Sprintf("The license expired on %s.", at.UTC().Format(time.DateOnly)), nil)
+		fmt.Sprintf("The license expired on %s (UTC).", at.UTC().Format(time.DateOnly)), nil)
 }

@@ -72,7 +72,7 @@ func termAt(expiresAt, now time.Time) Term {
 	default:
 		return t
 	}
-	t.Message = fmt.Sprintf("The license ends on %s, in %s.",
+	t.Message = fmt.Sprintf("The license ends on %s (UTC), in %s.",
 		expiresAt.UTC().Format(time.DateOnly), inDays(t.DaysRemaining))
 	t.Hint = ReasonExpired.Hint()
 	return t
