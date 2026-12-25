@@ -266,9 +266,9 @@ are fixed: `rail-footer`, `rail-status`, `rail-product-slot` (and `-menu`),
 scrolling or the product mark at the top; the rail must not clip it
 (`overflow-hidden`), because the product menu opens beside the collapsed rail.
 
-Every action is an icon button 40px high and at least 36px wide in all three
-renderings (collapsed, expanded, drawer); the floor is WCAG 2.5.8's 24px. Five of
-them fit the 199px row of a 224px rail, equally spaced. The buttons carry `min-h-10 shrink-0`
+Every action is an icon button at least 40px square in all three renderings
+(collapsed, expanded, drawer); the floor is WCAG 2.5.8's 24px. Five of them fit
+the 215px row of a 224px rail, equally spaced. The buttons carry `min-h-10 shrink-0`
 themselves, so a product does not wrap the footer in `shrink-0`. The `status`
 region is a live region (`role="status"`), deliberately not a tab stop: it has
 no `tabIndex`, a screen reader announces a change, and the version line is the

@@ -82,9 +82,7 @@ export function AppBrand({
       {brand.mark}
       {collapsed ? null : (
         <span className="flex min-w-0 flex-col">
-          <span className="font-display text-lg font-bold tracking-tight text-text-primary">
-            {brand.name}
-          </span>
+          <span className="text-lg font-bold tracking-tight text-text-primary">{brand.name}</span>
           {brand.deviceName ? (
             <span data-testid={`${place}-device-name`} className="truncate text-xs text-text-muted">
               {brand.deviceName}

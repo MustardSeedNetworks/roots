@@ -12,9 +12,9 @@
  *   | (e) mark      ◆ Mustard Seed Networks   ‹ |  (f) collapse, same row
  *   +------------------------------+
  *
- * - Actions are icon buttons 40px high and at least 36px wide in every variant
- *   (WCAG 2.5.8 asks 24px). 36px lets all five share a 224px rail, whose row
- *   is 199px inside the padding and border; `grow` spaces them equally.
+ * - Actions are icon buttons at least 40px square in every variant (WCAG 2.5.8
+ *   asks 24px). In the open 224px rail their row is inset 4px where the others
+ *   are inset 12px, so all five fit its 215px; `grow` spaces them equally.
  *   They `grow` rather than `flex-1`: in the collapsed column `flex-1` sets a
  *   zero flex-basis that overrides `h-10` and leaves the icon's 20px, and
  *   `min-h-10 shrink-0` keep them 40px even when the rail is short, so no
@@ -108,7 +108,7 @@ export interface RailFooterProps {
 }
 
 const iconButton = cx(
-  'inline-flex h-10 min-h-10 min-w-9 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+  'inline-flex h-10 min-h-10 min-w-10 shrink-0 grow items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
   touchTarget,
 );
 
@@ -154,13 +154,14 @@ export function RailFooter({
 }: RailFooterProps) {
   const drawer = variant === 'drawer';
   const collapsed = requestedCollapsed && !drawer;
+  const inset = collapsed ? 'mx-2' : 'mx-3';
   const build = version ? buildDetail(version.value) : undefined;
   const shown = version ? formatVersion(version.value) : undefined;
   return (
     <div
       data-testid="rail-footer"
       data-collapsed={collapsed || undefined}
-      className={cx('min-w-0 border-t border-hairline py-3', collapsed ? 'px-2' : 'px-3')}
+      className="min-w-0 border-t border-hairline py-3"
     >
       <div className="flex min-w-0 flex-col gap-2">
         {status ? (
@@ -168,7 +169,7 @@ export function RailFooter({
             role="status"
             data-testid="rail-status"
             data-state={status.state}
-            className={cx('flex min-w-0', collapsed && 'justify-center')}
+            className={cx('flex min-w-0', inset, collapsed && 'justify-center')}
           >
             <Tooltip text={status.detail}>
               {collapsed ? (
@@ -192,9 +193,19 @@ export function RailFooter({
           </div>
         ) : null}
 
-        {productSlot ? <RailProductSlot collapsed={collapsed} {...productSlot} /> : null}
+        {productSlot ? (
+          <div className={cx('min-w-0', inset)}>
+            <RailProductSlot collapsed={collapsed} {...productSlot} />
+          </div>
+        ) : null}
 
-        <div className={cx('flex min-w-0 gap-1', collapsed ? 'flex-col' : 'flex-row')}>
+        <div
+          className={cx(
+            'flex min-w-0',
+            collapsed || drawer ? cx('gap-1', inset) : 'mx-1 gap-0.75',
+            collapsed && 'flex-col',
+          )}
+        >
           {apps ? <AppSwitcher data-testid="rail-apps" {...apps} collapsed={collapsed} /> : null}
           <ActionButton
             action={help}
@@ -233,6 +244,7 @@ export function RailFooter({
               tabIndex={build ? 0 : undefined}
               className={cx(
                 'figure min-w-0 truncate rounded text-xs text-text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary',
+                inset,
                 collapsed && 'text-center',
               )}
             >
@@ -245,6 +257,7 @@ export function RailFooter({
         <div
           className={cx(
             'flex min-w-0 items-center gap-2',
+            inset,
             collapsed ? 'flex-col' : 'justify-between',
           )}
         >
