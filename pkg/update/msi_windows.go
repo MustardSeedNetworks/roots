@@ -38,7 +38,8 @@ func installerFor(p WindowsPackage, exe string) (installer, error) {
 	}
 	pkg := msiPackage{upgradeCode: "{" + p.UpgradeCode + "}"}
 	installed, err := pkg.Installed()
-	if err != nil || len(installed) == 0 {
+	// Between two packages of an update that was cut off, none is on record.
+	if err != nil || len(installed) == 0 && !exists(programRecordPath(exe)) {
 		return nil, err
 	}
 	return pkg, nil
