@@ -498,7 +498,7 @@ func (u *Updater) prepareRevert(
 
 	ctx = context.WithoutCancel(ctx)
 	if err = u.stop(ctx); err != nil {
-		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startAgain(ctx))
+		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startNowOrLater(ctx))
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
@@ -508,7 +508,7 @@ func (u *Updater) prepareRevert(
 		err = u.keepCurrentState(dir)
 	}
 	if err != nil {
-		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startAgain(ctx))
+		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startNowOrLater(ctx))
 	}
 	return previous, next, nil
 }

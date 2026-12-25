@@ -93,6 +93,8 @@ type launchd struct {
 	interval        time.Duration // between two starts of a failing daemon
 	exit            time.Duration // how long the daemon takes to end
 	stuck           bool          // bootout does not get rid of it
+	ending          bool          // bootout was told, and the daemon has yet to end
+	unreachable     bool          // it answers nothing
 	installFails    bool
 	starts          int
 	calls           []string
@@ -120,6 +122,9 @@ func (l *launchd) start() {
 func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.unreachable {
+		return nil, errors.New("exit status 1")
+	}
 	call := name + " " + strings.Join(args, " ")
 	if args[0] != "print" {
 		l.calls = append(l.calls, call)
@@ -132,7 +137,11 @@ func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, e
 		if !l.loaded {
 			return missing()
 		}
-		return fmt.Appendf(nil, "runs = %d\n", l.starts), nil
+		state := "running"
+		if l.ending {
+			state = "SIGTERMed"
+		}
+		return fmt.Appendf(nil, "\tstate = %s\n\truns = %d\n\t\tstate = active\n", state, l.starts), nil
 	case "launchctl bootout system/com.widget":
 		if !l.loaded {
 			return missing()
@@ -140,10 +149,11 @@ func (l *launchd) run(_ context.Context, name string, args ...string) ([]byte, e
 		if l.stuck {
 			return nil, errors.New("exit status 36")
 		}
+		l.ending = true
 		time.AfterFunc(l.exit, func() {
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			l.loaded, l.running = false, false
+			l.loaded, l.running, l.ending = false, false, false
 		})
 	case "launchctl bootstrap system /Library/LaunchDaemons/com.widget.plist":
 		if l.loaded {
@@ -373,6 +383,78 @@ func TestDarwinFailedUpdateLeavesTheDaemonLoaded(t *testing.T) {
 					t.Errorf("widget.db = %q, want it as it was", got)
 				}
 			})
+		})
+	}
+}
+
+// launchd forgets a daemon it unloads once that has ended, however long it takes. If
+// that is after the updater gave up, or the updater was killed in a slow copy, the
+// next run gives launchd the daemon again.
+func TestDarwinTheNextRunLoadsTheDaemonAgain(t *testing.T) {
+	const slow = 10 * time.Minute
+	for name, tc := range map[string]struct {
+		back  bool // a rollback, not an update
+		exit  time.Duration
+		early bool // the next run comes while the daemon is still ending
+		cut   bool // the updater is killed while it copies the data
+	}{
+		"an update":                          {exit: slow},
+		"an update, the next run too early":  {exit: slow, early: true},
+		"an update that is killed":           {exit: time.Second, cut: true},
+		"a rollback":                         {exit: slow, back: true},
+		"a rollback, the next run too early": {exit: slow, back: true, early: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			var before []string
+			synctest.Test(t, func(t *testing.T) {
+				l := &launchd{loaded: true, running: true}
+				f.updater.Method = l.method(t)
+				f.updater.Health = func(context.Context, string) error { return nil }
+				if tc.back {
+					if _, err := f.updater.Run(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					f.updater.Running = "0.29.0"
+					requestRollback(t, f.dataDir)
+				}
+				before, l.exit = f.leftovers(t), tc.exit
+				if tc.cut {
+					before = []string{rollbackFolder} // the record that an update began
+					update.SetCopied(f.updater, func() {
+						l.unreachable = true // nothing deferred runs in a program that is killed
+						panic(powerCut{})
+					})
+				}
+				cut := cutAt(t, f.updater, func() {})
+				l.unreachable = false
+				update.SetCopied(f.updater, nil)
+				if cut != tc.cut {
+					t.Fatalf("cut = %v, want %v", cut, tc.cut)
+				}
+				f.updater.Source = fakeSource{latest: "v" + f.updater.Running}
+				next := func() {
+					t.Helper()
+					if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrNotNewer) {
+						t.Fatalf("the next run = %v, want ErrNotNewer", err)
+					}
+				}
+				if tc.early {
+					next()
+				}
+				time.Sleep(slow)
+				synctest.Wait()
+				if l.loaded {
+					t.Fatal("launchd still has the daemon, so there is nothing to test")
+				}
+				next()
+				if !l.loaded || !l.running {
+					t.Errorf("loaded = %v, running = %v after the next run", l.loaded, l.running)
+				}
+			})
+			if left := f.leftovers(t); !slices.Equal(left, before) || f.unfinished() {
+				t.Errorf("left behind %v, before it was %v", left, before)
+			}
 		})
 	}
 }
