@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
@@ -19,18 +20,30 @@ import (
 // it was.
 var ErrServiceDir = errors.New("the service would not start again on its data, so nothing was changed")
 
+// ErrLinkInData reports a link in the data directory of a Windows install without a
+// service. The update or rollback was not begun.
+var ErrLinkInData = errors.New("there is a link in the data directory, which an update on Windows cannot undo, " +
+	"so nothing was changed")
+
+// linkAdvice follows the path of a link.
+const linkAdvice = "Put what the link leads to in its place, or remove the link, then try again."
+
 const (
 	serviceDirTries = 5
 	serviceDirPause = 200 * time.Millisecond
 )
 
 // checkServiceDirs refuses what the service refuses when it starts, while the
-// service still runs. Only a Windows service judges its directories.
+// service still runs. Only a Windows service judges its directories. Without one,
+// Windows still cannot go back to data with a link in it.
 func (u *Updater) checkServiceDirs(ctx context.Context) error {
 	verify := u.verifyDir
 	if verify == nil {
-		if runtime.GOOS != "windows" || !HasService(u.Method) {
+		if runtime.GOOS != "windows" {
 			return nil
+		}
+		if !HasService(u.Method) {
+			return u.checkNoLinks()
 		}
 		verify = verifyServiceDir
 	}
@@ -44,13 +57,44 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
 			}
 			err = fmt.Errorf("%w: %w", ErrServiceDir, err)
-			if advice := securedir.RepairAdvice(err); advice != "" {
+			advice := securedir.RepairAdvice(err)
+			if errors.Is(err, securedir.ErrReparsePoint) {
+				advice = linkAdvice
+			}
+			if advice != "" {
 				err = fmt.Errorf("%w\n%s", err, advice)
 			}
 			return err
 		}
 	}
 	return nil
+}
+
+// checkNoLinks refuses a link in the data directory, outside of what an update
+// leaves in its place. The copy to go back to would hold it too, and on Windows a
+// folder with a link in it is not taken for the updater's own.
+func (u *Updater) checkNoLinks() error {
+	data, err := OpenDataDir(u.DataDir)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	return fs.WalkDir(data.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil // it went away since the listing
+		case err != nil:
+			return fmt.Errorf("the data directory could not be checked, so nothing was changed: %w", err)
+		case u.stays(name):
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0: // a junction is irregular
+			return fmt.Errorf("%w: %s\n%s", ErrLinkInData, filepath.Join(u.DataDir, filepath.FromSlash(name)), linkAdvice)
+		}
+		return nil
+	})
 }
 
 // verifyLive is verify for a directory the service is using: a file that goes
