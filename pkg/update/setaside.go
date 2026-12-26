@@ -157,7 +157,7 @@ func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, relea
 		log.InfoContext(ctx, "the data that was replaced is kept",
 			"event", "update.replaced_data_kept", "folder", path, "release", release, "replaced_at", at)
 	}
-	return fmt.Sprintf(" (the data %s was running on, replaced at %s, is kept in %s)", release, at, path), err == nil
+	return fmt.Sprintf(" (the data in use with %s installed, replaced at %s, is kept in %s)", release, at, path), err == nil
 }
 
 // keepBefore is keepReplaced for an update that is settled with the live data as they
