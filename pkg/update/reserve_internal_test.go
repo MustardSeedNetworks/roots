@@ -38,6 +38,27 @@ func TestTheRoomToGoBackIsReallyHeld(t *testing.T) {
 	wantEmpty(t, place)
 }
 
+// After the undoing its copy of the data is live, and the data it replaced is kept.
+func TestARefusalCountsOnlyWhatBecomesFree(t *testing.T) {
+	work, dataDir := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, stateName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{filepath.Join(stateName, "data"): 3 << 20, "package": 5 << 20} {
+		if err := os.WriteFile(filepath.Join(work, name), make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RefuseForRoom(dataDir, "v0.29.0", &NoRoomError{Need: 100 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	u := &Updater{DataDir: dataDir, freeSpace: func(string) (uint64, error) { return 10 << 20, nil }}
+	err := u.roomCause(work, "0.29.0", nil)
+	if refused, ok := errors.AsType[*NoRoomError](err); !ok || refused.Free != 15<<20 || refused.Need != 108<<20 {
+		t.Errorf("roomCause = %v, want 15 MB free and 108 MB needed", err)
+	}
+}
+
 func TestMoreRoomThanThereIsIsNotHeld(t *testing.T) {
 	place := t.TempDir()
 	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}

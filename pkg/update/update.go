@@ -437,6 +437,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if err == nil {
 		err = u.offerUndoRoom(work, to, held)
 	}
+	if err == nil {
+		err = u.holdDataRoom(ctx)
+	}
 	if err != nil {
 		takeBack()
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
@@ -485,9 +488,8 @@ func (u *Updater) undoFailed(
 ) error {
 	began := time.Now()
 	cause = u.roomCause(work, a.To, cause)
-	if err := u.holdUndone(ctx, a.To, cause); err != nil {
-		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
-	}
+	failed := cause
+	notHeld := u.holdUndone(ctx, a.To, failed)
 	cause = u.undoing(a.To, cause)
 	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
 		"event", "update.failed", "cause", causeOf(cause), "error", cause)
@@ -497,6 +499,12 @@ func (u *Updater) undoFailed(
 			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
 		}
 		return failure
+	}
+	if notHeld != nil { // the disk can have been full until now
+		notHeld = u.holdUndone(ctx, a.To, failed)
+	}
+	if notHeld != nil {
+		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", notHeld)
 	}
 	u.tellUndone(ctx)
 	u.step()

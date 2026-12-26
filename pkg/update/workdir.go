@@ -453,7 +453,7 @@ func stateSize(dataDir string, leaveOut []string) (uint64, error) {
 		if slices.Contains(leaveOut, name) && d.IsDir() {
 			return fs.SkipDir
 		}
-		if slices.Contains(leaveOut, name) || !d.Type().IsRegular() {
+		if name == dataHeldName || slices.Contains(leaveOut, name) || !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()

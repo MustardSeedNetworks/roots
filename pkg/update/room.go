@@ -3,10 +3,15 @@
 package update
 
 import (
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
 // Undoing an update takes two more copies of the data beside the one to go back
@@ -16,6 +21,10 @@ import (
 // updater leaves word of what it holds, and the release refuses to change the data
 // if that could not be undone. The updater puts the old one back, and tries the
 // release again once there is room.
+//
+// Only the first start of the new release can say so. A package or a service manager
+// may start one that has failed again, and that start can find the disk full because
+// of the first. The update then failed: it would fail again with room.
 
 // undoReserve is what has to stay free beside the copies: for the two packages
 // that are downloaded, the release that is unpacked beside the old one, and the
@@ -27,7 +36,17 @@ const (
 	undoRoomName = "update-undo-room.json"
 	// noRoomName is written by a release that refused, and read by the updater.
 	noRoomName = "update-no-room.json"
+	// roomAskedName is written by the first start of a release that asks.
+	roomAskedName = "update-room-asked.json"
 )
+
+// thisStart tells this start of the program from any other, also across a boot.
+var thisStart = rand.Text()
+
+type roomAsked struct {
+	Version string `json:"version"`
+	Start   string `json:"start"`
+}
 
 type undoRoom struct {
 	Version string `json:"version"`
@@ -68,16 +87,21 @@ func (e *NoRoomError) Error() string {
 // data, with its own version and how many more bytes the data may take, its own
 // copies included. Outside an update it refuses nothing.
 //
-// It writes nothing, so a release may ask again with a better figure. One that goes
-// by the refusal calls [RefuseForRoom] and ends without having changed anything. An
-// error of another kind means that this cannot be told, and the change must not be
-// made either.
+// A release may ask again with a better figure. One that goes by the refusal calls
+// [RefuseForRoom] and ends without having changed anything. An error of another kind
+// means that this cannot be told, and the change must not be made either. Only the
+// service may ask, and no other command of the product: the first to ask is taken for
+// the first start.
 func (p Product) CheckUndoRoom(dataDir, running string, grows uint64) error {
 	running = strings.TrimPrefix(running, "v")
 	var held undoRoom
 	found, err := readFile(dataDir, undoRoomName, &held)
 	if err != nil || !found || held.Version != running {
 		return err
+	}
+	notMarked := markAsked(dataDir, running)
+	if notMarked != nil && !diskFull(notMarked) {
+		return notMarked
 	}
 	size, err := stateSize(dataDir, p.KeepOnRollback)
 	if err != nil {
@@ -94,18 +118,66 @@ func (p Product) CheckUndoRoom(dataDir, running string, grows uint64) error {
 	if held.Held < held.Copy {
 		need += held.Copy + wayBackRoom
 	}
-	if free >= need {
-		return nil
+	switch {
+	case free < need:
+		return &NoRoomError{Place: held.Place, Need: need, Free: free}
+	case notMarked != nil: // the data is on a disk of its own
+		if free, err = freeSpace(dataDir); err != nil {
+			return err
+		}
+		return &NoRoomError{Place: dataDir, Need: dataRoom, Free: min(free, dataRoom)}
 	}
-	return &NoRoomError{Place: held.Place, Need: need, Free: free}
+	return removeData(dataDir, noRoomName)
+}
+
+// markAsked records this start as the one that asks for room, unless an earlier one
+// of version did. The mark is on the disk before the answer: a start that is cut off
+// after it may have changed the data.
+func markAsked(dataDir, version string) error {
+	var asked roomAsked
+	if found, err := readFile(dataDir, roomAskedName, &asked); err != nil || found && asked.Version == version {
+		return err
+	}
+	raw, err := json.Marshal(roomAsked{Version: version, Start: thisStart})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(filepath.Join(dataDir, roomAskedName), append(raw, '\n'), fileMode)
+}
+
+func removeData(dataDir, name string) error {
+	data, err := OpenDataDir(dataDir)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	if err = data.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // RefuseForRoom tells the updater that the release running does not change the data
 // in dataDir because of refused, which [Product.CheckUndoRoom] gave. The updater
 // puts the old release back at once and waits for the room. Without it, the release
-// is one that failed.
+// is one that failed, and so it is when an earlier start has asked for the room:
+// then this changes nothing.
 func RefuseForRoom(dataDir, running string, refused *NoRoomError) error {
-	return writeFile(dataDir, noRoomName, noRoom{Version: strings.TrimPrefix(running, "v"), Need: refused.Need})
+	running = strings.TrimPrefix(running, "v")
+	var asked roomAsked
+	found, err := readFile(dataDir, roomAskedName, &asked)
+	if err != nil || found && asked.Version == running && asked.Start != thisStart {
+		return err
+	}
+	said := noRoom{Version: running, Need: refused.Need}
+	if err = writeFile(dataDir, noRoomName, said); !diskFull(err) {
+		return err
+	}
+	// The updater held some for the records, and would let go of it next.
+	if err = removeData(dataDir, dataHeldName); err != nil {
+		return err
+	}
+	return writeFile(dataDir, noRoomName, said)
 }
 
 // offerUndoRoom leaves word for the release to, which is about to be started.
@@ -126,7 +198,8 @@ func (u *Updater) refusedForRoom(version string) (need uint64, refused bool) {
 
 // roomCause is why the update to version is undone: cause, or that the release
 // refused. What it needs is then given as what has to be free before the update,
-// when nothing in work is there yet.
+// when nothing in work is there yet. Its copy of the data does not become free: it
+// goes live, and the data it replaces is kept.
 func (u *Updater) roomCause(work, version string, cause error) error {
 	need, refused := u.refusedForRoom(version)
 	if !refused {
@@ -138,7 +211,7 @@ func (u *Updater) roomCause(work, version string, cause error) error {
 	if err := errors.Join(stateErr, usedErr, freeErr); err != nil {
 		return errors.Join(cause, err)
 	}
-	return &NoRoomError{Place: u.place, Need: need + used, Free: free + used, state: state}
+	return &NoRoomError{Place: u.place, Need: need + used, Free: free + used - state, state: state}
 }
 
 // waitsForRoomError is [ErrHeld] without its advice: an install on request is

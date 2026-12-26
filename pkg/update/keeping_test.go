@@ -16,9 +16,10 @@ import (
 func onceOn(t *testing.T) (f *fixture, folder string) {
 	t.Helper()
 	f = beforeUpdate(t)
+	place := ownPlace(t, f.dataDir)
 	var found []string
 	if !cutAt(t, f.updater, func() {
-		if found, _ = filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "keeping.json")); found != nil {
+		if found, _ = filepath.Glob(filepath.Join(place, ".widget-update-*", "keeping.json")); found != nil {
 			panic(powerCut{})
 		}
 	}) {

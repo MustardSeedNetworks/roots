@@ -16,6 +16,14 @@ import (
 // folder and that copy are on the same disk, which need not be that of the data.
 const heldName = "held-room"
 
+// dataHeldName is a file in the data directory that holds dataRoom for the records
+// going back writes there. The data can be on another disk than the updater's folder,
+// and full. It is no part of the data: no copy takes it, and it goes with [undoRoomName].
+const (
+	dataHeldName = "update-held-room"
+	dataRoom     = 4 << 20
+)
+
 // wayBackRoom is held beside the size of the data, for what else going back writes
 // there: the old release's package unpacked beside the new one, for which 100 MB is
 // ample today, the journal of a database that AfterRestore changes, and the records.
@@ -26,39 +34,58 @@ const wayBackRoom = 128 << 20
 // reports how much it holds. A full disk is a [NoRoomError]. A file system
 // that promises no room is no reason against an update: nothing is held then.
 func (u *Updater) holdRoom(ctx context.Context, work string, size uint64) (uint64, error) {
-	path, want := filepath.Join(work, heldName), size+wayBackRoom
-	got, err := reserve(path, want)
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	return u.hold(ctx, root, heldName, size+wayBackRoom)
+}
+
+// holdDataRoom is holdRoom for the disk of the data.
+func (u *Updater) holdDataRoom(ctx context.Context) error {
+	data, err := OpenDataDir(u.DataDir)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	_, err = u.hold(ctx, data, dataHeldName, dataRoom)
+	return err
+}
+
+func (u *Updater) hold(ctx context.Context, folder *os.Root, name string, want uint64) (uint64, error) {
+	got, err := reserve(folder, name, want)
 	if err == nil && got >= want {
 		return want, nil
 	}
-	if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+	if removeErr := folder.Remove(name); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return 0, errors.Join(err, removeErr)
 	}
 	if diskFull(err) {
-		free, freeErr := u.free()
+		free, freeErr := freeSpace(folder.Name())
 		if freeErr != nil {
 			return 0, errors.Join(err, freeErr)
 		}
-		return 0, &NoRoomError{Place: u.place, Need: want, Free: min(free, want)}
+		return 0, &NoRoomError{Place: folder.Name(), Need: want, Free: min(free, want)}
 	}
 	if err == nil {
 		err = fmt.Errorf("%d of %d bytes were allocated", got, want)
 	}
 	u.log().WarnContext(ctx, "the room to undo the update cannot be held; if the new release fills the disk, "+
-		"going back needs some to be freed first", "event", "update.room_not_held", "folder", work, "error", err)
+		"going back needs some to be freed first", "event", "update.room_not_held", "folder", folder.Name(), "error", err)
 	return 0, nil
 }
 
 // reserve makes a file of size bytes that the file system has allocated, and
 // reports how many it really has.
-func reserve(path string, size uint64) (got uint64, err error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+func reserve(folder *os.Root, name string, size uint64) (got uint64, err error) {
+	file, err := folder.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
 	if err = allocate(file, int64(min(size, maxNeed))); err != nil {
-		return 0, &os.PathError{Op: "allocate", Path: path, Err: err}
+		return 0, &os.PathError{Op: "allocate", Path: file.Name(), Err: err}
 	}
 	return allocated(file)
 }
@@ -66,6 +93,11 @@ func reserve(path string, size uint64) (got uint64, err error) {
 // holdRoomAgain takes the room back that an undoing had let go of before it was cut
 // short, together with what that one had made ready.
 func (u *Updater) holdRoomAgain(ctx context.Context, log *slog.Logger, work string) error {
+	if !exists(filepath.Join(u.DataDir, dataHeldName)) {
+		if err := u.holdDataRoom(ctx); err != nil {
+			log.WarnContext(ctx, "the room to undo the update cannot be held again", "event", "update.room_not_held", "error", err)
+		}
+	}
 	state := filepath.Join(work, stateName)
 	if exists(filepath.Join(work, heldName)) {
 		return nil
@@ -83,7 +115,10 @@ func (u *Updater) holdRoomAgain(ctx context.Context, log *slog.Logger, work stri
 	return nil
 }
 
-// letRoomGo gives the held room back.
+// letDataRoomGo gives back the room on the disk of the data.
+func (u *Updater) letDataRoomGo() error { return removeData(u.DataDir, dataHeldName) }
+
+// letRoomGo gives back the room in the update's folder.
 func letRoomGo(work string) error {
 	if err := os.Remove(filepath.Join(work, heldName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

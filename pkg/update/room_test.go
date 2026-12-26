@@ -68,13 +68,16 @@ func TestAReleaseThatCouldNotBeUndoneWaitsForRoom(t *testing.T) {
 		t.Errorf("without room the service was touched: %v", f.method.calls)
 	}
 
-	f.healthy = func(string) bool { return true }
+	f.healthy = func(version string) bool {
+		startWith(t, f, 1)
+		return version == "0.29.0"
+	}
 	update.SetFreeSpace(f.updater, shown.Room+shown.Room/100)
 	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
 		t.Fatalf("with room, Run = %q, %v; want 0.29.0", got, err)
 	}
 	wantUndone(t, f, "0.28.0", "")
-	for _, name := range []string{"update-undo-room.json", "update-no-room.json"} {
+	for _, name := range []string{"update-undo-room.json", "update-no-room.json", "update-room-asked.json"} {
 		if _, err := os.Lstat(filepath.Join(f.dataDir, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s is left after the update: %v", name, err)
 		}
@@ -139,6 +142,125 @@ func TestAnotherFailureAfterThereWasRoom(t *testing.T) {
 	}
 	if shown := wantUndone(t, f, "0.28.0", "0.29.0"); shown.Cause != update.CauseFailed || shown.Until.IsZero() || shown.Room != 0 {
 		t.Errorf("shown %+v, want a failure that is held until a date", shown)
+	}
+}
+
+// A package or a service manager may start a release that failed once more. What that
+// start finds is the first one's doing.
+func TestOnlyTheFirstStartCanRefuseForRoom(t *testing.T) {
+	const passes, refuses = 1, tooMuch
+	for name, test := range map[string]struct {
+		starts []uint64 // how much more each start wants to take
+		want   update.Cause
+	}{
+		"it refuses":                             {[]uint64{refuses}, update.CauseNoRoom},
+		"the second refuses too":                 {[]uint64{refuses, refuses}, update.CauseNoRoom},
+		"the second refuses after a failure":     {[]uint64{passes, refuses}, update.CauseFailed},
+		"the second fails with room":             {[]uint64{refuses, passes}, update.CauseFailed},
+		"the third refuses after a failure":      {[]uint64{refuses, passes, refuses}, update.CauseFailed},
+		"a mark of another release says nothing": {[]uint64{0, refuses}, update.CauseNoRoom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			f.healthy = func(version string) bool {
+				if version != "0.29.0" {
+					return true
+				}
+				for _, grows := range test.starts {
+					update.NextStart()
+					if grows == 0 {
+						writeFile(t, filepath.Join(f.dataDir, "update-room-asked.json"), `{"version":"0.28.5","start":"A"}`)
+						continue
+					}
+					startWith(t, f, grows)
+				}
+				return false
+			}
+			_, err := f.updater.Run(t.Context())
+			if !errors.Is(err, update.ErrRolledBack) {
+				t.Fatalf("Run = %v, want the update undone", err)
+			}
+			shown := wantUndone(t, f, "0.28.0", "0.29.0")
+			forRoom := test.want == update.CauseNoRoom
+			if shown.Cause != test.want || shown.Until.IsZero() != forRoom || (shown.Room != 0) != forRoom {
+				t.Errorf("shown %+v, want the cause %q", shown, test.want)
+			}
+			if strings.Contains(err.Error(), "MB more") != forRoom || strings.Contains(shown.Reason, "MB more") != forRoom {
+				t.Errorf("the reason is %q and %q", err, shown.Reason)
+			}
+		})
+	}
+}
+
+// What the first start said counts for its own update, not for the next one.
+func TestTheNextUpdateMayRefuseAgain(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	grows := []uint64{1, tooMuch}
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" && len(grows) != 0 {
+			update.NextStart()
+			startWith(t, f, grows[0])
+			grows = grows[1:]
+		}
+		return version != "0.29.0"
+	}
+	f.updater.HealthTimeout = 1
+	for _, want := range []update.Cause{update.CauseFailed, update.CauseNoRoom} {
+		requestInstall(t, f)
+		if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+			t.Fatalf("Run = %v, want the update undone", err)
+		}
+		if shown := wantUndone(t, f, "0.28.0", "0.29.0"); shown.Cause != want {
+			t.Errorf("shown %+v, want the cause %q", shown, want)
+		}
+	}
+}
+
+// The power fails while the first start changes the data, and after the boot the
+// next one finds no room.
+func TestARefusalAfterACutIsNotTheReason(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	starts := 0
+	f.healthy = func(version string) bool {
+		if version != "0.29.0" {
+			return true
+		}
+		update.NextStart()
+		if starts++; starts == 1 {
+			startWith(t, f, 1)
+			panic(powerCut{})
+		}
+		startWith(t, f, tooMuch)
+		return false
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = f.updater.Run(t.Context())
+	}()
+	f.updater.Running = afterCut(f, "0.28.0")
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) || strings.Contains(err.Error(), "MB more") {
+		t.Errorf("Run = %v, want the cut settled and no word about room", err)
+	}
+	if starts < 2 {
+		t.Error("the new release was not started after the cut")
+	}
+	if shown, found := f.updater.HeldBack(); found && (shown.Cause == update.CauseNoRoom || shown.Room != 0) {
+		t.Errorf("held back: %+v, want no wait for room", shown)
+	}
+}
+
+// startWith is a start of v0.29.0 that lets the data grow by grows, if it may.
+func startWith(t *testing.T, f *fixture, grows uint64) {
+	t.Helper()
+	err := f.updater.Product.CheckUndoRoom(f.dataDir, "v0.29.0", grows)
+	refused, ok := errors.AsType[*update.NoRoomError](err)
+	if ok != (grows == tooMuch) || !ok && err != nil {
+		t.Errorf("CheckUndoRoom = %v for %d bytes", err, grows)
+	}
+	if ok {
+		if err = update.RefuseForRoom(f.dataDir, "v0.29.0", refused); err != nil {
+			t.Error(err)
+		}
 	}
 }
 

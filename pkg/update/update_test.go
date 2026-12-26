@@ -145,6 +145,31 @@ type fixture struct {
 	databases []string
 }
 
+// ownPlace is where the updater keeps its folders for dataDir. That has to be the
+// folder the test made for it: another one is shared, with other tests and what they
+// left, and is not the test's to write in. It is another one for root when somebody
+// else owns a folder above, such as a home directory.
+func ownPlace(t *testing.T, dataDir string) string {
+	t.Helper()
+	place, err := update.WorkPlace(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(place)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(filepath.Dir(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Fatalf("the updater would work in %s, outside this test's folder: set TMPDIR to a folder below "+
+			"directories that only this account and root can change", place)
+	}
+	return place
+}
+
 func newFixture(t *testing.T, running, latest string) *fixture {
 	t.Helper()
 	// The command listens for an interrupt. What the first listener in a process sets
@@ -155,6 +180,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 	if err := os.Mkdir(dataDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
+	ownPlace(t, dataDir)
 	for name, body := range map[string]string{"installed": "v" + running, "widget.db": "results"} {
 		if err := os.WriteFile(filepath.Join(dataDir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)

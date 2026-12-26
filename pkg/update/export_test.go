@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -14,6 +15,12 @@ import (
 // TestDataDirTrust lets the black-box tests trust their own temporary
 // directory.
 var TestDataDirTrust = testDataDirTrust
+
+// WorkPlace is the directory the updater keeps its folders in.
+func WorkPlace(dataDir string) (string, error) { return workPlace(dataDir) }
+
+// NextStart makes what follows another start of the program.
+func NextStart() { thisStart = rand.Text() }
 
 // DiskFull reports whether err is a disk without room.
 func DiskFull(err error) bool { return diskFull(err) }

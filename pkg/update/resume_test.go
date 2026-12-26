@@ -202,7 +202,7 @@ func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrate
 func heldFiles(t *testing.T, f *fixture) (held []string) {
 	t.Helper()
 	err := filepath.WalkDir(filepath.Dir(f.dataDir), func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Name() == "held-room" {
+		if err == nil && strings.HasSuffix(entry.Name(), "held-room") {
 			held = append(held, path)
 		}
 		return err

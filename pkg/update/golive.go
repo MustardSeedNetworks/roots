@@ -114,7 +114,7 @@ func (u *Updater) restoreState(
 	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
 ) error {
 	// On a full disk not even the next mark can be written without it.
-	if err := letRoomGo(filepath.Dir(copied)); err != nil {
+	if err := errors.Join(letRoomGo(filepath.Dir(copied)), u.letDataRoomGo()); err != nil {
 		return err
 	}
 	u.step()
@@ -137,7 +137,7 @@ func (u *Updater) restoreState(
 	}
 	// A copy an older version took may still hold a kept entry.
 	if err := copyTree(copied, prepared, func(name string) bool {
-		return u.stays(name) || name == undoRoomName || name == noRoomName
+		return u.stays(name) || name == undoRoomName || name == noRoomName || name == roomAskedName
 	}, u.step); err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func (u *Updater) unmarkLive() error {
 		return err
 	}
 	defer data.Close()
-	for _, name := range []string{LiveName, undoRoomName, noRoomName} {
+	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName} {
 		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
 			err = errors.Join(err, gone)
 		}
