@@ -69,7 +69,7 @@ const neverStarted = 1077
 
 // shouldRun is whether a service has to run after an upgrade. One that somebody
 // stopped stays stopped, also one that starts with the computer. But one whose
-// state cannot be read, that the product's own update has stopped for this, that
+// state cannot be read, that an upgrade has stopped for this, that
 // ended with an error, or that waits for its delayed start would run by now. A failed
 // upgrade that left the service stopped made a new one, so leftStopped says that.
 func shouldRun(readable, stopped, updating, leftStopped bool, exitCode uint32, start startType) bool {
@@ -124,10 +124,22 @@ type host interface {
 	// stop returns when the service has stopped, and ends one that does not. It may
 	// leave that one disabled, so that Windows does not start it again.
 	stop() error
+	// stopForUpgrade is stop for a service that Windows must not start again until its
+	// start type is set. It may leave it disabled for that, which service does not show.
+	stopForUpgrade(out io.Writer) error
+	// heldOff is whether an upgrade has left it so.
+	heldOff() (bool, error)
+	// tidyHeldOff forgets that if somebody has set the start type since.
+	tidyHeldOff() error
+	// dropHeldOff forgets it, for a service that is removed.
+	dropHeldOff() error
 }
 
 // keep notes the older service's state and stops it, before anything is removed.
 func keep(h host, out io.Writer) error {
+	if err := h.tidyHeldOff(); err != nil {
+		return err
+	}
 	n, now, err := read(h)
 	if err != nil {
 		return err
@@ -149,7 +161,14 @@ func keep(h host, out io.Writer) error {
 	if now == nil {
 		return nil
 	}
-	if err = h.stop(); err != nil {
+	held, err := h.heldOff()
+	if err != nil {
+		return err
+	}
+	if held {
+		_, _ = fmt.Fprintln(out, "An upgrade has already disabled the service. It gets its start type back at the end")
+	}
+	if err = h.stopForUpgrade(out); err != nil {
 		return fmt.Errorf("stop the service: %w", err)
 	}
 	return nil
@@ -392,7 +411,9 @@ func forget(h host, out io.Writer) error {
 }
 
 // discard is for the removal of the product.
-func discard(h host, _ io.Writer) error { return errors.Join(h.dropStopped(), h.dropNotes()) }
+func discard(h host, _ io.Writer) error {
+	return errors.Join(h.dropStopped(), h.dropHeldOff(), h.dropNotes())
+}
 
 func read(h host) (n *notes, now *serviceState, err error) {
 	if n, err = h.readNotes(); err != nil {

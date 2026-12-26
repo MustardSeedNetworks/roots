@@ -43,6 +43,10 @@ type computer struct {
 	// started, also of one that an installer has just made.
 	neverRan    bool
 	leftStopped bool
+	// held is the start type of a service that an upgrade has disabled.
+	held *startType
+	// restarts is a restart that Windows has planned for later than an upgrade waits.
+	restarts bool
 	// broken are the methods that fail. cutAt ends everything before a step, as a
 	// power cut does.
 	broken []string
@@ -94,6 +98,9 @@ func (c *computer) service() (*serviceState, error) {
 		return nil, nil
 	}
 	s := *c.svc
+	if c.held != nil && s.Start == startDisabled {
+		s.Start, s.Running = *c.held, true
+	}
 	if !s.Running && c.neverRan {
 		s.Running = shouldRun(true, true, false, c.leftStopped, neverStarted, s.Start)
 	}
@@ -115,7 +122,7 @@ func (c *computer) setStart(s startType) error {
 	if err := c.broke("start type after the start"); err != nil && c.older && c.svc.Running {
 		return err
 	}
-	c.svc.Start = s
+	c.svc.Start, c.held = s, nil
 	if s != startAuto {
 		c.delays = false
 		c.svc.Settings = maps.Clone(c.svc.Settings)
@@ -146,7 +153,7 @@ func (c *computer) start() error {
 
 func (c *computer) stop() error {
 	if slices.Contains(c.broken, "hangs") { // it is ended, and disabled for that
-		c.svc.Start = startDisabled
+		c.disable()
 	}
 	if err := c.broke("stop"); err != nil {
 		return err
@@ -154,6 +161,30 @@ func (c *computer) stop() error {
 	c.svc.Running = false
 	return nil
 }
+
+func (c *computer) stopForUpgrade(io.Writer) error {
+	if c.restarts {
+		c.disable()
+		if c.cutAt == "disabled" {
+			c.cutAt = ""
+			c.svc.Running, c.neverRan, c.leftStopped = false, true, false
+			panic(cutOff{})
+		}
+	}
+	return c.stop()
+}
+
+func (c *computer) disable() {
+	if start := c.svc.Start; start != startDisabled {
+		c.svc.Start, c.held = startDisabled, &start
+	}
+}
+
+func (c *computer) heldOff() (bool, error) { return c.held != nil, nil }
+
+func (c *computer) tidyHeldOff() error { return nil }
+
+func (c *computer) dropHeldOff() error { c.held = nil; return nil }
 
 type cutOff struct{}
 
@@ -247,6 +278,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		cut(s.name, undos)
 		err := errBroken
 		if s.name != failAt {
+			c.suspended = undos // should the step itself be cut off
 			err = s.do()
 		}
 		undos = slices.Insert(undos, 0, undoing{s.name, s.undo})
@@ -281,6 +313,8 @@ type try struct {
 	resumed bool
 	// same is a run of the package that is installed already.
 	same bool
+	// restarts is a service that Windows will start again after a failure.
+	restarts bool
 }
 
 func restart(c *computer) {
@@ -400,6 +434,19 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 		{row: "delayed, after F5", before: withDelay(startAuto), tries: []try{{failAt: "start", broken: []string{"apply in undo"}}, {failAt: "start"}},
 			older: true, after: withDelay(startAuto)},
 		{row: "delayed, C5", before: withDelay(startDisabled), tries: []try{{cutAt: "end"}, good}, after: withDelay(startDisabled)},
+		{row: "disabled for it", before: auto, tries: []try{{restarts: true}}, after: auto},
+		{row: "disabled for it, manual", before: was(startManual, true), tries: []try{{restarts: true}}, after: was(startManual, true)},
+		{row: "disabled for it, delayed", before: withDelay(startAuto), tries: []try{{restarts: true}}, after: withDelay(startAuto)},
+		{row: "disabled for it, disabled before", before: was(startDisabled, true), tries: []try{{restarts: true}}, after: was(startDisabled, true)},
+		{row: "disabled for it, failed", before: was(startManual, true), tries: []try{{restarts: true, failAt: "remove"}}, older: true, after: was(startManual, true)},
+		{row: "disabled for it, failed late", before: auto, tries: []try{{restarts: true, failAt: "end"}}, older: true, after: auto},
+		{row: "disabled for it, cut off", before: was(startManual, true), tries: []try{{restarts: true, cutAt: "disabled"}, good}, after: was(startManual, true)},
+		{row: "disabled for it, cut off, delayed", before: withDelay(startAuto), tries: []try{{restarts: true, cutAt: "disabled"}, good}, after: withDelay(startAuto)},
+		{row: "disabled for it, cut off before the removal", before: auto, tries: []try{{restarts: true, cutAt: "remove"}, good}, after: auto},
+		{row: "disabled for it, cut off, failed", before: was(startManual, true), tries: []try{{restarts: true, cutAt: "remove"}, {failAt: "end"}}, older: true,
+			after: was(startManual, true)},
+		{row: "disabled for it, cut off, disabled before", before: was(startDisabled, true), tries: []try{{restarts: true, cutAt: "remove"}, good},
+			after: was(startDisabled, true)},
 		{row: "cut off twice", before: off, tries: []try{{cutAt: "settle"}, {cutAt: "settle", before: restart}, {before: restart}}, after: off},
 		{row: "cut off, then cut off again after the removal", before: was(startManual, true),
 			tries: []try{{cutAt: "create"}, {cutAt: "write"}, good}, after: was(startManual, true)},
@@ -411,7 +458,7 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 				if one.before != nil {
 					one.before(c)
 				}
-				c.broken, c.cutAt, c.resumed, c.same = one.broken, one.cutAt, one.resumed, one.same
+				c.broken, c.cutAt, c.resumed, c.same, c.restarts = one.broken, one.cutAt, one.resumed, one.same, one.restarts
 				c.upgrade(one.failAt)
 				if c.cutAt != "" {
 					t.Fatalf("never came to %q", c.cutAt)
@@ -430,6 +477,9 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 			case test.kept != "" && (c.kept == nil || c.kept.Stage != test.kept || !c.kept.Settings.equal(test.before.Settings) ||
 				c.kept.Start != test.before.Start || c.kept.Running != test.before.Running):
 				t.Errorf("notes = %+v, want what was noted first", c.kept)
+			}
+			if c.held != nil {
+				t.Errorf("the service still counts as disabled by an upgrade, from start type %d", *c.held)
 			}
 			if c.bare && !test.mayBare {
 				t.Error("the older version ran without its settings")
@@ -520,9 +570,10 @@ func TestF5SaysWhatToDo(t *testing.T) {
 }
 
 func TestU1TheRemovalDiscardsTheNotes(t *testing.T) {
-	c := &computer{kept: &notes{Stage: stageNoted}}
+	manual := startManual
+	c := &computer{kept: &notes{Stage: stageNoted}, held: &manual}
 	for range 2 {
-		if err := discard(c, io.Discard); err != nil || c.kept != nil {
+		if err := discard(c, io.Discard); err != nil || c.kept != nil || c.held != nil {
 			t.Errorf("discard = %v, notes %+v", err, c.kept)
 		}
 	}
