@@ -31,7 +31,7 @@ export interface BreadcrumbsProps {
 }
 
 const linkClass =
-  'inline-flex min-h-6 items-center rounded text-text-muted hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary';
+  'block min-h-6 leading-6 rounded text-text-muted hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary';
 
 function defaultLink({ href, className, children }: BreadcrumbLinkProps): ReactNode {
   return (

@@ -221,9 +221,8 @@ if (!sharedClasses().has('heading-1') || !sharedClasses().has('panel')) throw ne
     const code = readFileSync(join(installed, file), 'utf8');
     return /from "react(?:\/jsx-runtime)?"/.test(code) && !code.includes('react/compiler-runtime');
   });
-  // ErrorBoundary's class is left alone by design, but its fallback component
-  // compiles, so the file ships compiled too.
-  assert.deepEqual(uncompiled, []);
+  // The compiler leaves classes alone, and ErrorBoundary is only a class.
+  assert.deepEqual(uncompiled, ['ErrorBoundary.js']);
   execFileSync(
     process.execPath,
     [

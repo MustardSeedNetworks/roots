@@ -56,7 +56,7 @@ describe('long text', () => {
     );
     const row = screen.getByRole('button').closest('.flex-wrap');
     expect(row?.contains(screen.getByText(LONG))).toBe(true);
-    expect(row?.firstElementChild?.className).toContain('basis-48');
+    expect(row?.firstElementChild?.className).toContain('basis-64');
   });
 
   it('StatusRollup breaks a long figure instead of clipping it', () => {

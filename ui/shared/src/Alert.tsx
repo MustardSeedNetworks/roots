@@ -99,10 +99,10 @@ export function Alert({
       )}
     >
       <Icon className={cx('mt-0.5 h-4 w-4 shrink-0', icon)} aria-hidden="true" />
-      {/* The action sits beside the message while the message keeps 12rem, and
+      {/* The action sits beside the message while the message keeps 16rem, and
           under it on a phone. */}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 grow basis-48 break-words">
+        <div className="min-w-0 grow basis-64 break-words">
           {title ? <p className="font-semibold">{title}</p> : null}
           <div className="text-text-secondary">{children}</div>
         </div>
