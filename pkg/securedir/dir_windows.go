@@ -846,7 +846,7 @@ func notAFile(dir windows.Handle, name, path string, openErr error) error {
 	case info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
 		return fmt.Errorf("%w: %s", ErrReparsePoint, path)
 	case info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
-		return fmt.Errorf("securedir: %s is a directory", path)
+		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafeAccess, path)
 	}
 	return fmt.Errorf("securedir: open %s: %w", path, openErr)
 }

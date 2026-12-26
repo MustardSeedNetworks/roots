@@ -431,6 +431,15 @@ func TestOpenFile(t *testing.T) {
 			t.Fatalf("OpenFile = %v; want fs.ErrNotExist", err)
 		}
 	})
+
+	t.Run("directory", func(t *testing.T) {
+		if err := os.Mkdir(filepath.Join(dir, "directory"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := securedir.OpenFile(filepath.Join(dir, "directory"), os.O_RDONLY, opts); !errors.Is(err, securedir.ErrUnsafeAccess) {
+			t.Fatalf("OpenFile = %v; want ErrUnsafeAccess", err)
+		}
+	})
 }
 
 func TestOpenFileRefusesAHardLinkAndDoesNotTruncateIt(t *testing.T) {

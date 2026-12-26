@@ -265,8 +265,8 @@ func TestReplaceFileReplacesOnlyARegularFile(t *testing.T) {
 	if err := securedir.ReplaceFile("link", nil, put("new")); !errors.Is(err, securedir.ErrReparsePoint) {
 		t.Errorf("ReplaceFile on a link = %v, want ErrReparsePoint", err)
 	}
-	if err := securedir.ReplaceFile("dir", nil, put("new")); err == nil {
-		t.Error("ReplaceFile replaced a directory")
+	if err := securedir.ReplaceFile("dir", nil, put("new")); !errors.Is(err, securedir.ErrUnsafeAccess) {
+		t.Errorf("ReplaceFile on a directory = %v, want ErrUnsafeAccess", err)
 	}
 	if got, err := os.ReadFile("target"); err != nil || string(got) != "kept" {
 		t.Errorf("the link's target = %q, %v", got, err)

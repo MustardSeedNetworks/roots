@@ -474,6 +474,12 @@ func TestOpenFile(t *testing.T) {
 	makeJunction(t, filepath.Join(dir, "swapped"), target)
 	_, err = OpenFile(filepath.Join(dir, "swapped"), os.O_RDONLY, userOpts(t))
 	expectErr(t, err, ErrReparsePoint)
+
+	if err = os.Mkdir(filepath.Join(dir, "directory"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = OpenFile(filepath.Join(dir, "directory"), os.O_RDONLY, userOpts(t))
+	expectErr(t, err, ErrUnsafeAccess)
 }
 
 func TestVerifyRefusesAnUntrustedParentOwner(t *testing.T) {
