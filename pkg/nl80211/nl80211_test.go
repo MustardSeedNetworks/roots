@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -214,13 +215,19 @@ func TestInterfaceStation(t *testing.T) {
 	}
 }
 
-func notification(t testing.TB, cmd uint8, ifindex uint32) genetlink.Message {
+func notification(t testing.TB, cmd uint8, ifindex uint32, freqs ...uint32) genetlink.Message {
 	t.Helper()
 	return genetlink.Message{
 		Header: genetlink.Header{Command: cmd},
 		Data: encode(t, func(ae *netlink.AttributeEncoder) {
 			ae.Uint32(attrWiphy, 0)
 			ae.Uint32(attrIfindex, ifindex)
+			ae.Nested(attrScanFreqs, func(list *netlink.AttributeEncoder) error {
+				for i, mhz := range freqs {
+					list.Uint32(uint16(i), mhz)
+				}
+				return nil
+			})
 		}),
 	}
 }
@@ -230,12 +237,28 @@ func TestScanDone(t *testing.T) {
 		name     string
 		msg      genetlink.Message
 		wantDone bool
+		want     []uint32
 		wantErr  error
 	}{
 		{name: "results for this interface", msg: notification(t, cmdNewScanResults, 4), wantDone: true},
 		{name: "aborted on this interface", msg: notification(t, cmdScanAborted, 4), wantDone: true, wantErr: ErrScanAborted},
 		{name: "results for another interface", msg: notification(t, cmdNewScanResults, 5)},
 		{name: "trigger echo", msg: notification(t, cmdTriggerScan, 4)},
+		{name: "channels", msg: notification(t, cmdNewScanResults, 4, 2412, 6975), wantDone: true, want: []uint32{2412, 6975}},
+		{
+			name: "wrongly sized channel",
+			msg: genetlink.Message{
+				Header: genetlink.Header{Command: cmdNewScanResults},
+				Data: encode(t, func(ae *netlink.AttributeEncoder) {
+					ae.Uint32(attrIfindex, 4)
+					ae.Nested(attrScanFreqs, func(list *netlink.AttributeEncoder) error {
+						list.Uint16(0, 2412)
+						return nil
+					})
+				}),
+			},
+			wantErr: errAny,
+		},
 		{
 			name:    "truncated",
 			msg:     genetlink.Message{Header: genetlink.Header{Command: cmdNewScanResults}, Data: []byte{9}},
@@ -252,7 +275,10 @@ func TestScanDone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			done, err := scanDone(tt.msg, 4)
+			freqs, done, err := scanDone(tt.msg, 4)
+			if !slices.Equal(freqs, tt.want) {
+				t.Errorf("channels = %v, want %v", freqs, tt.want)
+			}
 			if done != tt.wantDone {
 				t.Errorf("done = %v, want %v", done, tt.wantDone)
 			}
@@ -342,10 +368,10 @@ func FuzzParseInterface(f *testing.F) {
 }
 
 func FuzzScanDone(f *testing.F) {
-	f.Add(uint8(cmdNewScanResults), notification(f, cmdNewScanResults, 4).Data)
+	f.Add(uint8(cmdNewScanResults), notification(f, cmdNewScanResults, 4, 2412).Data)
 	f.Add(uint8(cmdScanAborted), []byte{8, 0, 3, 0, 4, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, cmd uint8, data []byte) {
-		done, err := scanDone(genetlink.Message{Header: genetlink.Header{Command: cmd}, Data: data}, 4)
+		_, done, err := scanDone(genetlink.Message{Header: genetlink.Header{Command: cmd}, Data: data}, 4)
 		if done && err != nil && !errors.Is(err, ErrScanAborted) {
 			t.Fatalf("done with a decode error: %v", err)
 		}

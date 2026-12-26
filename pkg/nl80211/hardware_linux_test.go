@@ -43,9 +43,12 @@ func TestHardwareScan(t *testing.T) {
 	ifi := findInterface(ctx, t, c, name)
 
 	start := time.Now()
-	switch err := c.TriggerScan(ctx, ifi.Index); {
-	case err == nil:
-		t.Logf("triggered scan finished in %s", time.Since(start).Round(time.Millisecond))
+	switch freqs, err := c.TriggerScan(ctx, ifi.Index); {
+	case err == nil || errors.Is(err, ErrOtherScan):
+		t.Logf("scan finished in %s (%v) on %v", time.Since(start).Round(time.Millisecond), err, freqs)
+		if len(freqs) == 0 {
+			t.Error("the kernel names no channel the scan covered")
+		}
 	case errors.Is(err, os.ErrPermission):
 		t.Logf("trigger refused without CAP_NET_ADMIN (%v); reading the last results", err)
 		if os.Getenv("NL80211_TEST_AWAIT") != "" {
@@ -95,10 +98,11 @@ func awaitOtherScan(ctx context.Context, t *testing.T, c *Client, ifindex uint32
 	}
 	defer func() { _ = listener.Close() }()
 	start := time.Now()
-	if err := waitForScan(ctx, listener, ifindex); err != nil {
+	freqs, err := waitForScan(ctx, listener, ifindex)
+	if err != nil {
 		t.Fatalf("waitForScan: %v", err)
 	}
-	t.Logf("another process's scan finished after %s", time.Since(start).Round(time.Millisecond))
+	t.Logf("another process's scan finished after %s on %v", time.Since(start).Round(time.Millisecond), freqs)
 }
 
 func findInterface(ctx context.Context, t *testing.T, c *Client, name string) Interface {

@@ -105,18 +105,21 @@ func (c *Client) Interfaces(ctx context.Context) ([]Interface, error) {
 }
 
 // TriggerScan starts an active scan on interface ifindex, probing with the
-// wildcard SSID, and waits for the kernel to report it finished. It returns
-// [ErrScanAborted] if the kernel abandoned the scan.
+// wildcard SSID, and waits for the kernel to report it finished. It returns the
+// channels the scan covered, in MHz, or none if the kernel does not say: an access
+// point on any other channel can be there without an entry in [Client.ScanResults],
+// or with one from an earlier scan. It returns [ErrScanAborted] if the kernel
+// abandoned the scan.
 //
 // Triggering needs CAP_NET_ADMIN; without it the error satisfies
 // errors.Is(err, os.ErrPermission). Reading the kernel's last results with
 // [Client.ScanResults] does not, so whether to fall back to them is the
-// caller's choice. If another process's scan is already running, TriggerScan
-// waits for that one instead.
+// caller's choice. If another program's scan is already running, TriggerScan waits
+// for that one and returns its channels with [ErrOtherScan].
 //
 // The wait ends at the context's deadline, or after 30 seconds if that comes
 // first.
-func (c *Client) TriggerScan(ctx context.Context, ifindex uint32) error {
+func (c *Client) TriggerScan(ctx context.Context, ifindex uint32) ([]uint32, error) {
 	// Subscribed before triggering, so a scan over cached channels cannot
 	// finish before anyone is listening. On its own socket: notifications
 	// carry sequence number 0, and joined to the command socket they would
@@ -124,7 +127,7 @@ func (c *Client) TriggerScan(ctx context.Context, ifindex uint32) error {
 	// mismatched reply.
 	listener, err := c.subscribe()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -138,14 +141,19 @@ func (c *Client) TriggerScan(ctx context.Context, ifindex uint32) error {
 	})
 	attrs, err := ae.Encode()
 	if err != nil {
-		return fmt.Errorf("nl80211: encode scan request: %w", err)
+		return nil, fmt.Errorf("nl80211: encode scan request: %w", err)
 	}
 
 	_, err = c.execute(ctx, cmdTriggerScan, attrs, netlink.Acknowledge)
-	if err != nil && !errors.Is(err, syscall.EBUSY) {
-		return fmt.Errorf("nl80211: trigger scan on interface %d: %w", ifindex, err)
+	other := errors.Is(err, syscall.EBUSY)
+	if err != nil && !other {
+		return nil, fmt.Errorf("nl80211: trigger scan on interface %d: %w", ifindex, err)
 	}
-	return waitForScan(ctx, listener, ifindex)
+	freqs, err := waitForScan(ctx, listener, ifindex)
+	if err == nil && other {
+		err = ErrOtherScan
+	}
+	return freqs, err
 }
 
 // ScanResults dumps the kernel's BSS table for interface ifindex.
@@ -214,15 +222,15 @@ func (c *Client) subscribe() (genlConn, error) {
 }
 
 // waitForScan reads the scan group until interface ifindex's scan finishes
-// or aborts.
-func waitForScan(ctx context.Context, listener genlConn, ifindex uint32) error {
+// or aborts, and returns the channels it covered.
+func waitForScan(ctx context.Context, listener genlConn, ifindex uint32) ([]uint32, error) {
 	deadline := time.Now().Add(maxScanWait)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
 	stop, err := bind(ctx, listener, deadline)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer stop()
 
@@ -230,16 +238,16 @@ func waitForScan(ctx context.Context, listener genlConn, ifindex uint32) error {
 		msgs, _, err := listener.Receive()
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
+				return nil, ctxErr
 			}
 			if errors.Is(err, os.ErrDeadlineExceeded) {
-				return fmt.Errorf("nl80211: scan on interface %d did not finish in time: %w", ifindex, err)
+				return nil, fmt.Errorf("nl80211: scan on interface %d did not finish in time: %w", ifindex, err)
 			}
-			return fmt.Errorf("nl80211: await scan results: %w", err)
+			return nil, fmt.Errorf("nl80211: await scan results: %w", err)
 		}
 		for _, m := range msgs {
-			if done, err := scanDone(m, ifindex); done || err != nil {
-				return err
+			if freqs, done, err := scanDone(m, ifindex); done || err != nil {
+				return freqs, err
 			}
 		}
 	}
