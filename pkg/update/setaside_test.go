@@ -205,16 +205,40 @@ func TestAReleaseInstalledDuringAnUndoingLosesNothing(t *testing.T) {
 	}
 }
 
+// setAsideEarlier has data of an earlier update set aside.
+func (f *fixture) setAsideEarlier(t *testing.T) string {
+	t.Helper()
+	older := filepath.Join(filepath.Dir(f.dataDir), replacedData)
+	if err := errors.Join(update.MakePrivateDir(older, f.updater.DataDirTrust), os.Mkdir(filepath.Join(older, "data"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(older, "data", "widget.db"), "from an earlier update")
+	return older
+}
+
+// assertOneIsWhole fails if a cut after step left neither the earlier data nor all of the
+// newer that takes its place.
+func (f *fixture) assertOneIsWhole(t *testing.T, step int) {
+	t.Helper()
+	older := filepath.Join(filepath.Dir(f.dataDir), replacedData)
+	if b, err := os.ReadFile(filepath.Join(older, "data", "widget.db")); err == nil && string(b) == "from an earlier update" {
+		return
+	}
+	for _, place := range []string{older, older + ".new"} {
+		_, notAbout := os.Lstat(filepath.Join(place, "about.json"))
+		if copies, _ := filepath.Glob(filepath.Join(place, "*", "widget.db")); notAbout == nil && len(copies) != 0 {
+			return
+		}
+	}
+	t.Errorf("cut after step %d: neither the earlier data nor the newer are whole", step)
+}
+
 // The power can fail while the replaced data is set aside. It is there after the
 // next run, and there is never more than the newest.
 func TestReplacedDataIsSetAsideOnce(t *testing.T) {
 	for steps := 1; ; steps++ {
 		f := failingUpdate(t)
-		older := filepath.Join(filepath.Dir(f.dataDir), replacedData)
-		if err := errors.Join(update.MakePrivateDir(older, f.updater.DataDirTrust), os.Mkdir(filepath.Join(older, "data"), 0o700)); err != nil {
-			t.Fatal(err)
-		}
-		writeFile(t, filepath.Join(older, "data", "widget.db"), "from an earlier update")
+		older := f.setAsideEarlier(t)
 		failing := f.healthy
 		f.healthy = func(version string) bool {
 			if version == "0.29.0" {
@@ -232,6 +256,7 @@ func TestReplacedDataIsSetAsideOnce(t *testing.T) {
 		f.updater.Method = stepped
 		cut := cutAt(t, f.updater, stepped.step)
 		f.updater.Method = f.method
+		f.assertOneIsWhole(t, steps)
 		if cut {
 			f.updater.Running = afterCut(f, "0.28.0")
 			f.updater.Source = fakeSource{latest: "v" + f.updater.Running}
@@ -820,7 +845,10 @@ func TestACutWhileTheCopyFromBeforeMoves(t *testing.T) {
 				for steps := 1; ; steps++ {
 					f := changedAndCut(t, &changed)
 					f.installByHand(t, "0.28.0", "changed by 0.29.0")
-					if !f.cutAfter(t, steps) {
+					f.setAsideEarlier(t)
+					cut := f.cutAfter(t, steps)
+					f.assertOneIsWhole(t, steps)
+					if !cut {
 						break
 					}
 					if !f.unfinished() {
