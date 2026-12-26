@@ -66,6 +66,8 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, dir s
 	var err error
 	if dir != kept {
 		u.forget(ctx, undoneFile)
+		_, err = u.held()
+		u.asideUnusable(ctx, holdName, err)
 		err = u.moveToPoint(dir, point)
 	}
 	u.tellUndone(ctx)
@@ -119,6 +121,9 @@ func (u *Updater) moveToPoint(work string, point RollbackPoint) error {
 	}
 	u.step()
 	if err = u.damageIn(u.rollbackDir()); err != nil {
+		return err
+	}
+	if err = u.keepUnread(work); err != nil {
 		return err
 	}
 	if err = os.RemoveAll(u.rollbackDir()); err != nil {

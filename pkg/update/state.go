@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -90,7 +91,7 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 				copyErr = dst.Symlink(link, name)
 			}
 		case mode.IsRegular():
-			if copyErr = copyFile(src, dst, name, mode.Perm()); errors.Is(copyErr, errNotRegular) {
+			if copyErr = copyFile(src, dst, name, mode.Perm()); errors.Is(copyErr, regularfile.ErrNot) {
 				return nil // as below; it took the file's place since the listing
 			}
 		default:
@@ -191,7 +192,7 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	}
 	defer in.Close()
 	if info, statErr := in.Stat(); statErr != nil || !info.Mode().IsRegular() {
-		return cmp.Or(statErr, errNotRegular)
+		return cmp.Or(statErr, regularfile.ErrNot)
 	}
 	out, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {

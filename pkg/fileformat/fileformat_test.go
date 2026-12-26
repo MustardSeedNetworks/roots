@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 )
 
@@ -66,6 +67,36 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+// A kind of file from before the numbers keeps its first form.
+func TestAFirstFormatWithoutANumber(t *testing.T) {
+	t.Parallel()
+	first := fileformat.Format{Product: "Widget", Number: 1, FirstUnnumbered: true}
+	next := fileformat.Format{Product: "Widget", Number: 2, ReadableFrom: 1, Reads: 1, FirstUnnumbered: true}
+	for name, tc := range map[string]struct {
+		format fileformat.Format
+		raw    string
+		err    error
+	}{
+		"its own":                     {first, `{"name":"a"}`, nil},
+		"unknown field":               {first, `{"name":"a","color":"red"}`, fileformat.ErrUnreadable},
+		"later, still readable":       {first, `{"format":2,"readable_from":1,"name":"a","color":"red"}`, nil},
+		"later":                       {first, `{"format":2,"name":"a"}`, fileformat.ErrNewer},
+		"later, readable from later":  {first, `{"format":3,"readable_from":2,"name":"a"}`, fileformat.ErrNewer},
+		"later, without its number":   {first, `{"readable_from":2,"name":"a"}`, fileformat.ErrUnreadable},
+		"number in another case":      {first, `{"Format":2,"name":"a"}`, fileformat.ErrUnreadable},
+		"null for a number":           {first, `{"format":null,"name":"a"}`, fileformat.ErrUnreadable},
+		"null":                        {first, `null`, fileformat.ErrUnreadable},
+		"empty":                       {first, ``, fileformat.ErrUnreadable},
+		"the next release reads it":   {next, `{"name":"a"}`, nil},
+		"and one that no longer does": {fileformat.Format{Product: "Widget", Number: 2, FirstUnnumbered: true}, `{"name":"a"}`, fileformat.ErrUnreadable},
+	} {
+		var got settings
+		if err := tc.format.Decode([]byte(tc.raw), &got); !errors.Is(err, tc.err) || err == nil && got.Name != "a" {
+			t.Errorf("%s: Decode = %q, %v; want %v", name, got.Name, err, tc.err)
+		}
+	}
+}
+
 // The program's own mistake must not look like a file of a later version.
 func TestAnImpossibleFormatSaysNothingAboutTheFile(t *testing.T) {
 	t.Parallel()
@@ -89,6 +120,8 @@ func TestEncode(t *testing.T) {
 		"same number":        {fileformat.Format{Number: 2, ReadableFrom: 2}, settings{"a"}, `{"format":2,"name":"a"}`},
 		"readable by older":  {fileformat.Format{Number: 2, ReadableFrom: 1, Reads: 1}, settings{"a"}, `{"format":2,"readable_from":1,"name":"a"}`},
 		"another name":       {fileformat.Format{Number: 2, Field: "version"}, settings{"a"}, `{"version":2,"name":"a"}`},
+		"first, unnumbered":  {fileformat.Format{Number: 1, FirstUnnumbered: true}, settings{"a"}, `{"name":"a"}`},
+		"second after that":  {fileformat.Format{Number: 2, FirstUnnumbered: true}, settings{"a"}, `{"format":2,"name":"a"}`},
 		"no number":          {fileformat.Format{}, settings{"a"}, ""},
 		"readable by later":  {fileformat.Format{Number: 1, ReadableFrom: 2}, settings{"a"}, ""},
 		"not read back":      {fileformat.Format{Number: 2, ReadableFrom: 1}, settings{"a"}, ""},
@@ -139,6 +172,34 @@ func TestAnOlderReleaseSavesAFileItCanStillRead(t *testing.T) {
 	}
 	if raw := read(t, root, "a.json"); strings.Contains(raw, "red") || strings.Contains(raw, "readable_from") {
 		t.Errorf("the older release cannot keep what it does not know, but wrote %s", raw)
+	}
+}
+
+// Between keeping the old file and writing the new one there always is a file.
+func TestKeepBesideLeavesTheFile(t *testing.T) {
+	t.Parallel()
+	root := openDir(t)
+	if err := root.WriteFile("a.json", []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aside, err := fileformat.KeepBeside(root, "a.json", func(aside string, data []byte) error {
+		return atomicfile.WriteFileIn(root, aside, data, 0o600)
+	})
+	if err != nil || read(t, root, "a.json") != "damaged" {
+		t.Fatalf("KeepBeside = %q, %v; the file is %q", aside, err, read(t, root, "a.json"))
+	}
+	first, err := root.Lstat("a.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, statErr := root.Lstat(aside); statErr != nil || os.SameFile(first, second) {
+		t.Errorf("%s is a second name of the file, %v: no product starts on that", aside, statErr)
+	}
+	if err = atomicfile.WriteFileIn(root, "a.json", []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, aside); got != "damaged" || !strings.HasPrefix(aside, "a.json"+fileformat.UnreadMark) {
+		t.Errorf("%s = %q", aside, got)
 	}
 }
 

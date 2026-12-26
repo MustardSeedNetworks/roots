@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -32,6 +34,79 @@ func asService(t *testing.T, do func() error) error {
 		ended <- do()
 	}()
 	return <-ended
+}
+
+// root wrote the settings, and somebody then saves them in the browser. The service's
+// account may not be allowed to read that file.
+func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can be another account")
+	}
+	for name, tc := range map[string]struct {
+		mode    fs.FileMode
+		content string
+		kept    int
+	}{
+		"readable":   {0o644, "damaged", 1},
+		"unreadable": {0o600, "damaged", 0},
+		"too large":  {0o644, strings.Repeat("x", 1<<20+1), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			for dir := dataDir; dir != filepath.Clean(os.TempDir()); dir = filepath.Dir(dir) {
+				if err := chmod(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(dataDir, update.SettingsName)
+			writeFile(t, path, tc.content)
+			if err := errors.Join(os.Chown(dataDir, serviceAccount, serviceAccount), chmod(path, tc.mode)); err != nil {
+				t.Fatal(err)
+			}
+			if err := asService(t, func() error { return update.SaveSettings(dataDir, update.Settings{Mode: update.ModeOff}) }); err != nil {
+				t.Fatalf("SaveSettings = %v", err)
+			}
+			if settings, err := update.LoadSettings(dataDir); err != nil || settings.Mode != update.ModeOff {
+				t.Errorf("LoadSettings = %+v, %v", settings, err)
+			}
+			left := unread(t, dataDir)
+			if len(left) != tc.kept {
+				t.Errorf("kept %d files, want %d", len(left), tc.kept)
+			}
+			for aside, content := range left {
+				if content != tc.content {
+					t.Errorf("%s = %q", aside, content)
+				}
+			}
+		})
+	}
+}
+
+// The other way round, `update configure` with sudo: the service opens each file when it
+// starts, the kept one too.
+func TestServiceAccountCanReadWhatRootKept(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can be another account")
+	}
+	dataDir := t.TempDir()
+	for dir := dataDir; dir != filepath.Clean(os.TempDir()); dir = filepath.Dir(dir) {
+		if err := chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dataDir, update.SettingsName)
+	writeFile(t, path, "damaged")
+	err := errors.Join(os.Chown(dataDir, serviceAccount, serviceAccount), os.Chown(path, serviceAccount, serviceAccount),
+		update.SaveSettings(dataDir, update.Settings{Mode: update.ModeOff}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := unread(t, dataDir); len(left) != 1 {
+		t.Fatalf("kept %d files, want 1", len(left))
+	}
+	if err = asService(t, func() error { return securedir.Verify(dataDir, securedir.Options{}) }); err != nil {
+		t.Errorf("the service does not start: %v", err)
+	}
 }
 
 // root writes the mark, and the service has to be able to take it.

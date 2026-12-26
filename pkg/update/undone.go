@@ -9,10 +9,13 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 )
 
 // An automatic run would try a release that failed here again every night: a copy
@@ -136,7 +139,7 @@ func (u *Updater) readRecord(name string, v any) error {
 		return err
 	}
 	defer root.Close()
-	file, err := openRegular(root, name)
+	file, err := regularfile.Open(root, name)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", name, err)
 	}
@@ -148,23 +151,26 @@ func (u *Updater) readRecord(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	data, err := readOpened(file, maxFileBytes)
+	data, err := regularfile.ReadAll(file, maxFileBytes)
 	if err != nil {
 		return err
 	}
 	return decodeStrict(data, file.Name(), v)
 }
 
-// dropUnusable removes a record that is there and cannot be gone by, and logs it.
-func (u *Updater) dropUnusable(ctx context.Context, name string, err error) {
+// asideUnusable sets a record aside that is there and cannot be gone by, and logs it.
+func (u *Updater) asideUnusable(ctx context.Context, name string, err error) {
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		return
 	}
+	var aside string
 	if root, openErr := openPrivateDir(u.rollbackDir(), u.DataDirTrust); openErr == nil {
-		err = errors.Join(err, root.Remove(name), root.Close())
+		var asideErr error
+		aside, asideErr = fileformat.SetAside(root, name)
+		err = errors.Join(err, asideErr, root.Close())
 	}
 	u.log().WarnContext(ctx, "the record of an earlier update is ignored", "event", "update.record_ignored",
-		"record", name, "error", err)
+		"record", name, "kept_as", aside, "error", err)
 }
 
 // notItsFault reports an update that ended before its release was on.
@@ -181,9 +187,12 @@ func (u *Updater) holdUndone(ctx context.Context, version string, cause error) e
 		return nil // the record that it began stays, so begin holds it if this happens again
 	}
 	defer u.forget(ctx, begunFile)
-	if before, found := u.undone(); found && before.Version == version && errors.Is(cause, errUpdateCutShort) {
+	var before undoneRecord
+	err := u.readRecord(undoneFile, &before)
+	if err == nil && before.Version == version && errors.Is(cause, errUpdateCutShort) {
 		return nil
 	}
+	u.asideUnusable(ctx, undoneFile, err)
 	reason, now, why := cause.Error(), time.Now().UTC(), causeOf(cause)
 	undone := undoneRecord{UndoneUpdate: UndoneUpdate{
 		Version: version, At: now, Reason: strings.ToValidUTF8(reason[:min(len(reason), maxReason)], ""), Cause: why,
@@ -195,7 +204,7 @@ func (u *Updater) holdUndone(ctx context.Context, version string, cause error) e
 	case why != CauseStartLimit && why != CauseStartSilent:
 		undone.Until = now.Add(holdTime)
 	}
-	if err := u.record(undoneFile, undone); err != nil {
+	if err = u.record(undoneFile, undone); err != nil {
 		return err
 	}
 	u.step()
@@ -215,7 +224,7 @@ func (u *Updater) begin(ctx context.Context, version string) (takeBack func()) {
 	now := time.Now().UTC()
 	var held undoneRecord
 	err := u.readRecord(undoneFile, &held)
-	u.dropUnusable(ctx, undoneFile, err)
+	u.asideUnusable(ctx, undoneFile, err)
 	wasHeld := err == nil
 	again := wasHeld && held.Version == version
 	if again && !held.waitsForRoom() && held.shown(now).Held(now) {
@@ -223,7 +232,7 @@ func (u *Updater) begin(ctx context.Context, version string) (takeBack func()) {
 	}
 	var before begunUpdate
 	err = u.readRecord(begunFile, &before)
-	u.dropUnusable(ctx, begunFile, err)
+	u.asideUnusable(ctx, begunFile, err)
 	switch {
 	case again:
 		renewed := held
@@ -275,6 +284,25 @@ func (u *Updater) record(name string, v any) error {
 		return err
 	}
 	return errors.Join(atomicfile.WriteFileIn(root, name, append(data, '\n'), 0o600), root.Close())
+}
+
+// keepUnread moves the records that were set aside from the last rollback point to work,
+// which takes its place.
+func (u *Updater) keepUnread(work string) error {
+	entries, err := os.ReadDir(u.rollbackDir())
+	if err != nil {
+		return ignoreMissing(err)
+	}
+	for _, entry := range entries {
+		if !strings.Contains(entry.Name(), fileformat.UnreadMark) {
+			continue
+		}
+		if err = rename(filepath.Join(u.rollbackDir(), entry.Name()), filepath.Join(work, entry.Name())); err != nil {
+			return err
+		}
+		u.step()
+	}
+	return nil
 }
 
 // undoing is cause with its [Cause]. A run that only finishes the undoing does not
@@ -366,7 +394,12 @@ func (u *Updater) tellUndone(ctx context.Context) {
 // back, and of the one whose update was undone while that is held. The page then
 // shows what is on record, whatever became of its copy.
 func (u *Updater) checkHold(ctx context.Context, to string) error {
-	if u.held() == to {
+	held, err := u.held()
+	if err != nil {
+		u.tellUndone(ctx)
+		return fmt.Errorf("%w: every release is, since the record of the one that was rolled back cannot be read: %w", ErrHeld, err)
+	}
+	if held == to {
 		u.tellUndone(ctx)
 		return fmt.Errorf("%w: %s", ErrHeld, to)
 	}

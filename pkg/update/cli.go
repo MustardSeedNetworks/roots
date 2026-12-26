@@ -582,7 +582,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	}
 	held := ""
 	if u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); err == nil {
-		held = u.held()
+		held, _ = u.held() // one that cannot be read names no release
 	}
 	if c.unfinished() {
 		if err = c.sayUnfinished(); err != nil {

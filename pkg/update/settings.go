@@ -3,20 +3,21 @@
 package update
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 )
@@ -142,12 +143,31 @@ func LoadSettings(dataDir string) (Settings, error) {
 	return settings, nil
 }
 
-// SaveSettings replaces the update choice in dataDir atomically.
+// SaveSettings replaces the update choice in dataDir atomically. One that cannot be read
+// stays beside it, as update.json.unread-<time>. If that is not possible the log says so,
+// and the choice is saved all the same.
 func SaveSettings(dataDir string, settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
+	if _, err := LoadSettings(dataDir); err != nil {
+		keepUnreadSettings(dataDir)
+	}
 	return writeFile(dataDir, SettingsName, settings)
+}
+
+func keepUnreadSettings(dataDir string) {
+	root, err := OpenDataDir(dataDir)
+	if err == nil {
+		defer root.Close()
+		_, err = fileformat.KeepBeside(root, SettingsName, func(aside string, data []byte) error {
+			return writeIn(root, aside, data, fileMode)
+		})
+	}
+	if err != nil {
+		slog.Default().Warn("the update settings could not be read, and are replaced without a copy",
+			"event", "update.settings_not_kept", "error", err)
+	}
 }
 
 // SaveSetupChoice persists the operator's first-run update choice: on is
@@ -605,7 +625,7 @@ func readIn(root *os.Root, name string, v any) (bool, error) {
 
 // readCapped is readIn for a file of up to limit bytes.
 func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
-	data, err := readRegular(root, name, limit)
+	data, err := regularfile.Read(root, name, limit)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -615,64 +635,20 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	return true, decodeStrict(data, filepath.Join(root.Name(), name), v)
 }
 
+// records is the format of every file the updater writes for a later run, which can be
+// of another release. The first one has no number. A later release gives its files one,
+// and names 1 as readable for as long as this one can finish with them what it began:
+// after an update is undone or gone back on, nobody else can.
+//
+// This release does not keep what a later one added: where it writes such a file again,
+// that is gone. See [fileformat] for what must not be added that way.
+var records = fileformat.Format{Product: "the updater", Number: 1, FirstUnnumbered: true}
+
 func decodeStrict(data []byte, path string, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := records.Decode(data, v); err != nil {
 		return fmt.Errorf("%s is not valid: %w", path, err)
 	}
 	return nil
-}
-
-// readRegular is the content of the regular file name, of up to limit bytes.
-func readRegular(root *os.Root, name string, limit int64) ([]byte, error) {
-	file, err := openRegular(root, name)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
-	}
-	defer file.Close()
-	return readOpened(file, limit)
-}
-
-func readOpened(file *os.File, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", file.Name(), err)
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", file.Name(), limit)
-	}
-	return data, nil
-}
-
-// errNotRegular is something else where an update file belongs.
-var errNotRegular = errors.New("it is a link or not a regular file; remove it")
-
-// openRegular opens the regular file name in the opened data directory to read
-// it. The service's account owns the directory and root reads there too, so what
-// the name leads to is judged first: a pipe would hold up whoever opens it.
-func openRegular(root *os.Root, name string) (*os.File, error) {
-	listed, err := root.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !listed.Mode().IsRegular() {
-		return nil, errNotRegular
-	}
-	// Another file may have taken its place since, as writeFile does. So the open
-	// must not wait either, and what it gave is judged again.
-	file, err := root.OpenFile(name, os.O_RDONLY|openNonblock, 0)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := file.Stat()
-	if err == nil && !opened.Mode().IsRegular() {
-		err = errNotRegular
-	}
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	return file, nil
 }
 
 // writeFile replaces name in dataDir and gives it the data directory's owner.
