@@ -475,8 +475,11 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
-	if err = markDisposable(work, a); err == nil && u.down {
+	if u.down { // first: with a damaged mark, this is what says so
 		err = writeAsked(work, true)
+	}
+	if err == nil {
+		err = markDisposable(work, a)
 	}
 	if err != nil {
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust))
