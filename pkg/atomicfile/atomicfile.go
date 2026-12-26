@@ -74,6 +74,10 @@ func ReplaceIn(root *os.Root, name, scratch string, data []byte, perm os.FileMod
 	if err = fill(f, data, perm); err == nil && ready != nil {
 		err = ready()
 	}
+	if err == nil {
+		// Without it the rename can be durable while the bytes, or the owner, are not.
+		err = flush.File(f)
+	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("atomicfile: write %s: %w", name, err), f.Close(), root.Remove(scratch))
 	}
@@ -95,11 +99,7 @@ func fill(f *os.File, data []byte, perm os.FileMode) error {
 		return err
 	}
 	// The umask narrowed perm at create; the caller asked for perm.
-	if err := f.Chmod(perm); err != nil {
-		return err
-	}
-	// Without it the rename can be durable while the bytes are not.
-	return flush.File(f)
+	return f.Chmod(perm)
 }
 
 // syncDir makes the rename durable, except on Windows.
