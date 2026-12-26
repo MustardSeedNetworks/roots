@@ -72,10 +72,11 @@ func (u *Updater) goBack(ctx context.Context, log *slog.Logger, work, previous s
 }
 
 // startUnreplaced starts the service after an undoing that ended with err before it had
-// replaced the data. The installed release starts on them as it would at the next boot. If
-// they are the older release's by now, it brings them up to date like in an update. Who has
-// to make room or save something may need it for that. live is what [Updater.liveState] was
-// at the beginning. The release gets its mark back in any case, or it would refuse to start.
+// replaced the data. The installed release starts on them as it would at the next boot. Who
+// has to make room or save something may need it for that. live is what [Updater.liveState]
+// was at the beginning. If the data are another release's by now, the start is left to the
+// next run or the next boot, where the installed release brings them up to date. It gets its
+// mark back in any case, or it would refuse to start.
 func (u *Updater) startUnreplaced(ctx context.Context, live string, err error) error {
 	if u.mixed() {
 		return err
@@ -143,8 +144,11 @@ func (u *Updater) notKept(dir string, err error) error {
 	if sizeErr != nil || freeErr != nil {
 		return err
 	}
+	if free >= need {
+		return fmt.Errorf("%w. %s has enough room by now, so %s, or wait for the next run", err, u.place, u.Product.runUpdate())
+	}
 	// Only its words: why the attempt failed is something else.
-	room := &NoRoomError{Place: u.place, Need: need, Free: min(free, need)}
+	room := &NoRoomError{Place: u.place, Need: need, Free: free}
 	return fmt.Errorf("%w. %s. The undoing waits for that room. Then %s, or wait for the next run", err, room.Error(), u.Product.runUpdate())
 }
 

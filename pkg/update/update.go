@@ -647,8 +647,17 @@ func (u *Updater) startNowOrLater(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
+	return u.startLater(fmt.Errorf("start the service: %w", err))
+}
+
+// startLater has the next run start the service, which err kept this one from, unless it
+// was stopped before.
+func (u *Updater) startLater(err error) error {
+	if u.down || u.mixed() {
+		return err
+	}
 	_, markErr := u.stagingDir(attempt{Restart: true})
-	return errors.Join(fmt.Errorf("start the service: %w", err), markErr)
+	return errors.Join(err, markErr)
 }
 
 // stopAgain ends an undoing: a service that was down before stays down. The release

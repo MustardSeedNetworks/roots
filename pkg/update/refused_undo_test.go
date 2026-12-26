@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +38,7 @@ func TestARefusedUndoLeavesTheServiceRunning(t *testing.T) {
 			f.updater.Running = afterCut(f, "0.28.0")
 			f.healthy = func(version string) bool { return version != "0.29.0" }
 			f.method.calls = nil
+			update.SetFreeSpace(f.updater, 1<<20)
 			_, err := f.updater.Run(t.Context())
 			f.assertWentBack(t, err, false)
 			if last := f.method.calls[len(f.method.calls)-1]; (last == "stop") != down {
@@ -46,6 +48,11 @@ func TestARefusedUndoLeavesTheServiceRunning(t *testing.T) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("Run = %v, want it to say %q", err, want)
 				}
+			}
+			update.SetFreeSpace(f.updater, 1<<40)
+			_, err = f.updater.Run(t.Context())
+			if f.assertWentBack(t, err, false); strings.Contains(err.Error(), "free at least") || !strings.Contains(err.Error(), "has enough room by now") {
+				t.Errorf("Run = %v, want it to ask for no more room when there is enough", err)
 			}
 			update.SetFault(f.updater, nil)
 			_, err = f.updater.Run(t.Context())
@@ -74,6 +81,39 @@ func TestARefusedUndoGivesTheMarkBack(t *testing.T) {
 	}
 	if last := f.method.calls[len(f.method.calls)-1]; last != "start" {
 		t.Errorf("calls = %v, want the service started", f.method.calls)
+	}
+}
+
+// A rollback that replaced nothing starts the service again, but not a release that would
+// refuse to start because its mark did not come back. The next run then does it.
+func TestARefusedRollbackDoesNotStartWhatWouldRefuse(t *testing.T) {
+	f := updated(t)
+	requestRollback(t, f.dataDir)
+	inTheWay := filepath.Join(f.dataDir, answeredFile)
+	update.SetFault(f.updater, func(path string) error {
+		if filepath.Base(path) != "current" {
+			return nil
+		}
+		if err := os.Mkdir(inTheWay, 0o700); err != nil {
+			return err
+		}
+		return syscall.EIO
+	})
+	f.method.calls = nil
+	_, err := f.updater.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "the service stays stopped") {
+		t.Errorf("Run = %v, want it to say that the service stays stopped", err)
+	}
+	if last := f.method.calls[len(f.method.calls)-1]; last != "stop" {
+		t.Errorf("calls = %v, want the service left stopped", f.method.calls)
+	}
+	if err = os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	update.SetFault(f.updater, nil)
+	_, err = f.updater.Run(t.Context())
+	if last := f.method.calls[len(f.method.calls)-1]; last == "stop" || update.CheckState(f.updater.Product, f.dataDir) != nil {
+		t.Errorf("calls = %v, marks = %v; %v", f.method.calls, f.marks(t), err)
 	}
 }
 
