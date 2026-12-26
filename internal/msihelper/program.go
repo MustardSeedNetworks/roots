@@ -19,7 +19,7 @@ import (
 type system interface {
 	// versions are those of the packages with that upgrade code that are installed
 	// for the whole computer. With an error they are those that could be read.
-	versions(upgradeCode string) ([]string, error)
+	versions(upgradeCode string) ([]entry, error)
 	// serviceProgram is the program that the service runs, and "" without a service.
 	serviceProgram() (string, error)
 	taskExists(name string) (bool, error)

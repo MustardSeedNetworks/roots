@@ -41,7 +41,7 @@ type fakeSystem struct {
 	held     bool   // whether the program's file is, until one is ended
 	busy     int    // how often a file is still in use
 	events   []string
-	others   []string // the versions that are installed
+	others   []entry // the versions that are installed
 	broken   string
 }
 
@@ -74,7 +74,7 @@ func (f *fakeSystem) isUpdate(p process) (bool, error) {
 	return p.id == f.updating, nil
 }
 
-func (f *fakeSystem) versions(string) ([]string, error) { return f.others, f.fails("versions") }
+func (f *fakeSystem) versions(string) ([]entry, error) { return f.others, f.fails("versions") }
 
 func (f *fakeSystem) isStarted(string) bool { return f.held }
 

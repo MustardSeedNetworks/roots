@@ -67,7 +67,7 @@ func TestDecode(t *testing.T) {
 
 func TestMainRefusesWhatIsNoStep(t *testing.T) {
 	product := encode(encoded(t, widget))
-	for _, args := range [][]string{nil, {"Place", "elsewhere"}, {`C:\Windows`}, {""}} {
+	for _, args := range [][]string{nil, {"Place", "elsewhere"}, {"CheckUndone"}, {`C:\Windows`}, {""}} {
 		var out strings.Builder
 		if code := Main(product, args, &out); code != 1 || !strings.Contains(out.String(), "step") {
 			t.Errorf("Main(%q) = %d, %q", args, code, out.String())

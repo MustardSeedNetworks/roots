@@ -3,11 +3,12 @@
 // Package msihelper is the small program inside a product's Windows installer
 // package that does what the package cannot say in tables. It runs as SYSTEM.
 //
-// The package starts it for one step at a time and passes the name of the step,
-// nothing else: what the product is called and where its things are was fixed
-// when the program was built. After an install that was cut off, Windows runs the
-// steps again from the beginning, and those that clean up more than once. So
-// every step can be repeated, and can find the work of an earlier try half done.
+// The package starts it for one step at a time and passes the name of the step, and to
+// two of them the product codes that Windows found. It passes nothing else: what the
+// product is called and where its things are was fixed when the program was built.
+// After an install that was cut off, Windows runs the steps again from the beginning,
+// and those that clean up more than once. So every step can be repeated, and can find
+// the work of an earlier try half done.
 package msihelper
 
 import (
@@ -89,8 +90,6 @@ var steps = map[string]step{
 	"Report": report,
 
 	"FinishInstall": inSetup(finishInstall),
-	"CheckVersions": inSetup(checkVersions),
-	"CheckUndone":   inSetup(checkUndone),
 
 	"KeepService":     onService(keep),
 	"WriteService":    onService(write),
@@ -115,6 +114,12 @@ var steps = map[string]step{
 	"WaitForFiles": inSetup(waitForFiles),
 	"PurgeUpdater": inSetup(purgeUpdater),
 	"PurgeData":    inSetup(purgeData),
+}
+
+// stepsWithFound also take the product codes of the versions that Windows found.
+var stepsWithFound = map[string]func(found string) func(s setup) error{
+	"CheckVersions": checkVersions,
+	"CheckUndone":   checkUndone,
 }
 
 func onService(do func(h host, out io.Writer) error) step {
@@ -166,6 +171,11 @@ func Main(encoded string, args []string, out io.Writer) int {
 }
 
 func run(p Product, args []string, out io.Writer) error {
+	if len(args) == 2 {
+		if do, ok := stepsWithFound[args[0]]; ok {
+			return inSetup(do(args[1]))(p, out)
+		}
+	}
 	if len(args) != 1 {
 		return errors.New("this program belongs to the installer, which names one step")
 	}

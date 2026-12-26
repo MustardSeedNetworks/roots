@@ -19,12 +19,12 @@ var (
 // forTheComputer is the AssignmentType of a package that is not one user's alone.
 const forTheComputer = "1"
 
-func (thisComputer) versions(upgradeCode string) ([]string, error) {
+func (thisComputer) versions(upgradeCode string) ([]entry, error) {
 	related, err := windows.UTF16PtrFromString("{" + upgradeCode + "}")
 	if err != nil {
 		return nil, err
 	}
-	var versions []string
+	var versions []entry
 	var unread error
 	for i := uintptr(0); ; i++ {
 		var product [39]uint16 // a GUID in braces, and the 0 after it
@@ -40,7 +40,7 @@ func (thisComputer) versions(upgradeCode string) ([]string, error) {
 		version, versionErr := productInfo(&product[0], "VersionString")
 		unread = errors.Join(unread, assignmentErr, versionErr)
 		if assignment == forTheComputer && versionErr == nil {
-			versions = append(versions, version)
+			versions = append(versions, entry{windows.UTF16ToString(product[:]), version})
 		}
 	}
 }

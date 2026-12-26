@@ -4,32 +4,48 @@ package msihelper
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
 func TestCheckUndone(t *testing.T) {
+	const older, other = "{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}", "{78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5}"
 	for name, test := range map[string]struct {
-		versions []string
-		broken   string
-		stops    bool
+		installed []entry
+		found     string
+		broken    string
+		want      error
 	}{
 		"nothing installed":     {},
-		"an older one is back":  {versions: []string{"1.2.2"}, stops: true},
-		"a newer one is back":   {versions: []string{"1.3.0"}, stops: true},
-		"another build of it":   {versions: []string{widget.Version}},
-		"that and an older one": {versions: []string{widget.Version, "1.2.2"}, stops: true},
+		"an upgrade":            {installed: []entry{{older, "1.2.2"}}, found: older},
+		"an upgrade of two":     {installed: []entry{{older, "1.2.2"}, {other, "1.2.1"}}, found: other + ";" + strings.ToLower(older)},
+		"an older one is back":  {installed: []entry{{older, "1.2.2"}}, want: errUndone},
+		"a newer one is back":   {installed: []entry{{older, "1.3.0"}}, want: errUndone},
+		"back for the found":    {installed: []entry{{older, "1.2.2"}}, found: other, want: errUndone},
+		"another build of it":   {installed: []entry{{older, widget.Version}}},
+		"that and an older one": {installed: []entry{{other, widget.Version}, {older, "1.2.2"}}, want: errUndone},
 		"Windows does not say":  {broken: "versions"},
-		"it says only a part":   {versions: []string{"1.2.2"}, broken: "versions", stops: true},
+		"it says only a part":   {installed: []entry{{older, "1.2.2"}}, broken: "versions", want: errUndone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, f, _ := setupTest(t)
-			f.others, f.broken = test.versions, test.broken
-			if err := checkUndone(s); errors.Is(err, errUndone) != test.stops || (err != nil) != test.stops {
-				t.Errorf("checkUndone = %v, want it to stop: %t", err, test.stops)
+			f.others, f.broken = test.installed, test.broken
+			if err := checkUndone(test.found)(s); !errors.Is(err, test.want) {
+				t.Errorf("checkUndone = %v, want %v", err, test.want)
 			}
-			if err := checkVersions(s); (err != nil) != (test.broken != "") {
+			if err := checkVersions(test.found)(s); (err != nil) != (test.broken != "") {
 				t.Errorf("checkVersions = %v", err)
 			}
 		})
+	}
+	for _, found := range []string{"1.2.2", older + " Place", older + other, `C:\Windows`} {
+		s, f, _ := setupTest(t)
+		f.others = []entry{{older, "1.2.2"}}
+		if err := checkUndone(found)(s); err != nil {
+			t.Errorf("checkUndone(%q) = %v, want it to go on", found, err)
+		}
+		if err := checkVersions(found)(s); err == nil {
+			t.Errorf("checkVersions(%q) says nothing", found)
+		}
 	}
 }
