@@ -39,7 +39,8 @@ func WithoutAdministratorsRights(t *testing.T, prepare func() string, run func(p
 	token := standardToken(t)
 	defer token.Close()
 	cmd := exec.CommandContext(t.Context(), program, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.v", "-test.count=1")
-	cmd.Env = append(os.Environ(), childEnv+"="+prepare())
+	temp := usersDir(t)
+	cmd.Env = append(os.Environ(), childEnv+"="+prepare(), "TEMP="+temp, "TMP="+temp)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token)}
 	out, err := cmd.CombinedOutput()
 	t.Logf("without an administrator's rights:\n%s", out)
@@ -48,6 +49,30 @@ func WithoutAdministratorsRights(t *testing.T, prepare func() string, run func(p
 	} else if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
 		t.Error("it did not run there")
 	}
+}
+
+// usersDir is a temporary directory that this process's user may use without an
+// administrator's rights. The one that the tests run in can be for administrators only.
+func usersDir(t *testing.T) string {
+	t.Helper()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatalf("let %s use %s: %v", user.User.Sid, dir, err)
+	}
+	return dir
 }
 
 // standardToken is this process's token as Windows makes it for a program that an
