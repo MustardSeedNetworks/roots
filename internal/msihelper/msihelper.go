@@ -86,6 +86,7 @@ var steps = map[string]step{
 	"SettleService":   onService(settle),
 	"UnwriteService":  onService(unwrite),
 	"UndoService":     onService(undo),
+	"UndoResumed":     onService(undoResumed),
 	"ForgetService":   onService(forget),
 	"DiscardSettings": onService(discard),
 

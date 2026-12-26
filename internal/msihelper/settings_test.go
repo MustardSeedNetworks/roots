@@ -31,7 +31,8 @@ var (
 )
 
 // computer is a fake Windows with an installer that does what was measured: it
-// resumes an upgrade that was cut off with the first step again, without undoing it.
+// resumes an upgrade that was cut off with the first step again. If that one fails, it
+// undoes both.
 type computer struct {
 	svc   *serviceState
 	older bool // whose service it is
@@ -46,8 +47,10 @@ type computer struct {
 	// power cut does.
 	broken []string
 	cutAt  string
-	bare   bool // the older version ran without the operator's environment
-	failed []error
+	// suspended is what undoes the upgrades that were cut off, the last step first.
+	suspended []undoing
+	bare      bool // the older version ran without the operator's environment
+	failed    []error
 }
 
 var errBroken = errors.New("broken")
@@ -149,6 +152,12 @@ func (c *computer) stop() error {
 
 type cutOff struct{}
 
+// undoing is what a rollback does for one step.
+type undoing struct {
+	name string
+	do   func() error
+}
+
 // upgrade runs the package's steps in their order. It fails before the step failAt,
 // if there is one, and then undoes what it did.
 func (c *computer) upgrade(failAt string) (ok bool) {
@@ -164,12 +173,17 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		return func() error { return do(c, io.Discard) }
 	}
 	nothing := func() error { return nil }
+	undoes := undo
+	if len(c.suspended) > 0 {
+		undoes = undoResumed
+	}
 	var removed *serviceState
+	created := false
 	steps := []struct {
 		name     string
 		do, undo func() error
 	}{
-		{"undo", nothing, step(undo)},
+		{"undo", nothing, step(undoes)},
 		{"keep", step(keep), nothing},
 		{"remove", func() error {
 			if c.older {
@@ -185,10 +199,16 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		}},
 		{"create", func() error {
 			if c.svc == nil {
+				created = true
 				c.svc, c.delays, c.neverRan = &serviceState{Settings: defaults, Start: startAuto}, true, true
 			}
 			return nil
-		}, func() error { c.svc = nil; return nil }},
+		}, func() error {
+			if created {
+				c.svc = nil
+			}
+			return nil
+		}},
 		{"unwrite", nothing, func() error {
 			if err := c.broke("unwrite"); err != nil { // its program did not start
 				return err
@@ -200,9 +220,9 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		{"settle", step(settle), nothing},
 		{"end", nothing, nothing},
 	}
-	cut := func(at string) {
+	cut := func(at string, left []undoing) {
 		if c.cutAt == at {
-			c.cutAt = ""
+			c.cutAt, c.suspended = "", left
 			// What was running is not after the computer started again.
 			if c.svc != nil {
 				c.svc.Running = false
@@ -211,23 +231,27 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 			panic(cutOff{})
 		}
 	}
-	for i, s := range steps {
-		cut(s.name)
+	undos := slices.Clone(c.suspended)
+	for _, s := range steps {
+		cut(s.name, undos)
 		err := errBroken
 		if s.name != failAt {
 			err = s.do()
 		}
+		undos = slices.Insert(undos, 0, undoing{s.name, s.undo})
 		if err == nil {
 			continue
 		}
-		for _, done := range slices.Backward(steps[:i+1]) {
-			cut("undo of " + done.name)
-			if err = done.undo(); err != nil {
+		for i, done := range undos {
+			cut("undo of "+done.name, undos[i:])
+			if err = done.do(); err != nil {
 				c.failed = append(c.failed, err)
 			}
 		}
+		c.suspended = nil
 		return false
 	}
+	c.suspended = nil
 	for range 2 { // Windows runs the end of a cut-off install as well
 		if err := forget(c, io.Discard); err != nil {
 			c.failed = append(c.failed, err)
@@ -320,6 +344,11 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 		{row: "C2", before: off, tries: []try{{cutAt: "create"}, good}, after: off},
 		{row: "C4 good", before: was(startManual, true), tries: []try{{cutAt: "start"}, good}, after: was(startManual, true)},
 		{row: "C5", before: off, tries: []try{{cutAt: "end"}, good}, after: off},
+		{row: "C3 failed", before: auto, tries: []try{{cutAt: "create"}, {failAt: "start"}}, older: true, after: auto},
+		{row: "C4 failed", before: auto, tries: []try{{cutAt: "start"}, {failAt: "end"}}, older: true, after: auto},
+		{row: "C5 failed", before: auto, tries: []try{{cutAt: "end"}, {failAt: "end"}}, older: true, after: auto},
+		{row: "C5 failed off", before: off, tries: []try{{cutAt: "end"}, {failAt: "end"}}, older: true, after: off},
+		{row: "cut off before anything was noted, then failed", before: auto, tries: []try{{cutAt: "keep"}, {failAt: "end"}}, older: true, after: auto},
 		{row: "C5 turned on since", before: off, tries: []try{{cutAt: "end"},
 			{before: func(c *computer) { c.svc.Start, c.svc.Running = startAuto, true }}}, after: auto},
 		{row: "C6", before: off, tries: []try{{cutAt: "settle"}, {before: restart}}, after: off},
@@ -444,12 +473,10 @@ func TestF3WriteFails(t *testing.T) {
 	}
 }
 
-func TestC3TheNotesOutliveATryWithoutAService(t *testing.T) {
-	c := &computer{svc: &serviceState{operators, startAuto, true}, older: true, cutAt: "create"}
-	c.upgrade("")
-	c.upgrade("start")
-	if c.svc != nil || c.kept == nil || c.kept.Stage != stageNoted || !c.kept.Settings.equal(operators) || len(c.failed) != 0 {
-		t.Errorf("service %+v, notes %+v, %v", c.svc, c.kept, c.failed)
+func TestC3TheNotesOutliveAnUndoingWithoutAService(t *testing.T) {
+	c := &computer{kept: &notes{serviceState: serviceState{operators, startAuto, true}, Stage: stageNoted}}
+	if err := undo(c, io.Discard); err != nil || c.kept == nil || !c.kept.Settings.equal(operators) {
+		t.Errorf("undo = %v, notes %+v", err, c.kept)
 	}
 }
 

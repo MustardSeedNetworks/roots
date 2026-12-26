@@ -95,6 +95,8 @@ const (
 type notes struct {
 	serviceState
 	Stage stage `json:"stage"`
+	// Again says that this try found the notes of an earlier one.
+	Again bool `json:"again,omitempty"`
 }
 
 // host is Windows, for one service. What a method changed is on the disk when it
@@ -129,6 +131,7 @@ func keep(h host, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	again := n != nil
 	switch {
 	case now == nil && n == nil:
 		return nil // a first install
@@ -137,6 +140,7 @@ func keep(h host, out io.Writer) error {
 	default:
 		n = merge(n, *now)
 	}
+	n.Again = again
 	if err = h.writeNotes(*n); err != nil {
 		return fmt.Errorf("note the settings of the service: %w", err)
 	}
@@ -301,6 +305,17 @@ func undo(h host, out io.Writer) error {
 		err = errors.Join(err, fmt.Errorf("remove the noted settings: %w", dropErr), stageErr)
 	}
 	return err
+}
+
+// undoResumed is undo for an install that went on after one that was cut off. Windows
+// undoes that one next, which makes the earlier version's service once more, and only
+// then may the notes go.
+func undoResumed(h host, out io.Writer) error {
+	if n, err := h.readNotes(); err == nil && n != nil && n.Again {
+		_, _ = fmt.Fprintln(out, "The noted settings stay until the install that was cut off is undone too")
+		return nil
+	}
+	return undo(h, out)
 }
 
 // startLikeBefore starts the earlier version's service and then sets how it starts.
