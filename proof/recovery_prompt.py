@@ -38,7 +38,8 @@ def prompt(lines: str) -> str:
     """Type lines into a Command Prompt, one after the other."""
     run = subprocess.run(["cmd.exe", "/d", "/q"], input=lines + "\nexit /b\n", capture_output=True, text=True, timeout=900)
     print(run.stdout, run.stderr, flush=True)
-    return run.stdout
+    # The prompt itself stands in front of the output.
+    return re.sub(r"(?m)^(?:[A-Z]:\\[^>\n]*>)+", "", run.stdout)
 
 
 def fail(why: str) -> None:
@@ -109,7 +110,7 @@ while client is None:
 print("installing:", client, flush=True)
 # The updater and copies of itself that it started; the service runs without "update".
 for pid, line in processes():
-    if re.search(rf'{PRODUCT}[^"]*"?\s+update\b', line, re.I):
+    if re.match(rf'"?[^"]*{PRODUCT}[^"\\]*"?\s+update\b', line, re.I):
         print("cut off:", pid, line, flush=True)
         subprocess.run(["taskkill", "/f", "/pid", str(pid)], check=False)
 while any(f"{PRODUCT}-{NEW}-" in c and "msiexec" in c.lower() for _, c in processes()):
