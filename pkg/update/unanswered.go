@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
 
@@ -345,7 +346,6 @@ func (u *Updater) copyAtRest(ctx context.Context, state string, ready func()) er
 		if err != nil {
 			return err
 		}
-		u.copiedAt = time.Now()
 		if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
 			return fmt.Errorf("copy the state directory: %w", err)
 		}
@@ -426,24 +426,50 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 	return nil
 }
 
-// takeData comes right before the data are replaced. Without a copy, after a power cut, the
-// mark has to be there still; the run that installed the release knows itself that it never
-// answered as it should. again says that an earlier run has replaced the data already, which
-// leaves no mark.
-func (u *Updater) takeData(ctx context.Context, again bool) error {
+// takeData comes right before the data are replaced. Without a copy the mark has to be there
+// still.
+func (u *Updater) takeData(ctx context.Context, work string) error {
 	if err := u.shutOut(ctx, true); err != nil {
 		return err
 	}
-	u.served = u.unmarked && !again
-	if u.served && u.unkept && !u.settles {
-		u.log().ErrorContext(ctx, "the new release had begun to serve; what was saved since its update began is lost",
-			"event", "update.served_data_lost", "since", u.copiedAt.Format(time.RFC3339))
-	}
-	if u.unkept && u.settles && !u.markSays(undoingName, u.to) {
+	if u.unkept && !u.markSays(undoingName, u.to) {
 		return errAnsweredSince
+	}
+	// Data that an earlier run has put back have no mark either.
+	if u.unmarked && u.liveState() != liveOlder && exists(filepath.Join(work, attemptName)) {
+		u.noteServed(ctx, work)
 	}
 	return nil
 }
+
+// noteUnmarked is noteServed if the release has taken its mark. It comes before anything of
+// the updater's changes that. A full disk can refuse it, and takeData then does it.
+func (u *Updater) noteUnmarked(ctx context.Context, work string) error {
+	data, err := OpenDataDir(u.DataDir)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	if !has(data, unansweredName) && !has(data, undoingName) && !has(data, answeredName) &&
+		!u.mixed() && u.liveState() != liveOlder {
+		u.noteServed(ctx, work)
+	}
+	return nil
+}
+
+// noteServed keeps for a run after a cut that the release had begun to serve.
+func (u *Updater) noteServed(ctx context.Context, work string) {
+	u.served = true
+	if err := atomicfile.WriteFile(filepath.Join(work, servedName), []byte("{}\n"), 0o600); err != nil {
+		u.log().WarnContext(ctx, "that the new release had begun to serve could not be recorded; after a cut the outcome does not tell it",
+			"event", "update.served_not_recorded", "error", err)
+	}
+	u.step()
+}
+
+// servedName is in an attempt's folder from before its data are replaced: the data that go
+// back do not tell a run after a cut what this one knows.
+const servedName = "served.json"
 
 // What a run says that another copy of the product kept from its work.
 const (
@@ -537,15 +563,8 @@ func (u *Updater) checkNobodyHolds(ctx context.Context, until time.Time, outcome
 // sinceServed tells what became of what was saved since the update began, if a release had
 // begun to serve by then. kept is where a copy of the data is said to be, or nothing.
 func (u *Updater) sinceServed(kept string) string {
-	switch {
-	case !u.served:
+	if !u.served || kept == "" {
 		return ""
-	case u.unkept:
-		return fmt.Sprintf(" (it had begun to serve, and no copy of its data could be made: what was saved since %s is gone)",
-			u.copiedAt.Format(time.RFC3339))
-	case kept == "":
-		return ""
-	default:
-		return " (it had begun to serve: what was saved since the update began is in that copy, not in the data that is live now)"
 	}
+	return " (it had begun to serve: what was saved since the update began is in that copy, not in the data that is live now)"
 }

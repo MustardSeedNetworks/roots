@@ -39,6 +39,9 @@ func (u *Updater) goBack(ctx context.Context, log *slog.Logger, work, previous s
 	if err := u.holdRoomAgain(ctx, log, work); err != nil {
 		return false, err
 	}
+	if err := u.noteUnmarked(ctx, work); err != nil {
+		return false, err
+	}
 	if err := u.shutOut(ctx, false); err != nil {
 		return false, err
 	}
@@ -92,14 +95,14 @@ func (u *Updater) startUnreplaced(ctx context.Context, live string, err error) e
 // keepNewer copies the live data into work before undo replaces it. No copy, no
 // undoing, with one exception: a new release that has never answered. Such a release
 // can have saved something, and that is then lost, but nobody has worked with it, and
-// a service that runs again matters more. The update run itself knows whether the
-// release answered. A later one goes by the mark, which explains only a copy that had
-// no room.
+// a service that runs again matters more. The mark tells every run whether the release
+// has answered. After a cut it explains only a copy that had no room.
 func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to string) error {
 	u.unkept = false
-	// The release that was put on has to be the one installed: under the old one, put back
-	// by hand, people may have worked since.
-	unused := strings.TrimPrefix(u.Running, "v") == to && (u.markSays(undoingName, to) || u.markSays(unansweredName, to))
+	// After a cut the release that was put on has to be the one installed: under the old one,
+	// put back by hand, people may have worked since.
+	unused := !u.served && (!u.settles || strings.TrimPrefix(u.Running, "v") == to) &&
+		(u.markSays(undoingName, to) || u.markSays(unansweredName, to))
 	if u.replacedIn(work) {
 		if u.mixed() {
 			return nil // nothing has run on it, and what was whole is kept
@@ -119,7 +122,7 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to stri
 	if err == nil {
 		return nil
 	}
-	if u.settles && (!unused || !diskFull(err)) || u.answered {
+	if !unused || u.answered || u.settles && !diskFull(err) {
 		return u.notKept(err)
 	}
 	u.goBackWithoutCopy(ctx, log, err)

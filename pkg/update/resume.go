@@ -438,6 +438,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	ctx = context.WithoutCancel(ctx)
 
 	u.down, u.settles = a.Down, true
+	u.served = exists(filepath.Join(work, servedName))
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
@@ -460,6 +461,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		where += u.sinceServed(where)
 		if !moved {
 			return "", errAsideFailed(a.To+" is installed", work)
 		}
@@ -483,6 +485,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		where += u.sinceServed(where)
 		u.stopAgain(ctx, log)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
@@ -513,6 +516,7 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	where += u.sinceServed(where)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
 		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))

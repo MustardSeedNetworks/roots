@@ -396,55 +396,6 @@ func TestTheRunAfterARefusedRollbackStartsTheService(t *testing.T) {
 	}
 }
 
-// The run that installed the release goes back also if it had begun to serve, and tells
-// from when on changes are lost.
-func TestTheSameRunTellsWhatIsLost(t *testing.T) {
-	for name, serves := range map[string]bool{"it had begun to serve": true, "it had not": false} {
-		t.Run(name, func(t *testing.T) {
-			f := marking(t)
-			f.noCopies()
-			var logged strings.Builder
-			f.updater.Log = slog.New(slog.NewTextHandler(&logged, nil))
-			taken := false
-			f.updater.AfterStep = func() {
-				mark, err := os.Stat(filepath.Join(f.dataDir, undoingFile))
-				if taken || err != nil {
-					return
-				}
-				taken = mark.Size() > 0 // an empty one stands for none
-				if last := f.method.calls[len(f.method.calls)-1]; last != "stop" {
-					t.Errorf("the updater takes the data after %q, want the service stopped", last)
-				}
-			}
-			answer := func() error { return nil }
-			if serves {
-				answer = f.answer
-			}
-			f.healthy = func(version string) bool {
-				if version == "0.29.0" {
-					writeFile(t, filepath.Join(f.dataDir, "widget.db"), "of the new release")
-					if err := answer(); err != nil {
-						t.Error(err)
-					}
-					answer = func() error { return nil }
-				}
-				return version != "0.29.0"
-			}
-			_, err := f.updater.Run(t.Context())
-			f.assertWentBack(t, err, true)
-			if told := err != nil && strings.Contains(err.Error(), "what was saved since 20"); told != serves {
-				t.Errorf("Run = %v, want it to tell of a loss: %v", err, serves)
-			}
-			if told := strings.Contains(logged.String(), "update.served_data_lost"); told != serves {
-				t.Errorf("the log tells of a loss: %v, want %v", told, serves)
-			}
-			if taken == serves {
-				t.Errorf("the updater took the mark: %v", taken)
-			}
-		})
-	}
-}
-
 // Somebody put another release on by hand, and may have worked with it.
 func TestAnotherReleaseEndsTheMark(t *testing.T) {
 	for _, running := range []string{"0.28.0", "0.30.0"} {

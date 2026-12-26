@@ -209,10 +209,8 @@ type Updater struct {
 	// settles says that this run ends an update that was cut off. Only the mark
 	// ([unansweredName]) then tells whether the new release has answered.
 	settles bool
-	// served says that the release of this run had begun to serve before it was undone, and
-	// copiedAt when the data to go back to were copied.
-	served   bool
-	copiedAt time.Time
+	// served says that the release of this run had begun to serve before it was undone.
+	served bool
 	// unmarked says that there was no mark when the updater shut everybody out.
 	unmarked bool
 	// began is when this run did. It waits for a process started by hand no longer than
@@ -260,7 +258,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
-	u.answered, u.settles, u.unkept, u.served, u.unmarked, u.copiedAt = false, false, false, false, false, time.Time{}
+	u.answered, u.settles, u.unkept, u.unmarked, u.served = false, false, false, false, false
 	u.began, u.holderUntil = time.Now(), time.Time{}
 	if u.LockDir == "" {
 		return "", errors.New("update: Updater.LockDir is missing")
@@ -529,8 +527,8 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 		log.WarnContext(ctx, "a later start may ask for the room to undo this update", "event", "update.room_not_dropped", "error", err)
 	}
 	u.step()
-	// The folder becomes the rollback point, and there it would be about a rollback.
-	err := os.RemoveAll(filepath.Join(work, askedName))
+	// The folder becomes the rollback point, and there these would be about a rollback.
+	err := errors.Join(os.RemoveAll(filepath.Join(work, askedName)), os.RemoveAll(filepath.Join(work, servedName)))
 	if err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}

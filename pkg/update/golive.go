@@ -179,7 +179,7 @@ func (u *Updater) restoreState(
 		}
 	}
 	if whole {
-		if err := u.takeData(ctx, again); err != nil {
+		if err := u.takeData(ctx, filepath.Dir(copied)); err != nil {
 			return err
 		}
 	}
