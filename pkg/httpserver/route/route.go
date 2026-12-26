@@ -46,6 +46,14 @@ import (
 // signature [csrf.Protect] takes, so one adapter serves both.
 type ErrorFunc = csrf.ErrorFunc
 
+// The codes this package hands [ErrorFunc] beside [CodeCORSRefused], so an
+// envelope can tell what was refused without reading the message.
+const (
+	CodeMethodNotAllowed = "method_not_allowed"
+	// CodePanic is a handler that panicked.
+	CodePanic = "internal_server_error"
+)
+
 // Middleware wraps a handler.
 type Middleware = func(http.Handler) http.Handler
 
@@ -342,7 +350,7 @@ func methodGate(allowed []string, writeErr ErrorFunc, next http.Handler) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(allowed, r.Method) {
 			w.Header().Set("Allow", allow)
-			writeErr(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+			writeErr(w, r, http.StatusMethodNotAllowed, CodeMethodNotAllowed, "Method not allowed")
 			return
 		}
 		next.ServeHTTP(w, r)
