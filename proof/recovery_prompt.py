@@ -52,6 +52,19 @@ def service() -> str:
     return subprocess.run(["sc", "query", NAME], capture_output=True, text=True).stdout
 
 
+def wait(state: str) -> None:
+    for _ in range(60):
+        if state in service():
+            return
+        time.sleep(1)
+    print("the service did not get to", state, service(), flush=True)
+
+
+def stop() -> None:
+    subprocess.run(["sc", "stop", NAME], check=False, stdout=subprocess.DEVNULL)
+    wait("STOPPED")
+
+
 def program_version() -> str:
     return subprocess.run([str(PROGRAM), "--version"], capture_output=True, text=True).stdout.strip()
 
@@ -73,8 +86,11 @@ subprocess.run(["msiexec", "/i", str(RELEASES / f"v{OLD}" / f"{PRODUCT}-{OLD}-wi
                 "/qn", "/norestart", "FIREWALL=0", "TRUSTCERT=0", "OPENSETUP=0"], check=True)
 if installed() != OLD:
     fail("the earlier release was not installed")
+stop()
 subprocess.run([str(PROGRAM), "setup", "--updates", "off", "--password-stdin"], input=secrets.token_urlsafe(24) + "\n",
                text=True, check=True, stdout=subprocess.DEVNULL)
+subprocess.run(["sc", "start", NAME], check=True, stdout=subprocess.DEVNULL)
+wait("RUNNING")
 folder = next((p.parent for p in (DATA / NAME).rglob("surveys.db")), None)
 if folder is None:
     fail("no data folder")
@@ -105,11 +121,7 @@ if installed() != NEW:
 if not list(DATA.rglob(f".{PRODUCT}-update-*/attempt.json")):
     fail("no attempt.json")
 # The new release's program cannot run.
-subprocess.run(["sc", "stop", NAME], check=False)
-for _ in range(60):
-    if "STOPPED" in service():
-        break
-    time.sleep(1)
+stop()
 PROGRAM.write_bytes(b"not a program")
 marker.write_text("after")
 
@@ -124,10 +136,7 @@ for i in (1, 2):
         fail(f"step {i + 1} printed {printed}")
 step(3)
 
-for _ in range(60):
-    if "RUNNING" in service():
-        break
-    time.sleep(1)
+wait("RUNNING")
 checks = {
     "the earlier release is installed": installed() == OLD,
     "its program runs": OLD in program_version(),
