@@ -30,6 +30,8 @@ var (
 	errPackagesBusy = errors.New("another program is changing packages")
 	// errPackagesWait is errPackagesBusy before this run has stopped or changed anything.
 	errPackagesWait = errors.New("an earlier update was cut short, and is finished once packages can be changed")
+	// errNotBegun is errPackagesBusy before a new update has stopped or changed anything.
+	errNotBegun = errors.New("the update was not begun, and nothing was changed")
 )
 
 // packageLocker is a [Method] whose package manager lets one program change packages at a
@@ -77,6 +79,65 @@ func (u *Updater) packagesHeld(ctx context.Context) error {
 		return fmt.Errorf("%w: %s holds %s", errPackagesBusy, holder, path)
 	}
 	return nil
+}
+
+// mayBegin is [errNotBegun] while another program changes packages. The update would stop
+// the service only to wait for that program or to fail.
+func (u *Updater) mayBegin(ctx context.Context) error {
+	if busy := u.packagesHeld(ctx); busy != nil {
+		return fmt.Errorf("%w: %w", errNotBegun, busy)
+	}
+	return nil
+}
+
+// installWaits is mayBegin for an install that was asked for. A waiting request is not taken
+// then. As nobody writes its file, it does not start the updater again before
+// [CLI.raiseWaiting] does.
+func (u *Updater) installWaits(ctx context.Context) error {
+	req, found, err := PendingRequest(u.DataDir)
+	if u.request != nil {
+		req, found, err = *u.request, true, nil
+	}
+	if err == nil && found && req.Action == ActionInstall {
+		return u.mayBegin(ctx)
+	}
+	return nil // whoever takes it says what is wrong with it
+}
+
+// waitAgain puts back the request that this run has taken, because the lock was free then
+// and is held now. A request that somebody made meanwhile stays.
+func (u *Updater) waitAgain(req Request, notBegun error) error {
+	if _, found, err := PendingRequest(u.DataDir); err != nil || found {
+		return errors.Join(notBegun, err)
+	}
+	return errors.Join(notBegun, SaveRequest(u.DataDir, req))
+}
+
+// hasWaited is a request to install that has waited for the package manager and need not any
+// more. Without such a lock there is never one, so an uninstaller for macOS, which runs this
+// with the lock free, starts nothing.
+func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
+	st, found, err := LoadStatus(c.DataDir)
+	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
+		return Request{}, false
+	}
+	req, found, err = PendingRequest(c.DataDir)
+	if err != nil || !found || req.Action != ActionInstall {
+		return Request{}, false
+	}
+	u, err := c.build(ctx, DefaultSource)
+	return req, err == nil && u.packageLocks != nil && u.packagesHeld(ctx) == nil
+}
+
+// raiseWaiting writes such a request again, which starts the updater as the request did. A
+// repeated run does not install it, as it uses no network.
+func (c CLI) raiseWaiting(ctx context.Context) error {
+	req, over := c.hasWaited(ctx)
+	if !over {
+		return nil
+	}
+	_, _, err := raise(c.DataDir, req)
+	return err
 }
 
 // packagesWait ends a run that would finish what was cut short while busy holds the package

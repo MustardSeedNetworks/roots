@@ -42,8 +42,12 @@ func SetNoExchange(u *Updater) { u.noExchange = true }
 // SetFault makes keeping a copy at a path fail where fault says so.
 func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 
-// SetPackageLocks makes locks what the package manager of u locks.
+// SetPackageLocks makes locks what the package manager of u locks, or nil: it has no lock.
 func SetPackageLocks(u *Updater, locks func() []string) {
+	if locks == nil {
+		u.packageLocks = nil
+		return
+	}
 	u.packageLocks = func(context.Context) []string { return locks() }
 }
 

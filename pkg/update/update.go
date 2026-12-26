@@ -386,9 +386,15 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		}
 	}
 	defer u.loadAgain(ctx, base)
+	if !unfinished {
+		if err = u.installWaits(ctx); err != nil {
+			return "", err
+		}
+	}
 	// Under the run lock, the request is taken: this attempt answers it,
 	// whatever its outcome, and a request made during a run waited for it.
 	req, requested, err := TakeRequest(u.DataDir)
+	taken, wasInstall := req, requested && req.Action == ActionInstall
 	if u.request != nil {
 		// This install answers whatever else was waiting too.
 		req, requested, err = *u.request, true, nil
@@ -436,6 +442,16 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
+	notBegun := func() error {
+		err := u.mayBegin(ctx)
+		if err != nil && wasInstall {
+			err = u.waitAgain(taken, err)
+		}
+		return err
+	}
+	if err = notBegun(); err != nil {
+		return "", err
+	}
 	if err = u.checkUndoneRoom(to); err == nil {
 		err = u.checkRoom(updateCopies, undoReserve+wayBackRoom)
 	}
@@ -473,6 +489,9 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	u.step()
+	if err = notBegun(); err != nil {
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
+	}
 
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
