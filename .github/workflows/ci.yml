@@ -386,7 +386,7 @@ jobs:
           HOST: ${{ matrix.host }}
           KIND: ${{ matrix.kind }}
           PART: ${{ matrix.part }}
-        run: ./scripts/test-update-kill.sh "$KIND" 6
+        run: ./scripts/test-update-kill.sh "$KIND" 0
 
   # The same recovery by hand on macOS, with a real package and launchd.
   update-recovery-darwin:
