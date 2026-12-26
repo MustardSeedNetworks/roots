@@ -32,10 +32,7 @@ func (u *Updater) dropStalePoint(ctx context.Context, whole func() (*Updater, er
 		err = readMark(folder, pointName, &point)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		// Without a point there is nothing to offer, unless the next update takes one over.
-		if old, oldErr := u.oldFolders(); oldErr == nil && len(old) == 0 {
-			u.forgetRollbackPoint(ctx)
-		}
+		u.forgetRollbackPoint(ctx) // nothing to offer without a point
 	}
 	if err != nil {
 		return

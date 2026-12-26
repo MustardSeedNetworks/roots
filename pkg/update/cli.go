@@ -394,9 +394,6 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		if err := c.startLeftStopped(ctx); err != nil {
 			return err
 		}
-		if err := c.sayWhatIsLeft(); err != nil {
-			return err
-		}
 		c.clearDisposable(ctx)
 		return c.reportDamaged(ctx)
 	}
@@ -418,20 +415,6 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
 	_, printErr := fmt.Fprintln(c.Out, err)
 	return printErr
-}
-
-// sayWhatIsLeft logs an update that was cut off and that nothing will finish. The
-// status leaves it out: it is not known to be from the last update.
-func (c CLI) sayWhatIsLeft() error {
-	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
-	if err != nil {
-		return err
-	}
-	u.Log = c.Log
-	for _, dir := range u.cutShortAndLeft() {
-		u.leftAlone(dir)
-	}
-	return nil
 }
 
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It

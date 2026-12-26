@@ -168,19 +168,19 @@ func (u *Updater) worksIn(path string) bool {
 }
 
 // madeByUpdater reports whether path has exactly a name the updater gives, where it
-// gives it. Up to v0.70 a staging directory had a number for a suffix.
+// gives it.
 func (u *Updater) madeByUpdater(path string) bool {
-	if dir := filepath.Dir(path); !filepath.IsAbs(path) || dir != filepath.Clean(u.place) && dir != filepath.Dir(u.DataDir) {
+	if dir := filepath.Dir(path); !filepath.IsAbs(path) || dir != filepath.Clean(u.place) {
 		return false
 	}
 	name := filepath.Base(path)
 	if suffix, staging := strings.CutPrefix(name, u.stagingPrefix()); staging {
 		return stagingSuffix.MatchString(suffix)
 	}
-	return name == u.rollbackName() || name == filepath.Base(u.runningDir()) || name == filepath.Base(u.takenMark())
+	return name == u.rollbackName() || name == filepath.Base(u.runningDir())
 }
 
-var stagingSuffix = regexp.MustCompile(`^([A-Z2-7]{26}|[0-9]{1,10})$`)
+var stagingSuffix = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 // removeCommand is what an administrator types to delete path. Only suggest uses it.
 func removeCommand(path string) string {
@@ -195,29 +195,17 @@ func removeCommand(path string) string {
 // finish nothing from it. That is no reason to delete it with the product. path is
 // empty when a directory that others use too is what cannot be read.
 func (u *Updater) damaged() (path string, err error) {
-	places := []string{u.place}
-	if beside := filepath.Dir(u.DataDir); !samePath(beside, u.place) {
-		mark, found, err := u.readTaken()
-		if err != nil && len(u.cutShortAndLeft()) > 0 {
-			return u.takenMark(), err
-		}
-		if !found || mark.Open || err != nil {
-			places = append(places, beside)
-		}
+	entries, err := os.ReadDir(u.place)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
-	for _, place := range places {
-		entries, err := os.ReadDir(place)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
+	for _, entry := range entries {
+		if !entry.IsDir() { // nor is a link; opendir follows none put there since
+			continue
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() { // nor is a link; opendir follows none put there since
-				continue
-			}
-			dir := filepath.Join(place, entry.Name())
-			if err := u.damageIn(dir); err != nil {
-				return dir, err
-			}
+		dir := filepath.Join(u.place, entry.Name())
+		if err := u.damageIn(dir); err != nil {
+			return dir, err
 		}
 	}
 	return "", nil

@@ -210,8 +210,7 @@ type Request struct {
 	// Trigger is [TriggerRequest] for an administrator's request, which
 	// overrides a rollback hold. [TriggerAutomatic] is an automatic install
 	// that waits for a run to end; it does only what a scheduled automatic run
-	// may do when it is taken. A file without it, written before v0.70.0, does
-	// not say which it was, so its install is read as automatic.
+	// may do when it is taken.
 	Trigger     Trigger   `json:"trigger"`
 	RequestedAt time.Time `json:"requestedAt"`
 	// By is the account that asked, for the log.
@@ -291,12 +290,6 @@ func readRequest(root *os.Root) (req Request, found bool, err error) {
 	}
 	if _, err = readIn(root, RequestName, &req); err != nil {
 		return req, true, err
-	}
-	if req.Trigger == "" {
-		req.Trigger = TriggerRequest
-		if req.Action == ActionInstall {
-			req.Trigger = TriggerAutomatic
-		}
 	}
 	// One location, so two reads of the same file compare equal.
 	req.RequestedAt = req.RequestedAt.UTC()

@@ -335,23 +335,7 @@ func (u *Updater) unfinishedFolder() (string, error) {
 	if u.revertCutShort() {
 		return u.rollbackDir(), nil
 	}
-	old, err := u.oldFolders()
-	if err != nil {
-		return "", err
-	}
-	for _, dir := range u.takeable(old) {
-		if u.cutShortIn(dir) || u.revertCutShortIn(dir) {
-			return dir, nil
-		}
-	}
 	return "", nil
-}
-
-// cutShortIn reports a marked attempt in dir.
-func (u *Updater) cutShortIn(dir string) bool {
-	var a attempt
-	return strings.HasPrefix(filepath.Base(dir), u.stagingPrefix()) &&
-		readPrivate(dir, attemptName, u.DataDirTrust, &a) == nil
 }
 
 // comesUp reports whether version is running healthy, starting the service if
