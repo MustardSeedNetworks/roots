@@ -410,27 +410,6 @@ func OpenFile(path string, flag int, opts Options) (*os.File, error) {
 	return openFile(filepath.Clean(path), flag, trust)
 }
 
-// NeedsAdminReadControl reports whether a file written with
-// ExcludeAdministrators lacks the Administrators read-control ACE that
-// WriteFile now gives it, so the caller can rewrite the same bytes with
-// WriteFile. On Windows it errors as [OpenFile] does when the file or its
-// directory is not trustworthy, including when the file grants Administrators
-// more than read-control. Without ExcludeAdministrators, and off Windows, it
-// reports false without opening the file. The path must be absolute.
-func NeedsAdminReadControl(path string, opts Options) (bool, error) {
-	trust, err := newTrustSet(opts)
-	if err != nil {
-		return false, err
-	}
-	if err := requireAbs(path); err != nil {
-		return false, err
-	}
-	if !trust.noAdmin {
-		return false, nil
-	}
-	return needsAdminReadControl(filepath.Clean(path), trust)
-}
-
 // RestoreAccess gives the named files in dir the access WriteFile gives a new
 // one, where a principal outside the trusted set also has access or owns them.
 // It is for an installer that finds files a command left open to the account of

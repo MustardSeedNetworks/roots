@@ -33,19 +33,6 @@ func TestCheckTrustAnchor(t *testing.T) {
 		f(&c)
 		return &c
 	}
-	// combined is the single certificate earlier releases generated: its own
-	// authority, naming what it permits.
-	combined := func(f func(c *x509.Certificate)) *x509.Certificate {
-		return mutate(func(c *x509.Certificate) {
-			c.KeyUsage |= x509.KeyUsageDigitalSignature
-			c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-			c.DNSNames = slices.Clone(c.PermittedDNSDomains)
-			for _, r := range c.PermittedIPRanges {
-				c.IPAddresses = append(c.IPAddresses, r.IP)
-			}
-			f(c)
-		})
-	}
 	wideIP := &net.IPNet{IP: net.IPv4(10, 0, 0, 0).To4(), Mask: net.CIDRMask(8, 32)}
 	tests := []struct {
 		name     string
@@ -58,7 +45,11 @@ func TestCheckTrustAnchor(t *testing.T) {
 		{"generated under another hostname", generated(t, httpserver.CertOptions{
 			CommonName: "trellisd", DNSNames: []string{"localhost", "old-name.local"},
 		}), true, false, "still the product's own for removal; not this host's to trust"},
-		{"an earlier release's single certificate", combined(func(*x509.Certificate) {}), true, true, "it stays in use until it is replaced"},
+		{"names a host itself", mutate(func(c *x509.Certificate) { c.DNSNames = []string{"localhost"} }), false, false, ""},
+		{"names an address itself", mutate(func(c *x509.Certificate) {
+			c.IPAddresses = []net.IP{net.IPv4(127, 0, 0, 1)}
+		}), false, false, ""},
+		{"its key also signs handshakes", mutate(func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageDigitalSignature }), false, false, ""},
 		{"an authority that may also sign CRLs", mutate(func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageCRLSign }), false, false, ""},
 		{"a server certificate", mutate(func(c *x509.Certificate) {
 			c.IsCA, c.KeyUsage = false, x509.KeyUsageDigitalSignature
@@ -74,12 +65,6 @@ func TestCheckTrustAnchor(t *testing.T) {
 		{"permits another site", mutate(func(c *x509.Certificate) {
 			c.PermittedDNSDomains = append(slices.Clone(c.PermittedDNSDomains), "bank.example")
 		}), true, false, "the shape holds, but the names are not this host's"},
-		{"an extra SAN, unconstrained", combined(func(c *x509.Certificate) {
-			c.DNSNames = append(slices.Clone(c.DNSNames), "bank.example")
-		}), false, false, ""},
-		{"a non-loopback IP SAN, unconstrained", combined(func(c *x509.Certificate) {
-			c.IPAddresses = append(slices.Clone(c.IPAddresses), net.IPv4(10, 0, 0, 1))
-		}), false, false, ""},
 		{"permits another address", mutate(func(c *x509.Certificate) {
 			c.PermittedIPRanges = append(slices.Clone(c.PermittedIPRanges), &net.IPNet{IP: net.IPv4(10, 0, 0, 1).To4(), Mask: net.CIDRMask(32, 32)})
 		}), true, false, "the shape holds, but this host did not ask for that address"},
@@ -89,15 +74,12 @@ func TestCheckTrustAnchor(t *testing.T) {
 		{"no IPv6 loopback", mutate(func(c *x509.Certificate) {
 			c.PermittedIPRanges = c.PermittedIPRanges[:1:1]
 		}), false, false, ""},
-		{"a client-auth key usage", mutate(func(c *x509.Certificate) {
-			c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+		{"an extended key usage", mutate(func(c *x509.Certificate) {
+			c.Extensions = append(slices.Clone(c.Extensions), pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 37}})
 		}), false, false, ""},
 		{"another product's", mutate(func(c *x509.Certificate) { c.Subject.CommonName = "seed" }), false, false, ""},
 		{"unconstrained", mutate(func(c *x509.Certificate) { c.PermittedDNSDomainsCritical = false }), false, false, ""},
 		{"any path length", mutate(func(c *x509.Certificate) { c.MaxPathLenZero, c.MaxPathLen = false, -1 }), false, false, ""},
-		{"its own certificate permits more than it names", combined(func(c *x509.Certificate) {
-			c.PermittedDNSDomains = append([]string{"bank.example"}, c.PermittedDNSDomains...)
-		}), false, false, ""},
 		{"no DNS constraint", mutate(func(c *x509.Certificate) { c.PermittedDNSDomains = nil }), false, false, ""},
 		{"no IP constraint", mutate(func(c *x509.Certificate) { c.PermittedIPRanges = nil }), false, false, ""},
 		{"a network range", mutate(func(c *x509.Certificate) {

@@ -17,16 +17,14 @@ import (
 // anything but exactly the authority [SelfSignedCertificate] generates.
 var ErrNotTrustable = errors.New("certificate is not safe to trust as a root")
 
-// generatedExtensions are the only extensions [SelfSignedCertificate] writes:
-// key usage, extended key usage, basic constraints, subject alternative name,
-// name constraints, and the key identifiers crypto/x509 adds. Anything else
-// (a Netscape cert type, a policy, an unknown critical extension) is a
-// certificate this package did not make.
+// generatedExtensions are the only extensions [SelfSignedCertificate] gives an
+// authority: key usage, basic constraints, name constraints, and the key
+// identifiers crypto/x509 adds. Anything else (an extended key usage, a Netscape
+// cert type, an unknown critical extension) is a certificate this package did
+// not make.
 var generatedExtensions = []asn1.ObjectIdentifier{
 	{2, 5, 29, 15}, // keyUsage
-	{2, 5, 29, 37}, // extKeyUsage
 	{2, 5, 29, 19}, // basicConstraints
-	{2, 5, 29, 17}, // subjectAltName
 	{2, 5, 29, 30}, // nameConstraints
 	{2, 5, 29, 14}, // subjectKeyIdentifier
 	{2, 5, 29, 35}, // authorityKeyIdentifier
@@ -51,14 +49,9 @@ func Anchor(chain []*x509.Certificate) *x509.Certificate {
 // X.509 v3 CA with valid basic constraints and a zero path length; critical
 // name constraints whose permitted IP ranges are single hosts that include both
 // loopback addresses, with no excluded subtrees and no email or URI
-// constraints; a key that signs certificates; no extension outside the set it
-// writes; and, when commonName is not empty, that subject.
-//
-// A certificate that is its own authority, as releases before the two were
-// separate made, has the shape too, or its trust could never be removed: its
-// key may also sign handshakes, its extended key usage is server
-// authentication, and its own names are exactly the permitted ones. Anything
-// else wraps [ErrNotTrustable].
+// constraints; no names of its own; a key that only signs certificates; no
+// extension outside the set it writes; and, when commonName is not empty, that
+// subject. Anything else wraps [ErrNotTrustable].
 //
 // It does not compare the names with this host's, so a record of a
 // certificate generated under an earlier hostname is still recognised as the
@@ -75,20 +68,16 @@ func CheckSelfSignedShape(cert *x509.Certificate, commonName string) error {
 		return refuse("it is not a CA with valid basic constraints")
 	case !cert.MaxPathLenZero || cert.MaxPathLen != 0:
 		return refuse("its path length is not zero")
-	case cert.KeyUsage&^x509.KeyUsageDigitalSignature != x509.KeyUsageCertSign:
-		return refuse("its key usage is not signing certificates")
-	case slices.ContainsFunc(cert.ExtKeyUsage, func(u x509.ExtKeyUsage) bool { return u != x509.ExtKeyUsageServerAuth }) ||
-		len(cert.UnknownExtKeyUsage) > 0:
-		return refuse("its extended key usage is more than server authentication")
+	case cert.KeyUsage != x509.KeyUsageCertSign:
+		return refuse("its key usage is not only signing certificates")
 	case !cert.PermittedDNSDomainsCritical:
 		return refuse("it has no critical name constraints")
 	case len(cert.PermittedDNSDomains) == 0:
 		return refuse("it permits every DNS name")
 	case !permitsOnlyHosts(cert):
 		return refuse("its permitted IP ranges are not single addresses that include both loopback addresses")
-	case len(cert.DNSNames)+len(cert.IPAddresses) > 0 &&
-		(!sameFold(cert.PermittedDNSDomains, cert.DNSNames) || !sameAddresses(permittedAddresses(cert), cert.IPAddresses)):
-		return refuse("its permitted names are not exactly its own names")
+	case len(cert.DNSNames)+len(cert.IPAddresses) > 0:
+		return refuse("it names hosts itself")
 	case len(cert.ExcludedDNSDomains)+len(cert.ExcludedIPRanges)+len(cert.ExcludedEmailAddresses)+
 		len(cert.ExcludedURIDomains)+len(cert.PermittedEmailAddresses)+len(cert.PermittedURIDomains)+
 		len(cert.EmailAddresses)+len(cert.URIs) > 0:
