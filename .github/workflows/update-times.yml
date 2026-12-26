@@ -33,6 +33,12 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
+      - name: Show whether the virus scanner reads the temp folder
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, OnAccessProtectionEnabled, AMRunningMode
+          (Get-MpPreference).ExclusionPath
       - name: Show what the tests wait for
         shell: bash
         run: |
