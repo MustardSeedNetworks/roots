@@ -104,15 +104,17 @@ func TestCLICannotTell(t *testing.T) {
 			if err2 != nil {
 				t.Fatal(err2)
 			}
-			for flag, args := range map[string]Args{"--settle": {Settle: true}, "--scheduled": {Scheduled: true}} {
-				if saveErr := u.saveUnsettled("1.2.0", "1.3.0"); saveErr != nil {
-					t.Fatal(saveErr)
+			synctest.Test(t, func(t *testing.T) { // each run waits for the lock of the other one
+				for flag, args := range map[string]Args{"--settle": {Settle: true}, "--scheduled": {Scheduled: true}} {
+					if saveErr := u.saveUnsettled("1.2.0", "1.3.0"); saveErr != nil {
+						t.Fatal(saveErr)
+					}
+					got := c.Run(t.Context(), args)
+					if st, _, loadErr := LoadStatus(c.DataDir); got != nil || loadErr != nil || st.Outcome != OutcomeUnsettled {
+						t.Errorf("%s while an update runs = %v, status %+v (%v); want nothing changed", flag, got, st, loadErr)
+					}
 				}
-				got := c.Run(t.Context(), args)
-				if st, _, loadErr := LoadStatus(c.DataDir); got != nil || loadErr != nil || st.Outcome != OutcomeUnsettled {
-					t.Errorf("%s while an update runs = %v, status %+v (%v); want nothing changed", flag, got, st, loadErr)
-				}
-			}
+			})
 			if !exists(offered) {
 				t.Error("going back is not offered any more while an update runs")
 			}
