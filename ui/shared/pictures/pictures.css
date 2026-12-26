@@ -1,0 +1,70 @@
+/* What a product's index.css does around the shared theme, with one product's
+   brand colours, so that the pictures show the components as a product does. */
+@import "tailwindcss";
+@import "../theme/msn-shared.css";
+@import "../theme/msn-scale.css";
+@source "../src";
+@source "./";
+
+@theme inline {
+  --color-brand-primary: var(--color-brand-primary);
+  --color-brand-primary-strong: var(--color-brand-primary-strong);
+  --color-brand-accent: var(--color-brand-accent);
+  --color-surface-base: var(--color-surface-base);
+  --color-surface-raised: var(--color-surface-raised);
+  --color-surface-border: var(--color-surface-border);
+  --color-surface-hover: var(--color-surface-hover);
+  --color-surface-sunken: var(--color-surface-sunken);
+  --color-surface-deep: var(--color-surface-deep);
+  --color-text-primary: var(--color-text-primary);
+  --color-text-secondary: var(--color-text-secondary);
+  --color-text-muted: var(--color-text-muted);
+  --color-text-inverse: var(--color-text-inverse);
+  --color-text-disabled: var(--color-text-disabled);
+  --color-status-success: var(--color-status-success);
+  --color-status-warning: var(--color-status-warning);
+  --color-status-error: var(--color-status-error);
+  --color-status-info: var(--color-status-info);
+  --color-status-success-strong: var(--color-status-success-strong);
+  --color-status-warning-strong: var(--color-status-warning-strong);
+  --color-status-error-strong: var(--color-status-error-strong);
+  --color-status-info-strong: var(--color-status-info-strong);
+  --color-scrim: var(--color-scrim);
+  --color-knob: var(--color-knob);
+  --color-on-brand: var(--color-on-brand);
+  --color-on-danger: var(--color-on-danger);
+  --color-accent-gold: var(--color-accent-gold);
+  --color-hairline: var(--color-hairline);
+  --color-hairline-strong: var(--color-hairline-strong);
+  --color-rail-from: var(--color-rail-from);
+  --color-rail-to: var(--color-rail-to);
+  --font-mono: var(--font-family-mono);
+}
+
+:root {
+  --color-brand-primary: #1565c0;
+  --color-brand-primary-strong: #11529d;
+  --color-brand-accent: #10509b;
+  --color-text-accent: #1565c0;
+  --color-on-brand: #ffffff;
+  --color-on-danger: #ffffff;
+}
+
+.dark {
+  --color-brand-primary: #2d81e1;
+  --color-brand-primary-strong: #76adeb;
+  --color-brand-accent: #5a9fea;
+  --color-text-accent: #2d81e1;
+  --color-on-brand: #181611;
+  --color-on-danger: #181611;
+}
+
+:root {
+  --font-family-mono: monospace;
+}
+
+body {
+  font-family: sans-serif;
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+}

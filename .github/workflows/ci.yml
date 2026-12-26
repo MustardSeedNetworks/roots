@@ -13,11 +13,16 @@ on:
   # it must report on merge_group events too. Without this the queue accepts a
   # PR and then waits forever for a check that never fires.
   merge_group:
-  # A run started by hand is always full, as the nightly run is.
+  # A run started by hand is full, as the nightly run is, unless it only redraws
+  # ui-shared's pictures.
   workflow_dispatch:
     inputs:
       nightly:
         description: Set by nightly-start.yml only. A failure holds releases.
+        type: boolean
+        default: false
+      update-pictures:
+        description: Redraw ui-shared's pictures and upload them, instead of running the suite.
         type: boolean
         default: false
 
@@ -61,16 +66,17 @@ jobs:
       # workflow token is contents:read, which is not enough for that call.
       pull-requests: read
     outputs:
-      full: ${{ github.event_name == 'workflow_dispatch' }}
+      full: ${{ github.event_name == 'workflow_dispatch' && !inputs.update-pictures }}
       # In the merge queue and the nightly run every filter reports true, so every
-      # job runs whatever changed. `update` is the exception: four jobs, two of them
-      # virtual machines, that took 13.8 runner hours in one 8-hour window
-      # (2026-12-22), so the queue runs them only for their own inputs.
-      backend: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.backend }}
-      frontend: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.frontend }}
+      # job runs whatever changed. Two are exceptions, which the queue runs only for
+      # their own inputs: `update`, four jobs, two of them virtual machines, that took
+      # 13.8 runner hours in one 8-hour window (2026-12-22), and `pictures`.
+      backend: ${{ (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.update-pictures)) && 'true' || steps.filter.outputs.backend }}
+      frontend: ${{ (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.update-pictures)) && 'true' || steps.filter.outputs.frontend }}
       update: ${{ steps.update.outputs.run }}
-      docs: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.docs }}
-      ci_infra: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.ci_infra }}
+      pictures: ${{ steps.pictures.outputs.run }}
+      docs: ${{ (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.update-pictures)) && 'true' || steps.filter.outputs.docs }}
+      ci_infra: ${{ (github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && !inputs.update-pictures)) && 'true' || steps.filter.outputs.ci_infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,10 +92,13 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT_NAME: ${{ github.event_name }}
-          FULL: ${{ github.event_name == 'workflow_dispatch' }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' && !inputs.update-pictures }}
+          ONLY_PICTURES: ${{ inputs.update-pictures == true }}
         run: |
           run=true
-          if [ "$FULL" != true ]; then
+          if [ "$ONLY_PICTURES" = true ]; then
+            run=false
+          elif [ "$FULL" != true ]; then
             release=()
             [ "$EVENT_NAME" != merge_group ] || release=(.github/.release-please-manifest.json)
             changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
@@ -99,6 +108,18 @@ jobs:
               .github/workflows/ci.yml "${release[@]}")
             [ -n "$changed" ] || run=false
             echo "Changed inputs: ${changed:-none}"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: Did ui-shared's pictures' inputs change
+        id: pictures
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT_NAME" != workflow_dispatch ]; then
+            changed=$(git diff --name-only --no-renames "$BASE" HEAD -- ui/shared .nvmrc .github/workflows/ci.yml)
+            [ -n "$changed" ] || run=false
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -213,6 +234,25 @@ jobs:
       - name: Theme contrast
         if: runner.os == 'Linux'
         run: npm run test:contrast
+
+  # Every component of ui-shared in its states, light and dark, at desktop and
+  # phone width, against the pictures in ui/shared/pictures/__screenshots__.
+  # Only this job's container draws them: start this workflow by hand with
+  # update-pictures and commit the artifact it uploads.
+  ui-shared-pictures:
+    needs: [changes]
+    if: needs.changes.outputs.pictures == 'true'
+    permissions:
+      contents: read
+    uses: MustardSeedNetworks/.github/.github/workflows/ui-visual.yml@6f5bdc6946a16439c7b0636255857c6c3efc0880 # v1.42.0
+    with:
+      ui-dir: ui/shared
+      playwright-image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+      build-command: npm run pictures:build
+      test-command: npm run test:pictures
+      update-command: npm run test:pictures -- --update-snapshots=all
+      snapshot-dir: pictures/__screenshots__
+      update-snapshots: ${{ github.event_name == 'workflow_dispatch' && inputs.update-pictures }}
 
   build-test:
     name: Build & Test
@@ -586,6 +626,7 @@ jobs:
       - ui-package
       - topology-map-package
       - ui-shared-package
+      - ui-shared-pictures
       - build-test
       - build-test-darwin
       - build-test-windows

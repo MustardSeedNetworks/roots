@@ -18,5 +18,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "scripts", "vitest.config.ts"]
+  "include": ["src", "test", "scripts", "pictures", "vitest.config.ts"],
+  "exclude": ["pictures/dist"]
 }

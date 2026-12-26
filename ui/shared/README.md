@@ -67,6 +67,23 @@ A merged change ships in the next `ui-shared-v*` release, and each product takes
 it by bumping the URL. `test/vocabulary.test.ts` fails on a class name that one
 product does not define, which stands in for compiling Tailwind.
 
+### Pictures
+
+`pictures/` draws every component in its states, with long Spanish text, light
+and dark, at desktop and phone width. CI compares them with the pictures in
+`pictures/__screenshots__`. A new exported component needs a scene in
+`pictures/scenes/`; `test/pictures.test.ts` fails without one. None of it is in
+the published package. `npm run pictures:dev` opens the page.
+
+Only CI's container draws the pictures, because a Mac draws text differently.
+After a change that is meant to show, run
+
+```sh
+gh workflow run ci.yml --ref <branch> -f update-pictures=true
+```
+
+and commit the `ui-visual-snapshots` artifact, after looking at it.
+
 ## What each component is for
 
 Strings arrive already translated (no i18n dependency). Colours are tokens from
