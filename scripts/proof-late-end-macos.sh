@@ -50,7 +50,7 @@ build_package() {
 	<key>ProgramArguments</key><array><string>/usr/local/widget/widget</string><string>serve</string></array>
 	<key>RunAtLoad</key><true/>
 	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-	<key>ExitTimeOut</key><integer>0</integer>
+	<key>ExitTimeOut</key><integer>60</integer>
 	<key>ThrottleInterval</key><integer>5</integer>
 </dict>
 </plist>
@@ -105,12 +105,12 @@ bad=0
 one() { say "=== $1"; if (trap - EXIT; set -e; "$1"); then say "PASS $1"; else say "FAIL $1"; bad=$((bad + 1)); fi; }
 
 a_little_late() {
-	prepare 80 0; latest v2.0.0
+	prepare 30 0; latest v2.0.0
 	gives_up update
 	runs 1.0.0 "right after the update that gave up"
 }
 much_too_late() {
-	prepare 200 0; latest v2.0.0
+	prepare 50 0; latest v2.0.0
 	gives_up update
 	ends
 	loaded && fail "it is loaded already, so the next run proves nothing"
@@ -120,7 +120,7 @@ much_too_late() {
 	runs 1.0.0 "after the next run"
 }
 rollback_too_late() {
-	prepare 0 200; latest v2.0.0
+	prepare 0 50; latest v2.0.0
 	as_root widget update >"$work/update.log" 2>&1 || fail "the update failed"
 	runs 2.0.0 "after the update"
 	gives_up rollback
@@ -130,24 +130,25 @@ rollback_too_late() {
 	loaded || fail "the service is not loaded after the next run"
 	runs "$(sudo cat "$data"/part1/schema | tr -d '\n').0.0" "after the next run"
 }
-# measure LIMIT: how long launchd leaves a service that ignores SIGTERM, 150 s at most.
-measure() {
-	local plist=/Library/LaunchDaemons/com.widget-measure.plist limit='' t0 last='' state pid
-	[[ $1 == default ]] || limit="<key>ExitTimeOut</key><integer>$1</integer>"
-	printf '%s\n' '#!/bin/bash' "trap '' TERM" 'while :; do sleep 1; done' | sudo tee /usr/local/bin/widget-measure >/dev/null; sudo chmod 755 /usr/local/bin/widget-measure
-	printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>com.widget-measure</string><key>ProgramArguments</key><array><string>/usr/local/bin/widget-measure</string></array><key>RunAtLoad</key><true/>%s</dict></plist>' "$limit" | sudo tee "$plist" >/dev/null
-	sudo launchctl bootstrap system "$plist"; sleep 3; pid=$(pgrep -f widget-measure | head -1)
-	sudo launchctl print system/com.widget-measure | grep -E 'exit timeout|state =' | head -2
-	t0=$(date +%s); sudo launchctl bootout system/com.widget-measure; echo "  bootout ended with $? after $(($(date +%s) - t0)) s"
-	while (($(date +%s) - t0 < 150)); do
-		state=$(sudo launchctl print system/com.widget-measure 2>/dev/null | grep -m1 'state =' || echo unloaded)
-		[[ $state == "$last" ]] || echo "  limit $1, after $(($(date +%s) - t0)) s: $state"; last=$state
-		[[ $state != unloaded ]] || break; sleep 1
-	done
-	sudo pkill -KILL -f widget-measure || true; sleep 3; sudo rm -f "$plist" /usr/local/bin/widget-measure
+# With the updater as it is: it is cut off while launchd waits for the service, and the
+# next run comes before the service has ended.
+cut_and_run_again() {
+	prepare 40 0; latest v2.0.0
+	as_root /usr/local/bin/widget update >"$work/run.log" 2>&1 &
+	for _ in $(seq 100); do ! sudo launchctl print system/com.widget 2>/dev/null | grep -q 'state = SIGTERMed' || break; sleep 0.2; done
+	sudo launchctl print system/com.widget | grep -m1 'state = SIGTERMed' || fail "the service is not ending"
+	sudo pkill -KILL -xf '/usr/local/bin/widget update' || fail "the update ended before it was cut off"
+	wait || true
+	latest v1.0.0
+	say "the next run starts"
+	as_root widget update >"$work/next.log" 2>&1 || true
+	cat "$work/next.log"; say "the next run has ended"; sleep 45
+	runs 1.0.0 "45 s after the next run"
 }
-sw_vers
-for limit in default 300 0; do say "=== measure $limit"; (trap - EXIT; set +e; measure $limit); done
+one cut_and_run_again
+say "=== from here on the updater waits 20 s instead of a minute"
+sed -i '' 's/darwinStopTimeout = time.Minute/darwinStopTimeout = 20 * time.Second/' pkg/update/method.go
+grep -n 'darwinStopTimeout = 20' pkg/update/method.go
 one a_little_late
 one much_too_late
 one rollback_too_late
