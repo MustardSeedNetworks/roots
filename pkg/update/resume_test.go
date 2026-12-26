@@ -102,8 +102,11 @@ func TestUpdateCutShortAnywhereIsSettled(t *testing.T) {
 				method.step = func() {}
 				f.updater.Method = method
 				assertSettled(t, f, steps, unhealthy, &migrated)
-				if pointExists(f) {
+				if f.read(t, "installed") == "v0.29.0" {
 					rolledBack++
+					if _, offered, err := update.LoadRollbackPoint(f.dataDir, "0.29.0"); err != nil || !offered {
+						t.Errorf("step %d: going back is offered = %v (%v)", steps, offered, err)
+					}
 					assertRollsBack(t, f, steps)
 				}
 				if t.Failed() {
