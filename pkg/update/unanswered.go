@@ -385,7 +385,8 @@ func (u *Updater) lastHeld() (time.Time, error) {
 // there is none, as in a rollback or once a release has served, an empty one does the same.
 //
 // A full disk can refuse both until the room for the undoing is given back. takeData, which
-// comes after that, then does this, and is the last chance.
+// comes after that, then does this, and is the last chance. If the product was started by hand
+// in between, nothing is replaced.
 func (u *Updater) shutOut(ctx context.Context, last bool) error {
 	if u.mixed() {
 		return nil // that refuses as well
@@ -395,6 +396,9 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 		return err
 	}
 	defer data.Close()
+	if !last {
+		u.open = false
+	}
 	if !has(data, undoingName) {
 		err = takeMark(data, unansweredName, undoingName)
 		if u.unmarked = errors.Is(err, fs.ErrNotExist); u.unmarked {
@@ -404,10 +408,21 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 		if err == nil {
 			err = flushMark(data, undoingName)
 		}
+		if err == nil && !last {
+			err = u.failing(filepath.Join(u.DataDir, undoingName))
+		}
 		if !last && diskFull(err) {
+			before, heldErr := u.lastHeld()
+			if heldErr != nil {
+				return errors.Join(heldErr, u.giveMarkBack())
+			}
+			u.open, u.openSince = true, before
 			u.log().WarnContext(ctx, "the disk is too full to keep the product from being started by hand yet",
 				"event", "update.not_shut_out", "error", err)
-			return u.giveMarkBack()
+			if err = u.giveMarkBack(); err != nil {
+				return err
+			}
+			return u.checkNobodyHolds(ctx, time.Time{}, dataStays)
 		}
 		if err != nil {
 			return errors.Join(fmt.Errorf("the data is not replaced, because %s could still be started by hand: %w",
@@ -431,6 +446,13 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 func (u *Updater) takeData(ctx context.Context, work string) error {
 	if err := u.shutOut(ctx, true); err != nil {
 		return err
+	}
+	if u.open {
+		u.open = false
+		if used, err := u.lastHeld(); err != nil || !used.Equal(u.openSince) {
+			return errors.Join(err, fmt.Errorf("the data is not replaced, because %s was started by hand while they were copied, "+
+				"and what it saved may be in no copy: %s, or wait for the next run", u.Product.Name, u.Product.runUpdate()))
+		}
 	}
 	if u.unkept && !u.markSays(undoingName, u.to) {
 		return errAnsweredSince

@@ -213,6 +213,10 @@ type Updater struct {
 	served bool
 	// unmarked says that there was no mark when the updater shut everybody out.
 	unmarked bool
+	// open says that a full disk kept [Updater.shutOut] from shutting anybody out, and
+	// openSince is when somebody had last had the data by then.
+	open      bool
+	openSince time.Time
 	// stopNoted says that this run has written stoppedName.
 	stopNoted bool
 	// began is when this run did. It waits for a process started by hand no longer than
