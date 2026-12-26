@@ -36,7 +36,7 @@ func asService(t *testing.T, do func() error) error {
 }
 
 // root wrote the settings, and somebody then saves them in the browser. The service's
-// account may not give that file another name, and here perhaps not even read it.
+// account may not be allowed to read that file.
 func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("only root can be another account")

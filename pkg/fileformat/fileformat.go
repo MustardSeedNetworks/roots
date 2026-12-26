@@ -239,29 +239,23 @@ func SetAside(root *os.Root, name string) (string, error) {
 // maxCopy is far above any file with a format.
 const maxCopy = 1 << 20
 
-// KeepBeside gives the file name in root a second, free name beside it, which it
-// returns. It is for a file whose absence means something, a default for example: the
-// caller then replaces the first name in one step, and there always is a file. Where the
-// file cannot have a second name, because it belongs to another account or the disk knows
-// no links, there is a copy with perm instead, which belongs to the account that made it.
-// A file of more than 1 MB is not copied.
+// KeepBeside copies the file name in root to a free name beside it, which it returns.
+// It is for a file whose absence means something, a default for example: the caller then
+// replaces the first name in one step, and there always is a file. The copy has perm and
+// belongs to the account that made it. A file of more than 1 MB is not copied.
+//
+// It is no hard link: a product refuses to start on data in which a file has two names,
+// as it would after a power cut before the first name is replaced.
 func KeepBeside(root *os.Root, name string, perm os.FileMode) (string, error) {
 	aside, err := freeName(root, name)
 	if err != nil {
 		return "", err
 	}
-	linkErr := root.Link(name, aside)
-	if linkErr == nil {
-		return aside, nil
-	}
 	data, err := regularfile.Read(root, name, maxCopy)
-	if err == nil {
-		err = atomicfile.WriteFileIn(root, aside, data, perm)
-	}
 	if err != nil {
-		return "", errors.Join(linkErr, err)
+		return "", err
 	}
-	return aside, nil
+	return aside, atomicfile.WriteFileIn(root, aside, data, perm)
 }
 
 func freeName(root *os.Root, name string) (string, error) {

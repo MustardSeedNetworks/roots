@@ -186,6 +186,13 @@ func TestKeepBesideLeavesTheFile(t *testing.T) {
 	if err != nil || read(t, root, "a.json") != "damaged" {
 		t.Fatalf("KeepBeside = %q, %v; the file is %q", aside, err, read(t, root, "a.json"))
 	}
+	first, err := root.Lstat("a.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, statErr := root.Lstat(aside); statErr != nil || os.SameFile(first, second) {
+		t.Errorf("%s is a second name of the file, %v: no product starts on that", aside, statErr)
+	}
 	if err = atomicfile.WriteFileIn(root, "a.json", []byte("new"), 0o600); err != nil {
 		t.Fatal(err)
 	}
