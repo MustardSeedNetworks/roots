@@ -939,3 +939,56 @@ func TestTheCopyFromBeforeThatCannotMoveStays(t *testing.T) {
 		t.Errorf("widget.db = %q", got)
 	}
 }
+
+// The note that the new release was being installed goes only once the update is closed.
+// While it is open, that note says that the copy from before is of use.
+func TestAnUpdateThatCannotBeClosedKeepsTheCopyFromBefore(t *testing.T) {
+	f := beforeUpdate(t)
+	var folder string
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" && folder == "" {
+			folder = f.attemptDir(t)
+			if err := os.MkdirAll(filepath.Join(folder, "keeping.json", "in the way"), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return true
+	}
+	if _, err := f.updater.Run(t.Context()); err == nil || !f.unfinished() {
+		t.Fatalf("Run = %v; unfinished = %v, want an update that could not be closed", err, f.unfinished())
+	}
+	if _, err := os.Lstat(filepath.Join(folder, "installing.json")); err != nil {
+		t.Errorf("the open update does not say that the release was being installed: %v", err)
+	}
+
+	f.installByHand(t, "0.28.0", "changed by 0.29.0")
+	_, err := f.updater.Run(t.Context())
+	path, before := f.dataBefore()
+	if before != "results" || err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("before = %q; %v", before, err)
+	}
+	if got := f.read(t, "widget.db"); got != "changed by 0.29.0" || f.unfinished() {
+		t.Errorf("widget.db = %q, unfinished = %v", got, f.unfinished())
+	}
+}
+
+// Somebody removed the copy: nothing is set aside, and no message says that something is.
+func TestACopyFromBeforeThatIsGoneIsNotNamed(t *testing.T) {
+	first := 1
+	f := changedAndCut(t, &first)
+	if err := os.RemoveAll(filepath.Join(f.attemptDir(t), "state")); err != nil {
+		t.Fatal(err)
+	}
+	f.installByHand(t, "0.28.0", "changed by 0.29.0")
+	_, err := f.updater.Run(t.Context())
+	if err == nil || strings.Contains(err.Error(), "is kept in") {
+		t.Errorf("Run = %v", err)
+	}
+	if got := f.read(t, "widget.db"); got != "changed by 0.29.0" || f.unfinished() {
+		t.Errorf("widget.db = %q, unfinished = %v", got, f.unfinished())
+	}
+	path, _ := f.dataBefore()
+	if _, err = os.Lstat(filepath.Dir(path)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s is there: %v", filepath.Dir(path), err)
+	}
+}
