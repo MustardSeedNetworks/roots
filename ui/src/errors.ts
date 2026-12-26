@@ -145,19 +145,16 @@ function codeFromStatus(status: number): ApiErrorCode {
 }
 
 // The server bounds the list (apierr.MaxDetails); a client keeps the same
-// bound so a hostile or legacy body cannot flood the interface.
+// bound so a hostile body cannot flood the interface.
 const MAX_DETAILS = 51;
 
-/**
- * Details as the server sent them: the fleet shape ({field?, reason}), or the
- * legacy niac/seed shape ({field?, issue}). Anything else is dropped.
- */
+/** Details as the server sent them ({field?, reason}). Anything else is dropped. */
 function detailsFrom(value: unknown): ApiErrorDetail[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: ApiErrorDetail[] = [];
   for (const entry of value.slice(0, MAX_DETAILS)) {
     if (!isRecord(entry)) continue;
-    const reason = text(entry.reason) ?? text(entry.issue);
+    const reason = text(entry.reason);
     if (reason === undefined) continue;
     const field = text(entry.field);
     out.push(field === undefined ? { reason } : { field, reason });
@@ -261,7 +258,7 @@ export function apiErrorFromBody(
 ): ApiError {
   const requestId =
     (isRecord(body) ? text(body.requestId) : undefined) ?? text(headers?.get('X-Request-ID'));
-  const message = isRecord(body) ? (text(body.message) ?? text(body.error)) : undefined;
+  const message = isRecord(body) ? text(body.message) : undefined;
   if (message === undefined) {
     const say = clientMessages();
     const named = statusText ? `${status} ${statusText}` : `${status}`;
@@ -273,7 +270,7 @@ export function apiErrorFromBody(
   }
   const record = body as Record<string, unknown>;
   const extra: Omit<ApiError, 'code' | 'message'> = { status };
-  const hint = text(record.hint) ?? text(record.details);
+  const hint = text(record.hint);
   const field = text(record.field);
   const details = detailsFrom(record.details);
   if (details !== undefined) extra.details = details;

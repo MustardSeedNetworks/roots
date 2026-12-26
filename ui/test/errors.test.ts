@@ -190,47 +190,12 @@ describe('apiErrorFromBody: bodies', () => {
     expect(apiErrorFromBody(404, body)).toEqual({ ...body, status: 404 });
   });
 
-  test('seed legacy {error, code, details}: details becomes the hint, unknown code derived', () => {
-    expect(
-      apiErrorFromBody(403, {
-        error: 'Forbidden',
-        code: 'ROLE_REQUIRED',
-        details: 'Needs operator.',
-      }),
-    ).toEqual({
-      code: 'permission_denied',
-      message: 'Forbidden',
-      hint: 'Needs operator.',
-      status: 403,
-    });
-  });
-
-  test('seed legacy keeps a code that is in the closed set; hint beats details', () => {
-    expect(
-      apiErrorFromBody(400, { error: 'Bad', code: 'invalid_input', hint: 'H', details: 'D' }),
-    ).toEqual({ code: 'invalid_input', message: 'Bad', hint: 'H', status: 400 });
-  });
-
   test('non-string details is ignored', () => {
-    expect(apiErrorFromBody(400, { error: 'Bad', details: { a: 1 } })).toEqual({
+    expect(apiErrorFromBody(400, { message: 'Bad', details: { a: 1 } })).toEqual({
       code: 'invalid_input',
       message: 'Bad',
       status: 400,
     });
-  });
-
-  test('stem legacy prefers message over error', () => {
-    expect(
-      apiErrorFromBody(409, { error: 'conflict', code: 'x', message: 'Name already used.' }),
-    ).toEqual({
-      code: 'conflict',
-      message: 'Name already used.',
-      status: 409,
-    });
-  });
-
-  test('empty message falls through to error', () => {
-    expect(apiErrorFromBody(400, { message: '', error: 'Bad' }).message).toBe('Bad');
   });
 
   test('requestId and retryAfter fall back to headers', () => {
@@ -295,7 +260,7 @@ describe('apiErrorFromBody: no usable body', () => {
     ['string', 'plain'],
     ['array', []],
     ['empty object', {}],
-    ['object with only non-string messages', { message: 5, error: {} }],
+    ['object with a message that is not text', { message: 5 }],
   ])('%s gives the without-details message', (_name, body) => {
     expect(apiErrorFromBody(502, body)).toEqual({
       code: 'unreachable',
@@ -360,8 +325,8 @@ describe('responseToApiError', () => {
     expect(got.code).toBe('internal');
   });
 
-  test('429 with a Retry-After header and legacy body', async () => {
-    const res = new Response(JSON.stringify({ error: 'Too many requests' }), {
+  test('429 with a Retry-After header', async () => {
+    const res = new Response(JSON.stringify({ message: 'Too many requests' }), {
       status: 429,
       headers: { 'Retry-After': '12' },
     });
@@ -383,7 +348,7 @@ describe('responseToApiError', () => {
 });
 
 describe('details: one entry per offending input', () => {
-  test('reads the fleet shape {field?, reason}', () => {
+  test('reads {field?, reason}', () => {
     expect(
       apiErrorFromBody(400, {
         code: 'config_invalid',
@@ -408,11 +373,11 @@ describe('details: one entry per offending input', () => {
     });
   });
 
-  test('reads the legacy {field, issue} entries and drops anything unreadable', () => {
+  test('drops an entry it cannot read', () => {
     const err = apiErrorFromBody(422, {
-      error: 'config_invalid',
+      code: 'config_invalid',
       message: 'Invalid.',
-      details: [{ field: 'interface', issue: 'does not exist' }, 'junk', { field: 'x' }],
+      details: [{ field: 'interface', reason: 'does not exist' }, 'junk', { field: 'x' }],
     });
     expect(err.details).toEqual([{ field: 'interface', reason: 'does not exist' }]);
   });
