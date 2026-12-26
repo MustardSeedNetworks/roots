@@ -15,34 +15,35 @@ import (
 )
 
 // undo puts back the state copy in work and the release a began from, after a failed
-// update.
-func (u *Updater) undo(
-	ctx context.Context, log *slog.Logger, work, previous string, a attempt,
-) (done bool, err error) {
+// update. If it did not get to replace the data, the service is started again.
+func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous string, a attempt) (bool, error) {
 	live := u.liveState()
-	defer func() {
-		if !done {
-			err = u.startUnreplaced(ctx, live, err)
-		}
-	}()
+	restored, err := u.goBack(ctx, log, work, previous, a)
+	if !restored {
+		err = u.startUnreplaced(ctx, live, err)
+	}
+	return restored, err
+}
+
+func (u *Updater) goBack(ctx context.Context, log *slog.Logger, work, previous string, a attempt) (bool, error) {
 	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
-	if err = errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
+	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
 		return false, err
 	}
-	if err = u.stop(ctx); err != nil {
+	if err := u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
-	if err = u.waitForHolder(ctx, dataStays); err != nil {
+	if err := u.waitForHolder(ctx, dataStays); err != nil {
 		return false, err
 	}
-	if err = u.holdRoomAgain(ctx, log, work); err != nil {
+	if err := u.holdRoomAgain(ctx, log, work); err != nil {
 		return false, err
 	}
-	if err = u.shutOut(ctx, false); err != nil {
+	if err := u.shutOut(ctx, false); err != nil {
 		return false, err
 	}
-	if err = u.keepNewer(ctx, log, work, a.To); err != nil {
-		return false, errors.Join(err, u.giveMarkBack())
+	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
+		return false, err
 	}
 	current := filepath.Join(work, currentName)
 	switch {
@@ -68,11 +69,18 @@ func (u *Updater) undo(
 }
 
 // startUnreplaced starts the service after an undoing that ended with err before it had
-// replaced the data. The installed release runs on them as it did before, and as it would
-// at the next boot. Who has to make room or save something may need it for that. live is
-// what [Updater.liveState] was at the beginning.
+// replaced the data. The installed release starts on them as it would at the next boot. If
+// they are the older release's by now, it brings them up to date like in an update. Who has
+// to make room or save something may need it for that. live is what [Updater.liveState] was
+// at the beginning. The release gets its mark back in any case, or it would refuse to start.
 func (u *Updater) startUnreplaced(ctx context.Context, live string, err error) error {
-	if u.down || u.mixed() || u.liveState() != live || errors.Is(err, errCutTooOften) {
+	if u.mixed() {
+		return err
+	}
+	if markErr := u.giveMarkBack(); markErr != nil {
+		return errors.Join(err, markErr)
+	}
+	if u.down || u.liveState() != live || errors.Is(err, errCutTooOften) {
 		return err
 	}
 	if startErr := u.Method.Start(ctx); startErr != nil {

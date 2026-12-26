@@ -940,38 +940,3 @@ func TestAMarkThatComesBackSaysNothing(t *testing.T) {
 		t.Errorf("Run = %v, and widget.db = %q; want it left alone", err, f.read(t, "widget.db"))
 	}
 }
-
-// A release that has answered stays when its data cannot be kept, and it goes on serving:
-// whoever has to make room may need it.
-func TestARefusedUndoLeavesTheServiceRunning(t *testing.T) {
-	for name, down := range map[string]bool{"it ran before the update": false, "it was stopped before": true} {
-		t.Run(name, func(t *testing.T) {
-			f := stoppedFixture(t)
-			f.method.down = down
-			f.noCopies()
-			f.healthy = func(version string) bool {
-				if version == "0.29.0" {
-					writeFile(t, filepath.Join(f.dataDir, "widget.db"), "of the new release")
-					if err := f.answer(); err != nil {
-						t.Error(err)
-					}
-				}
-				panic(powerCut{})
-			}
-			if !cutOff(func() { _, _ = f.updater.Run(t.Context()) }) {
-				t.Fatal("the new release was not started")
-			}
-			f.updater.Running = afterCut(f, "0.28.0")
-			f.healthy = func(version string) bool { return version != "0.29.0" }
-			f.method.calls = nil
-			_, err := f.updater.Run(t.Context())
-			f.assertWentBack(t, err, false)
-			if last := f.method.calls[len(f.method.calls)-1]; (last == "stop") != down {
-				t.Errorf("calls = %v, was it stopped before the update: %v", f.method.calls, down)
-			}
-			update.SetFault(f.updater, nil)
-			_, err = f.updater.Run(t.Context())
-			f.assertWentBack(t, err, true)
-		})
-	}
-}

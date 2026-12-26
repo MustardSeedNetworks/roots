@@ -259,7 +259,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	ctx = context.WithoutCancel(ctx)
 	if u.replacedIn(dir) && !u.mixed() {
 		if err = u.keepSince(dir); err != nil {
-			err = u.startUnreplaced(ctx, u.liveState(), errors.Join(err, u.giveMarkBack()))
+			err = u.startUnreplaced(ctx, u.liveState(), err)
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
