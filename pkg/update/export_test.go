@@ -39,6 +39,14 @@ func SetNoExchange(u *Updater) { u.noExchange = true }
 // SetFault makes keeping a copy at a path fail where fault says so.
 func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 
+// SetPackageLocks makes locks what the package manager of u locks.
+func SetPackageLocks(u *Updater, locks func() []string) {
+	u.packageLocks = func(context.Context) []string { return locks() }
+}
+
+// SetProgram makes own the program that u runs from and installed the one the service starts.
+func SetProgram(u *Updater, own, installed string) { u.ownProgram, u.installedProgram = own, installed }
+
 // SetCopied calls fn after each entry that an update by u copies.
 func SetCopied(u *Updater, fn func()) { u.copied = fn }
 

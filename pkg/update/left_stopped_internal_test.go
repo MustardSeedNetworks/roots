@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,6 +199,37 @@ func TestARunThatEndsLeavesNoNoteOfItsStop(t *testing.T) {
 	}
 }
 
+// Another program can be installing the product by hand just then. The next run is made of what
+// is installed by that time.
+func TestALeftServiceIsNotStartedWithAnotherProgram(t *testing.T) {
+	_, u, m := stoppable(t)
+	if err := u.stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	own, installed := filepath.Join(dir, "own"), filepath.Join(dir, "installed")
+	if err := errors.Join(os.WriteFile(own, nil, 0o600), os.WriteFile(installed, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	u.ownProgram, u.installedProgram = own, installed
+	if started, err := u.startLeftStopped(t.Context()); err != nil || started || m.starts > 0 || !exists(u.stoppedNote()) {
+		t.Errorf("started %v, %v; the note is there: %v", started, err, exists(u.stoppedNote()))
+	}
+	u.ownProgram = installed
+	if started, err := u.startLeftStopped(t.Context()); err != nil || !started {
+		t.Errorf("the next run started %v, %v", started, err)
+	}
+}
+
+// The service that cannot be started while packages change is said to be down.
+func TestAWaitingRunSaysThatTheServiceCouldNotBeStarted(t *testing.T) {
+	_, u, m := stoppable(t)
+	m.failing = func() {}
+	if err := u.packagesWait(t.Context(), errPackagesBusy, true); err == nil || !strings.Contains(err.Error(), "The service is down") {
+		t.Errorf("it says %v", err)
+	}
+}
+
 func stoppable(t *testing.T) (CLI, *Updater, *managed) {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
@@ -259,4 +291,14 @@ func TestTheDataCountAsUsedByAnotherProcessRightAfterTheNote(t *testing.T) {
 			t.Error("the use looks earlier than the note")
 		}
 	}
+}
+
+// Two runs in one boot must agree on it. On Windows this makes the volatile key.
+func TestABootHasOneName(t *testing.T) {
+	first, err := bootID()
+	second, againErr := bootID()
+	if err = errors.Join(err, againErr); err != nil || first == "" || first != second {
+		t.Errorf("the boot is %q and then %q, %v", first, second, err)
+	}
+	t.Logf("this boot is %s", first)
 }

@@ -392,7 +392,7 @@ func (u *Updater) reinstall(
 	}
 	if err = u.install(ctx, apply, artifact, version); err != nil {
 		// This program and this data belong together, so it runs on without the repair.
-		return errors.Join(fmt.Errorf("repair the installation of %s: %w", version, err), u.Method.Start(ctx))
+		return u.startUnrepaired(ctx, fmt.Errorf("repair the installation of %s: %w", version, err))
 	}
 	return nil
 }
@@ -461,6 +461,12 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		return "", u.endAttempt(ctx, log, work, running, a)
 	}
 
+	if busy := u.packagesHeld(ctx); busy != nil {
+		// Undoing puts the older data back before the older release, so no cut leaves that one on
+		// newer data. Somebody who installed it by hand has started it on them.
+		return "", u.packagesWait(ctx, busy, running == a.From)
+	}
+	sayWaiting(ctx, log, u.DataDir, "")
 	switch {
 	case u.mixed():
 	case running == a.To && u.comesUp(ctx, log, a.To):

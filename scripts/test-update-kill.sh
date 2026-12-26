@@ -110,6 +110,18 @@ for version in 1.0.0 2.0.0 3.0.0 4.0.0 5.0.0; do
 		dpkg-deb -b "$root" "$out/widget_${version}_amd64.deb" >/dev/null
 	fi
 done
+# Somebody else's package, whose script keeps the package manager busy while /run/hold is there.
+hold='touch /run/holding; while [ -e /run/hold ]; do sleep 0.2; done'
+mkdir -p /work/releases/hold
+if command -v rpmbuild >/dev/null; then
+	printf 'Name: hold\nVersion: 1\nRelease: 1\nSummary: h\nLicense: none\nBuildArch: x86_64\n%%description\nh\n%%pre\n%s\n%%files\n' "$hold" >/tmp/h.spec
+	rpmbuild -bb --quiet --define '_rpmdir /work/releases/hold' --define '_build_name_fmt hold.rpm' /tmp/h.spec
+else
+	mkdir -p /tmp/hold/DEBIAN
+	printf 'Package: hold\nVersion: 1\nArchitecture: amd64\nMaintainer: w\nDescription: h\n' >/tmp/hold/DEBIAN/control
+	printf '#!/bin/sh\n%s\n' "$hold" >/tmp/hold/DEBIAN/preinst && chmod 755 /tmp/hold/DEBIAN/preinst
+	dpkg-deb -b /tmp/hold /work/releases/hold/hold.deb >/dev/null
+fi
 # The script writes beside the packages, and a rootful container made them.
 chmod -R a+rwX /work/releases
 BUILD
@@ -511,12 +523,109 @@ updater_ended() {
 	was_down=$((was_down + down))
 	echo "ok: only the updater ended, $verb after ${delay}s, down: $down, and $version runs without a person"
 }
+# end_package_command starts $1 and ends the updater inside its package command: "unchanged"
+# while the program on the disk is still the earlier one, "replaced" right after the package
+# manager has put the other one in its place, before the package's own script.
+end_package_command() {
+	run bash -c "program() { stat -c %i /usr/bin/widget; }
+old=\$(program)
+systemd-run -q --unit widget-update /usr/bin/widget $1
+for _ in \$(seq 6000); do
+	if [ $2 = replaced ]; then [ \"\$(program)\" = \"\$old\" ] || break; else ! pgrep -f '^$([[ $kind == deb ]] && echo 'dpkg -i' || echo 'rpm -U')' >/dev/null || break; fi
+	sleep 0.01
+done
+systemctl kill -s KILL widget-update
+[ $2 = replaced ] || [ \"\$(program)\" = \"\$old\" ]" || fail "the $1 was not ended with the program $2"
+}
+on_disk() { run bash -c '/usr/bin/widget 2>&1 | sed -n "s/.*version=\([0-9.]*\).*/\1/p"'; }
+# answering says which release answers now, or "nothing".
+answering() { run bash -c 'curl -fsS -m 5 --cacert /var/lib/widget-certs/server.crt https://localhost:9123/ 2>/dev/null || echo nothing'; }
+
+# Somebody installs another package while the $1 of widget waits to be finished. $2 is the point
+# for end_package_command. $3 says whether they begin before the repeated run looks, or between
+# that and its own command. $4 answers meanwhile: the release that ran before, on its own data,
+# or one that this run has seen healthy, and otherwise nothing. No try is counted, the status
+# says why it waits, and it is finished when they are done.
+packages_busy() {
+	local verb=$1 point=$2 when=$3 want=$4 log answer status
+	change="the package command of the $verb, with the program $point"
+	start_host
+	if [[ $verb == rollback ]]; then
+		latest v2.0.0
+		run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "2.0.0 was not installed"; }
+	fi
+	run bash -c "cat >/usr/local/bin/hold-packages <<'HOLD'
+#!/bin/sh
+touch /run/hold
+systemd-run -q --unit hold-packages $([[ $kind == deb ]] && echo '/usr/bin/dpkg -i' || echo '/usr/bin/rpm -U') /opt/releases/hold/hold.$kind
+while ! [ -e /run/holding ]; do sleep 0.1; done
+HOLD
+chmod 755 /usr/local/bin/hold-packages"
+	latest "v$target"
+	end_package_command "$verb" "$point"
+	latest v1.0.0
+	[[ $(answering) == nothing ]] || fail "the updater had not stopped the service"
+	if [[ $when == before* ]]; then
+		run hold-packages
+	else
+		# The updater's own command comes first in the path, and lets the other program go ahead.
+		run bash -c "cat >/usr/local/bin/$([[ $kind == deb ]] && echo dpkg || echo rpm) <<'FIRST'
+#!/bin/sh
+case \$1 in -i | -U) [ -e /run/holding ] || hold-packages ;; esac
+exec /usr/bin/\${0##*/} \"\$@\"
+FIRST
+chmod 755 /usr/local/bin/$([[ $kind == deb ]] && echo dpkg || echo rpm)"
+	fi
+	repeat_settle
+	reached '[ -e /run/holding ]' || fail "the other program did not begin"
+	sleep 20
+	log=$(settle_lines)
+	run bash -c '[ -e /run/hold ] && systemctl is-active -q hold-packages' || fail "the other program has ended"
+	# rpm waits for the lock itself, once it was called, and the service with it.
+	if [[ $kind == deb || $when == before* ]]; then
+		answer=$(answering)
+		[[ $answer == "$want" ]] || { echo "$log" >&2 && fail "$answer answers while another program changes packages, want $want; the program on the disk is $(on_disk)"; }
+		run grep -q '"tries"' /var/lib/.widget-updating/settling.json && fail "a try was counted"
+		grep -q 'another program is changing packages: process [0-9]* ' <<<"$log" || { echo "$log" >&2 && fail "nobody was told why the $verb waits"; }
+		status=$(run cat /var/lib/widget/update-status.json)
+		[[ $status == *unsettled*"another program is changing packages: process "* ]] || fail "the status does not say why the $verb waits: $status"
+		if [[ $answer == nothing ]]; then
+			[[ $status == *"it stays so until then"* ]] || fail "the status does not say why the service is stopped: $status"
+		fi
+	fi
+	if [[ "$verb $point $when" == "update replaced before"* ]]; then
+		# An administrator can start it all the same.
+		run systemctl start widget
+		[[ $(serving) == 2.0.0 ]] || fail "2.0.0 does not come up by hand"
+		sleep 12
+		answer=$(answering)
+		[[ $answer == 2.0.0 ]] || fail "$answer answers after 2.0.0 was started by hand"
+	fi
+	run rm /run/hold
+	reached '! grep -q unsettled /var/lib/widget/update-status.json && systemctl is-active -q widget' 300 || { settle_lines >&2 && fail "the $verb was not finished afterwards"; }
+	check_settled
+	[[ $verb == update || $version == 1.0.0 ]] || fail "$version is running after the rollback"
+	change=
+	echo "ok: $verb, program $point, another program began to change packages $when: $want answered meanwhile, and $version runs without a person"
+}
 if [[ ${HOST:-container} != vm ]]; then
-	was_down=0
-	for delay in 0.30 1.50 5.00 14.00; do target=3.0.0 && updater_ended update; done
-	for delay in 1.20 3.00 5.00; do target=2.0.0 && updater_ended rollback; done
-	((was_down > 0)) || fail "the service was never down when the updater was ended"
-	echo "$kind: the service was down after $was_down of 7"
+	if ours; then
+		was_down=0
+		for delay in 0.30 1.50 5.00 14.00; do target=3.0.0 && updater_ended update; done
+		for delay in 1.20 3.00 5.00; do target=2.0.0 && updater_ended rollback; done
+		((was_down > 0)) || fail "the service was never down when the updater was ended"
+		echo "$kind: the service was down after $was_down of 7"
+	fi
+	target=2.0.0
+	if ours; then packages_busy update unchanged "before the look" 1.0.0; fi
+	if ours; then packages_busy update unchanged "after the look" 1.0.0; fi
+	if ours; then packages_busy update replaced "before the look" nothing; fi
+	if ours; then packages_busy update replaced "after the look" 2.0.0; fi
+	# The earlier data go back before the earlier release does.
+	if ours; then packages_busy rollback unchanged "before the look" nothing; fi
+	if ours; then packages_busy rollback unchanged "after the look" nothing; fi
+	if ours; then packages_busy rollback replaced "before the look" nothing; fi
+	if ours; then packages_busy rollback replaced "after the look" nothing; fi
 fi
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------

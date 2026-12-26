@@ -469,6 +469,13 @@ func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
+// Waiting reports why an update or a rollback that was cut short is not finished yet although
+// it goes on by itself: another program is changing packages. The service may be down for as
+// long. That it was cut short is part of the text.
+func (st Status) Waiting() (why string, ok bool) {
+	return st.Error, st.Outcome == OutcomeUnsettled && st.Error != ""
+}
+
 // PuttingBack reports the release that is going back, after an update that failed or
 // for a rollback that was asked for. It is older than the one it replaces, or the
 // same if that one is back already; versions that cannot be compared report nothing.

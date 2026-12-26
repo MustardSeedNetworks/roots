@@ -367,6 +367,37 @@ that a restart removes. A later run with nothing to finish only reads and says n
   run starts such a service. `systemctl disable` only says that it does not start with
   the host, and an updater does not go by it.
 
+- **Another program changes packages.** With dpkg or rpm locked, what was cut short
+  cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that
+  alone could make somebody's `apt install` fail. While the lock is held nothing is
+  stopped or changed. Only the release that ran before is started, on its own data. The
+  other one may be there without its package's script having run, and nobody could undo
+  the update if it does not work, so the service stays stopped then. An administrator
+  can start it, and nothing stops it. Both packages must put the program in place before
+  the service's unit file and whatever else the service reads as it starts. dpkg 1.22
+  and rpm 4.14, 4.16 and 6.0 replace the files in the package's order, measured with
+  small packages, so the earlier program never starts with later files. The packages of
+  the four products were only read: before the program they have empty folders in `/etc`
+  at most. Cut off in the middle was a test package with a program, a unit and one large
+  file. A release that this run has seen healthy, and has stopped for its package, is
+  started again. Nothing is started once the program on the disk is another file than
+  the one this run is made of: whoever holds the lock may be replacing just this
+  package. A replacement between that comparison and the start is not noticed. Two
+  starts do not look at the lock: that of an update whose record is damaged as well,
+  which nothing could undo later either, and that after an undoing which could not
+  begin, if the lock was taken since the look. The status, the log and `<product>
+  update` say who holds the lock, and that a stopped service stays so until then
+  ([Status.Waiting]). No try is counted, also if the lock is taken between the look and
+  the updater's own command. The runs are quiet, and one line an hour names the process
+  that holds the lock. rpm waits for its lock itself once it was called, with the
+  service stopped. That can be long, for instance while `apt` waits for an answer. A
+  package command that fails counts as kept out by the lock whenever the lock is held
+  right after it. If something else was wrong, that shows at the first run after the
+  lock is free. An undoing or a rollback keeps another copy of the data each time it
+  loses that race, and after four times it is left to an administrator, as one that was
+  cut short four times is. A rollback that has not begun is refused while the lock is
+  held, with nothing changed.
+
 What an earlier run has left over and nothing finishes is reported by the first run after a
 boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key
 can survive, and then the first full run is the nightly one.

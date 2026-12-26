@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -78,6 +79,7 @@ func (u *Updater) forgetStop(ctx context.Context) {
 // whether it did. An update that is unfinished or has lost its record, and
 // [Updater.clearDisposable], see to their service themselves. Nothing is started
 // if the service runs, is disabled, or was used since: then somebody else has stopped it.
+// Nor is anything while another program replaces the installed one.
 // The caller holds the updater's own lock.
 func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
 	note, err := u.readStopNote()
@@ -99,6 +101,9 @@ func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
 	if !down || used.After(note.At) {
 		u.forgetStop(ctx)
 		return false, nil
+	}
+	if u.programReplaced() {
+		return false, nil // the next run is made of the one that is installed now
 	}
 	// With the mark of an undoing that had not begun to replace the data it would refuse.
 	if err = u.unmarkLive(); err != nil {
@@ -146,4 +151,79 @@ func (c CLI) startLeftStopped(ctx context.Context) error {
 		return err
 	}
 	return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", errLeftStopped))
+}
+
+// stop stops the service for the rest of the run.
+func (u *Updater) stop(ctx context.Context) error {
+	u.stopped = true
+	if !u.down {
+		u.noteStop(ctx)
+	}
+	if err := u.Method.Stop(ctx); err != nil {
+		return err
+	}
+	if !u.stopNoted.IsZero() {
+		u.noteStopAgain(ctx, u.stopNoted)
+	}
+	return nil
+}
+
+// startAgain starts the service of a run that has changed nothing, unless it was
+// stopped before.
+func (u *Updater) startAgain(ctx context.Context) error {
+	if u.down {
+		return nil
+	}
+	return u.Method.Start(ctx)
+}
+
+// startNowOrLater is startAgain for a rollback, which has no folder of its own that
+// makes the next run start the service. Nothing is started on mixed data.
+func (u *Updater) startNowOrLater(ctx context.Context) error {
+	if u.mixed() {
+		return nil
+	}
+	err := u.startAgain(ctx)
+	if err == nil {
+		return nil
+	}
+	return u.startLater(fmt.Errorf("start the service: %w", err))
+}
+
+// startLater has the next run start the service, which err kept this one from, unless it
+// was stopped before.
+func (u *Updater) startLater(err error) error {
+	if u.down || u.mixed() {
+		return err
+	}
+	_, markErr := u.stagingDir(attempt{Restart: true})
+	return errors.Join(err, markErr)
+}
+
+// stopAgain ends an undoing: a service that was down before stays down. The release
+// that is back had to start to show that it runs.
+func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
+	if !u.down {
+		return
+	}
+	if err := u.Method.Stop(ctx); err != nil {
+		log.WarnContext(ctx, "the service was stopped before, and could not be stopped again",
+			"event", "update.stop_failed", "error", err)
+		return
+	}
+	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
+}
+
+// loadAgain ends every run that stopped the service, or found it stopped by one
+// that was cut off. Where stopping takes the service away from the service
+// manager, a run that failed before it started one would leave it unknown there
+// until the next boot. Starting it is what that boot would do.
+func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
+	method, ok := u.Method.(interface{ load(context.Context) error })
+	if !ok || !u.stopped || u.down {
+		return
+	}
+	if err := method.load(context.WithoutCancel(ctx)); err != nil {
+		log.ErrorContext(ctx, "the service could not be loaded again", "event", "update.load_failed", "error", err)
+	}
 }
