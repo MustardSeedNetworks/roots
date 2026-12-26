@@ -363,7 +363,10 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
-	if err = u.checkRoom(updateCopies); err != nil {
+	if err = u.checkUndoneRoom(to); err == nil {
+		err = u.checkRoom(updateCopies, undoReserve)
+	}
+	if err != nil {
 		return "", err
 	}
 	// One that an earlier undoing left would be taken for this attempt's.
@@ -419,6 +422,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if err = u.markAttempt(work, a); err == nil {
 		err = u.saveService(work)
 	}
+	if err == nil {
+		err = u.offerUndoRoom(work, to)
+	}
 	if err != nil {
 		takeBack()
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
@@ -444,6 +450,11 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
+	// While the attempt is open: the next run comes here again after a cut.
+	if err := u.unmarkLive(); err != nil {
+		log.WarnContext(ctx, "a later start may ask for the room to undo this update", "event", "update.room_not_dropped", "error", err)
+	}
+	u.step()
 	if err := u.closeInstalled(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
@@ -458,6 +469,7 @@ func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error, written readLog,
 ) error {
 	began := time.Now()
+	cause = u.roomCause(work, a.To, cause)
 	if err := u.holdUndone(ctx, a.To, cause); err != nil {
 		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
 	}
@@ -708,6 +720,9 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		// the service. What it said before that does.
 		if answer == nil || !cutOff {
 			answer = asked
+		}
+		if _, refused := u.refusedForRoom(version); refused {
+			return fmt.Errorf("health check: %s does not change the data: %w", version, answer)
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)
 		if isStarting && starting.Starting != last {

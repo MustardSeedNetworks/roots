@@ -700,15 +700,16 @@ func TestAForeignFolderIsNotTakenForTheReplacedData(t *testing.T) {
 func TestNoRoomForTheCopies(t *testing.T) {
 	f := beforeUpdate(t)
 	writeFile(t, filepath.Join(f.dataDir, "big"), strings.Repeat("x", 4<<20))
-	update.SetFreeSpace(f.updater, 11<<20)
+	update.SetFreeSpace(f.updater, 267<<20)
 	_, err := f.updater.Run(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "11 MB free") || !strings.Contains(err.Error(), "13 MB") {
+	if err == nil || !strings.Contains(err.Error(), "267 MB free") || !strings.Contains(err.Error(), "needs 269 MB") ||
+		!strings.Contains(err.Error(), "free at least 2 MB more") {
 		t.Errorf("Run = %v, want the room there is and the room needed", err)
 	}
 	if len(f.method.calls) != 0 || len(f.leftovers(t)) != 0 || f.unfinished() {
 		t.Errorf("calls %v, left behind %v", f.method.calls, f.leftovers(t))
 	}
-	update.SetFreeSpace(f.updater, 13<<20)
+	update.SetFreeSpace(f.updater, 269<<20)
 	if _, err = f.updater.Run(t.Context()); err != nil {
 		t.Errorf("with room, Run = %v", err)
 	}
@@ -717,5 +718,11 @@ func TestNoRoomForTheCopies(t *testing.T) {
 	update.SetFreeSpace(f.updater, 11<<20)
 	if _, err = f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "11 MB free") || len(f.method.calls) != 0 {
 		t.Errorf("a rollback without room = %v; calls %v", err, f.method.calls)
+	}
+	// The way back needs the copies and nothing to spare.
+	requestRollback(t, f.dataDir)
+	update.SetFreeSpace(f.updater, 17<<20)
+	if got, runErr := f.updater.Run(t.Context()); runErr != nil || got != "0.28.0" {
+		t.Errorf("a rollback that just fits = %q, %v; want 0.28.0", got, runErr)
 	}
 }

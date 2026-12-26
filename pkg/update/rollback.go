@@ -474,7 +474,7 @@ func (u *Updater) prepareRevert(
 		if u.BeforeForward != nil {
 			copies++
 		}
-		if err = u.checkRoom(copies); err != nil {
+		if err = u.checkRoom(copies, 0); err != nil {
 			return "", "", err
 		}
 		if err = u.checkServiceDirs(ctx); err != nil {

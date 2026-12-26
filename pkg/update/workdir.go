@@ -420,24 +420,20 @@ const (
 )
 
 // checkRoom refuses, before anything is downloaded or stopped, an update or a
-// rollback whose copies of the state would not fit.
-func (u *Updater) checkRoom(copies uint64) error {
+// rollback whose copies of the state would not fit with reserve bytes to spare. A
+// rollback asks for none: its package is there already, and a disk that has filled
+// up must not bar the way back.
+func (u *Updater) checkRoom(copies, reserve uint64) error {
 	size, err := stateSize(u.DataDir, u.Product.KeepOnRollback)
 	if err != nil {
 		return err
 	}
-	free := freeSpace
-	if u.freeSpace != nil {
-		free = u.freeSpace
-	}
-	room, err := free(u.place)
+	free, err := u.free()
 	if err != nil {
 		return err
 	}
-	const megabyte = 1 << 20
-	if need := copies * size; room < need {
-		return fmt.Errorf("%s has %d MB free and this needs %d MB there, for copies of the data to go back to; "+
-			"nothing was changed", u.place, room/megabyte, need/megabyte+1)
+	if need := copies*size + reserve; free < need {
+		return fmt.Errorf("%w; nothing was changed", &NoRoomError{Place: u.place, Need: need, Free: free})
 	}
 	return nil
 }

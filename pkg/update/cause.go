@@ -19,13 +19,18 @@ const (
 	CauseStartSilent Cause = "start_silent"
 	// CauseCutShort is an update that was cut off before the new release was on.
 	CauseCutShort Cause = "cut_short"
+	// CauseNoRoom is one that refused to change the data, because undoing that would
+	// not have fitted on the disk.
+	CauseNoRoom Cause = "no_room"
 	// CauseFailed is everything else.
 	CauseFailed Cause = "failed"
 )
 
 // Causes are all of them, so that a product's test can hold what it documents and
 // shows against the list.
-func Causes() []Cause { return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseFailed} }
+func Causes() []Cause {
+	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseFailed}
+}
 
 // UnmarshalText takes a cause that only another release knows for [CauseFailed].
 func (c *Cause) UnmarshalText(text []byte) error {
@@ -57,6 +62,9 @@ func (e *attemptError) Unwrap() error { return e.error }
 func causeOf(err error) Cause {
 	if undone, ok := errors.AsType[*undoneError](err); ok {
 		return undone.cause
+	}
+	if _, ok := errors.AsType[*NoRoomError](err); ok {
+		return CauseNoRoom
 	}
 	switch {
 	case errors.Is(err, errStartLimit):

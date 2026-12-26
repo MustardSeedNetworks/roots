@@ -131,7 +131,9 @@ func (u *Updater) restoreState(
 		return err
 	}
 	// A copy an older version took may still hold a kept entry.
-	if err := copyTree(copied, prepared, u.stays, u.step); err != nil {
+	if err := copyTree(copied, prepared, func(name string) bool {
+		return u.stays(name) || name == undoRoomName || name == noRoomName
+	}, u.step); err != nil {
 		return err
 	}
 	if adapt != nil {
@@ -187,16 +189,19 @@ func markLive(prepared, state string) error {
 	return atomicfile.WriteFile(filepath.Join(prepared, LiveName), append(raw, '\n'), 0o600)
 }
 
-// unmarkLive removes LiveName. One that is left over does no harm: the next
-// rollback removes it before it starts.
+// unmarkLive removes what an attempt leaves in the live data for a release that
+// starts: LiveName, and the word about the room to undo it, which would hold for a
+// release that is installed by hand later.
 func (u *Updater) unmarkLive() error {
 	data, err := OpenDataDir(u.DataDir)
 	if err != nil {
 		return err
 	}
 	defer data.Close()
-	if err = data.Remove(LiveName); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	for _, name := range []string{LiveName, undoRoomName, noRoomName} {
+		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
+			err = errors.Join(err, gone)
+		}
 	}
 	return err
 }
