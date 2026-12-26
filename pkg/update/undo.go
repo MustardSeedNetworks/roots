@@ -4,7 +4,6 @@ package update
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -52,11 +51,7 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous str
 		if err := flushInstalled(u.DataDir, u.place); err != nil {
 			return err
 		}
-		encoded, err := json.Marshal(restoredMark{Next: reinstalledName})
-		if err != nil {
-			return err
-		}
-		if err = atomicfile.WriteFile(restored, encoded, 0o600); err != nil {
+		if err := atomicfile.WriteFile(restored, []byte("{}\n"), 0o600); err != nil {
 			return err
 		}
 		u.step()

@@ -288,12 +288,12 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	// An update or a rollback that was cut short can leave the state of two
 	// versions mixed, or a release that does not start. Whatever was asked
 	// for, it is finished first.
-	unfinished := u.unfinished()
+	unfinished, lost := u.unfinished(), u.downWithoutRecord(ctx)
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
 	// What an update left in the data directory without its folder is cleared away under
 	// the lock too, also if there is nothing newer.
-	resolved := !unfinished && !u.mixed() && !updateFiles(u.DataDir) && peekErr == nil && (!waiting || pending.Action != ActionRollback)
+	resolved := !unfinished && len(lost) == 0 && !u.mixed() && !updateFiles(u.DataDir) && peekErr == nil && (!waiting || pending.Action != ActionRollback)
 	if resolved {
 		var err error
 		tgt, err = u.resolve(ctx)
@@ -339,6 +339,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	keeping, on, keepCut := u.keepCutShort()
 	u.stopped = updateCut || u.revertCutShort()
 	unfinished = u.stopped || keepCut
+	if !unfinished && len(lost) > 0 {
+		return "", u.startWithoutRecord(context.WithoutCancel(ctx), base, lost)
+	}
 	if !unfinished && u.mixed() {
 		// Its folder was not taken, or is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()

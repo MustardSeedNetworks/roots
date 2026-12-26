@@ -63,6 +63,79 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 	return work
 }
 
+// What was cut off is finished also when the saved settings or the waiting request cannot be
+// read: both are no business of it, and the service may be stopped.
+func TestCLIFinishesACutOffUpdateWhateverCannotBeRead(t *testing.T) {
+	for _, name := range []string{SettingsName, RequestName} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+			c, _, _ := testCLI(t, dataDir)
+			cutOff(t, &c, dataDir, "1.3.0", nil)
+			if err := os.WriteFile(filepath.Join(dataDir, name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Run(t.Context(), Args{})
+			if c.unfinished() {
+				t.Fatalf("Run = %v, and the update is still open", err)
+			}
+			if (err != nil) != (name == SettingsName) {
+				t.Errorf("Run = %v; only settings that cannot be used are the administrator's to put right", err)
+			}
+		})
+	}
+}
+
+// Without its record a run that was cut off cannot be finished. The service runs again, once,
+// and the reason is in the answer. After that the next run is an ordinary one.
+func TestCLIStartsTheServiceOfARunWithoutItsRecord(t *testing.T) {
+	for _, args := range []Args{{Settle: true}, {Scheduled: true}} {
+		for _, damage := range []string{"", "{", "missing"} {
+			t.Run(fmt.Sprintf("%+v %q", args, damage), func(t *testing.T) {
+				dataDir := filepath.Join(t.TempDir(), "data")
+				writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+				c, _, _ := testCLI(t, dataDir)
+				record := filepath.Join(cutOff(t, &c, dataDir, "1.3.0", nil), attemptName)
+				err := os.WriteFile(record, []byte(damage), 0o600)
+				if damage == "missing" {
+					err = errors.Join(os.Remove(record), os.WriteFile(filepath.Join(filepath.Dir(record), stateName), nil, 0o600))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				starts, build := 0, c.updater
+				c.DaemonHealth = func(context.Context, string) error {
+					if starts == 0 {
+						return errors.New("it is down")
+					}
+					return nil
+				}
+				c.updater = func(ctx context.Context, source string) (*Updater, error) {
+					u, buildErr := build(ctx, source)
+					u.Method, u.Health = countedStarts{plainInstall{}, &starts}, c.DaemonHealth
+					return u, buildErr
+				}
+				if err = c.Run(t.Context(), args); !errors.Is(err, errRecordLost) || starts != 1 {
+					t.Errorf("Run = %v after %d starts, want the reason after one", err, starts)
+				}
+				if err = c.Run(t.Context(), args); errors.Is(err, errRecordLost) || starts != 1 {
+					t.Errorf("a second Run = %v after %d starts, want an ordinary run", err, starts)
+				}
+			})
+		}
+	}
+}
+
+type countedStarts struct {
+	plainInstall
+	starts *int
+}
+
+func (m countedStarts) Start(ctx context.Context) error {
+	*m.starts++
+	return m.plainInstall.Start(ctx)
+}
+
 func TestCLISettle(t *testing.T) {
 	t.Run("nothing to finish", func(t *testing.T) {
 		dataDir := filepath.Join(t.TempDir(), "data")

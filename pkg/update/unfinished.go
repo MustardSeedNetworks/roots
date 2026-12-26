@@ -247,6 +247,9 @@ func (u *Updater) damageIn(dir string) error {
 		var begun bool
 		if begun, err = revertBegun(folder); begun {
 			found, err = readIn(folder, pointName, new(RollbackPoint))
+			if _, used := folder.Lstat(usedName); err == nil && !found && errors.Is(used, fs.ErrNotExist) {
+				err = fmt.Errorf("%s is missing", pointName)
+			}
 		}
 	} else {
 		found, err = readIn(folder, attemptName, new(attempt))

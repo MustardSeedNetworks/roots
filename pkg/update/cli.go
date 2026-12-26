@@ -294,7 +294,7 @@ func (c CLI) configure(args Args) error {
 // act: a failed install, a rollback refused for more than an active run, or an earlier
 // update that was cut off and cannot be read.
 func (c CLI) scheduled(ctx context.Context) error {
-	if c.unfinished() {
+	if c.unfinished() || c.downWithoutRecord(ctx) {
 		return c.settle(ctx)
 	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
@@ -361,6 +361,16 @@ func (c CLI) unfinished() bool {
 	return err == nil && u.unfinished()
 }
 
+// downWithoutRecord reports a service that has to be started for want of a record.
+func (c CLI) downWithoutRecord(ctx context.Context) bool {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return false
+	}
+	u.Health = c.DaemonHealth
+	return len(u.downWithoutRecord(ctx)) > 0
+}
+
 func (c CLI) sayUnfinished() error {
 	_, err := fmt.Fprintln(c.Out, "An earlier update was cut short. Finishing it first.")
 	return err
@@ -371,7 +381,7 @@ func (c CLI) sayUnfinished() error {
 // failure only when someone has to act. An update that had to be undone is in the
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
-	if !c.unfinished() {
+	if !c.unfinished() && !c.downWithoutRecord(ctx) {
 		if err := c.sayWhatIsLeft(); err != nil {
 			return err
 		}
@@ -383,7 +393,7 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		return err
 	}
 	err := c.settle(ctx)
-	if err == nil || c.unfinished() {
+	if err == nil || c.unfinished() || errors.Is(err, errRecordLost) {
 		return err
 	}
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)

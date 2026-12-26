@@ -55,9 +55,11 @@ const (
 	askedName    = "asked.json"
 	previousName = "previous"
 	nextName     = "next"
-	stateName    = "state"
-	currentName  = "current"
-	forwardName  = "forward.json"
+	// usedName is the point once it is used up, while the rest is removed.
+	usedName    = "used.json"
+	stateName   = "state"
+	currentName = "current"
+	forwardName = "forward.json"
 	// previousOnName and nextOnName say that the release a rollback restores, or
 	// the one it goes forward to again, is on and on its own state. The other one
 	// is then there only if someone installed it since.
@@ -177,6 +179,12 @@ func (u *Updater) revertCutShortIn(dir string) bool {
 	})
 }
 
+// revertMarks are what says that a rollback had begun.
+func (u *Updater) revertMarks() []string {
+	dir := u.rollbackDir()
+	return []string{filepath.Join(dir, askedName), filepath.Join(dir, stateName+begunSuffix), filepath.Join(dir, forwardName)}
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
@@ -231,11 +239,16 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		}
 		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
 	}
-	if running == point.Version && exists(filepath.Join(dir, stateName+begunSuffix)) {
+	// Without the mark that the data was being replaced, the release itself says it.
+	if running == point.Version && (exists(filepath.Join(dir, stateName+begunSuffix)) || u.liveState() == liveOlder) {
 		return u.repairRevert(context.WithoutCancel(ctx), log, point)
 	}
+	cut := u.revertCutShort()
 	previous, next, err := u.prepareRevert(ctx, log, point, running)
 	if err != nil {
+		if cut {
+			err = errors.Join(err, u.startNowOrLater(context.WithoutCancel(ctx)))
+		}
 		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
 		// Once a run has begun to replace things, only the copy may have it.
 		if !exists(filepath.Join(dir, stateName+begunSuffix)) {
@@ -309,7 +322,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	}
 	return superseded(
 		fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), dir,
-		u.dropPoint(ctx, log, dir, "", running), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, "", running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -451,7 +464,7 @@ func (u *Updater) goForward(
 		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
 	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
-		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // prepareRevert does what comes before the state is replaced, and returns the
@@ -615,7 +628,8 @@ func (u *Updater) dropPoint(ctx context.Context, log *slog.Logger, dir, kept, ru
 	if err := errors.Join(u.dropService(dir), u.forgetProgram()); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {
+	used := filepath.Join(dir, usedName)
+	if err := renameDurably(filepath.Join(dir, pointName), used); err != nil {
 		return err
 	}
 	u.step()
@@ -625,7 +639,10 @@ func (u *Updater) dropPoint(ctx context.Context, log *slog.Logger, dir, kept, ru
 		problems = append(problems, os.RemoveAll(path))
 		u.step()
 	}
-	return errors.Join(problems...)
+	if err := errors.Join(problems...); err != nil {
+		return err
+	}
+	return os.RemoveAll(used)
 }
 
 // verifyKept verifies the kept artifact of version in dir again, offline, and

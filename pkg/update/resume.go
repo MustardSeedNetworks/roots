@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -53,23 +52,10 @@ type attempt struct {
 	Restart bool `json:"restart,omitempty"`
 }
 
-// restoredMark is what restoredName holds.
-type restoredMark struct {
-	// Next is the mark that follows once the previous release is back on. 0.76.1
-	// wrote none, and nobody can tell how far it got.
-	Next string `json:"next,omitempty"`
-}
-
 // wentBack reports that undoing the attempt in work put back the state and the
-// previous release, or may have. A mark that cannot be read says that as well:
-// the other answer would replace the data.
+// previous release. What is in the marks does not matter, only that they are there.
 func (u *Updater) wentBack(work string) bool {
-	var mark restoredMark
-	err := readPrivate(work, restoredName, u.DataDirTrust, &mark)
-	if errors.Is(err, fs.ErrNotExist) || u.mixed() {
-		return false
-	}
-	return err != nil || mark.Next == "" || exists(filepath.Join(work, reinstalledName))
+	return !u.mixed() && exists(filepath.Join(work, restoredName)) && exists(filepath.Join(work, reinstalledName))
 }
 
 // marked is apply, and then the mark that its package is on. Both the package and

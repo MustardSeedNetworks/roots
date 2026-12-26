@@ -326,7 +326,7 @@ func TestCLIUnfinishedPassesOver(t *testing.T) {
 		"a download that stopped":     func(t *testing.T, u *Updater) { staging(t, u) },
 		"a point nobody asked for":    func(t *testing.T, u *Updater) { rollbackWith(t, u, wholePoint) },
 		"a damaged one":               func(t *testing.T, u *Updater) { rollbackWith(t, u, `{"version":`) },
-		"what a rollback left behind": func(t *testing.T, u *Updater) { rollbackWith(t, u, "", stateName+begunSuffix) },
+		"what a rollback left behind": func(t *testing.T, u *Updater) { rollbackWith(t, u, "", stateName+begunSuffix, usedName) },
 		"a similar name": func(t *testing.T, u *Updater) {
 			dir := filepath.Join(u.place, "."+u.Product.Name+"-updates")
 			if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
