@@ -3,10 +3,12 @@
 package setupcode
 
 import (
+	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"unicode/utf16"
 
 	"github.com/MustardSeedNetworks/roots/pkg/password"
 	"github.com/MustardSeedNetworks/roots/pkg/passwordpolicy"
@@ -28,6 +30,14 @@ func TestGeneratePassword(t *testing.T) {
 		}
 		seen[pw] = true
 	}
+}
+
+func utf16Text(order binary.AppendByteOrder, s string) string {
+	var out []byte
+	for _, unit := range utf16.Encode([]rune(s)) {
+		out = order.AppendUint16(out, unit)
+	}
+	return string(out)
 }
 
 func TestReadPassword(t *testing.T) {
@@ -52,6 +62,15 @@ func TestReadPassword(t *testing.T) {
 		{"empty", "", "", ErrEmptyPassword},
 		{"blank line", "\n", "", ErrEmptyPassword},
 		{"blank crlf line", "\r\n", "", ErrEmptyPassword},
+		{"UTF-8", "contraseña für alle\r\n", "contraseña für alle", nil},
+		{"UTF-8 with a mark", "\xef\xbb\xbfcontraseña\r\n", "contraseña", nil},
+		{"maximum length with a mark", "\xef\xbb\xbf" + maxPW + "\r\n", maxPW, nil},
+		{"only a mark", "\xef\xbb\xbf\r\n", "", ErrEmptyPassword},
+		{"UTF-16 LE with a mark", "\xff\xfe" + utf16Text(binary.LittleEndian, "correct horse\r\n"), "", ErrPasswordNotText},
+		{"UTF-16 BE with a mark", "\xfe\xff" + utf16Text(binary.BigEndian, "correct horse\r\n"), "", ErrPasswordNotText},
+		{"UTF-16 LE", utf16Text(binary.LittleEndian, "correct horse\r\n"), "", ErrPasswordNotText},
+		{"UTF-16 BE", utf16Text(binary.BigEndian, "correct horse\r\n"), "", ErrPasswordNotText},
+		{"Latin-1", "contrase\xf1a\r\n", "", ErrPasswordNotText},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
