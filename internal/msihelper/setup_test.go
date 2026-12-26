@@ -32,6 +32,7 @@ type fakeSystem struct {
 	tasks    map[string]bool // whether each is on
 	trusts   string
 	programs []process // those that run
+	starters []process // one of them starts each time a program was ended
 	updating uint32    // which of them is the product's update
 	busy     int       // how often a file is still in use
 	events   []string
@@ -59,6 +60,9 @@ func (f *fakeSystem) isUpdate(p process) bool { return p.id == f.updating }
 
 func (f *fakeSystem) kill(p process) error {
 	f.programs = slices.DeleteFunc(f.programs, func(other process) bool { return other == p })
+	if len(f.starters) > 0 {
+		f.programs, f.starters = append(f.programs, f.starters[0]), f.starters[1:]
+	}
 	return f.fails("kill")
 }
 

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -176,6 +177,42 @@ func TestStopProgramsLeavesTheUpdateAlone(t *testing.T) {
 	}
 	if want := []process{{2, f.service}, {3, f.service + ".old"}, {4, filepath.Join("elsewhere", s.Program)}}; !slices.Equal(f.programs, want) {
 		t.Errorf("still running %v, want %v", f.programs, want)
+	}
+}
+
+// A command line that runs the program twice starts the second when the first is ended.
+func TestStopProgramsLooksAgain(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		starters uint32
+		broken   string
+		left     int
+		says     string
+		within   time.Duration
+	}{
+		{name: "a second one starts", starters: 1, within: time.Second},
+		{name: "there is always another", starters: 1000, left: 1, says: "is started again each time", within: startersTimeout + time.Second},
+		{name: "one cannot be ended", broken: "kill", says: "It could not be ended", within: time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, f, out := setupTest(t)
+			if err := find(s); err != nil {
+				t.Fatal(err)
+			}
+			f.programs, f.broken = []process{{1, f.service}}, tt.broken
+			for id := range tt.starters {
+				f.starters = append(f.starters, process{id + 2, f.service})
+			}
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				if err := stopPrograms(s); err != nil || len(f.programs) != tt.left || time.Since(began) > tt.within {
+					t.Errorf("err %v, still running %v, took %s", err, f.programs, time.Since(began))
+				}
+			})
+			if !strings.Contains(out.String(), tt.says) || tt.says == "" && strings.Contains(out.String(), "again") {
+				t.Errorf("says %s, want %q", out, tt.says)
+			}
+		})
 	}
 }
 

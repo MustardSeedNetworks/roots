@@ -19,6 +19,13 @@ import (
 // purgeTimeout is for files that a program which has just ended still holds.
 var purgeTimeout = 15 * time.Second
 
+// A command line that runs the program several times starts the next copy a moment
+// after one has ended. So stopPrograms looks again, for no longer than startersTimeout.
+const (
+	lookAgain       = 250 * time.Millisecond
+	startersTimeout = 10 * time.Second
+)
+
 // maxSaid is how many of the files that stayed are named in the log.
 const maxSaid = 20
 
@@ -173,8 +180,9 @@ func notRemoved(path string, why error) string {
 	return fmt.Sprintf(`%s could not be removed (%v). Remove it with: rmdir /s /q "%s"`, path, why, path)
 }
 
-// end ends the running programs that want and also accept, and says so.
-func (s setup) end(want func(path string) bool, also func(p process) bool) {
+// end ends the running programs that want and also accept, and says so. It returns
+// whether it ended any.
+func (s setup) end(want func(path string) bool, also func(p process) bool) (ended bool) {
 	running, err := s.running(want)
 	if err != nil {
 		s.say("Which programs are running could not be read: %v", err)
@@ -186,20 +194,30 @@ func (s setup) end(want func(path string) bool, also func(p process) bool) {
 		s.say("Ending %s (pid %d)", p.path, p.id)
 		if err = s.kill(p); err != nil {
 			s.say("It could not be ended: %v", err)
+			continue
 		}
+		ended = true
 	}
+	return ended
 }
 
 // stopPrograms ends the copies of the product's program that are no service: they
 // hold the program's file and the data. The product's own update is left alone,
-// which runs this installer.
+// which runs this installer. It ends when a look finds none to end.
 func stopPrograms(s setup) error {
 	program, err := s.program()
 	if err != nil {
 		s.say("No program was ended: %v", err)
 		return nil
 	}
-	s.end(func(path string) bool { return strings.EqualFold(path, program) }, func(p process) bool { return !s.isUpdate(p) })
+	ours := func(path string) bool { return strings.EqualFold(path, program) }
+	for until := time.Now().Add(startersTimeout); s.end(ours, func(p process) bool { return !s.isUpdate(p) }); {
+		if time.Now().After(until) {
+			s.say("%s is started again each time it is ended, so a copy can still be running", program)
+			return nil
+		}
+		time.Sleep(lookAgain)
+	}
 	return nil
 }
 
