@@ -753,8 +753,8 @@ func (m changing) Start(ctx context.Context) error {
 	return m.steppedMethod.Start(ctx)
 }
 
-// cutAfter runs f's updater up to the nth step, with a new release that changes the data.
-func (f *fixture) cutAfter(t *testing.T, n int) bool {
+// cutChanging runs f's updater up to the nth step, with a new release that changes the data.
+func (f *fixture) cutChanging(t *testing.T, n int) bool {
 	t.Helper()
 	count := 0
 	step := func() {
@@ -774,7 +774,7 @@ func changedAndCut(t *testing.T, from *int) *fixture {
 	t.Helper()
 	for ; ; *from++ {
 		f := beforeUpdate(t)
-		if !f.cutAfter(t, *from) {
+		if !f.cutChanging(t, *from) {
 			t.Fatal("no cut came after the new release had changed the data")
 		}
 		if f.read(t, "widget.db") != "results" {
@@ -799,7 +799,7 @@ func TestTheCopyFromBeforeAnUpdateIsKept(t *testing.T) {
 			kept, dropped := 0, 0
 			for steps := 1; ; steps++ {
 				f := failingUpdate(t)
-				if !f.cutAfter(t, steps) {
+				if !f.cutChanging(t, steps) {
 					break
 				}
 				if !f.unfinished() || update.CheckState(f.updater.Product, f.dataDir) != nil {
@@ -846,7 +846,7 @@ func TestACutWhileTheCopyFromBeforeMoves(t *testing.T) {
 					f := changedAndCut(t, &changed)
 					f.installByHand(t, "0.28.0", "changed by 0.29.0")
 					f.setAsideEarlier(t)
-					cut := f.cutAfter(t, steps)
+					cut := f.cutChanging(t, steps)
 					f.assertOneIsWhole(t, steps)
 					if !cut {
 						break
