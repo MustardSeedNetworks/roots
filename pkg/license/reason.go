@@ -48,6 +48,9 @@ const (
 	// copied from another machine, one from before that fingerprint changed and
 	// a damaged one fail identically; the message names no cause.
 	ReasonWrongDevice Reason = "wrong_device"
+	// ReasonNewerVersion: a newer version saved the activation in a form that this one
+	// cannot read, and an update was then undone or rolled back.
+	ReasonNewerVersion Reason = "newer_version"
 
 	// The rest are in the error of [GenerateFingerprint] and [NewManagerWithDir]:
 	// this host gives no machine identity to bind a license to.
@@ -67,7 +70,7 @@ func Reasons() []Reason {
 	return []Reason{
 		ReasonMalformed, ReasonBadSignature, ReasonUnsupportedVersion, ReasonWrongProduct,
 		ReasonUnknownTier, ReasonCodeMismatch, ReasonExpired, ReasonWithdrawn, ReasonTrialUsed,
-		ReasonWrongDevice, ReasonNoMachineID, ReasonMachineIDUnreadable, ReasonNoMachineGUID, ReasonNoPlatformUUID,
+		ReasonWrongDevice, ReasonNewerVersion, ReasonNoMachineID, ReasonMachineIDUnreadable, ReasonNoMachineGUID, ReasonNoPlatformUUID,
 	}
 }
 
@@ -92,6 +95,9 @@ func (r Reason) Hint() string {
 		return "Enter a license key to use the paid features."
 	case ReasonWrongDevice:
 		return "Enter your current license key."
+	case ReasonNewerVersion:
+		return "Install the newer version again, or enter your license key. If you remove the license instead, " +
+			"the newer version also needs the key again."
 	case ReasonNoMachineID:
 		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, run `dbus-uuidgen --ensure=" +
 			machineIDPath + "`, and only if that file is empty or not valid, delete it first. For a container, keep " +

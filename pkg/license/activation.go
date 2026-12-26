@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -489,7 +489,8 @@ func daysBetween(now, end time.Time) int {
 
 // Deactivate removes the current license or trial, and leaves a record that there
 // was one: without it, each removal would bring a new trial. If the record cannot
-// be written nothing is removed. An uninstall deletes the directory instead.
+// be written nothing is removed. A state that is not usable goes too, without a copy, and
+// so do the copies that [Manager.Activate] kept. An uninstall deletes the directory instead.
 func (m *Manager) Deactivate() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -504,6 +505,10 @@ func (m *Manager) Deactivate() error {
 	}
 	m.state, m.removed = nil, existed
 	m.loadStatus, m.loadErr = StatusMissing, nil
+	if err := m.removeKept(); err != nil {
+		return fmt.Errorf("the license is removed, but an older one is still in %s. "+
+			"Delete the files there with %s in their names: %w", m.configDir, fileformat.UnreadMark, err)
+	}
 	return nil
 }
 
@@ -573,11 +578,11 @@ func (m *Manager) loadState() (LoadStatus, error) {
 
 	state := &ActivationState{}
 	if decodeErr := m.stateFormat().Decode(decrypted, state); decodeErr != nil {
-		status := StatusMalformed
 		if errors.Is(decodeErr, fileformat.ErrNewer) {
-			status = StatusUnreadable
+			return StatusUnreadable, reject(ReasonNewerVersion,
+				fmt.Sprintf("The license file %s was written by a newer version.", licensePath), decodeErr)
 		}
-		return status, fmt.Errorf("license file %s: %w", licensePath, decodeErr)
+		return StatusMalformed, fmt.Errorf("license file %s: %w", licensePath, decodeErr)
 	}
 
 	m.state = state
@@ -634,15 +639,14 @@ func stripGrant(state *ActivationState, reason error) (LoadStatus, error) {
 	return StatusUnverified, fmt.Errorf("license state is not backed by a valid license: %w", reason)
 }
 
-// replaceUnusable saves state and keeps the file that could not be used beside it: it
-// may hold a license that another version can read. The old file is renamed, because the
-// account of the service may not be allowed to read it. A power cut before the new one is there
-// leaves a device without a license, and the key is entered once more.
+// replaceUnusable saves state and leaves a copy of the file that could not be used beside
+// it: it may hold a license that another version can read. There is a state file throughout.
+//
+// A file that this account cannot read is replaced without a copy, and the log says so. It
+// is not renamed either, because a service opens every file in its directories when it
+// starts, and would refuse to.
 func (m *Manager) replaceUnusable(state *ActivationState) error {
-	if _, err := securedir.Canonical(m.configDir, m.trust); err != nil {
-		return err
-	}
-	root, err := opendir.Open(m.configDir)
+	root, err := m.openDir()
 	if errors.Is(err, fs.ErrNotExist) {
 		return m.saveState(state)
 	}
@@ -651,26 +655,64 @@ func (m *Manager) replaceUnusable(state *ActivationState) error {
 	}
 	defer func() { _ = root.Close() }()
 
-	name := m.policy.LicenseFileName
-	kept, err := fileformat.SetAside(root, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return m.saveState(state)
+	var writeErr error
+	kept, err := fileformat.KeepBeside(root, m.policy.LicenseFileName, func(aside string, data []byte) error {
+		writeErr = securedir.WriteFile(filepath.Join(m.configDir, aside), data, m.trust)
+		return writeErr
+	})
+	if writeErr != nil {
+		return fmt.Errorf("the old license file cannot be kept, so nothing was changed: %w", writeErr)
 	}
-	if err != nil {
-		return fmt.Errorf("the old license file cannot be kept, so nothing was changed: %w", err)
+	if saveErr := m.saveState(state); saveErr != nil {
+		if err == nil {
+			saveErr = errors.Join(saveErr, root.Remove(kept))
+		}
+		return saveErr
 	}
-	if err = m.saveState(state); err != nil {
-		return errors.Join(err, root.Rename(kept, name))
+	switch {
+	case err == nil:
+		slog.Default().Warn("the old license could not be used and stays beside the new one",
+			"event", "license.kept", "file", filepath.Join(m.configDir, kept))
+	case !errors.Is(err, fs.ErrNotExist):
+		slog.Default().Warn("the old license could not be read, and was replaced without a copy",
+			"event", "license.not_kept", "error", err)
 	}
-	slog.Default().Warn("the old license could not be used and stays beside the new one",
-		"event", "license.kept", "file", filepath.Join(m.configDir, kept))
 	return nil
 }
 
+// removeKept removes what replaceUnusable left: who removes a license does not want an
+// older one to stay.
+func (m *Manager) removeKept() error {
+	root, err := m.openDir()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), m.policy.LicenseFileName+fileformat.UnreadMark) {
+			err = errors.Join(err, root.Remove(entry.Name()))
+		}
+	}
+	return err
+}
+
+// openDir opens the config directory. Only accounts that are trusted with it could swap it
+// between this and a write by its path, which checks it again.
+func (m *Manager) openDir() (*os.Root, error) {
+	if _, err := securedir.Canonical(m.configDir, m.trust); err != nil {
+		return nil, err
+	}
+	return opendir.Open(m.configDir)
+}
+
 func (m *Manager) saveState(state *ActivationState) error {
-	data, marshalErr := json.Marshal(state)
-	if marshalErr != nil {
-		return fmt.Errorf("failed to marshal license state: %w", marshalErr)
+	data, encodeErr := m.stateFormat().Encode(state)
+	if encodeErr != nil {
+		return fmt.Errorf("failed to encode license state: %w", encodeErr)
 	}
 
 	encrypted, encryptErr := m.encrypt(data)
