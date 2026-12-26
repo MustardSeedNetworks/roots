@@ -543,6 +543,9 @@ still leaves it missing, and installing the newest release by hand mends it.
   A system that gives no usable answer does not block the request. On Windows no
   file watch exists, so the daemon also starts the task itself, and withdraws
   the request if that fails.
+  `Requests` does this for every product: asking, raising an install when a run
+  ends, dropping an expired rollback, and saying why the updater is down. The
+  product keeps its HTTP answers, their wording and when it may ask.
 - The state copy covers the data directory only. Configuration a product
   keeps elsewhere (seed's `/etc/seed`) is not rolled back with it; a release
   that changes that layout has to migrate it forward-compatibly.
