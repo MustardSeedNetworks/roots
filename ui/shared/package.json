@@ -39,6 +39,9 @@
     "test:coverage": "vitest run --coverage --coverage.include=\"src/**\" --coverage.thresholds.lines=99 --coverage.thresholds.functions=99 --coverage.thresholds.statements=99 --coverage.thresholds.branches=97",
     "test:contrast": "python3 scripts/test-check-theme-contrast.py && python3 scripts/check-theme-contrast.py",
     "test:package": "node scripts/test-package.ts",
+    "pictures:dev": "vite pictures",
+    "pictures:build": "vite build pictures",
+    "test:pictures": "playwright test --config pictures/playwright.config.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },
   "peerDependencies": {
@@ -82,6 +85,7 @@
     "@biomejs/biome": "2.6.10",
     "@playwright/test": "1.65.2",
     "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/babel__core": "7.20.5",

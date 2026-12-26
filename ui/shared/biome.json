@@ -12,6 +12,8 @@
       "src/**",
       "test/**",
       "scripts/**",
+      "pictures/**",
+      "!pictures/dist",
       "vitest.config.ts",
       "package.json",
       "tsconfig.json",
