@@ -43,7 +43,9 @@ const (
 )
 
 // StarterError says that a request would wait for an updater that does not start. A
-// product can answer it as JSON, so that its page has a text for each state.
+// product can answer it as JSON, so that its page has a text for each state. Error
+// may hold what the system's command printed: it is for the log, and pages use the
+// fields.
 type StarterError struct {
 	State StarterState `json:"state"`
 	// Name is what does not start: a systemd unit, a launchd job or a scheduled task.
@@ -94,12 +96,15 @@ func NewStarter(p Product, log *slog.Logger) *Starter {
 // Check reports whether the starter would take a request, with a [*StarterError]
 // if it would not. Call it before a request is saved. A system that gives no
 // usable answer is no error: it must not block an updater that works. The log
-// says so once, until there is an answer again.
+// says so once, until there is an answer again. Only systemd says before a request
+// that a starter has failed; elsewhere it is ready until Start fails.
 func (s *Starter) Check(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	asking, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	found, err := s.look(ctx)
+	found, err := s.look(asking)
 	switch {
+	case ctx.Err() != nil:
+		return nil // the caller went away, which says nothing about the system
 	case err == nil:
 		s.silent.Store(false)
 	case !s.silent.Swap(true):
@@ -157,7 +162,12 @@ func (s *Starter) look(ctx context.Context) (*StarterError, error) {
 	}
 }
 
+var errNoStarterName = errors.New("the product does not name what starts its updater on this system")
+
 func (s *Starter) lookSystemd(ctx context.Context) (*StarterError, error) {
+	if s.product.Name == "" {
+		return nil, errNoStarterName
+	}
 	unit, service := s.product.Name+"-update.path", s.product.Name+"-update.service"
 	shown, err := systemdState(ctx, s.run, "/usr/bin/systemctl", unit)
 	if err != nil {
@@ -192,6 +202,9 @@ func (s *Starter) lookSystemd(ctx context.Context) (*StarterError, error) {
 const launchdUnknown = 113
 
 func (s *Starter) lookLaunchd(ctx context.Context) (*StarterError, error) {
+	if s.product.LaunchdLabel == "" {
+		return nil, errNoStarterName
+	}
 	job := s.product.LaunchdLabel + ".update"
 	_, err := s.run(ctx, "/bin/launchctl", "print", "system/"+job)
 	if err == nil {
@@ -213,6 +226,9 @@ func (s *Starter) lookLaunchd(ctx context.Context) (*StarterError, error) {
 
 func (s *Starter) lookTask(ctx context.Context) (*StarterError, error) {
 	task := s.product.WindowsTask
+	if task == "" {
+		return nil, errNoStarterName
+	}
 	system, err := s.system()
 	if err != nil {
 		return nil, err
@@ -242,9 +258,9 @@ func taskEnabled(definition []byte) (bool, error) {
 			Enabled string `xml:"Enabled"`
 		} `xml:"Settings"`
 	}
-	d := xml.NewDecoder(bytes.NewReader(definition))
-	// It says UTF-16 and schtasks prints it in the console's encoding; the names
-	// and values read here are the same in all of those.
+	// It says UTF-16 and schtasks prints it in the console's encoding, in which an
+	// author's name need not be valid UTF-8. What is read here is the same in all.
+	d := xml.NewDecoder(bytes.NewReader(bytes.ToValidUTF8(definition, []byte("?"))))
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
 	if err := d.Decode(&task); err != nil {
 		return false, fmt.Errorf("read the definition of the update task: %w", err)

@@ -63,8 +63,9 @@ func TestStarterCheck(t *testing.T) {
 		"task, by default":  {goos: "windows", answer: taskDefault},
 		"task, missing":     {goos: "windows", noFile: true, state: StarterMissing},
 		"task, disabled":    {goos: "windows", answer: taskOff, state: StarterOff, fix: `schtasks /Change /TN "Widget Update" /ENABLE`},
-		"task, no reply":    {goos: "windows", fails: exitStatus(1), unknown: true},
-		"task, no XML":      {goos: "windows", answer: "ERROR", unknown: true},
+		"task, disabled, with an author in the console's encoding": {goos: "windows", answer: strings.Replace(taskOff, "<Triggers>", "<RegistrationInfo><Author>PC\\M\x81ller</Author></RegistrationInfo><Triggers>", 1), state: StarterOff, fix: `schtasks /Change /TN "Widget Update" /ENABLE`},
+		"task, no reply": {goos: "windows", fails: exitStatus(1), unknown: true},
+		"task, no XML":   {goos: "windows", answer: "ERROR", unknown: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -123,6 +124,36 @@ func TestStarterSaysAgainThatItDoesNotKnow(t *testing.T) {
 	}
 	if got := strings.Count(logged.String(), "\n"); got != 2 {
 		t.Errorf("%d lines, want 2: %s", got, &logged)
+	}
+}
+
+// An empty name would look like a starter that is missing, and refuse every request.
+func TestStarterWithoutAName(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		var logged bytes.Buffer
+		s := NewStarter(Product{}, slog.New(slog.NewTextHandler(&logged, nil)))
+		s.goos, s.jobs, s.system = goos, t.TempDir(), func() (string, error) { return t.TempDir(), nil }
+		s.run = func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("LoadState=not-found\n"), exitStatus(113)
+		}
+		if err := s.Check(t.Context()); err != nil || !strings.Contains(logged.String(), "event=update.starter_unknown") {
+			t.Errorf("%s: Check = %v; log %q", goos, err, &logged)
+		}
+	}
+}
+
+// A page that is closed says nothing about the system, and must not use up the one line.
+func TestStarterWhenTheCallerGoesAway(t *testing.T) {
+	var logged bytes.Buffer
+	s := NewStarter(starterProduct, slog.New(slog.NewTextHandler(&logged, nil)))
+	s.goos = "linux"
+	ctx, leave := context.WithCancel(t.Context())
+	s.run = func(asking context.Context, _ string, _ ...string) ([]byte, error) { leave(); return nil, asking.Err() }
+	if err := s.Check(ctx); err != nil || logged.Len() != 0 {
+		t.Errorf("Check = %v; log %q", err, &logged)
+	}
+	if err := s.Check(t.Context()); err != nil || !strings.Contains(logged.String(), "event=update.starter_unknown") {
+		t.Errorf("the next one: Check = %v; log %q", err, &logged)
 	}
 }
 
