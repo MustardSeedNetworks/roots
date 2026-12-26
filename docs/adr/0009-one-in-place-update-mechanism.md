@@ -367,6 +367,21 @@ that a restart removes. A later run with nothing to finish only reads and says n
   run starts such a service. `systemctl disable` only says that it does not start with
   the host, and an updater does not go by it.
 
+- **Another program changes packages.** With dpkg or rpm locked, what was cut short cannot be
+  finished. The run looks at the lock (`F_GETLK`) and never takes it: that alone could make
+  somebody's `apt install` fail. While the lock is held nothing is stopped or changed. A
+  stopped service is started if the installed release and the data belong together, and
+  otherwise stays stopped. No try is counted, also if the lock is taken between the look and
+  the updater's own command. The runs are quiet, and one line an hour names the process that
+  holds the lock. rpm waits for its lock itself once it was called, with the service stopped.
+  Data of two versions, or of the release that is not installed, keep the service stopped for
+  as long as the lock is held. A package command that fails counts as kept out by the lock
+  whenever the lock is held right after it. If something else was wrong, that shows at the
+  first run after the lock is free. An undoing or a rollback keeps another copy of the data
+  each time it loses that race, and after four times it is left to an administrator, as one
+  that was cut short four times is. A rollback that has not begun is refused while the lock
+  is held, with nothing changed.
+
 What an earlier run has left over and nothing finishes is reported by the first run after a
 boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key
 can survive, and then the first full run is the nightly one.

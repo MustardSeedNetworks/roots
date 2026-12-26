@@ -163,8 +163,11 @@ func cannotFinish(t *testing.T) (c CLI, u *Updater, tries *int) {
 	c.DaemonHealth = func(context.Context, string) error { return errors.New("it is down") }
 	tries = new(int)
 	build := c.updater
-	c.updater = func(ctx context.Context, source string) (*Updater, error) {
+	c.Extend = func(context.Context, *Updater) func() error {
 		*tries++
+		return func() error { return nil }
+	}
+	c.updater = func(ctx context.Context, source string) (*Updater, error) {
 		made, err := build(ctx, source)
 		made.Health, made.holderWait = c.DaemonHealth, 20*time.Millisecond
 		return made, err

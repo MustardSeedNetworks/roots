@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -90,6 +91,9 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 		}
 		return false
 	}
+	if !u.unfinished() {
+		_ = os.Remove(filepath.Join(u.runningDir(), waitingName)) // somebody else has finished it
+	}
 	s, first := u.loadSettling(boot)
 	// What another update could not finish does not make a service wait that was just stopped.
 	if note, noteErr := u.readStopNote(); noteErr == nil && !note.Began.Equal(s.Stop) {
@@ -104,6 +108,9 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 		return true
 	}
 	if running, runErr := u.updateRunning(); runErr == nil && running {
+		return true
+	}
+	if u.unfinished() && c.waitsForPackages(ctx, u, boot) {
 		return true
 	}
 	if toDo {

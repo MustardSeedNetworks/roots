@@ -304,7 +304,7 @@ func (c CLI) configure(args Args) error {
 // update that was cut off and cannot be read.
 func (c CLI) scheduled(ctx context.Context) error {
 	if c.unfinished() || c.downWithoutRecord(ctx) {
-		return c.settle(ctx)
+		return c.waited(ctx, c.settle(ctx))
 	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
@@ -347,7 +347,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 			"event", "update.skipped", "reason", "service_stopped", "detail", err)
 		return c.reportDamaged(ctx)
 	case errors.Is(err, ErrRollbackRefused): // logged and recorded by install
-		if errors.Is(err, ErrRunActive) {
+		if errors.Is(err, ErrRunActive) || errors.Is(err, errPackagesBusy) {
 			return nil // nothing is broken, and they can ask again
 		}
 		return err
@@ -405,6 +405,10 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		return err
 	}
 	err := c.settle(ctx)
+	if errors.Is(err, errPackagesBusy) && c.unfinished() {
+		c.notCounted(ctx)
+	}
+	err = c.waited(ctx, err)
 	if err != nil && c.unfinished() {
 		c.tellNextTry(ctx)
 	}
@@ -649,9 +653,14 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	if errors.Is(err, ErrServiceStopped) && extensionErr == nil {
 		return "", err // nothing was tried
 	}
-	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
+	}
+	if errors.Is(err, errPackagesBusy) && c.unfinished() {
+		return "", err // the status that it is not finished stays true
+	}
+	status := StatusFor(time.Now(), c.Running, installed, err)
+	if extensionErr != nil {
 		status.Error = extensionErr.Error()
 		if err != nil {
 			status.Error = err.Error() + "\n" + extensionErr.Error()
@@ -724,11 +733,16 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if runtime.GOOS == "windows" && !HasService(method) {
 		health = binaryHealth(exe)
 	}
+	var locks func(context.Context) []string
+	if locker, ok := method.(packageLocker); ok {
+		locks = locker.packageLocks
+	}
 	return &Updater{
 		Product:      c.Product,
 		Verifier:     verifier,
 		Source:       src,
 		Method:       method,
+		packageLocks: locks,
 		DataDir:      c.DataDir,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,

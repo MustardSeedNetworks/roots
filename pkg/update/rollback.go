@@ -241,6 +241,14 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	if u.revertCutShort() && u.installedSince(point, running) {
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
+	if busy := u.packagesHeld(ctx); busy != nil {
+		if !u.revertCutShort() {
+			return "", refusedError{why: busy.Error() + ". Nothing was changed. Try again when it is done", cause: busy}
+		}
+		live, untouched := u.liveState(), !u.replacedIn(dir) && !exists(filepath.Join(dir, forwardName))
+		return "", u.packagesWait(context.WithoutCancel(ctx), busy,
+			running == point.ReplacedBy && (untouched || live == liveNewer) || running == point.Version && live == liveOlder)
+	}
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
 		if err != nil {
@@ -277,11 +285,20 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	if err == nil {
 		err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.Method.Reapply), previous, point.Version)
 	}
+	if errors.Is(err, errPackagesBusy) {
+		return "", unfinishedRollback(point, err)
+	}
 	if err != nil {
 		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
 		return "", u.goForward(ctx, log, point, next, err)
 	}
 	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// unfinishedRollback is a rollback, or the way back from one that failed, whose package could
+// not go on yet. The next run finishes it.
+func unfinishedRollback(point RollbackPoint, err error) error {
+	return fmt.Errorf("the rollback to %s is not finished, and the next run goes on with it: %w", point.Version, err)
 }
 
 // installedSince reports that someone installed the running release after the
@@ -464,6 +481,9 @@ func (u *Updater) goForward(
 		}
 	}
 	if err := u.install(ctx, u.marked(log, nextOn, u.Method.Apply), next, running); err != nil {
+		if errors.Is(err, errPackagesBusy) {
+			return unfinishedRollback(point, errors.Join(cause, err))
+		}
 		return restoreFailure(log, attempt, running, cause, err, true, current)
 	}
 	if err := u.flushInstalled(); err != nil {
@@ -595,6 +615,9 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 		return "", fmt.Errorf("stop the service: %w", err)
 	}
 	if err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.Method.Reapply), previous, point.Version); err != nil {
+		if errors.Is(err, errPackagesBusy) {
+			return "", unfinishedRollback(point, err)
+		}
 		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
 		return "", u.goForward(ctx, log, point, next, err)
 	}
