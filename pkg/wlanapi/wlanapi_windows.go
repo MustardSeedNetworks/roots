@@ -128,7 +128,7 @@ const CipherNone Cipher = 0
 
 // Connection is the network an interface is in.
 type Connection struct {
-	// Profile is the saved network that was used.
+	// Profile is the name of the profile that was used, saved or not.
 	Profile string
 	SSID    []byte
 	BSSID   net.HardwareAddr
@@ -162,6 +162,7 @@ const (
 	bssTypeInfrastructure = 1
 	bssTypeAny            = 3
 	modeProfile           = 0
+	modeTemporaryProfile  = 1
 
 	opcodeCurrentConnection = 7
 	opcodeRSSI              = 0x10000102
@@ -479,10 +480,23 @@ func (c *Client) DeleteProfile(guid windows.GUID, name string) error {
 // reported the connection, and a [ReasonError] when Windows reported a refusal. When
 // ctx ends first, Windows still goes on trying.
 func (c *Client) Connect(ctx context.Context, guid windows.GUID, profile string) error {
+	return c.join(ctx, guid, modeProfile, profile, profile)
+}
+
+// ConnectOnce joins a network with the profile in xml without saving it. What Windows has
+// saved stays as it is, so a caller can try a password and save the profile when it was
+// right. name is exactly the profile's <name>, or the end of the attempt goes unseen. It
+// returns as [Client.Connect] does, and no error holds the profile. Only this attempt
+// counts, not one that Windows makes with a saved password meanwhile.
+func (c *Client) ConnectOnce(ctx context.Context, guid windows.GUID, name, xml string) error {
+	return c.join(ctx, guid, modeTemporaryProfile, name, xml)
+}
+
+func (c *Client) join(ctx context.Context, guid windows.GUID, mode uint32, name, profile string) error {
 	const what = "connect"
 	ctx, cancel := context.WithTimeout(ctx, maxConnectWait)
 	defer cancel()
-	name, err := windows.UTF16PtrFromString(profile)
+	text, err := windows.UTF16PtrFromString(profile)
 	if err != nil {
 		return fmt.Errorf("wlanapi: %s: %w", what, err)
 	}
@@ -497,19 +511,24 @@ func (c *Client) Connect(ctx context.Context, guid windows.GUID, profile string)
 	if ctx.Err() != nil {
 		return fmt.Errorf("wlanapi: %s: %w", what, ctx.Err())
 	}
-	params := wlanConnectionParameters{mode: modeProfile, profile: name, bssType: bssTypeInfrastructure}
+	params := wlanConnectionParameters{mode: mode, profile: text, bssType: bssTypeInfrastructure}
 	ret, _, _ := procConnect.Call(
 		uintptr(c.handle), uintptr(unsafe.Pointer(&guid)), uintptr(unsafe.Pointer(&params)), 0)
-	if err = usingProfile(what, windows.Errno(ret)); err != nil {
+	explain := usingProfile
+	if mode == modeTemporaryProfile {
+		explain = failure // nothing saved is meant, so nothing saved is missing
+	}
+	if err = explain(what, windows.Errno(ret)); err != nil {
 		return err
 	}
-	return connected(ctx, events, profile)
+	return connected(ctx, events, mode, name)
 }
 
 // connected waits for the end of an attempt to join profile. Windows can try
 // several access points, and reports each one that fails before the end. A failure
-// can also belong to an attempt of Windows' own that this one replaced.
-func connected(ctx context.Context, events <-chan event, profile string) error {
+// can also belong to an attempt of Windows' own that this one replaced. Its success
+// is as good for a saved network, but says nothing about a temporary profile.
+func connected(ctx context.Context, events <-chan event, mode uint32, profile string) error {
 	var refused error
 	for {
 		select {
@@ -519,11 +538,12 @@ func connected(ctx context.Context, events <-chan event, profile string) error {
 			complete := e.code == acmConnectionComplete
 			switch {
 			case e.profile != profile || !complete && e.code != acmConnectionAttemptFail:
+			case mode == modeTemporaryProfile && e.mode != mode:
 			case e.reason == 0:
 				if complete {
 					return nil
 				}
-			case e.mode == modeProfile:
+			case e.mode == mode:
 				refused = &ReasonError{Code: e.reason}
 				if complete {
 					return refused
