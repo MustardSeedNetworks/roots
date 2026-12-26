@@ -3,6 +3,7 @@
 package msihelper
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 
@@ -24,27 +25,23 @@ func (thisComputer) versions(upgradeCode string) ([]string, error) {
 		return nil, err
 	}
 	var versions []string
+	var unread error
 	for i := uintptr(0); ; i++ {
 		var product [39]uint16 // a GUID in braces, and the 0 after it
 		code, _, _ := msiEnumRelatedProducts.Call(uintptr(unsafe.Pointer(related)), 0, i, uintptr(unsafe.Pointer(&product[0])))
 		if windows.Errno(code) == windows.ERROR_NO_MORE_ITEMS {
-			return versions, nil
+			return versions, unread
 		}
 		if code != 0 {
-			return nil, fmt.Errorf("list the installed versions: %w", windows.Errno(code))
+			return versions, errors.Join(unread, fmt.Errorf("list the installed versions: %w", windows.Errno(code)))
 		}
-		assignment, err := productInfo(&product[0], "AssignmentType")
-		if err != nil {
-			return nil, err
+		// One that was cut off can be on record in part.
+		assignment, assignmentErr := productInfo(&product[0], "AssignmentType")
+		version, versionErr := productInfo(&product[0], "VersionString")
+		unread = errors.Join(unread, assignmentErr, versionErr)
+		if assignment == forTheComputer && versionErr == nil {
+			versions = append(versions, version)
 		}
-		if assignment != forTheComputer {
-			continue
-		}
-		version, err := productInfo(&product[0], "VersionString")
-		if err != nil {
-			return nil, err
-		}
-		versions = append(versions, version)
 	}
 }
 

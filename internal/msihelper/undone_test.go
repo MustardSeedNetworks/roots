@@ -19,6 +19,7 @@ func TestCheckUndone(t *testing.T) {
 		"another build of it":   {versions: []string{widget.Version}},
 		"that and an older one": {versions: []string{widget.Version, "1.2.2"}, stops: true},
 		"Windows does not say":  {broken: "versions"},
+		"it says only a part":   {versions: []string{"1.2.2"}, broken: "versions", stops: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, f, _ := setupTest(t)
