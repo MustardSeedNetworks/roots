@@ -109,6 +109,9 @@
 - name: "security"
   color: B60205
   description: "Security fix; Renovate applies it to vulnerability alerts."
+- name: "data-loss"
+  color: B60205
+  description: "Deletes or could delete user data; exempt from the open-PR limit"
 - name: "major-update"
   color: 0366D6
   description: "Major-version dependency update."
