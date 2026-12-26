@@ -82,6 +82,10 @@ var firstForm = map[string]struct {
 		settling{Boot: "b", Tries: 1, Last: formTime, Stop: formTime},
 		`{"boot":"b","tries":1,"last":"2026-12-26T01:02:03Z","stop":"2026-12-26T01:02:03Z"}`,
 	},
+	waitingName: {
+		waiting{Boot: "b", Since: formTime, Said: formTime},
+		`{"boot":"b","since":"2026-12-26T01:02:03Z","said":"2026-12-26T01:02:03Z"}`,
+	},
 	".widget-taken-0123456789abcdef": {taken{From: "1.0.0", Open: true}, `{"from":"1.0.0","open":true}`},
 	keptsettings.FileName:            {keptsettings.Settings{Environment: []string{"A=b"}}, `{"environment":["A=b"]}`},
 	"widget.exe.old.json":            {programRecord{Version: "1.0.0", Firewall: true}, `{"version":"1.0.0","firewall":true}`},
