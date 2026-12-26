@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/shellquote"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -238,7 +239,7 @@ func (c CLI) adminCommand(loc httpserver.Location, uninstall bool, executable fu
 	if uninstall {
 		action = " --uninstall"
 	}
-	return fmt.Sprintf("sudo %s install-ca%s --cert %s", shellQuote(exe), action, shellQuote(loc.CertPath))
+	return fmt.Sprintf("sudo %s install-ca%s --cert %s", shellquote.Quote(exe), action, shellquote.Quote(loc.CertPath))
 }
 
 // checkUntrusted stops an unprivileged --new-certificate while this host trusts
@@ -288,17 +289,4 @@ func (c CLI) checkUntrusted(ctx context.Context, opts CAOptions, e env) error {
 
 func (c CLI) usageError(msg string) error {
 	return fmt.Errorf("%w: %s (see `%s install-ca -h`)", ErrUsage, msg, c.Program)
-}
-
-// shellQuote single-quotes p for a POSIX shell when it holds anything but the
-// characters a path normally needs ("Application Support" has a space).
-func shellQuote(p string) string {
-	plain := func(r rune) bool {
-		return r == '/' || r == '.' || r == '-' || r == '_' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-	}
-	if strings.IndexFunc(p, func(r rune) bool { return !plain(r) }) < 0 {
-		return p
-	}
-	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }

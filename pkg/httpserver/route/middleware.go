@@ -84,7 +84,7 @@ func recoverPanics(logger *slog.Logger, writeErr ErrorFunc, next http.Handler) h
 			logger.DebugContext(r.Context(), "panic stack", "stack", string(debug.Stack()), "request_id", id)
 			// Once the status line is out, a 500 cannot replace it.
 			if tw.status == 0 {
-				writeErr(tw, r, http.StatusInternalServerError, "internal_server_error",
+				writeErr(tw, r, http.StatusInternalServerError, CodePanic,
 					"An internal error occurred. Please try again later.")
 			}
 		}()

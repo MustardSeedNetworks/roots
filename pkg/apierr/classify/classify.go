@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/shellquote"
 	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
@@ -328,9 +329,9 @@ type hints struct {
 }
 
 func hintsFor(goos, exe string) hints {
-	bin := exe
-	if bin == "" {
-		bin = "<path-to-binary>"
+	bin := "<path-to-binary>"
+	if exe != "" {
+		bin = shellquote.Quote(exe)
 	}
 	switch goos {
 	case "windows":
@@ -352,8 +353,12 @@ func hintsFor(goos, exe string) hints {
 			},
 		}
 	case "darwin":
+		command := bin
+		if exe != "" {
+			command = shellquote.Quote(filepath.Base(exe))
+		}
 		return hints{
-			rawSocket:      fmt.Sprintf("Run it as root: `sudo %s`. Packet capture on macOS needs read/write access to /dev/bpf*.", filepath.Base(bin)),
+			rawSocket:      fmt.Sprintf("Run it as root: `sudo %s`. Packet capture on macOS needs read/write access to /dev/bpf*.", command),
 			listInterfaces: "List the interfaces with `ifconfig -l`, then pick one that exists.",
 			listAddresses:  "List this host's addresses with `ifconfig`, then bind one of them.",
 			portOwner: func(p string) string {
@@ -366,7 +371,7 @@ func hintsFor(goos, exe string) hints {
 				return fmt.Sprintf("Check the address and the route with `route -n get %s`.", orDefault(h, "<address>"))
 			},
 			pathAccess: func(p string) string {
-				return fmt.Sprintf("Give the account the service runs as access to it; check with `ls -ld %s`.", p)
+				return fmt.Sprintf("Give the account the service runs as access to it; check with `ls -ld %s`.", shellquote.Quote(p))
 			},
 		}
 	default:
@@ -384,7 +389,7 @@ func hintsFor(goos, exe string) hints {
 				return fmt.Sprintf("Check the address and the route with `ip route get %s`.", orDefault(h, "<address>"))
 			},
 			pathAccess: func(p string) string {
-				return fmt.Sprintf("Give the account the service runs as access to it; check with `ls -ld %s`.", p)
+				return fmt.Sprintf("Give the account the service runs as access to it; check with `ls -ld %s`.", shellquote.Quote(p))
 			},
 		}
 	}

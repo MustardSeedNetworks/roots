@@ -5,7 +5,54 @@ package apierr
 import (
 	"math"
 	"reflect"
+
+	"github.com/MustardSeedNetworks/roots/pkg/csrf"
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver/route"
 )
+
+// The text codes this package sets itself: for a failure that is not an *Error
+// and for what the shared request layer refuses.
+const (
+	// TextInternalFault and TextCSRFUnavailable have the value "request", the
+	// request ID their hint names.
+	TextInternalFault    = "internal_fault"
+	TextMethodNotAllowed = route.CodeMethodNotAllowed
+	TextOriginRefused    = route.CodeCORSRefused
+	TextCSRFUnavailable  = csrf.CodeUnavailable
+	TextCSRFMissing      = csrf.CodeMissing
+	TextCSRFExpired      = csrf.CodeExpired
+	TextCSRFInvalid      = csrf.CodeInvalid
+)
+
+// TextCodes returns every text code this package sets, so a product's test can
+// hold its texts against them. Those for the operating system's errors are in
+// pkg/apierr/classify.
+func TextCodes() []string {
+	return []string{
+		TextInternalFault, TextMethodNotAllowed, TextOriginRefused,
+		TextCSRFUnavailable, TextCSRFMissing, TextCSRFExpired, TextCSRFInvalid,
+	}
+}
+
+// internalText names the internal fault that is logged under the request id.
+func internalText(id string) *Text {
+	return &Text{Code: TextInternalFault, Values: Values{"request": id}}
+}
+
+// middlewareText names a refusal of the shared request layer by its code, never by
+// its message, which a caller words freely. A code of a product's own has no
+// text here: the product words it.
+func middlewareText(code, id string) *Text {
+	switch code {
+	case route.CodePanic:
+		return internalText(id)
+	case csrf.CodeUnavailable:
+		return &Text{Code: TextCSRFUnavailable, Values: Values{"request": id}}
+	case route.CodeMethodNotAllowed, route.CodeCORSRefused, csrf.CodeMissing, csrf.CodeExpired, csrf.CodeInvalid:
+		return &Text{Code: code}
+	}
+	return nil
+}
 
 // Text names what a failure says, so that a client can word it in the reader's
 // language: a code for the cause and the figures and names that belong in the

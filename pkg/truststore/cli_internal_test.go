@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/shellquote"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -317,7 +318,7 @@ func TestCLIAdminCommandQuotesThePath(t *testing.T) {
 	if err := c.exec(t.Context(), &out, Flags{}, e); err != nil {
 		t.Fatalf("exec: %v", err)
 	}
-	want := "sudo seed install-ca --cert " + shellQuote(filepath.Join(dir, "server.crt"))
+	want := "sudo seed install-ca --cert " + shellquote.Quote(filepath.Join(dir, "server.crt"))
 	if !strings.Contains(out.String(), want) || !strings.Contains(want, "'") {
 		t.Errorf("output %q does not carry %q", out.String(), want)
 	}
@@ -361,20 +362,6 @@ func TestFlagsRegisterSharesTheSet(t *testing.T) {
 	}
 	if want := (Flags{Cert: "/x/server.crt", Uninstall: true}); f != want || !*service {
 		t.Errorf("parsed %+v service=%v, want %+v service=true", f, *service, want)
-	}
-}
-
-func TestShellQuote(t *testing.T) {
-	t.Parallel()
-	tests := map[string]string{
-		"/usr/local/bin/trellisd": "/usr/local/bin/trellisd",
-		"/Users/op/Library/Application Support/Trellis/certs/server.crt": "'/Users/op/Library/Application Support/Trellis/certs/server.crt'",
-		"/tmp/it's": `'/tmp/it'\''s'`,
-	}
-	for in, want := range tests {
-		if got := shellQuote(in); got != want {
-			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 

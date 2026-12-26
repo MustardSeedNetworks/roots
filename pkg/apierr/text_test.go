@@ -11,14 +11,85 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/apierr"
+	"github.com/MustardSeedNetworks/roots/pkg/csrf"
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver/route"
 )
 
 func lossStep() *apierr.Error {
 	return apierr.Invalid("size", "The step 0.05% is too small.", "Use at least 0.1%.")
+}
+
+// What the shared request layer refuses is named by its code, whatever the message
+// says. A 500 has the request ID, which its hint asks the reader to report.
+func TestErrorFuncText(t *testing.T) {
+	tests := []struct {
+		code   string
+		status int
+		want   string // "" when a product words the refusal itself
+		fault  bool
+	}{
+		{route.CodeMethodNotAllowed, http.StatusMethodNotAllowed, "method_not_allowed", false},
+		{route.CodeCORSRefused, http.StatusForbidden, "cors_origin_refused", false},
+		{route.CodePanic, http.StatusInternalServerError, "internal_fault", true},
+		{csrf.CodeUnavailable, http.StatusInternalServerError, "csrf_unavailable", true},
+		{csrf.CodeMissing, http.StatusForbidden, "csrf_token_missing", false},
+		{csrf.CodeExpired, http.StatusForbidden, "csrf_token_expired", false},
+		{csrf.CodeInvalid, http.StatusForbidden, "csrf_token_invalid", false},
+		{"insufficient_role", http.StatusForbidden, "", false},
+		{"", http.StatusUnauthorized, "", false},
+	}
+	var sent []string
+	for _, tc := range tests {
+		t.Run(tc.code, func(t *testing.T) {
+			var l logged
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+			apierr.ErrorFunc(l.logger())(rec, req, tc.status, tc.code, "The request was refused.")
+			b := decode(t, rec)
+			if b.Message != "The request was refused." {
+				t.Errorf("message = %q, want the caller's", b.Message)
+			}
+			if tc.want == "" {
+				if b.Text != nil {
+					t.Errorf("text = %+v, want none", b.Text)
+				}
+				return
+			}
+			want := &apierr.Text{Code: tc.want}
+			if tc.fault {
+				want.Values = apierr.Values{"request": b.RequestID}
+			}
+			if !reflect.DeepEqual(b.Text, want) {
+				t.Errorf("text = %+v, want %+v", b.Text, want)
+			}
+			if line := l.line(t); line["text_code"] != tc.want || line["request_id"] != b.RequestID {
+				t.Errorf("log line = %v, want the text code and request ID of the reply", line)
+			}
+			sent = append(sent, tc.want)
+		})
+	}
+	slices.Sort(sent)
+	listed := slices.Sorted(slices.Values(apierr.TextCodes()))
+	if !slices.Equal(sent, listed) {
+		t.Errorf("TextCodes() = %q, but these are sent: %q", listed, sent)
+	}
+}
+
+func TestInternalFaultText(t *testing.T) {
+	var l logged
+	rec := httptest.NewRecorder()
+	apierr.Write(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), l.logger(), errors.New("raw"))
+	b := decode(t, rec)
+	want := &apierr.Text{Code: apierr.TextInternalFault, Values: apierr.Values{"request": b.RequestID}}
+	if !reflect.DeepEqual(b.Text, want) {
+		t.Errorf("text = %+v, want %+v", b.Text, want)
+	}
 }
 
 func TestWithText(t *testing.T) {

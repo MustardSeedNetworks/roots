@@ -72,8 +72,13 @@ func Resolve(ctx context.Context, logger *slog.Logger, err error) (*Error, strin
 
 // Resolve is [Resolve] with r's scrubber applied to the logged cause.
 func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
-	logger := r.Logger
 	id := requestID(ctx)
+	return r.resolve(ctx, id, err), id
+}
+
+// resolve is Resolve under an id that is already chosen.
+func (r Resolver) resolve(ctx context.Context, id string, err error) *Error {
+	logger := r.Logger
 	e, ok := As(err)
 	if !ok || !e.Code.Valid() {
 		code := Internal
@@ -90,7 +95,7 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 			"request_id", id,
 			"error", r.scrubbed(err),
 		)
-		return &Error{Code: Internal, Message: internalMessage, Hint: internalHint + id, cause: err}, id
+		return &Error{Code: Internal, Message: internalMessage, Hint: internalHint + id, Text: internalText(id), cause: err}
 	}
 	level := slog.LevelWarn
 	if e.Code.HTTPStatus() >= http.StatusInternalServerError {
@@ -115,7 +120,7 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 		attrs = append(attrs, "error", r.scrubbed(e.cause))
 	}
 	logger.Log(ctx, level, "action failed", attrs...)
-	return e, id
+	return e
 }
 
 // clientGone reports whether err only says that the client gave up the request
@@ -205,9 +210,9 @@ func (r Resolver) WriteJSON(w http.ResponseWriter, req *http.Request, status int
 // use the same shape as handler errors. The status the middleware chose is
 // written unchanged (a 405 stays a 405, with its Allow header); the body's code
 // is the closed-set member for that status, and the middleware's own code
-// string is kept in the log and chooses the hint when it names a refusal this
-// package knows (a CSRF refusal is a 403, but its next step is a fresh token,
-// not another account). A refused CSRF token also names [csrf.HeaderName] in
+// string is kept in the log and chooses the hint and the [Text] when it names a
+// refusal this package knows (a CSRF refusal is a 403, but its next step is a
+// fresh token, not another account). A refused CSRF token also names [csrf.HeaderName] in
 // Field, and no other middleware refusal has a Field, so a page can tell a
 // stale token from "you may not do this".
 func ErrorFunc(logger *slog.Logger) func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
@@ -224,11 +229,12 @@ func (res Resolver) ErrorFunc() func(w http.ResponseWriter, r *http.Request, sta
 		if code != "" {
 			e.cause = middlewareCode(code)
 		}
-		resolved, id := res.Resolve(r.Context(), e)
-		if resolved.Code == Internal && resolved.Hint == "" {
-			resolved.Hint = internalHint + id
+		id := requestID(r.Context())
+		e.Text = middlewareText(code, id)
+		if e.Code == Internal {
+			e.Hint = internalHint + id
 		}
-		writeBody(w, resolved, id, status)
+		writeBody(w, res.resolve(r.Context(), id, e), id, status)
 	}
 }
 

@@ -57,7 +57,10 @@ One wire shape, one closed code set, and one place that logs.
   are still always sent, in English: a script loses nothing, and a client that
   does not know the code shows them. `apierr` does not interpret the code. Each
   product keeps its own, and those of `classify` (`classify.TextCodes()`) start
-  with `os_`. The log line carries the code, not the values.
+  with `os_`. The log line carries the code, not the values. Amended 2026-12-26:
+  `apierr` names what it words itself, the internal fault and what the shared
+  request layer refuses (`apierr.TextCodes()`). The code comes from the
+  middleware's own code, never from its message.
 
 **Code set** (`pkg/apierr`). Each code maps to one HTTP status and one Connect
 code:
