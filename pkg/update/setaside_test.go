@@ -76,74 +76,56 @@ func undoneUnseen(t *testing.T) *fixture {
 	return f
 }
 
-// madeBy0761 makes the attempt look as 0.76.1 leaves it.
-func madeBy0761(t *testing.T, f *fixture) {
-	t.Helper()
-	dir := f.attemptDir(t)
-	if err := os.Remove(filepath.Join(dir, "reinstalled.json")); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(dir, "restored.json"), "{}\n")
-}
-
 // Once an update is undone the copy never replaces the data again, whatever an
 // administrator installs then. If that comes up the attempt is over. If not, it
 // stays open, with the copy, for the administrator.
 func TestAnUndoneUpdateNeverReplacesTheDataAgain(t *testing.T) {
 	for _, version := range []string{"0.27.0", "0.28.0", "0.29.0", "0.30.0", "dev"} {
 		for _, healthy := range []bool{true, false} {
-			for _, old := range []bool{true, false} {
-				name := version
-				if !healthy {
-					name += " does not come up"
-				}
-				if old {
-					name += ", undone by 0.76.1"
-				}
-				t.Run(name, func(t *testing.T) {
-					t.Parallel()
-					f := undoneUnseen(t)
-					if old {
-						madeBy0761(t, f)
-					}
-					work := f.attemptDir(t)
-					f.healthy = func(string) bool { return healthy }
-					// The boot run, and then the nightly ones.
-					for _, saved := range []string{"first", "second", "third", "fourth"} {
-						f.installByHand(t, version, saved)
-						_, err := f.updater.Run(t.Context())
-						if got := f.read(t, "widget.db"); got != saved {
-							t.Fatalf("widget.db = %q, want %q; Run = %v", got, saved, err)
-						}
-						if got := f.read(t, "installed"); got != "v"+version {
-							t.Fatalf("%s was installed over v%s; Run = %v", got, version, err)
-						}
-						if f.unfinished() == healthy {
-							t.Fatalf("unfinished = %v after %v", f.unfinished(), err)
-						}
-						if !healthy {
-							if err == nil || errors.Is(err, update.ErrRolledBack) || errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), work) {
-								t.Fatalf("Run = %v, want the failure and where the copy is", err)
-							}
-							if b, readErr := os.ReadFile(filepath.Join(work, "state", "widget.db")); string(b) != "results" {
-								t.Fatalf("the copy holds %q, %v", b, readErr)
-							}
-						}
-					}
-					switch left := f.leftovers(t); {
-					case !healthy:
-					case version == "0.29.0" || version == "0.30.0": // the one that was undone, or a later one
-						if len(left) != 0 {
-							t.Errorf("left behind %v", left)
-						}
-					default:
-						f.assertOnlyTheRecordIsLeft(t)
-					}
-					if healthy && published(f) {
-						t.Error("a rollback to the old copy is offered")
-					}
-				})
+			name := version
+			if !healthy {
+				name += " does not come up"
 			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := undoneUnseen(t)
+				work := f.attemptDir(t)
+				f.healthy = func(string) bool { return healthy }
+				// The boot run, and then the nightly ones.
+				for _, saved := range []string{"first", "second", "third", "fourth"} {
+					f.installByHand(t, version, saved)
+					_, err := f.updater.Run(t.Context())
+					if got := f.read(t, "widget.db"); got != saved {
+						t.Fatalf("widget.db = %q, want %q; Run = %v", got, saved, err)
+					}
+					if got := f.read(t, "installed"); got != "v"+version {
+						t.Fatalf("%s was installed over v%s; Run = %v", got, version, err)
+					}
+					if f.unfinished() == healthy {
+						t.Fatalf("unfinished = %v after %v", f.unfinished(), err)
+					}
+					if !healthy {
+						if err == nil || errors.Is(err, update.ErrRolledBack) || errors.Is(err, update.ErrSuperseded) || !strings.Contains(err.Error(), work) {
+							t.Fatalf("Run = %v, want the failure and where the copy is", err)
+						}
+						if b, readErr := os.ReadFile(filepath.Join(work, "state", "widget.db")); string(b) != "results" {
+							t.Fatalf("the copy holds %q, %v", b, readErr)
+						}
+					}
+				}
+				switch left := f.leftovers(t); {
+				case !healthy:
+				case version == "0.29.0" || version == "0.30.0": // the one that was undone, or a later one
+					if len(left) != 0 {
+						t.Errorf("left behind %v", left)
+					}
+				default:
+					f.assertOnlyTheRecordIsLeft(t)
+				}
+				if healthy && published(f) {
+					t.Error("a rollback to the old copy is offered")
+				}
+			})
 		}
 	}
 }

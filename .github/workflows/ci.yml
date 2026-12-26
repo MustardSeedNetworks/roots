@@ -86,7 +86,7 @@ jobs:
             release=()
             [ "$EVENT_NAME" != merge_group ] || release=(.github/.release-please-manifest.json)
             changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
-              pkg/update pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
+              pkg/update internal/flush pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
               go.mod go.sum scripts/test-update-kill.sh docs/update-recovery.md \
               scripts/test-update-recovery-macos.sh scripts/recovery-steps.sh \
               .github/workflows/ci.yml "${release[@]}")
@@ -385,6 +385,12 @@ jobs:
           KIND: ${{ matrix.kind }}
           PART: ${{ matrix.part }}
         run: ./scripts/test-update-kill.sh "$KIND" 6
+      # Build & Test runs a part of it.
+      - name: Every damage to the updater's records
+        if: matrix.host == 'container' && matrix.kind == 'deb'
+        env:
+          UPDATE_TEST_ALL_DAMAGES: '1'
+        run: go test -run TestDamagedRecords ./pkg/update
 
   # The same recovery by hand on macOS, with a real package and launchd.
   update-recovery-darwin:
