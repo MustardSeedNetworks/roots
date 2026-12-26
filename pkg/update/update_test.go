@@ -243,6 +243,10 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		HealthTimeout: time.Millisecond,
 		Log:           slog.New(slog.DiscardHandler),
 	}
+	update.SetInstalled(f.updater, func() (string, error) {
+		installed, err := os.ReadFile(filepath.Join(f.dataDir, "installed"))
+		return strings.TrimPrefix(string(installed), "v"), err
+	})
 	return f
 }
 

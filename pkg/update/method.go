@@ -430,6 +430,9 @@ type windowsMethod struct {
 
 func (windowsMethod) Name() string { return "windows" }
 
+// program is the installed one, also for a run that is not it.
+func (m windowsMethod) program() string { return m.exe }
+
 func (m windowsMethod) Asset(version, goarch string) (string, error) {
 	return m.name + "-" + version + "-windows-" + goarch + ".zip", nil
 }

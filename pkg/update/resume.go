@@ -508,7 +508,43 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	if err != nil {
 		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
 	}
-	return "", u.undoFailed(ctx, log, work, previous, a, errUpdateCutShort, nil)
+	cause := errUpdateCutShort
+	if u.neverOn(ctx, log, work, a) {
+		cause = &undoneError{error: errUpdateCutShort, cause: CauseCutShort}
+	}
+	return "", u.undoFailed(ctx, log, work, previous, a, cause, nil)
+}
+
+// neverOn reports that the update in work was cut off before the new release was on: the
+// installed program is still the one from before. It does not have to come up for that. A
+// package that was cut off may have removed its service, say. Its file is there: this run is
+// that program, or was started by one that had put it back ([CLI.putBack]). Once the new
+// release has served, or an undoing has put the data back, it tells nothing.
+func (u *Updater) neverOn(ctx context.Context, log *slog.Logger, work string, a attempt) bool {
+	if strings.TrimPrefix(u.Running, "v") == a.To || u.served || u.mixed() || exists(filepath.Join(work, restoredName)) {
+		return false
+	}
+	installed, err := u.installedVersion(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "the installed program does not say its version, so the update counts as failed",
+			"event", "update.installed_unknown", "error", err)
+	}
+	return err == nil && installed == a.From
+}
+
+// installedVersion asks the installed program itself: this run can be another program.
+func (u *Updater) installedVersion(ctx context.Context) (string, error) {
+	if u.askInstalled != nil {
+		return u.askInstalled()
+	}
+	if method, ok := u.Method.(interface{ program() string }); ok {
+		return reportedVersion(ctx, method.program())
+	}
+	exe, err := thisBinary()
+	if err != nil {
+		return "", err
+	}
+	return reportedVersion(ctx, exe)
 }
 
 // endAttempt ends an attempt under running, which someone installed since.

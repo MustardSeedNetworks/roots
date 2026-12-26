@@ -226,6 +226,8 @@ type Updater struct {
 	// ownProgram is the program this run is made of, also once its file was replaced, and
 	// installedProgram is that file. Tests set them, and otherwise [Updater.programReplaced] does.
 	ownProgram, installedProgram string
+	// askInstalled replaces the question to the installed program, for tests.
+	askInstalled func() (string, error)
 	// began is when this run did. It waits for a process started by hand no longer than
 	// holderUntil, which is set when it first looks for one.
 	began, holderUntil time.Time
@@ -586,7 +588,7 @@ func (u *Updater) undoFailed(
 	cause = u.roomCause(work, a.To, cause)
 	failed := cause
 	notHeld := u.holdUndone(ctx, a.To, failed)
-	if undone, found := u.undone(); errors.Is(failed, errEarlierUndone) && (!found || undone.Version != a.To) {
+	if undone, found := u.undone(); notItsFault(failed) && (!found || undone.Version != a.To) {
 		cause = fmt.Errorf("%w; the next update tries it again", cause)
 	}
 	cause = u.undoing(a.To, cause)
