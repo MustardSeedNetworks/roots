@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -74,7 +75,11 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{existing, link} {
+	folder := filepath.Join(dir, "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{existing, link, folder} {
 		if file, err := securedir.CreateFile(path, nil); !errors.Is(err, fs.ErrExist) {
 			t.Errorf("CreateFile(%s) = %v, %v; want ErrExist", filepath.Base(path), file, err)
 		}
@@ -87,6 +92,100 @@ func TestCreateFileNeverReplacesAnything(t *testing.T) {
 	}
 	if _, err := securedir.CreateFile(filepath.Join(dir, "missing", "f"), nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("CreateFile in a missing directory = %v, want ErrNotExist", err)
+	}
+}
+
+func TestCreateNextFile(t *testing.T) {
+	const ext = ".tar.gz"
+	for name, tt := range map[string]struct {
+		taken []string
+		want  string
+	}{
+		"free":                      {want: "backup.tar.gz"},
+		"taken":                     {taken: []string{"backup.tar.gz"}, want: "backup-2.tar.gz"},
+		"taken twice":               {taken: []string{"backup.tar.gz", "backup-2.tar.gz"}, want: "backup-3.tar.gz"},
+		"a gap":                     {taken: []string{"backup.tar.gz", "backup-3.tar.gz"}, want: "backup-2.tar.gz"},
+		"only the second one taken": {taken: []string{"backup-2.tar.gz"}, want: "backup.tar.gz"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, taken := range tt.taken {
+				if err := os.WriteFile(filepath.Join(dir, taken), []byte("kept"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file, path, err := securedir.CreateNextFile(filepath.Join(dir, "backup"), ext, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if path != filepath.Join(dir, tt.want) {
+				t.Errorf("path = %s, want %s", path, tt.want)
+			}
+			if _, err = os.Stat(path); err != nil {
+				t.Error(err)
+			}
+			for _, taken := range tt.taken {
+				if got, err := os.ReadFile(filepath.Join(dir, taken)); err != nil || string(got) != "kept" {
+					t.Errorf("%s = %q, %v; want it as it was", taken, got, err)
+				}
+			}
+		})
+	}
+}
+
+// What is in the way may be a link or a directory, and neither is touched.
+func TestCreateNextFilePassesOverALinkAndADirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Symlink("target", "backup.log"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("backup-2.log", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file, path, err := securedir.CreateNextFile("backup", ".log", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if path != "backup-3.log" {
+		t.Errorf("path = %s, want backup-3.log", path)
+	}
+	assertOnly(t, ".", "backup-2.log", "backup-3.log", "backup.log")
+}
+
+// Two at once never get the same file.
+func TestCreateNextFileAtTheSameTime(t *testing.T) {
+	stem := filepath.Join(t.TempDir(), "backup")
+	const count = 16
+	paths := make([]string, count)
+	var done sync.WaitGroup
+	for i := range paths {
+		done.Go(func() {
+			file, path, err := securedir.CreateNextFile(stem, ".log", nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			paths[i] = path
+			_ = file.Close()
+		})
+	}
+	done.Wait()
+	slices.Sort(paths)
+	if got := len(slices.Compact(paths)); got != count {
+		t.Errorf("%d different files, want %d", got, count)
+	}
+}
+
+func TestCreateNextFileFailsWhereNothingCanBeCreated(t *testing.T) {
+	stem := filepath.Join(t.TempDir(), "missing", "backup")
+	if _, _, err := securedir.CreateNextFile(stem, ".log", nil); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("CreateNextFile = %v, want ErrNotExist", err)
 	}
 }
 

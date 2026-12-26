@@ -90,10 +90,14 @@ func ntCreate(parent windows.Handle, name string, access, share, disposition, op
 	runtime.KeepAlive(sd)
 	if status != nil {
 		var ntStatus windows.NTStatus
-		if errors.As(status, &ntStatus) {
-			return 0, ntStatus.Errno()
+		if !errors.As(status, &ntStatus) {
+			return 0, status
 		}
-		return 0, status
+		// Its errno is ERROR_ACCESS_DENIED, but the name is only taken.
+		if disposition == windows.FILE_CREATE && ntStatus == windows.STATUS_FILE_IS_A_DIRECTORY {
+			return 0, windows.ERROR_ALREADY_EXISTS
+		}
+		return 0, ntStatus.Errno()
 	}
 	return handle, nil
 }
