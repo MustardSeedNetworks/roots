@@ -38,6 +38,15 @@ func finish(s setup) error {
 	return errors.Join(err, drop(s.own))
 }
 
+// finishInstall is finish for an install. If an uninstall went on after an install that
+// was cut off, Windows finishes that one first, and the uninstall still needs the folder.
+func finishInstall(s setup) error {
+	if program, err := s.serviceProgram(); err != nil || program == "" {
+		return err
+	}
+	return finish(s)
+}
+
 // whatIsLeft is nothing while a version of the product is installed.
 func (s setup) whatIsLeft() (string, error) {
 	program, err := s.serviceProgram()

@@ -81,6 +81,8 @@ var steps = map[string]step{
 	"Finish": inSetup(finish),
 	"Report": report,
 
+	"FinishInstall": inSetup(finishInstall),
+
 	"KeepService":     onService(keep),
 	"WriteService":    onService(write),
 	"SettleService":   onService(settle),

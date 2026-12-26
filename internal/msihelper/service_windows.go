@@ -75,7 +75,7 @@ func (h windowsHost) readNotes() (*notes, error) {
 		return nil, nil
 	}
 	var n notes
-	if err == nil && (json.Unmarshal(data, &n) != nil || !slices.Contains([]stage{stageNoted, stageWritten, stageSettled}, n.Stage)) {
+	if err == nil && (json.Unmarshal(data, &n) != nil || !slices.Contains([]stage{stageNoted, stageRestored, stageWritten, stageSettled}, n.Stage)) {
 		err = errors.New("the value is damaged") // more could show what is in it
 	}
 	if err != nil {

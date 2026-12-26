@@ -86,9 +86,10 @@ func shouldRun(readable, stopped, updating, leftStopped bool, exitCode uint32, s
 type stage string
 
 const (
-	stageNoted   stage = "noted"
-	stageWritten stage = "written" // the new service has them, and has not been proven
-	stageSettled stage = "settled" // the new version is proven, and all is as noted
+	stageNoted    stage = "noted"
+	stageRestored stage = "restored" // the older service has them again, unless it is made once more
+	stageWritten  stage = "written"  // the new service has them, and has not been proven
+	stageSettled  stage = "settled"  // the new version is proven, and all is as noted
 )
 
 // notes hold what the first try of an upgrade found, until one is finished.
@@ -156,7 +157,14 @@ func keep(h host, out io.Writer) error {
 
 // merge is what to note when an earlier try left n and the service is as now.
 func merge(n *notes, now serviceState) *notes {
-	if n == nil || n.Stage == stageSettled {
+	had := false
+	if n != nil {
+		_, had = n.Settings[environment]
+	}
+	_, has := now.Settings[environment]
+	// A service that was made once more has no environment.
+	restored := n != nil && n.Stage == stageRestored && (has || !had)
+	if n == nil || n.Stage == stageSettled || restored {
 		return &notes{serviceState: now, Stage: stageNoted}
 	}
 	kept := *n
@@ -311,7 +319,8 @@ func putBack(h host, out io.Writer, resumed bool) error {
 	// has changed since, to repair the service for example.
 	if resumed && n.Again {
 		_, _ = fmt.Fprintln(out, "The noted settings stay until the install that was cut off is undone too")
-		return errors.Join(err, stageErr)
+		n.Stage = stageNoted
+		return errors.Join(err, stageErr, setStage(h, *n, stageRestored))
 	}
 	if dropErr := h.dropNotes(); dropErr != nil {
 		err = errors.Join(err, fmt.Errorf("remove the noted settings: %w", dropErr), stageErr)

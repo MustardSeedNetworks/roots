@@ -68,6 +68,31 @@ func TestFinishNamesWhatStayed(t *testing.T) {
 	}
 }
 
+func TestAnUninstallFinishesAfterTheInstallThatWasCutOff(t *testing.T) {
+	s, f, _ := setupTest(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = place(s.own, exe, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	f.service = ""
+	if err = finishInstall(s); err != nil || !isThere(s.own) {
+		t.Fatalf("the install that was cut off: %v, the folder is there: %t", err, isThere(s.own))
+	}
+	if text := finishTest(t, s); text != "" {
+		t.Errorf("the uninstall left %q", text)
+	}
+	if err = place(s.own, exe, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	f.service = "installed"
+	if err = finishInstall(s); err != nil || isThere(s.own) {
+		t.Errorf("an install: %v, the folder is there: %t", err, isThere(s.own))
+	}
+}
+
 func TestUntrustUndoneSaysWhatToRun(t *testing.T) {
 	s, _, out := setupTest(t)
 	if err := errors.Join(find(s), untrustUndone(s)); err != nil || strings.Contains(out.String(), "install-ca") {
