@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [test/cut-off]
   # No push trigger. The pull request already ran this suite, and running it
   # again on main filled the org's 20-job cap. Roots has no merge queue
   # (release-please uses --auto --squash, which a queue rejects), so main is
@@ -60,11 +62,11 @@ jobs:
       # the merged result. `update` is the exception: four jobs, two of them
       # virtual machines, that took 13.8 runner hours in one 8-hour window
       # (2026-12-22), so the queue runs them only for their own inputs.
-      backend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.backend }}
-      frontend: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.frontend }}
+      backend: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.backend }}
+      frontend: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.frontend }}
       update: ${{ steps.update.outputs.run }}
-      docs: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.docs }}
-      ci_infra: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.ci_infra }}
+      docs: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.docs }}
+      ci_infra: ${{ github.event_name == 'push' && 'true' || steps.filter.outputs.ci_infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
