@@ -61,6 +61,16 @@ func TestStarterAsksTheTaskScheduler(t *testing.T) {
 	if down, ok := errors.AsType[*StarterError](s.Start(t.Context())); !ok || down.State != StarterFailed {
 		t.Errorf("Start of a disabled task = %v", down)
 	}
+	// The command in the hint does what the hint says.
+	if off, ok := errors.AsType[*StarterError](s.Check(t.Context())); ok {
+		if _, err = ExecRunner(t.Context(), "powershell.exe", "-NoProfile", "-Command", off.Fix); err != nil {
+			t.Errorf("%s: %v", off.Fix, err)
+		}
+	}
+	want("")
+	if err = s.Start(t.Context()); err != nil {
+		t.Errorf("Start after the task was enabled again = %v", err)
+	}
 	remove()
 	want(StarterMissing)
 }

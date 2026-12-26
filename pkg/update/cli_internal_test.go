@@ -210,6 +210,30 @@ func TestCLIScheduledWithNothingDue(t *testing.T) {
 	}
 }
 
+// A service withdraws a request when it could not start the updater. One that
+// starts after all installs nothing on the strength of it.
+func TestCLIScheduledAfterTheRequestWasWithdrawn(t *testing.T) {
+	t.Parallel()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+	c, _, logged := testCLI(t, dataDir)
+	c.offers("v1.3.0")
+	if err := SaveRequest(dataDir, Request{
+		Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now(), By: "admin", Version: "1.3.0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, taken, err := TakeRequest(dataDir); err != nil || !taken {
+		t.Fatalf("TakeRequest = %v, %v", taken, err)
+	}
+	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, attempted, err := LoadStatus(dataDir); err != nil || attempted || !strings.Contains(logged.String(), "reason=not_due") {
+		t.Errorf("attempted = %v, %v; log = %q", attempted, err, logged)
+	}
+}
+
 // latestSource answers one latest tag; no test here gets as far as a download.
 type latestSource struct {
 	tag string

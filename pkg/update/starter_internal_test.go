@@ -50,7 +50,7 @@ func TestStarterCheck(t *testing.T) {
 		"systemd, missing":  {goos: "linux", answer: "LoadState=not-found\nActiveState=inactive\n", state: StarterMissing},
 		"systemd, stopped":  {goos: "linux", answer: "LoadState=loaded\nActiveState=inactive\n", state: StarterOff, fix: enable},
 		"systemd, masked":   {goos: "linux", answer: "LoadState=masked\nActiveState=inactive\n", state: StarterOff, fix: "sudo systemctl unmask widget-update.path && " + enable},
-		"systemd, failed":   {goos: "linux", answer: "LoadState=loaded\nActiveState=failed\n", state: StarterFailed, fix: "sudo systemctl restart widget-update.path", log: "journalctl -u widget-update.path -u widget-update.service"},
+		"systemd, failed":   {goos: "linux", answer: "LoadState=loaded\nActiveState=failed\n", state: StarterFailed, fix: "sudo systemctl reset-failed widget-update.path widget-update.service && sudo systemctl restart widget-update.path", log: "journalctl -u widget-update.path -u widget-update.service"},
 		"systemd, silent":   {goos: "linux", unknown: true},
 		"systemd, no bus":   {goos: "linux", fails: exitStatus(1), unknown: true},
 		"launchd, loaded":   {goos: "darwin", answer: "system/com.widget.update = {\n"},
@@ -74,7 +74,7 @@ func TestStarterCheck(t *testing.T) {
 			s := NewStarter(starterProduct, slog.New(slog.NewTextHandler(&logged, nil)))
 			s.goos, s.jobs, s.system = tc.goos, dir, func() (string, error) { return dir, nil }
 			s.run = func(ctx context.Context, program string, _ ...string) ([]byte, error) {
-				if deadline, limited := ctx.Deadline(); !limited || time.Until(deadline) > starterTimeout {
+				if deadline, limited := ctx.Deadline(); !limited || time.Until(deadline) > askTimeout {
 					t.Error("the question has no time limit")
 				}
 				if tc.goos != "windows" && !strings.HasPrefix(program, "/") {

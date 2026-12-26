@@ -20,9 +20,13 @@ import (
 	"time"
 )
 
-// starterTimeout bounds one question to the system. An administrator waits for
-// the answer.
-const starterTimeout = 5 * time.Second
+// An administrator waits for both. askTimeout bounds one question to the system.
+// runTimeout is longer: a task that did start must not be told as one that did
+// not only because the answer was late.
+const (
+	askTimeout = 5 * time.Second
+	runTimeout = 30 * time.Second
+)
 
 // StarterState is why the updater would not take a request.
 type StarterState string
@@ -36,16 +40,17 @@ const (
 	StarterFailed StarterState = "failed"
 )
 
-// StarterError says that a request would wait for an updater that does not start.
+// StarterError says that a request would wait for an updater that does not start. A
+// product can answer it as JSON, so that its page has a text for each state.
 type StarterError struct {
-	State StarterState
+	State StarterState `json:"state"`
 	// Name is what does not start: a systemd unit, a launchd job or a scheduled task.
-	Name string
+	Name string `json:"name"`
 	// Fix is the command that turns the starter on or starts it again. It is
 	// empty for one that is missing.
-	Fix string
+	Fix string `json:"fix,omitempty"`
 	// Log is the command that shows why it failed, for [StarterFailed].
-	Log string
+	Log string `json:"log,omitempty"`
 	err error
 }
 
@@ -87,7 +92,7 @@ func NewStarter(p Product, log *slog.Logger) *Starter {
 // usable answer is no error: it must not block an updater that works. The log
 // says so once, until there is an answer again.
 func (s *Starter) Check(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, starterTimeout)
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	found, err := s.look(ctx)
 	switch {
@@ -105,12 +110,13 @@ func (s *Starter) Check(ctx context.Context) error {
 
 // Start has the starter take the request that was just saved. Only Windows needs
 // it: there is no file watch there. A service that runs as LocalSystem may do it.
-// The caller withdraws the request if it fails.
+// If it fails the caller withdraws the request; a run that starts after all finds
+// none and installs only what is due without one.
 func (s *Starter) Start(ctx context.Context) error {
 	if s.goos != "windows" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, starterTimeout)
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	task := s.product.WindowsTask
 	system, err := s.system()
@@ -141,7 +147,7 @@ func (s *Starter) look(ctx context.Context) (*StarterError, error) {
 }
 
 func (s *Starter) lookSystemd(ctx context.Context) (*StarterError, error) {
-	unit := s.product.Name + "-update.path"
+	unit, service := s.product.Name+"-update.path", s.product.Name+"-update.service"
 	shown, err := systemdState(ctx, s.run, "/usr/bin/systemctl", unit)
 	if err != nil {
 		return nil, err
@@ -160,9 +166,11 @@ func (s *Starter) lookSystemd(ctx context.Context) (*StarterError, error) {
 	case load == "loaded" && active == "inactive":
 		return &StarterError{State: StarterOff, Name: unit, Fix: enable}, nil
 	case load == "loaded" && active == "failed":
+		// The service's start limit is what fails the path unit, and would again.
 		return &StarterError{
-			State: StarterFailed, Name: unit, Fix: "sudo systemctl restart " + unit,
-			Log: "journalctl -u " + unit + " -u " + s.product.Name + "-update.service",
+			State: StarterFailed, Name: unit,
+			Fix: "sudo systemctl reset-failed " + unit + " " + service + " && sudo systemctl restart " + unit,
+			Log: "journalctl -u " + unit + " -u " + service,
 		}, nil
 	default:
 		return nil, fmt.Errorf("systemd says %q and %q about %s", load, active, unit)
