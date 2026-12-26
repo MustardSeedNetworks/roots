@@ -450,6 +450,18 @@ that a restart removes. A later run with nothing to finish only reads and says n
   loses that race, and after four times it is left to an administrator, as one that was
   cut short four times is. A rollback that has not begun is refused while the lock is
   held, with nothing changed.
+- **A new update looks at that lock first.** It looks before the download and again right
+  before it stops the service, and does not begin while the lock is held (outcome
+  `packages_busy`). An automatic update comes again the next night. A request stays as it
+  is: only writing its file starts the updater, so an untouched one starts nothing. Once
+  the lock is free, the repeated run writes it again, without installing anything itself.
+  If another program is quicker than the updater then, the request waits once more, so
+  there is one try at most each time the lock is given back. It waits as long as that
+  takes. Without a package lock, on macOS and Windows, the run never writes one. An
+  update by hand only says why it does not begin. A package that is removed takes the
+  request file away, or it would wait for the next installation.
+  A lock that is taken after the service was stopped still makes the update fail, or wait
+  with rpm.
 
 What an earlier run has left over and nothing finishes is reported by the first run after a
 boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key

@@ -95,6 +95,8 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 		st.Outcome = OutcomeRollbackRefused
 	case errors.Is(err, ErrRunActive):
 		st.Outcome = OutcomeRunActive
+	case errors.Is(err, errNotBegun):
+		st.Outcome = OutcomePackagesBusy
 	case errors.Is(err, ErrRolledBack):
 		st.Outcome = OutcomeRolledBack
 	case errors.Is(err, ErrHeld):

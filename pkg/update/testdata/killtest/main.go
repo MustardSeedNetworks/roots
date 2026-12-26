@@ -85,9 +85,18 @@ func main() {
 			err = selfUpdate()
 		}
 	case len(os.Args) == 2 && os.Args[1] == "settle":
-		err = settle()
+		err = asProduct(update.Args{Settle: true})
+	case len(os.Args) == 2 && os.Args[1] == "scheduled":
+		err = asProduct(update.Args{Scheduled: true})
+	case len(os.Args) == 2 && os.Args[1] == "ask":
+		// The page's button to install.
+		err = errors.Join(
+			update.SaveSettings(dataDir, update.Settings{Mode: update.ModeCheck}),
+			update.SaveRequest(dataDir, update.Request{
+				Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "test",
+			}))
 	default:
-		err = errors.New("usage: widget serve|update|rollback|settle")
+		err = errors.New("usage: widget serve|update|rollback|settle|scheduled|ask")
 	}
 	if err != nil {
 		slog.Error("widget", "version", version, "error", err)
@@ -254,8 +263,8 @@ func selfUpdate() error {
 	return err
 }
 
-// settle is `update --settle` as the products have it.
-func settle() error {
+// asProduct is `update` with args as the products have it.
+func asProduct(args update.Args) error {
 	return update.CLI{
 		Product: product(), Running: version, DataDir: dataDir, LockDir: dataDir, Out: os.Stdout,
 		SetupComplete: func() (bool, error) { return true, nil },
@@ -264,7 +273,7 @@ func settle() error {
 			u.Verifier, u.Source, u.HealthTimeout, u.AfterRestore = local{}, local{}, 8*time.Second, keepAccess
 			return func() error { return nil }
 		},
-	}.Run(context.Background(), update.Args{Settle: true})
+	}.Run(context.Background(), args)
 }
 
 func health() func(context.Context, string) error {

@@ -541,6 +541,18 @@ on_disk() { run bash -c '/usr/bin/widget 2>&1 | sed -n "s/.*version=\([0-9.]*\).
 # answering says which release answers now, or "nothing".
 answering() { run bash -c 'curl -fsS -m 5 --cacert /var/lib/widget-certs/server.crt https://localhost:9123/ 2>/dev/null || echo nothing'; }
 
+# can_hold_packages gives the host a command after which another program changes packages, for
+# as long as /run/hold is there.
+can_hold_packages() {
+	run bash -c "cat >/usr/local/bin/hold-packages <<'HOLD'
+#!/bin/sh
+touch /run/hold
+systemd-run -q --unit hold-packages $([[ $kind == deb ]] && echo '/usr/bin/dpkg -i' || echo '/usr/bin/rpm -U') /opt/releases/hold/hold.$kind
+while ! [ -e /run/holding ]; do sleep 0.1; done
+HOLD
+chmod 755 /usr/local/bin/hold-packages"
+}
+
 # Somebody installs another package while the $1 of widget waits to be finished. $2 is the point
 # for end_package_command. $3 says whether they begin before the repeated run looks, or between
 # that and its own command. $4 answers meanwhile: the release that ran before, on its own data,
@@ -554,13 +566,7 @@ packages_busy() {
 		latest v2.0.0
 		run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "2.0.0 was not installed"; }
 	fi
-	run bash -c "cat >/usr/local/bin/hold-packages <<'HOLD'
-#!/bin/sh
-touch /run/hold
-systemd-run -q --unit hold-packages $([[ $kind == deb ]] && echo '/usr/bin/dpkg -i' || echo '/usr/bin/rpm -U') /opt/releases/hold/hold.$kind
-while ! [ -e /run/holding ]; do sleep 0.1; done
-HOLD
-chmod 755 /usr/local/bin/hold-packages"
+	can_hold_packages
 	latest "v$target"
 	end_package_command "$verb" "$point"
 	latest v1.0.0
@@ -608,6 +614,44 @@ chmod 755 /usr/local/bin/$([[ $kind == deb ]] && echo dpkg || echo rpm)"
 	change=
 	echo "ok: $verb, program $point, another program began to change packages $when: $want answered meanwhile, and $version runs without a person"
 }
+# An update is asked for while another program changes packages. The service is not touched, the
+# updater is not started again and again by the request, and the update comes by itself once
+# that program has ended.
+update_waits() {
+	local process status asked
+	change="an update that was asked for while packages changed"
+	start_host
+	can_hold_packages
+	run bash -c 'cat >/etc/systemd/system/widget-asked.service <<UNIT
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/widget scheduled
+UNIT
+cat >/etc/systemd/system/widget-asked.path <<UNIT
+[Path]
+PathChanged=/var/lib/widget/update-request.json
+UNIT
+systemctl daemon-reload && systemctl start widget-asked.path'
+	repeat_settle
+	latest v2.0.0
+	process=$(run systemctl show widget -p MainPID --value)
+	run hold-packages
+	run /usr/bin/widget ask
+	reached 'grep -q packages_busy /var/lib/widget/update-status.json' || { run journalctl -q --no-pager -o cat -u widget-asked >&2 && fail "the status does not say that the update waits"; }
+	sleep 20
+	run bash -c '[ -e /run/hold ] && systemctl is-active -q hold-packages' || fail "the other program has ended"
+	status=$(run cat /var/lib/widget/update-status.json)
+	[[ $status == *"another program is changing packages: process "* ]] || fail "the status does not say why the update waits: $status"
+	[[ $(run systemctl show widget -p MainPID --value) == "$process" && $(answering) == 1.0.0 ]] || fail "the service was touched"
+	asked=$(run bash -c 'journalctl -b --no-pager -o cat _PID=1 | grep -c "^Starting widget-asked.service" || true')
+	((asked == 1)) || fail "the request started the updater $asked times"
+	run rm /run/hold
+	reached 'grep -q "\"installed\"" /var/lib/widget/update-status.json' 300 || { run journalctl -q --no-pager -o cat -u widget-asked >&2 && fail "the update did not come afterwards"; }
+	check_settled
+	[[ $version == 2.0.0 ]] || fail "$version is running"
+	change=
+	echo "ok: an update that was asked for while another program changed packages came by itself, and the service ran until then"
+}
 if [[ ${HOST:-container} != vm ]]; then
 	if ours; then
 		was_down=0
@@ -616,6 +660,7 @@ if [[ ${HOST:-container} != vm ]]; then
 		((was_down > 0)) || fail "the service was never down when the updater was ended"
 		echo "$kind: the service was down after $was_down of 7"
 	fi
+	if ours; then update_waits; fi
 	target=2.0.0
 	if ours; then packages_busy update unchanged "before the look" 1.0.0; fi
 	if ours; then packages_busy update unchanged "after the look" 1.0.0; fi

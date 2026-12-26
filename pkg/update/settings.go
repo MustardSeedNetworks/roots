@@ -359,12 +359,16 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 		return Request{}, false, errors.Join(err, dropRequest(dataDir, req),
 			SaveStatus(dataDir, StatusFor(time.Now(), running, "", err)))
 	}
-	raise := req
-	raise.RequestedAt = time.Now().UTC()
+	return raise(dataDir, req)
+}
+
+// raise writes the waiting request req again, unless another one has replaced it.
+func raise(dataDir string, req Request) (Request, bool, error) {
 	if now, still, err := PendingRequest(dataDir); err != nil || !still || now != req {
 		return Request{}, false, err
 	}
-	return raise, true, SaveRequest(dataDir, raise)
+	req.RequestedAt = time.Now().UTC()
+	return req, true, SaveRequest(dataDir, req)
 }
 
 // rollbackExpired reports a rollback that was not taken when it was asked for, or
@@ -432,6 +436,10 @@ const (
 	// waiting to install. An automatic run with nothing to install during a run
 	// records OutcomeUpToDate or OutcomeHeld instead.
 	OutcomeRunActive Outcome = "run_active"
+	// OutcomePackagesBusy is an update that was not begun, because another program was
+	// changing packages. It is tried again by itself: one that was asked for soon after
+	// that program has ended, and an automatic one the next night.
+	OutcomePackagesBusy Outcome = "packages_busy"
 	// OutcomeReverted is a rollback an administrator asked for. A failed
 	// update that undid itself is OutcomeRolledBack.
 	OutcomeReverted Outcome = "reverted"
