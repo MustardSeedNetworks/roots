@@ -427,7 +427,7 @@ func (u *Updater) goForward(
 	live := u.liveState()
 	refused := func(err error, state string) error {
 		// The older release cannot work with the newer data.
-		if live != liveNewer || strings.TrimPrefix(u.Running, "v") == running {
+		if strings.TrimPrefix(u.Running, "v") == running || live != liveNewer && !u.liveUnread() {
 			err = u.startUnreplaced(ctx, live, err)
 		}
 		return restoreFailure(log, attempt, running, cause, err, false, state)

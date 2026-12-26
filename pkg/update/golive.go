@@ -219,6 +219,11 @@ func (u *Updater) liveState() string {
 	return mark.State
 }
 
+// liveUnread reports a LiveName that is there and does not say which state is live.
+func (u *Updater) liveUnread() bool {
+	return !u.mixed() && u.liveState() == "" && exists(filepath.Join(u.DataDir, LiveName))
+}
+
 // markLive adds LiveName to a state that is about to go live.
 func markLive(prepared, state string) error {
 	raw, err := json.Marshal(liveMark{State: state})

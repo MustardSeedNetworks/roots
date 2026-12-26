@@ -54,13 +54,12 @@ func (u *Updater) downWithoutRecord(ctx context.Context) []string {
 // folder has what was moved out.
 func (u *Updater) unclearIn(folders []string) string {
 	live := u.liveState()
-	unread := live == "" && exists(filepath.Join(u.DataDir, LiveName))
 	for _, dir := range folders {
 		moving := exists(filepath.Join(dir, stateName+replacedSuffix)) || exists(filepath.Join(dir, forwardStateName+replacedSuffix)) ||
 			exists(filepath.Join(dir, currentName+replacedSuffix))
 		// The newer data are back, and the package of the older release may still be on.
 		ahead := live == liveNewer && !exists(filepath.Join(dir, nextOnName))
-		if u.mixed() || unread || moving || ahead {
+		if u.mixed() || u.liveUnread() || moving || ahead {
 			return dir
 		}
 	}

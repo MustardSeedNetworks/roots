@@ -469,3 +469,22 @@ func TestTheWayOutOfDataOfTwoVersions(t *testing.T) {
 		t.Errorf("widget.db = %q", got)
 	}
 }
+
+// The newer data can be back already, and the older release cannot work with them.
+func TestAReleaseIsNotStartedOnDataOfWhichNobodyKnows(t *testing.T) {
+	f := courses["failed rollback"](t)
+	live := filepath.Join(f.dataDir, "update-live.json")
+	cutWhen(t, f, func() bool {
+		raw, _ := os.ReadFile(live) // there is none before the rollback
+		return strings.Contains(string(raw), "newer")
+	})
+	damage(t, live, "empty")
+	f.method.calls, f.method.failStop = append(f.method.calls, "cut"), f.method.stops+1
+	err := f.again(t)
+	if err == nil || !strings.Contains(err.Error(), "stop the service") {
+		t.Fatalf("Run = %v, want the way back to the newer release refused", err)
+	}
+	if after := f.method.calls[slices.Index(f.method.calls, "cut"):]; slices.Contains(after, "start") {
+		t.Errorf("calls = %v, want nothing started", after)
+	}
+}
