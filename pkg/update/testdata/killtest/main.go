@@ -18,10 +18,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
@@ -33,6 +35,7 @@ import (
 var (
 	version = "0.0.0"
 	broken  = ""
+	ending  = "0" // seconds that serve takes to end
 	dataDir = "/var/lib/widget"
 )
 
@@ -110,6 +113,14 @@ func serve() error {
 		return errors.New("this release never comes up")
 	}
 	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, version) })
+	go func() {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM)
+		<-stop
+		wait, _ := strconv.Atoi(ending)
+		time.Sleep(time.Duration(wait) * time.Second)
+		os.Exit(0)
+	}()
 	server := &http.Server{Addr: addr, ReadHeaderTimeout: time.Second}
 	return server.ListenAndServe()
 }
