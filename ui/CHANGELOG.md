@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.27.0...auth-ui-v0.27.1) (2026-12-26)
+
+
+### Tests
+
+* **ui-shared:** compare every component with its picture ([#964](https://github.com/MustardSeedNetworks/roots/issues/964)) ([c71430f](https://github.com/MustardSeedNetworks/roots/commit/c71430fae378f850fe242d7709187c69a292e309))
+
 ## [0.27.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.26.1...auth-ui-v0.27.0) (2026-12-26)
 
 
