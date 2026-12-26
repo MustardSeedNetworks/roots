@@ -160,7 +160,9 @@ func keepUnreadSettings(dataDir string) {
 	root, err := OpenDataDir(dataDir)
 	if err == nil {
 		defer root.Close()
-		_, err = fileformat.KeepBeside(root, SettingsName, fileMode)
+		_, err = fileformat.KeepBeside(root, SettingsName, func(aside string, data []byte) error {
+			return writeIn(root, aside, data, fileMode)
+		})
 	}
 	if err != nil {
 		slog.Default().Warn("the update settings could not be read, and are replaced without a copy",

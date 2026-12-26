@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -78,6 +79,33 @@ func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The other way round, `update configure` with sudo: the service opens each file when it
+// starts, the kept one too.
+func TestServiceAccountCanReadWhatRootKept(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can be another account")
+	}
+	dataDir := t.TempDir()
+	for dir := dataDir; dir != filepath.Clean(os.TempDir()); dir = filepath.Dir(dir) {
+		if err := chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dataDir, update.SettingsName)
+	writeFile(t, path, "damaged")
+	err := errors.Join(os.Chown(dataDir, serviceAccount, serviceAccount), os.Chown(path, serviceAccount, serviceAccount),
+		update.SaveSettings(dataDir, update.Settings{Mode: update.ModeOff}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := unread(t, dataDir); len(left) != 1 {
+		t.Fatalf("kept %d files, want 1", len(left))
+	}
+	if err = asService(t, func() error { return securedir.Verify(dataDir, securedir.Options{}) }); err != nil {
+		t.Errorf("the service does not start: %v", err)
 	}
 }
 

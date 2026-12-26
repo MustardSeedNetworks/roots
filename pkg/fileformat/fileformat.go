@@ -241,12 +241,13 @@ const maxCopy = 1 << 20
 
 // KeepBeside copies the file name in root to a free name beside it, which it returns.
 // It is for a file whose absence means something, a default for example: the caller then
-// replaces the first name in one step, and there always is a file. The copy has perm and
-// belongs to the account that made it. A file of more than 1 MB is not copied.
+// replaces the first name in one step, and there always is a file. write saves the copy the
+// way the caller saves the file itself, with the same owner and access: a product refuses to
+// start on data that its service cannot open. A file of more than 1 MB is not copied.
 //
-// It is no hard link: a product refuses to start on data in which a file has two names,
-// as it would after a power cut before the first name is replaced.
-func KeepBeside(root *os.Root, name string, perm os.FileMode) (string, error) {
+// It is no hard link: a product also refuses data in which a file has two names, as it
+// would after a power cut before the first name is replaced.
+func KeepBeside(root *os.Root, name string, write func(aside string, data []byte) error) (string, error) {
 	aside, err := freeName(root, name)
 	if err != nil {
 		return "", err
@@ -255,7 +256,7 @@ func KeepBeside(root *os.Root, name string, perm os.FileMode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return aside, atomicfile.WriteFileIn(root, aside, data, perm)
+	return aside, write(aside, data)
 }
 
 func freeName(root *os.Root, name string) (string, error) {

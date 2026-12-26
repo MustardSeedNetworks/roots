@@ -182,7 +182,9 @@ func TestKeepBesideLeavesTheFile(t *testing.T) {
 	if err := root.WriteFile("a.json", []byte("damaged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	aside, err := fileformat.KeepBeside(root, "a.json", 0o600)
+	aside, err := fileformat.KeepBeside(root, "a.json", func(aside string, data []byte) error {
+		return atomicfile.WriteFileIn(root, aside, data, 0o600)
+	})
 	if err != nil || read(t, root, "a.json") != "damaged" {
 		t.Fatalf("KeepBeside = %q, %v; the file is %q", aside, err, read(t, root, "a.json"))
 	}
