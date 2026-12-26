@@ -60,8 +60,22 @@ func kept(t *testing.T) (service, folder string) {
 
 func keyOf(service string) string { return `SOFTWARE\MustardSeedNetworks\` + service }
 
-func recorded(service string) bool {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, keyOf(service), registry.QUERY_VALUE)
+func recorded(service string) bool { return there(keyOf(service)) }
+
+// ownVendorKey is where the test's records are, apart from those of any other test.
+func ownVendorKey(t *testing.T) string {
+	t.Helper()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated token")
+	}
+	path := fmt.Sprintf(`SOFTWARE\RootsKeptSettings%d-%s`, os.Getpid(), t.Name())
+	t.Cleanup(keptsettings.SetVendorKey(path))
+	t.Cleanup(func() { _ = registry.DeleteKey(registry.LOCAL_MACHINE, path) })
+	return path
+}
+
+func there(path string) bool {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
 	if err == nil {
 		_ = key.Close()
 	}
@@ -276,16 +290,11 @@ func TestARecordWithoutItsFolder(t *testing.T) {
 }
 
 func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Skip("needs an elevated token")
-	}
-	first, second := fmt.Sprintf("RootsNoted%d", os.Getpid()), fmt.Sprintf("RootsNoted%d-2", os.Getpid())
+	// The key goes with its last value, and other packages' tests use the real one meanwhile.
+	noted := ownVendorKey(t) + `\ServiceKept`
+	const first, second = "first", "second"
 	// A key that is there already, and that everybody can read.
-	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, keyOf("ServiceKept"), registry.ALL_ACCESS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = key.Close(); err != nil {
+	if err := keptsettings.Note(first, nil); err != nil {
 		t.Fatal(err)
 	}
 	open, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)")
@@ -294,7 +303,7 @@ func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
 	}
 	owner, _, ownerErr := open.Owner()
 	dacl, _, daclErr := open.DACL()
-	if err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+keyOf("ServiceKept"), windows.SE_REGISTRY_KEY,
+	if err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+noted, windows.SE_REGISTRY_KEY,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		owner, nil, dacl, nil)); err != nil {
 		t.Fatal(err)
@@ -320,7 +329,7 @@ func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if recorded("ServiceKept") {
+	if there(noted) {
 		t.Error("the key stayed without a value")
 	}
 }
