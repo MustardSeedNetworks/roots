@@ -26,6 +26,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
 func recordedOpts(t *testing.T) (CAOptions, string) {
@@ -221,6 +223,88 @@ func TestUninstallCARemovesWhatWasTrusted(t *testing.T) {
 	}
 	if recordOf(t, o) != nil {
 		t.Fatal("the record survived uninstall")
+	}
+}
+
+// The recorded certificates lose their trust whatever is wrong with the served
+// one. An authority of the product's name that no record names is only reported.
+func TestUninstallCAWithoutTheServedCertificate(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		served  error
+		wantErr string
+		wantOut string
+	}{
+		"unreadable": {
+			served:  &fs.PathError{Op: "open", Path: "server.crt", Err: fs.ErrPermission},
+			wantErr: "reading the certificate failed",
+		},
+		"folder refused": {
+			served:  &httpserver.UntrustedError{Path: "server.crt", Err: errors.New("access is not restricted")},
+			wantOut: "Leaving the served certificate out: ",
+		},
+		"none": {served: &httpserver.NotFoundError{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o, certPath := recordedOpts(t)
+			var made [][]byte
+			for range 4 {
+				writeServerCert(t, filepath.Dir(certPath), fixedNow.Add(time.Hour))
+				made = append(made, readPEM(t, certPath))
+			}
+			first, gone, second, other := made[0], made[1], made[2], made[3]
+			record(t, o, first, gone, second)
+			fb := &fakeBackend{store: slices.Concat(parsed(t, first), parsed(t, second), parsed(t, other))}
+			o.Source = func() (string, []byte, error) { return "", nil, tt.served }
+
+			var out bytes.Buffer
+			err := uninstallCA(t.Context(), &out, o, fb.backend())
+			if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("err = %v, want %q", err, tt.wantErr)
+			}
+			if want := []string{"seed " + fingerprintOf(t, first), "seed " + fingerprintOf(t, second)}; !slices.Equal(fb.uninstalled, want) {
+				t.Errorf("untrusted %v, want %v", fb.uninstalled, want)
+			}
+			if recordOf(t, o) != nil {
+				t.Error("the record survived uninstall")
+			}
+			if left := "Still trusted: SHA-256 " + fingerprintOf(t, other); !strings.Contains(out.String(), left) || !strings.Contains(out.String(), tt.wantOut) {
+				t.Errorf("want %q and %q in:\n%s", left, tt.wantOut, out.String())
+			}
+		})
+	}
+}
+
+// A record that others could have written decides nothing. What stays trusted is
+// named, with how to remove it.
+func TestUninstallCADoesNotFollowAWritableRecord(t *testing.T) {
+	t.Parallel()
+	o, certPath := recordedOpts(t)
+	recorded := readPEM(t, certPath)
+	record(t, o, recorded)
+	dir, err := os.OpenRoot(o.Record.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(dir.Chmod(recordFileName, 0o666), dir.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	fb := &fakeBackend{store: parsed(t, recorded)}
+	var out bytes.Buffer
+	if err = uninstallCA(t.Context(), &out, o, fb.backend()); !errors.Is(err, ErrRecordRefused) {
+		t.Errorf("err = %v, want ErrRecordRefused", err)
+	}
+	if len(fb.uninstalled) != 0 {
+		t.Errorf("untrusted %v, want nothing", fb.uninstalled)
+	}
+	for _, want := range []string{"Ignoring the trust record: ", "Still trusted: SHA-256 " + fingerprintOf(t, recorded), "To remove it by hand"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
 	}
 }
 
