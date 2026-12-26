@@ -60,6 +60,9 @@ func runInOwnHost(t *testing.T, hash string) {
 	const restricted = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 	if value, _ := os.ReadFile(restricted); strings.TrimSpace(string(value)) == "1" {
 		if err := exec.CommandContext(t.Context(), "sudo", "-n", "true").Run(); err != nil {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("CI must run this test, and sudo asks for a password: %v", err)
+			}
 			t.Skip("needs a user namespace with rights, or sudo without a password")
 		}
 		own = []string{"sudo", "-n", "unshare", "--net", "--uts"}
