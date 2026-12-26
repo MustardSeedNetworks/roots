@@ -97,8 +97,9 @@ func (s setup) refused(path string, err error) string {
 // updater is the product's name in what the updater makes.
 func (p Product) updater() string { return strings.TrimSuffix(p.Program, filepath.Ext(p.Program)) }
 
-// purgeData removes the data folder, when nothing is left that writes to it. Its
-// name is the product's, so it goes whoever could change what is in it.
+// purgeData removes the data folder, when nothing is left that writes to it. It goes
+// whoever could change what is in it, but only if the system or administrators own it:
+// anyone can make a folder of that name.
 func purgeData(s setup) error {
 	if err := onlyAdministratorsChange(filepath.Dir(s.data)); err != nil {
 		return s.leave("PurgeData", leftAlone(s.data, err))
@@ -110,6 +111,12 @@ func purgeData(s setup) error {
 	if !strings.EqualFold(real, s.data) {
 		return s.leave("PurgeData", fmt.Sprintf("%s was not removed, because it leads to %s. "+
 			"The data is there, and an administrator has to delete it there by hand", s.data, real))
+	}
+	if err = onlyAdministratorsChange(s.data); errors.Is(err, securedir.ErrUntrustedOwner) {
+		return s.leave("PurgeData", fmt.Sprintf("%s belongs to %s, so it was left. "+
+			"An administrator should look at what is in it before deleting it", s.data, ownerOf(s.data)))
+	} else if err != nil && !errors.Is(err, securedir.ErrUnsafeAccess) {
+		return s.leave("PurgeData", leftAlone(s.data, err))
 	}
 	program, programErr := s.program()
 	if programErr != nil {

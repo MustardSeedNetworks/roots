@@ -20,3 +20,5 @@ func systemOf(Product) system { return nil }
 func reportEvent(string, string) error { return errNotWindows }
 
 func withHost(string, func(host) error) error { return errNotWindows }
+
+func ownerOf(string) string { return "another account" }

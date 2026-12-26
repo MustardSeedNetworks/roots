@@ -126,3 +126,21 @@ func reportEvent(source, text string) error {
 	}
 	return errors.Join(log.Error(eventID, text), log.Close())
 }
+
+// ownerOf names the account that owns the folder, for a text.
+func ownerOf(dir string) string {
+	const unknown = "an account that could not be read"
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return unknown
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return unknown
+	}
+	account, domain, _, err := owner.LookupAccount("")
+	if err != nil { // it was deleted, or is of a domain that does not answer
+		return owner.String()
+	}
+	return domain + `\` + account
+}

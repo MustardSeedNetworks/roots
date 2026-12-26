@@ -256,6 +256,19 @@ func TestThePurgeGoesByTheOwner(t *testing.T) {
 	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "because it leads to "+elsewhere) || !isThere(s.data) {
 		t.Errorf("a link that only administrators change: left %q, there %t", left, isThere(s.data))
 	}
+	// A folder that somebody else made under the name stays, whoever can change it.
+	if err := os.Remove(s.data); err != nil {
+		t.Fatal(err)
+	}
+	makeDir(t, s.data)
+	letOthersChange(t, s.data)
+	setOwner(t, s.data, users)
+	if err := purgeData(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.HasPrefix(left, s.data+` belongs to BUILTIN\Users, so it was left`) || !isThere(filepath.Join(s.data, "file")) {
+		t.Errorf("somebody else's folder: left %q, there %t", left, isThere(filepath.Join(s.data, "file")))
+	}
 	// A folder above that is somebody else's says nothing about who made the data.
 	parent := makeDir(t, filepath.Dir(filepath.Dir(s.own)), "programdata")
 	s.data = makeDir(t, parent, "data")
