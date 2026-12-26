@@ -252,6 +252,9 @@ type changingInstaller struct {
 func (c changingInstaller) Installed() ([]string, error) {
 	next := (*c.lists)[0]
 	*c.lists = (*c.lists)[1:]
+	if next == nil {
+		return nil, errors.New("the record cannot be read")
+	}
 	return next, nil
 }
 
@@ -289,6 +292,45 @@ func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
 		}
 		if !service.running || service.ranWithout || installedExe(t, m) != "old" {
 			t.Errorf("the service is left as %+v", *service)
+		}
+	})
+}
+
+// An installation that was cut off is undone first, and that puts another package on
+// record. Only a failure tells it, and only if the record could be read both times.
+func TestMSITellsAnInstallationThatWindowsUndidFirst(t *testing.T) {
+	const fails = 1603
+	one, two := []string{"{ONE}"}, []string{"{TWO}"}
+	for name, tc := range map[string]struct {
+		lists  [][]string // nil for one that cannot be read
+		runs   []msiRun
+		undone bool
+	}{
+		"another one is on record": {[][]string{one, two}, []msiRun{{exit: fails}}, true},
+		"one is on record again":   {[][]string{{}, two}, []msiRun{{exit: fails}}, true},
+		"the same one":             {[][]string{one, one}, []msiRun{{exit: fails}}, false},
+		"not read before":          {[][]string{nil, two}, []msiRun{{exit: fails}}, false},
+		"not read after":           {[][]string{one, nil}, []msiRun{{exit: fails}}, false},
+		"after 1604":               {[][]string{{}, one, one, one}, []msiRun{{exit: msiInstallSuspended}, {exit: fails}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, calls := msiFixture(t, fakeInstaller{}, tc.runs...)
+			lists := append([][]string{{}}, tc.lists...) // the first look is for the file's name
+			m.installer = changingInstaller{lists: &lists}
+			err := m.Apply(t.Context(), fakeMSIPath)
+			if err == nil || errors.Is(err, errEarlierUndone) != tc.undone || !strings.Contains(err.Error(), "1603") {
+				t.Errorf("Apply = %v, want it to tell the undoing: %t", err, tc.undone)
+			}
+			if len(*calls) != len(tc.runs) {
+				t.Errorf("runs = %q, want %d", *calls, len(tc.runs))
+			}
+		})
+	}
+	t.Run("not by a removal of its own", func(t *testing.T) {
+		m, _ := msiFixture(t, fakeInstaller{}, msiRun{}, msiRun{exit: fails})
+		m.installer = changingInstaller{lists: &[][]string{one, {}, {}}}
+		if err := m.Reapply(t.Context(), fakeMSIPath); err == nil || errors.Is(err, errEarlierUndone) {
+			t.Errorf("Reapply = %v", err)
 		}
 	})
 }

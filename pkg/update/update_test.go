@@ -80,6 +80,9 @@ type fakeMethod struct {
 	// down is a service that the operator stopped, downErr one that cannot start.
 	down    bool
 	downErr error
+	// applyErr is what an install of the new release fails with, once it is the release
+	// from before the running one that is there and has changed the data.
+	applyErr error
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
 }
@@ -105,7 +108,17 @@ func (m *fakeMethod) install(verb, path string) error {
 	return root.WriteFile("installed", tag, 0o600)
 }
 
-func (m *fakeMethod) Apply(_ context.Context, path string) error { return m.install("apply", path) }
+func (m *fakeMethod) Apply(_ context.Context, path string) error {
+	if m.applyErr == nil {
+		return m.install("apply", path)
+	}
+	for name, body := range map[string]string{"installed": "v0.27.0", "widget.db": "changed by v0.27.0"} {
+		if err := os.WriteFile(filepath.Join(m.dataDir, name), []byte(body), 0o600); err != nil {
+			return err
+		}
+	}
+	return m.applyErr
+}
 
 func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.install("reapply", path) }
 

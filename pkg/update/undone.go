@@ -172,6 +172,9 @@ func (u *Updater) dropUnusable(ctx context.Context, name string, err error) {
 // run that then finishes the undoing no longer knows it. That the update began is
 // of no use from then on.
 func (u *Updater) holdUndone(ctx context.Context, version string, cause error) error {
+	if errors.Is(cause, errEarlierUndone) {
+		return nil // the record that it began stays, so begin holds it if this happens again
+	}
 	defer u.forget(ctx, begunFile)
 	if before, found := u.undone(); found && before.Version == version && errors.Is(cause, errUpdateCutShort) {
 		return nil

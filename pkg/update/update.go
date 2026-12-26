@@ -552,6 +552,9 @@ func (u *Updater) undoFailed(
 	cause = u.roomCause(work, a.To, cause)
 	failed := cause
 	notHeld := u.holdUndone(ctx, a.To, failed)
+	if undone, found := u.undone(); errors.Is(failed, errEarlierUndone) && (!found || undone.Version != a.To) {
+		cause = fmt.Errorf("%w; the next update tries it again", cause)
+	}
 	cause = u.undoing(a.To, cause)
 	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
 		"event", "update.failed", "cause", causeOf(cause), "error", cause)

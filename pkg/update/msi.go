@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -155,18 +156,42 @@ func (m msiMethod) install(ctx context.Context, path string, replace bool) error
 	if err != nil {
 		return err
 	}
-	err = m.msiexec(ctx, msiexec, path, firewall, replace)
+	run := func() error { return m.msiexec(ctx, msiexec, path, firewall, replace) }
+	if once := run; !replace { // a removal changes the record itself
+		run = func() error { return m.unlessUndone(once) }
+	}
+	err = run()
 	if exit, ok := errors.AsType[exitCoder](err); ok && exit.ExitCode() == msiInstallSuspended {
 		// An installation or a removal of the same package was cut off. Windows
 		// Installer has undone it now, and has not begun this one.
 		slog.WarnContext(ctx, "Windows finished undoing an interrupted installation; installing now",
 			"event", "update.interrupted_undone", "package", path)
-		err = m.msiexec(ctx, msiexec, path, firewall, replace)
+		err = run()
 	}
 	if _, statErr := os.Lstat(m.exe); errors.Is(statErr, os.ErrNotExist) {
 		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), rename(aside, m.exe))
 	}
 	return err
+}
+
+// errEarlierUndone is an install that failed through no fault of its release: Windows
+// Installer first had to undo an earlier one that was cut off.
+var errEarlierUndone = errors.New("this release was not installed, because Windows first undid an earlier installation that had been cut off")
+
+// unlessUndone runs install, and tells by the record if it failed with errEarlierUndone.
+// A package that fails by itself leaves on record what was there. Undoing an installation
+// that was cut off puts the release from before that on record.
+func (m msiMethod) unlessUndone(install func() error) error {
+	before, beforeErr := m.installer.Installed()
+	err := install()
+	if err == nil || beforeErr != nil {
+		return err
+	}
+	after, afterErr := m.installer.Installed()
+	if afterErr != nil || slices.Equal(slices.Sorted(slices.Values(before)), slices.Sorted(slices.Values(after))) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errEarlierUndone, err)
 }
 
 // moveAside records the installed program and moves it aside. It returns whether the

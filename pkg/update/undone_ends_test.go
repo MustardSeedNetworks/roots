@@ -108,6 +108,60 @@ func TestTheSecondCutInARowHolds(t *testing.T) {
 	}
 }
 
+// Windows undoes an installation that was cut off instead of installing the new release,
+// and the release from before that works with the data meanwhile. That is not the new
+// release's fault, unless it goes on.
+func TestAnEarlierInstallationInTheWayHoldsOnlyTheSecondTime(t *testing.T) {
+	f := beforeUpdate(t)
+	fails := func() string {
+		t.Helper()
+		f.method.applyErr = fmt.Errorf("%w: exit status 1603", update.ErrEarlierUndone)
+		_, err := f.updater.Run(t.Context())
+		if !errors.Is(err, update.ErrRolledBack) || f.unfinished() {
+			t.Fatalf("Run = %v, unfinished = %v; want it undone", err, f.unfinished())
+		}
+		for name, want := range map[string]string{"installed": "v0.28.0", "widget.db": "results"} {
+			if got, err := os.ReadFile(filepath.Join(f.dataDir, name)); err != nil || string(got) != want {
+				t.Errorf("%s has %q (%v), want %q from before the update", name, got, err, want)
+			}
+		}
+		st := update.StatusFor(time.Now(), "0.28.0", "", err)
+		if st.Outcome != update.OutcomeRolledBack || st.Cause != update.CauseCutShort || !strings.Contains(st.Error, "undid an earlier installation") {
+			t.Errorf("status %+v", st)
+		}
+		return st.Error
+	}
+	const again = "the next update tries it again"
+	if said := fails(); !strings.Contains(said, again) {
+		t.Errorf("the first time it says %q", said)
+	}
+	wantUndone(t, f, "0.28.0", "")
+
+	if said := fails(); strings.Contains(said, again) {
+		t.Errorf("the second time it says %q", said)
+	}
+	wantUndone(t, f, "0.28.0", "0.29.0")
+	f.method.applyErr = nil
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Errorf("the run after two = %v, want ErrHeld", err)
+	}
+	install(t, f, "0.29.0")
+	f.assertNothingOnRecord(t)
+}
+
+func TestTheNextUpdateInstallsWhatAnEarlierInstallationWasInTheWayOf(t *testing.T) {
+	f := beforeUpdate(t)
+	f.method.applyErr = update.ErrEarlierUndone
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+		t.Fatalf("Run = %v", err)
+	}
+	f.method.applyErr = nil
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("the next Run = %q, %v; want 0.29.0", got, err)
+	}
+	f.assertNothingOnRecord(t)
+}
+
 // Trying a held release again on request changes nothing about why it is held, even
 // if that is cut off twice.
 func TestCutsOfAHeldReleaseKeepItsReason(t *testing.T) {

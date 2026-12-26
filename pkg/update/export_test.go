@@ -17,6 +17,9 @@ import (
 // directory.
 var TestDataDirTrust = testDataDirTrust
 
+// ErrEarlierUndone is a package that Windows Installer did not get to.
+var ErrEarlierUndone = errEarlierUndone
+
 // WorkPlace is the directory the updater keeps its folders in.
 func WorkPlace(dataDir string) (string, error) { return workPlace(dataDir) }
 
