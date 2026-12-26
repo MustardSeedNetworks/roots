@@ -50,7 +50,8 @@ var (
 
 	// ErrUnsafeAccess means a principal outside the trusted set can modify the
 	// path, or its access control could not be shown to be safe: a NULL DACL,
-	// or an ACE of a type this package does not understand.
+	// or an ACE of a type this package does not understand. A path that has to be
+	// a regular file and is none is refused with it too.
 	ErrUnsafeAccess = errors.New("securedir: access is not restricted to trusted principals")
 )
 
@@ -364,7 +365,7 @@ func ReplaceFile(path string, serviceDirs []string, write func(io.Writer) error)
 	case info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
 		return fmt.Errorf("%w: %s", ErrReparsePoint, path)
 	case !info.Mode().IsRegular():
-		return fmt.Errorf("securedir: %s is not a regular file", path)
+		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafeAccess, path)
 	}
 
 	tmp := filepath.Join(filepath.Dir(path), "."+base+".tmp-"+rand.Text())
