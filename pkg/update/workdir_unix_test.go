@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -95,6 +96,38 @@ func TestUpdateWithoutASafePlace(t *testing.T) {
 	}
 	if len(f.method.calls) != 0 {
 		t.Errorf("it touched the service: %v", f.method.calls)
+	}
+}
+
+// A release can be updated and gone back to again and again: the next rollback point
+// goes where the last rollback left a folder of that name.
+func TestASecondUpdateCanBeRolledBack(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	place := oneLevelDown(t, f)
+	serviceOwns(t, f)
+	for _, round := range []string{"first", "second", "third"} {
+		f.updater.Running = "0.28.0"
+		writeFile(t, filepath.Join(f.dataDir, "round"), round)
+		if err := update.SaveRequest(f.dataDir, update.Request{
+			Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.updater.Run(t.Context()); err != nil {
+			t.Fatalf("%s update: %v", round, err)
+		}
+		f.updater.Running = "0.29.0"
+		writeFile(t, filepath.Join(f.dataDir, "round"), "changed since")
+		requestRollback(t, f.dataDir)
+		if got, err := f.updater.Run(t.Context()); err != nil || got != "0.28.0" {
+			t.Fatalf("%s rollback = %q, %v; want 0.28.0", round, got, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(f.dataDir, "round")); err != nil || string(data) != round {
+			t.Errorf("%s rollback left the data %q, %v", round, data, err)
+		}
+		if _, err := os.Lstat(filepath.Join(place, ".widget-rollback", "hold.json")); err != nil {
+			t.Errorf("the release that was gone back from is not held: %v", err)
+		}
 	}
 }
 

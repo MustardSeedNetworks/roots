@@ -407,17 +407,10 @@ The timer uses `OnUnitInactiveSec=`: `OnActiveSec=` begins again with every
 `LogLevelMax=notice`, or systemd logs three lines per run, and also
 `SyslogLevel=notice`, or the program's own lines are lost with them.
 
-**An older release's folders are taken over again after going back to it
-(2026-12-23).** Releases up to roots 0.76.1 keep their folders beside the data.
-The first run of a later release takes them over and notes which release made
-them. After a rollback, or an undone update, to exactly that release, its next
-update may have been cut off, so a run may take one folder more. Every folder is
-judged anew: it has to be of an update from that release to the running one, and
-if there are two unfinished attempts, neither is taken. What is left alone is
-logged. An administrator who installs the older package by hand moves the folder
-himself. The rollback point of that second update is taken over too: it replaces
-what the first rollback left in the place, which only says what automatic runs
-skip. A rollback for which there is no point withdraws the page's offer.
+**An older release's folders are not taken over (2026-12-26).** Releases up to
+roots 0.76.1 keep their folders beside the data, and no later release looks for
+them there. The place is worked out anew on each run from the owners and modes of
+the directories above the data.
 
 **Going back is offered only when it can work (2026-12-24).** A rollback point is of
 one update. It can restore nothing once another release was installed by hand, or
