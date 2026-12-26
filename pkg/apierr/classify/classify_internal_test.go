@@ -36,7 +36,7 @@ func TestClassifyText(t *testing.T) {
 			hints: map[string]string{
 				"linux":   "`sudo setcap cap_net_raw,cap_net_admin+eip /usr/local/bin/stem`",
 				"darwin":  "`sudo stem`",
-				"windows": "elevated (Administrator) prompt",
+				"windows": "PowerShell as administrator",
 			},
 		},
 		{

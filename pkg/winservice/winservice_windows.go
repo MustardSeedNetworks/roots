@@ -425,7 +425,7 @@ func commandLine(exe string, args []string) string {
 func connect() (*mgr.Mgr, error) {
 	m, err := mgr.Connect()
 	if err != nil {
-		return nil, fmt.Errorf("winservice: connect to the service manager (needs an elevated prompt): %w", err)
+		return nil, fmt.Errorf("winservice: connect to the service manager (needs PowerShell as administrator): %w", err)
 	}
 	return m, nil
 }

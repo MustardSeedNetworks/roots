@@ -82,7 +82,7 @@ func CheckState(p Product, dataDir string) error {
 // runUpdate tells an administrator how to run the product's update.
 func (p Product) runUpdate() string {
 	if runtime.GOOS == "windows" {
-		return "run `" + p.Name + " update` in an elevated PowerShell"
+		return "run `" + p.Name + " update` in PowerShell as administrator"
 	}
 	return "run `sudo " + p.Name + " update`"
 }

@@ -331,7 +331,7 @@ func TestWindowsStoreNeedsAnAdministrator(t *testing.T) {
 			if !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("%s = %v, want a permission error", name, err)
 			}
-			if err != nil && !strings.Contains(failure(CAOptions{Product: "one"}, name+" failed", err).Error(), "Run as administrator") {
+			if err != nil && !strings.Contains(failure(CAOptions{Product: "one"}, name+" failed", err).Error(), "PowerShell as administrator") {
 				t.Errorf("%s: the error does not say to run as administrator: %v", name, err)
 			}
 		}

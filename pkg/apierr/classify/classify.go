@@ -335,7 +335,7 @@ func hintsFor(goos, exe string) hints {
 	switch goos {
 	case "windows":
 		return hints{
-			rawSocket:      "Run it from an elevated (Administrator) prompt, and make sure Npcap is installed.",
+			rawSocket:      "Run it in PowerShell as administrator, and make sure Npcap is installed.",
 			listInterfaces: "List the interfaces with `Get-NetAdapter` in PowerShell, then pick one that exists.",
 			listAddresses:  "List this host's addresses with `Get-NetIPAddress` in PowerShell, then bind one of them.",
 			portOwner: func(p string) string {
