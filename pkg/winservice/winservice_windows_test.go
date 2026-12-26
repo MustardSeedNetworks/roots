@@ -273,6 +273,51 @@ func TestWithinIgnoresCase(t *testing.T) {
 	}
 }
 
+func TestStopUntilStopped(t *testing.T) {
+	t.Parallel()
+	notReady := windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL
+	for _, tt := range []struct {
+		name    string
+		refusal []error // one per stop sent; later stops are taken
+		timeout time.Duration
+		sent    int
+		want    string
+	}{
+		{"taken at once and sent once", nil, time.Minute, 1, ""},
+		{"refused twice while it starts", []error{notReady, notReady}, time.Minute, 3, ""},
+		{"the time is up", nil, -time.Second, 0, "did not take the stop"},
+		{"access denied", []error{windows.ERROR_ACCESS_DENIED}, time.Minute, 1, windows.ERROR_ACCESS_DENIED.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			state, sent, pending := svc.State(svc.Running), 0, 0
+			query := func() (svc.Status, error) {
+				if state == svc.StopPending {
+					if pending++; pending > 1 {
+						state = svc.Stopped
+					}
+				}
+				return svc.Status{State: state}, nil
+			}
+			stop := func() error {
+				sent++
+				if sent <= len(tt.refusal) {
+					return tt.refusal[sent-1]
+				}
+				state = svc.StopPending
+				return nil
+			}
+			err := stopUntilStopped(query, stop, tt.timeout)
+			if (err == nil) != (tt.want == "") || (err != nil && !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("stopUntilStopped = %v, want %q", err, tt.want)
+			}
+			if sent != tt.sent {
+				t.Errorf("sent %d stops, want %d", sent, tt.sent)
+			}
+		})
+	}
+}
+
 func TestWaitForState(t *testing.T) {
 	t.Parallel()
 	t.Run("reaches the wanted state", func(t *testing.T) {
