@@ -34,5 +34,9 @@ func allocated(file *os.File) (uint64, error) {
 }
 
 func diskFull(err error) bool {
-	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
+	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL) ||
+		errors.Is(err, windows.ERROR_DISK_QUOTA_EXCEEDED)
 }
+
+// writeOutDeleted has nothing to do: NTFS counts a deleted file as free at once.
+func writeOutDeleted(string) error { return nil }

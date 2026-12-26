@@ -208,6 +208,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		Method:       f.method,
 		DataDir:      dataDir,
 		DataDirTrust: update.TestDataDirTrust(t),
+		LockDir:      t.TempDir(),
 		Running:      running,
 		GOARCH:       "amd64",
 		Health: func(_ context.Context, version string) error {

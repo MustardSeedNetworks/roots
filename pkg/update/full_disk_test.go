@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -99,6 +100,62 @@ func TestAFullDiskOfItsOwnDoesNotBarTheWayBack(t *testing.T) {
 	}
 }
 
+// A release that refuses may have used up what is held beside the data, and the disk fills to
+// the last byte after that. The word that nothing is held any more must not be in the way,
+// whichever way the update ends.
+func TestAFullDiskWithNothingHeldBesideTheData(t *testing.T) {
+	for name, test := range map[string]struct {
+		healthy, cut bool
+		installed    string
+		want         error
+	}{
+		"it is undone":           {installed: "v0.28.0", want: update.ErrRolledBack},
+		"it is installed":        {installed: "v0.29.0", healthy: true},
+		"another one was put on": {installed: "v0.30.0", cut: true, want: update.ErrSuperseded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useSmallDisk(t)
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			f.healthy = func(version string) bool {
+				if version != "0.29.0" {
+					return true
+				}
+				if err := os.Remove(filepath.Join(f.dataDir, "update-held-room")); err != nil {
+					t.Error(err)
+				}
+				if test.cut { // its package takes the place of this one
+					writeFile(t, filepath.Join(f.dataDir, "installed"), test.installed)
+				}
+				fill(t, filepath.Join(filepath.Dir(f.dataDir), "filler"))
+				if test.cut {
+					panic(powerCut{})
+				}
+				return test.healthy
+			}
+			var err error
+			if cut := cutOff(func() { _, err = f.updater.Run(t.Context()) }); cut != test.cut {
+				t.Fatalf("cut off: %v", cut)
+			}
+			if test.cut {
+				f.updater.Running = strings.TrimPrefix(test.installed, "v")
+				_, err = f.updater.Run(t.Context())
+			}
+			if !errors.Is(err, test.want) {
+				t.Errorf("Run = %v, want %v", err, test.want)
+			}
+			if got := f.read(t, "installed"); got != test.installed {
+				t.Errorf("%s is installed, want %s", got, test.installed)
+			}
+			if got := f.method.calls[len(f.method.calls)-1]; got == "stop" {
+				t.Error("the service is down")
+			}
+			if left := heldFiles(t, f); len(left) != 0 {
+				t.Errorf("the room is still held: %v", left)
+			}
+		})
+	}
+}
+
 // Another program can fill the disk to the last byte before the new release's first
 // start. That start can leave no mark, but its refusal has to get through. One whose
 // first start had room has failed.
@@ -134,6 +191,136 @@ func TestARefusalOnAFullDisk(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Nothing is left to fall back on then, so what goes back is compared before the new
+// data goes. A cut meanwhile changes nothing about that.
+func TestDamagedDataDoesNotGoBackWithoutACopy(t *testing.T) {
+	useSmallDisk(t)
+	for name, prepare := range map[string]func(t *testing.T, f *fixture){
+		"at once": func(*testing.T, *fixture) {},
+		"after a cut while the entries were moved": func(t *testing.T, f *fixture) {
+			update.SetOneByOne(f.updater)
+			f.updater.AfterStep = func() {
+				if _, err := os.Lstat(filepath.Join(f.dataDir, update.MixedName)); err == nil {
+					panic(powerCut{})
+				}
+			}
+			if !cutOff(func() { _, _ = f.updater.Run(t.Context()) }) {
+				t.Fatal("the entries were not moved")
+			}
+			f.updater.Running = afterCut(f, "0.28.0")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filler := ""
+			f := markedAndCut(t, func(f *fixture) {
+				filler = filepath.Join(filepath.Dir(f.dataDir), "filler")
+				fill(t, filler)
+			})
+			f.noCopies() // one that shares its blocks would fit
+			prepare(t, f)
+			f.updater.AfterStep = func() {
+				found, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "state.prepared", "widget.db"))
+				if err != nil {
+					t.Error(err)
+				}
+				for _, ready := range found {
+					if err = os.Truncate(ready, 3); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "widget.db differs from its copy") {
+				t.Errorf("Run = %v, want it to say what is damaged", err)
+			}
+			if got := f.read(t, "widget.db"); got != "of the new release" {
+				t.Errorf("widget.db = %q, want it left alone", got)
+			}
+			if err := errors.Join(os.Remove(filler), os.RemoveAll(filepath.Dir(f.dataDir))); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// btrfs counts a deleted file as free only with its next transaction, the file systems of
+// macOS and Windows at once. Neither the update nor the new release may refuse somebody
+// who has just made the room they asked for.
+func TestRoomJustFreedOnAFullDiskCounts(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		if _, err := exec.LookPath("mkfs.btrfs"); err != nil && os.Getenv("CI") == "" {
+			t.Skip("no mkfs.btrfs here")
+		}
+		t.Setenv("SMALL_DISK", "btrfs-mixed")
+	}
+	useSmallDisk(t)
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	filler := filepath.Join(filepath.Dir(f.dataDir), "filler")
+	noRoom := func(err error) bool {
+		_, refused := errors.AsType[*update.NoRoomError](err)
+		return refused
+	}
+	// A refusal needs some for its own records. btrfs counts what was written late as
+	// well, and frees at once what never reached the disk.
+	takeMost := func() {
+		free, err := update.FreeSpace(filepath.Dir(filler))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		file, err := os.Create(filler)
+		if err == nil {
+			block := make([]byte, 1<<20)
+			for left := free - 100<<20; err == nil && left > uint64(len(block)); left -= uint64(len(block)) {
+				_, err = file.Write(block)
+			}
+			err = errors.Join(err, file.Close(), update.WriteOutDeleted(filepath.Dir(filler)))
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	takeMost()
+	if _, err := f.updater.Run(t.Context()); !noRoom(err) {
+		t.Fatalf("Run = %v on a full disk, want it to ask for room", err)
+	}
+	if err := os.Remove(filler); err != nil {
+		t.Fatal(err)
+	}
+	f.healthy = func(string) bool {
+		check := func() error { return f.updater.Product.CheckUndoRoom(f.dataDir, "v0.29.0", 1) }
+		takeMost()
+		if err := check(); !noRoom(err) {
+			t.Errorf("CheckUndoRoom = %v on a full disk", err)
+		}
+		if err := os.Remove(filler); err != nil {
+			t.Error(err)
+		}
+		if err := check(); err != nil {
+			t.Errorf("CheckUndoRoom = %v after the room was made", err)
+		}
+		return true
+	}
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Errorf("Run = %v after the room was made", err)
+	}
+	if got := f.read(t, "installed"); !strings.HasSuffix(got, "0.29.0") {
+		t.Errorf("installed = %q", got)
+	}
+}
+
+// cutOff reports whether run ended in a power cut.
+func cutOff(run func()) (cut bool) {
+	defer func() {
+		if end := recover(); end != nil {
+			if _, cut = end.(powerCut); !cut {
+				panic(end)
+			}
+		}
+	}()
+	run()
+	return false
 }
 
 // wantHeldBack wants the update to v0.29.0 not tried again every night.

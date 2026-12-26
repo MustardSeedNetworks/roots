@@ -45,7 +45,7 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
 			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{err: errors.New("no network")},
-			Method: plainInstall{fail: fail}, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: running,
+			Method: plainInstall{fail: fail}, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: running,
 			Health: c.DaemonHealth, HealthTimeout: 20 * time.Millisecond,
 		}, nil
 	}
@@ -184,7 +184,7 @@ func TestCLISettle(t *testing.T) {
 			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
 			c, _, _ := testCLI(t, dataDir)
 			c.updater = func(context.Context, string) (*Updater, error) {
-				return &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running}, nil
+				return &Updater{Product: c.Product, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running}, nil
 			}
 			release, err := runningIn(t, c)
 			if err != nil {
@@ -268,7 +268,7 @@ func TestCLIUnfinished(t *testing.T) {
 		c, _, _ := testCLI(t, dataDir)
 		asked := false
 		u := &Updater{
-			Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: "1.2.0", Method: plainInstall{},
+			Product: c.Product, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: "1.2.0", Method: plainInstall{},
 			Source: latestSource{tag: "v1.3.0"}, Verifier: fetching(func() error {
 				asked = true
 				if err := ask(t, c); !errors.Is(err, ErrUnfinished) || !strings.Contains(err.Error(), "an update is running") {

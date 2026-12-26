@@ -89,6 +89,8 @@ type CLI struct {
 	// when it starts. Every product with one sets it; see [Updater.ServiceDirs]
 	// for what has to match.
 	ServiceDirs []string
+	// LockDir is [Updater.LockDir].
+	LockDir string
 	// Blocked, when it is set, is why the product cannot tell where its service
 	// keeps its data, such as settings that cannot be read. Nothing runs then: the
 	// reason is the answer, and also the saved outcome of an install, in DataDir as
@@ -701,6 +703,7 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		DataDir:      c.DataDir,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,
+		LockDir:      c.LockDir,
 		Running:      c.Running,
 		GOARCH:       runtime.GOARCH,
 		Health:       health,

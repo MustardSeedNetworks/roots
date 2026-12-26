@@ -32,7 +32,7 @@ func startSlow(t *testing.T) (serving *httpserver.Serving, addr string, inHandle
 			_, _ = io.WriteString(w, "done")
 		}),
 	}
-	return httpserver.Start(srv, ln), ln.Addr().String(), inHandler, release
+	return httpserver.Serve(srv, ln), ln.Addr().String(), inHandler, release
 }
 
 func getAsync(t *testing.T, addr string) <-chan error {
@@ -100,7 +100,7 @@ func TestErrReportsAListenerThatFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serving := httpserver.Start(&http.Server{ReadHeaderTimeout: time.Second}, ln)
+	serving := httpserver.Serve(&http.Server{ReadHeaderTimeout: time.Second}, ln)
 	_ = ln.Close()
 
 	select {

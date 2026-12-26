@@ -428,11 +428,12 @@ func (u *Updater) checkRoom(copies, reserve uint64) error {
 	if err != nil {
 		return err
 	}
-	free, err := u.free()
+	need := copies*size + reserve
+	free, err := u.free(need)
 	if err != nil {
 		return err
 	}
-	if need := copies*size + reserve; free < need {
+	if free < need {
 		return fmt.Errorf("%w; nothing was changed", &NoRoomError{Place: u.place, Need: need, Free: free})
 	}
 	return nil

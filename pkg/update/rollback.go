@@ -243,7 +243,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
-	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, liveOlder,
+	err = u.restoreState(ctx, filepath.Join(dir, stateName), running, point.Version, liveOlder,
 		u.adapt(ctx, filepath.Join(dir, currentName)))
 	if err == nil {
 		err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.Method.Reapply), previous, point.Version)
@@ -283,7 +283,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	}
 	err := u.keepLater(ctx, log, running, func() error {
 		state := u.forwardState(ctx, log, filepath.Join(dir, currentName))
-		return u.restoreState(state, point.Version, running, liveNewer, nil)
+		return u.restoreState(ctx, state, point.Version, running, liveNewer, nil)
 	})
 	if err != nil {
 		return fmt.Errorf("the rollback to %s was cut short: %w; the copies of the data are in %s", point.Version, err, dir)
@@ -414,7 +414,7 @@ func (u *Updater) goForward(
 			}
 		}
 		state := u.forwardState(ctx, log, current)
-		if err := u.restoreState(state, point.Version, running, liveNewer, nil); err != nil {
+		if err := u.restoreState(ctx, state, point.Version, running, liveNewer, nil); err != nil {
 			return restoreFailure(log, attempt, running, cause, fmt.Errorf("restore the state copy: %w", err), false, state)
 		}
 	}
@@ -626,7 +626,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, liveOlder, adapt); err != nil {
+	if err = u.restoreState(ctx, state, strings.TrimPrefix(u.Running, "v"), version, liveOlder, adapt); err != nil {
 		return false, fmt.Errorf("restore the state copy: %w", err)
 	}
 	return true, u.install(ctx, apply, artifact, version)

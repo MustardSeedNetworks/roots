@@ -49,20 +49,67 @@ func TestARefusalCountsOnlyWhatBecomesFree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	u := &Updater{DataDir: dataDir, freeSpace: func(string) (uint64, error) { return 10 << 20, nil }}
+	if err := u.offerUndoRoom(work, "0.29.0", 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := RefuseForRoom(dataDir, "v0.29.0", &NoRoomError{Need: 100 << 20}); err != nil {
 		t.Fatal(err)
 	}
-	u := &Updater{DataDir: dataDir, freeSpace: func(string) (uint64, error) { return 10 << 20, nil }}
 	err := u.roomCause(work, "0.29.0", nil)
 	if refused, ok := errors.AsType[*NoRoomError](err); !ok || refused.Free != 15<<20 || refused.Need != 108<<20 {
 		t.Errorf("roomCause = %v, want 15 MB free and 108 MB needed", err)
 	}
 }
 
+func TestADamagedCopyIsNotTheSame(t *testing.T) {
+	want, got := t.TempDir(), filepath.Join(t.TempDir(), "copy")
+	for name, body := range map[string]string{"db": "0123456789", "kept": "old"} {
+		if err := os.WriteFile(filepath.Join(want, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skip := func(name string) bool { return name == "kept" }
+	if err := copyTree(want, got, skip, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sameFiles(want, got, skip); err != nil {
+		t.Errorf("a whole copy: %v", err)
+	}
+	for _, body := range []string{"012345678", "0123456780", "01234567890"} {
+		if err := os.WriteFile(filepath.Join(got, "db"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := sameFiles(want, got, skip); err == nil {
+			t.Errorf("%q passes for the copy", body)
+		}
+	}
+	if err := errors.Join(os.Remove(filepath.Join(got, "db")), os.WriteFile(filepath.Join(got, "db"), []byte("0123456789"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range []string{"left", "kept"} {
+		if err := os.WriteFile(filepath.Join(got, extra), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := sameFiles(want, got, skip); err == nil && extra == "left" {
+			t.Error("a file that the copy does not have passes")
+		}
+		if err := os.Remove(filepath.Join(got, extra)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(got, "db")); err != nil {
+		t.Fatal(err)
+	}
+	if err := sameFiles(want, got, skip); err == nil {
+		t.Error("a missing file passes")
+	}
+}
+
 func TestMoreRoomThanThereIsIsNotHeld(t *testing.T) {
 	place := t.TempDir()
 	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
-	free, err := u.free()
+	free, err := u.free(1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +178,11 @@ func TestAFailedSwapLeavesTheLiveDataAlone(t *testing.T) {
 	u := &Updater{Product: Product{Name: "widget", KeepOnRollback: []string{"a-kept", "b-kept"}}, DataDir: live}
 
 	before := contents(t, live)
-	if err := u.swapWhole(prepared); err == nil || errors.Is(err, errors.ErrUnsupported) {
+	err := u.swapWhole(prepared)
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("the entries are moved one by one here, and that has tests of its own")
+	}
+	if err == nil {
 		t.Fatalf("swapWhole = %v, want the copy to fail", err)
 	}
 	if after := contents(t, live); !maps.Equal(before, after) {

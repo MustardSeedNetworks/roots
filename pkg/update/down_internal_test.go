@@ -27,7 +27,7 @@ func TestCLIScheduledWhileTheServiceIsStopped(t *testing.T) {
 			c.updater = func(context.Context, string) (*Updater, error) {
 				return &Updater{
 					Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"}, Method: stoppedInstall{},
-					DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+					DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
 				}, nil
 			}
 			before := Status{At: time.Now().UTC().Truncate(time.Second), Outcome: OutcomeUpToDate, From: "1.2.0"}
@@ -103,7 +103,7 @@ func TestAServiceThatACutUpdateStoppedStartsAgain(t *testing.T) {
 					}
 					return &Updater{
 						Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: latest}, Method: service,
-						DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth, Log: c.Log,
+						DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth, Log: c.Log,
 					}, nil
 				}
 				func() {
@@ -151,7 +151,7 @@ func TestAnUpdateThatCannotStopTheServiceStartsIt(t *testing.T) {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
 			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"}, Method: f,
-			DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+			DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
 		}, nil
 	}
 	if err := c.Run(t.Context(), Args{}); err == nil || !f.up {
@@ -213,6 +213,7 @@ func TestARunThatCannotSettleLoadsOnlyAServiceThatRan(t *testing.T) {
 					t.Fatal(err)
 				}
 				method := &loadedInstall{}
+				u.LockDir = dataDir
 				u.Method, u.Verifier, u.Source, u.HealthTimeout = method, plainInstall{}, latestSource{}, 20*time.Millisecond
 				u.Health = func(context.Context, string) error { return errors.New("not healthy") }
 				dir, left := begin(t, u, down)

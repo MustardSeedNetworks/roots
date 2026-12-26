@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -48,6 +49,12 @@ type Config struct {
 	// Cert describes the certificate to generate when none is configured.
 	Cert CertOptions
 
+	// BeforeServing is called by [Start] once everything that can fail is done and before
+	// the first request is served; on an error nothing is served. It is required, and is
+	// update.Product.Answering: without it an update that was cut off would take data that
+	// people have worked with for data of a release that never answered.
+	BeforeServing func() error
+
 	// Logger records the fallback warning, a generated or replaced
 	// self-signed certificate, and plaintext redirects.
 	Logger *slog.Logger
@@ -71,6 +78,9 @@ func Listen(ctx context.Context, cfg Config) (*Listener, error) {
 }
 
 func listen(ctx context.Context, cfg Config, pollInterval time.Duration) (*Listener, error) {
+	if cfg.BeforeServing == nil {
+		return nil, errors.New("httpserver: Config.BeforeServing is missing")
+	}
 	tlsConfig, certs, tlsErr := cfg.tlsConfig()
 	if tlsErr != nil {
 		return nil, tlsErr
@@ -92,6 +102,7 @@ func listen(ctx context.Context, cfg Config, pollInterval time.Duration) (*Liste
 	ln := &Listener{
 		Listener: tls.NewListener(redirecting, tlsConfig),
 		certs:    certs,
+		before:   cfg.BeforeServing,
 		stop:     make(chan struct{}),
 		stopped:  make(chan struct{}),
 	}

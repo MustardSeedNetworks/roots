@@ -58,11 +58,7 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 		return readPrivate(place, aboutName, u.DataDirTrust, &about) == nil &&
 			about.Release == want.Release && about.At.Equal(want.At)
 	}
-	copies := map[string]string{currentName: dataName}
-	for n := range maxSince {
-		copies[since(n)] = since(n)
-	}
-	maps.DeleteFunc(copies, func(from, _ string) bool { return !exists(filepath.Join(dir, from)) })
+	copies := copiesIn(dir)
 	if !u.replacedIn(dir) {
 		return "", nil
 	}
@@ -102,6 +98,16 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 	}
 	u.step()
 	return kept, nil
+}
+
+// copiesIn has the copies of replaced data that are in dir, and their names once set aside.
+func copiesIn(dir string) map[string]string {
+	copies := map[string]string{currentName: dataName}
+	for n := range maxSince {
+		copies[since(n)] = since(n)
+	}
+	maps.DeleteFunc(copies, func(from, _ string) bool { return !exists(filepath.Join(dir, from)) })
+	return copies
 }
 
 func (u *Updater) failing(path string) error {

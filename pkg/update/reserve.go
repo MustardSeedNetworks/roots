@@ -62,7 +62,7 @@ func (u *Updater) hold(ctx context.Context, folder *os.Root, name string, want u
 		return 0, errors.Join(err, removeErr)
 	}
 	if diskFull(err) {
-		free, freeErr := freeSpace(folder.Name())
+		free, freeErr := roomFor(u.log(), want, folder.Name())
 		if freeErr != nil {
 			return 0, errors.Join(err, freeErr)
 		}
@@ -117,6 +117,51 @@ func (u *Updater) holdRoomAgain(ctx context.Context, log *slog.Logger, work stri
 
 // letDataRoomGo gives back the room on the disk of the data.
 func (u *Updater) letDataRoomGo() error { return removeData(u.DataDir, dataHeldName) }
+
+// giveRoomBack gives back all that is held for the update in work, and first tells a new
+// release that starts after a cut here that nothing is held any more. It would take the
+// room for its own.
+func (u *Updater) giveRoomBack(work string) error {
+	if err := u.letDataRoomGo(); err != nil {
+		return err
+	}
+	var word undoRoom
+	found, err := readFile(u.DataDir, undoRoomName, &word)
+	if err != nil {
+		return err
+	}
+	if found && word.Held > 0 {
+		word.Held = 0
+		if err = writeFile(u.DataDir, undoRoomName, word); diskFull(err) {
+			// The word can only be written with what the update holds. After a cut in between
+			// a release that starts could take that for its own, but the undoing gets on.
+			if err = letRoomGo(work); err != nil {
+				return err
+			}
+			counted := errors.Join(writeOutDeleted(work), writeOutDeleted(u.DataDir))
+			if err = writeFile(u.DataDir, undoRoomName, word); err != nil {
+				err = errors.Join(err, counted)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		u.step()
+	}
+	return letRoomGo(work)
+}
+
+// dropRoom gives back all that is held for an update that nothing undoes any more. The
+// word goes first, and entirely: a full disk could refuse a new one.
+func (u *Updater) dropRoom(work string) error {
+	for _, name := range []string{undoRoomName, dataHeldName} {
+		if err := removeData(u.DataDir, name); err != nil {
+			return err
+		}
+	}
+	u.step()
+	return letRoomGo(work)
+}
 
 // letRoomGo gives back the room in the update's folder.
 func letRoomGo(work string) error {

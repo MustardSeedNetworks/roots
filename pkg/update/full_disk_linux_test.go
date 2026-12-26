@@ -12,7 +12,10 @@ import (
 )
 
 // smallDisk mounts a file system of its own, which only root can: ext4, or a
-// tmpfs in a container, which has no loop device.
+// tmpfs in a container, which has no loop device. CI has to use ext4. With
+// SMALL_DISK=btrfs or btrfs-mixed it is that one, for the tests of the mark. The others
+// need ext4: copies share their blocks on btrfs, so the copy that they expect not to fit
+// does.
 func smallDisk(t *testing.T) string {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context()) // for the cleanup as well
@@ -23,14 +26,27 @@ func smallDisk(t *testing.T) string {
 	if err := os.WriteFile(image, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(image, smallDiskMB<<20); err != nil {
+	size, format := int64(smallDiskMB<<20), []string{"mkfs.ext4", "-q", image}
+	asked := os.Getenv("SMALL_DISK")
+	switch asked { // btrfs keeps more for itself
+	case "btrfs":
+		size, format = 600<<20, []string{"mkfs.btrfs", "-q", image}
+	case "btrfs-mixed":
+		size, format = 600<<20, []string{"mkfs.btrfs", "-q", "--mixed", image}
+	}
+	if err := os.Truncate(image, size); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(ctx, "mkfs.ext4", "-q", image).CombinedOutput()
+	out, err := exec.CommandContext(ctx, format[0], format[1:]...).CombinedOutput()
 	if err == nil {
 		out, err = exec.CommandContext(ctx, "mount", "-o", "loop", image, mounted).CombinedOutput()
 	}
-	if err != nil {
+	switch {
+	case err == nil:
+		t.Log("the small disk is from", format[0])
+	case os.Getenv("CI") != "" || asked != "":
+		t.Fatalf("no small disk here, and nothing else tests a full one: %v\n%s", err, out)
+	default:
 		t.Logf("no ext4 here, so a tmpfs: %v %s", err, out)
 		out, err = exec.CommandContext(ctx, "mount", "-t", "tmpfs", "-o", fmt.Sprintf("size=%dm,mode=700", smallDiskMB), "small", mounted).CombinedOutput()
 	}

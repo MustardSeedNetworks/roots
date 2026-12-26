@@ -17,3 +17,6 @@ func allocate(file *os.File, size int64) error {
 	// What lies beyond the end of a file goes when it is closed.
 	return file.Truncate(size)
 }
+
+// writeOutDeleted has nothing to do: APFS counts a deleted file as free at once.
+func writeOutDeleted(string) error { return nil }

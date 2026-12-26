@@ -3,6 +3,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +60,16 @@ var ErrStateMixed = errors.New("an update was cut off while it was replacing the
 // anything in dataDir. On an error it must not start: it would work on the data
 // of two versions, or take a directory with entries missing for a new install.
 // The error names the command that finishes the update.
+//
+// The service takes its instance lock first. An updater that is about to replace the data
+// looks for a holder after it has made CheckState refuse, so a process that has passed
+// here without the lock could still open them.
 func CheckState(p Product, dataDir string) error {
+	noteMark(dataDir)
 	_, err := os.Lstat(filepath.Join(dataDir, MixedName))
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Lstat(filepath.Join(dataDir, undoingName))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -111,10 +120,10 @@ func leftAlone(name string) bool {
 // cut short is run again from the start. It must not pick up where it stopped:
 // the service may have changed what was already back.
 func (u *Updater) restoreState(
-	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
+	ctx context.Context, copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
 ) error {
 	// On a full disk not even the next mark can be written without it.
-	if err := errors.Join(letRoomGo(filepath.Dir(copied)), u.letDataRoomGo()); err != nil {
+	if err := u.giveRoomBack(filepath.Dir(copied)); err != nil {
 		return err
 	}
 	u.step()
@@ -136,10 +145,21 @@ func (u *Updater) restoreState(
 		return err
 	}
 	// A copy an older version took may still hold a kept entry.
-	if err := copyTree(copied, prepared, func(name string) bool {
+	skip := func(name string) bool {
 		return u.stays(name) || name == undoRoomName || name == noRoomName || name == roomAskedName
-	}, u.step); err != nil {
+	}
+	if err := copyTree(copied, prepared, skip, u.step); err != nil {
 		return err
+	}
+	if u.unkept || !whole { // nothing to fall back on
+		log := u.log().With("folder", prepared)
+		log.Info("comparing the older data with its copy before they go back; this can take a while",
+			"event", "update.compare_started")
+		err := sameFiles(copied, prepared, skip)
+		log.Info("the older data were compared", "event", "update.compare_ended", "error", err)
+		if err != nil {
+			return fmt.Errorf("the data is not replaced, because what goes back is not whole: %w", err)
+		}
 	}
 	if adapt != nil {
 		if err := adapt(prepared, again, whole); err != nil {
@@ -155,14 +175,28 @@ func (u *Updater) restoreState(
 			return err
 		}
 	}
+	if u.unkept && whole {
+		if err := u.takeData(ctx); err != nil {
+			return errors.Join(err, u.giveMarkBack())
+		}
+	}
+	if err := u.swap(prepared, replaced); err != nil {
+		if !u.mixed() {
+			err = errors.Join(err, u.giveMarkBack())
+		}
+		return err
+	}
+	return errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced))
+}
+
+// swap puts the state in prepared in the place of the live one.
+func (u *Updater) swap(prepared, replaced string) error {
 	if err := u.swapWhole(prepared); err != nil {
 		u.log().Info("the data directory cannot be swapped in one step; moving its entries",
 			"event", "update.state_moved_by_entry", "reason", err)
-		if err = u.swapEntries(prepared, replaced); err != nil {
-			return err
-		}
+		return u.swapEntries(prepared, replaced)
 	}
-	return errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced))
+	return nil
 }
 
 // liveState is the state LiveName names, or nothing while the entries are of
@@ -203,7 +237,8 @@ func (u *Updater) unmarkLive() error {
 		return err
 	}
 	defer data.Close()
-	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName} {
+	err = handMarkOver(data)
+	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName, undoingName} {
 		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
 			err = errors.Join(err, gone)
 		}

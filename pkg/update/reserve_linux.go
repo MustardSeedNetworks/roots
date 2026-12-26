@@ -16,3 +16,14 @@ func allocate(file *os.File, size int64) error {
 		}
 	}
 }
+
+// writeOutDeleted has the file system of dir count what was deleted a moment ago as
+// free. btrfs does that only with its next transaction, up to half a minute later.
+func writeOutDeleted(dir string) error {
+	folder, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
+	return os.NewSyscallError("syncfs", unix.Syncfs(int(folder.Fd())))
+}

@@ -67,7 +67,7 @@ func TestCLIExtendFollowsTheUpdate(t *testing.T) {
 				method := plainInstall{fail: tc.install}
 				return &Updater{
 					Product: c.Product, Verifier: method, Source: latestSource{tag: "v1.3.0"}, Method: method,
-					DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+					DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
 				}, nil
 			}
 			var installed []string
@@ -110,7 +110,7 @@ func TestCLIManualNeverSavesItsRequest(t *testing.T) {
 			c.updater = func(context.Context, string) (*Updater, error) {
 				return &Updater{
 					Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"},
-					Method: plainInstall{}, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
+					Method: plainInstall{}, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
 					Health: c.DaemonHealth,
 				}, nil
 			}
@@ -146,7 +146,7 @@ func TestCLIManualInstallsAHeldRelease(t *testing.T) {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
 			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"}, Method: plainInstall{},
-			DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
+			DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth,
 		}, nil
 	}
 	if err := c.Run(t.Context(), Args{}); err != nil {
@@ -178,7 +178,7 @@ func TestCLIManualAnswersOnlyAKeptInstall(t *testing.T) {
 			c.updater = func(context.Context, string) (*Updater, error) {
 				return &Updater{
 					Product: c.Product, Source: latestSource{err: errors.New("no route to host")}, Method: plainInstall{},
-					DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
+					DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
 				}, nil
 			}
 			if err := c.Run(t.Context(), Args{}); err == nil {

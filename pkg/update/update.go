@@ -122,6 +122,8 @@ type Updater struct {
 	// service verifies with the zero [securedir.Options] as LocalSystem: one
 	// that trusts more accounts would be refused updates for their files.
 	ServiceDirs []string
+	// LockDir holds the service's instance lock.
+	LockDir string
 	// Running is the running version, with or without the leading v.
 	Running string
 	GOARCH  string
@@ -204,6 +206,15 @@ type Updater struct {
 	noWayBack error
 	// answered records that a release answered in this run.
 	answered bool
+	// unkept says that no copy of the data that is replaced could be made.
+	unkept bool
+	// settles says that this run ends an update that was cut off. Only the mark
+	// ([unansweredName]) then tells whether the new release has answered.
+	settles bool
+	// served says that the release of this run had begun to serve before it was undone, and
+	// copiedAt when the data to go back to were copied.
+	served   bool
+	copiedAt time.Time
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
@@ -242,6 +253,10 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
+	u.answered, u.settles, u.unkept, u.served, u.copiedAt = false, false, false, false, time.Time{}
+	if u.LockDir == "" {
+		return "", errors.New("update: Updater.LockDir is missing")
+	}
 	if err := u.findPlace(); err != nil {
 		return "", err
 	}
@@ -268,7 +283,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	unfinished := u.unfinished()
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
-	resolved := !unfinished && !u.mixed() && peekErr == nil && (!waiting || pending.Action != ActionRollback)
+	// What an update left in the data directory without its folder is cleared away under
+	// the lock too, also if there is nothing newer.
+	resolved := !unfinished && !u.mixed() && !updateFiles(u.DataDir) && peekErr == nil && (!waiting || pending.Action != ActionRollback)
 	if resolved {
 		var err error
 		tgt, err = u.resolve(ctx)
@@ -320,6 +337,12 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	if !updateCut {
 		u.forgetPassed(ctx, strings.TrimPrefix(u.Running, "v"))
+	}
+	if !unfinished {
+		// What an update left whose folder is gone. The service and commands go by it.
+		if err = u.unmarkLive(); err != nil {
+			return "", err
+		}
 	}
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
@@ -421,6 +444,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), u.abandon(ctx, work))
 	}
+	u.copiedAt = time.Now()
 	state := filepath.Join(work, stateName)
 	copied := u.copied
 	if copied == nil {
@@ -439,6 +463,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	if err == nil {
 		err = u.holdDataRoom(ctx)
+	}
+	if err == nil {
+		err = u.writeMark(to)
 	}
 	if err != nil {
 		takeBack()
@@ -462,7 +489,7 @@ func (u *Updater) refuseWaiting(cause error, why string) error {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
-	if err := letRoomGo(work); err != nil {
+	if err := u.dropRoom(work); err != nil {
 		return fmt.Errorf("%s is installed, but the room held to undo that could not be given back: %w", a.To, err)
 	}
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
@@ -493,12 +520,16 @@ func (u *Updater) undoFailed(
 	cause = u.undoing(a.To, cause)
 	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
 		"event", "update.failed", "cause", causeOf(cause), "error", cause)
-	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
+	if restored, err := u.undo(ctx, log, work, previous, a); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
-		if restored {
+		switch {
+		case !restored:
+			return failure
+		case u.unkept || len(copiesIn(work)) == 0:
+			return fmt.Errorf("%w; no copy could be made of the data that was replaced", failure)
+		default:
 			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
 		}
-		return failure
 	}
 	if notHeld != nil { // the disk can have been full until now
 		notHeld = u.holdUndone(ctx, a.To, failed)
@@ -515,6 +546,7 @@ func (u *Updater) undoFailed(
 		return errors.Join(fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause), err)
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	where += u.lostSince()
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
@@ -554,10 +586,11 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 // abandon ends an update that has changed nothing. Its folder stays until the service
 // runs again, so that otherwise the next run starts it.
 func (u *Updater) abandon(ctx context.Context, work string) error {
+	unmarked := u.unmarkLive()
 	if err := u.startAgain(ctx); err != nil {
-		return fmt.Errorf("start the service: %w", err)
+		return errors.Join(fmt.Errorf("start the service: %w", err), unmarked)
 	}
-	return removeDisposable(work, u.DataDirTrust)
+	return errors.Join(unmarked, removeDisposable(work, u.DataDirTrust))
 }
 
 // startAgain starts the service of a run that has changed nothing, unless it was
@@ -608,9 +641,9 @@ func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// undo puts back the state copy in work and the release from, after a failed
+// undo puts back the state copy in work and the release a began from, after a failed
 // update.
-func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string, cause error) (bool, error) {
+func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous string, a attempt) (bool, error) {
 	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
 	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
 		return false, err
@@ -621,7 +654,7 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 	if err := u.holdRoomAgain(ctx, log, work); err != nil {
 		return false, err
 	}
-	if err := u.keepNewer(ctx, log, work, cause); err != nil {
+	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
 		return false, err
 	}
 	current := filepath.Join(work, currentName)
@@ -648,20 +681,30 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 		}
 		u.step()
 		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
-	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
+	}, previous, filepath.Join(work, stateName), a.From, u.adapt(ctx, current))
 }
 
 // keepNewer copies the live data into work before undo replaces it. No copy, no
-// undoing, with one exception: the update run itself, while the new release has
-// never answered. Such a release can have saved something, and that is then lost,
-// but nobody has worked with it, and a service that runs again matters more. A
-// later run cannot know whether it ever answered.
-func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, cause error) error {
+// undoing, with one exception: a new release that has never answered. Such a release
+// can have saved something, and that is then lost, but nobody has worked with it, and
+// a service that runs again matters more. The update run itself knows whether the
+// release answered. A later one goes by the mark, which explains only a copy that had
+// no room.
+func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to string) error {
+	u.unkept, u.served = false, false
+	// The release that was put on has to be the one installed: under the old one, put back
+	// by hand, people may have worked since.
+	unused := strings.TrimPrefix(u.Running, "v") == to && u.markSays(unansweredName, to)
 	if u.replacedIn(work) {
 		if u.mixed() {
 			return nil // nothing has run on it, and what was whole is kept
 		}
-		return u.keepSince(work)
+		err := u.keepSince(work)
+		if err == nil || !unused || u.answered || !diskFull(err) {
+			return err
+		}
+		u.goBackWithoutCopy(ctx, log, err)
+		return nil
 	}
 	// A copy left by an attempt that replaced nothing is out of date.
 	if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
@@ -671,11 +714,18 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, 
 	if err == nil {
 		return nil
 	}
-	if errors.Is(cause, errUpdateCutShort) || u.answered {
+	if u.settles && (!unused || !diskFull(err)) || u.answered {
 		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
 	}
-	log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
+	u.goBackWithoutCopy(ctx, log, err)
 	return nil
+}
+
+func (u *Updater) goBackWithoutCopy(ctx context.Context, log *slog.Logger, why error) {
+	u.unkept = true
+	log.ErrorContext(ctx, "the older data goes back without a copy of the current data; "+
+		"what the new release saved since its start is lost",
+		"event", "update.current_copy_failed", "error", why)
 }
 
 // fetch downloads and verifies the target release and the running one, and
@@ -753,7 +803,7 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		if answer == nil || !cutOff {
 			answer = asked
 		}
-		if _, refused := u.refusedForRoom(version); refused {
+		if _, refused := u.refusal(version); refused {
 			return fmt.Errorf("health check: %s does not change the data: %w", version, answer)
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)

@@ -451,10 +451,13 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
-	u.down = a.Down
+	u.down, u.settles = a.Down, true
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
+	if err := u.settleMark(running == a.To); err != nil {
+		return "", err
+	}
 	// Someone put any of these on by hand. A release that is neither of the two is
 	// left on data of two versions only if it is the later one: undoing the
 	// attempt gives that data back whole.
@@ -508,12 +511,16 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 
 // endAttempt ends an attempt under running, which someone installed since.
 func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, running string, a attempt) error {
+	// First: if that release does not come up, the attempt stays open for as long as it takes.
+	if err := u.dropRoom(work); err != nil {
+		return err
+	}
 	state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
 	if !exists(newer) {
 		newer = "" // undo could not keep it, which AfterRestore is told this way
 	}
 	if err := u.keepLater(ctx, log, running, func() error {
-		return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
+		return u.restoreState(ctx, state, running, a.From, "", u.adapt(ctx, newer))
 	}); err != nil {
 		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
 	}

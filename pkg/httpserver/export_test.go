@@ -22,3 +22,6 @@ func SetReadVerified(f func(string, securedir.Options) ([]byte, error)) func() {
 func ListenPolling(ctx context.Context, cfg Config, interval time.Duration) (*Listener, error) {
 	return listen(ctx, cfg, interval)
 }
+
+// Serve is Start for a listener that is not from Listen.
+var Serve = serve

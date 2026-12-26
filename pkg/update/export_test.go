@@ -41,6 +41,12 @@ func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 // SetCopied calls fn after each entry that an update by u copies.
 func SetCopied(u *Updater, fn func()) { u.copied = fn }
 
+// FreeSpace is what the system says is free at place.
+func FreeSpace(place string) (uint64, error) { return freeSpace(place) }
+
+// WriteOutDeleted has the file system of dir count what was written and deleted.
+func WriteOutDeleted(dir string) error { return writeOutDeleted(dir) }
+
 // SetFreeSpace is what u believes is free.
 func SetFreeSpace(u *Updater, free uint64) {
 	u.freeSpace = func(string) (uint64, error) { return free, nil }

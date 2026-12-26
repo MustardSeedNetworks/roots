@@ -124,11 +124,12 @@ func operatorListener(t *testing.T, pair pemPair, poll time.Duration, logs io.Wr
 		logs = io.Discard
 	}
 	ln, err := httpserver.ListenPolling(context.Background(), httpserver.Config{
-		Addr:     "127.0.0.1:0",
-		Explicit: true,
-		CertFile: certPath,
-		KeyFile:  keyPath,
-		Logger:   slog.New(slog.NewTextHandler(logs, nil)),
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		Explicit:      true,
+		CertFile:      certPath,
+		KeyFile:       keyPath,
+		Logger:        slog.New(slog.NewTextHandler(logs, nil)),
 	}, poll)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -375,10 +376,11 @@ func TestListenerConcurrentHandshakesDuringReload(t *testing.T) {
 func TestListenerReloadsTheManagedPairWithoutWriting(t *testing.T) {
 	dir := t.TempDir()
 	ln, err := httpserver.ListenPolling(context.Background(), httpserver.Config{
-		Addr:     "127.0.0.1:0",
-		Explicit: true,
-		CertDir:  dir,
-		Cert:     httpserver.CertOptions{DNSNames: []string{"localhost"}},
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		Explicit:      true,
+		CertDir:       dir,
+		Cert:          httpserver.CertOptions{DNSNames: []string{"localhost"}},
 	}, time.Hour)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -425,7 +427,8 @@ func TestListenerCloseStopsThePoll(t *testing.T) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	install(t, certPath, keyPath, validPair(t), 0)
 	ln, err := httpserver.ListenPolling(context.Background(), httpserver.Config{
-		Addr: "127.0.0.1:0", Explicit: true, CertFile: certPath, KeyFile: keyPath,
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0", Explicit: true, CertFile: certPath, KeyFile: keyPath,
 	}, time.Millisecond)
 	if err != nil {
 		t.Fatalf("Listen: %v", err)

@@ -321,3 +321,14 @@ func TestWindowsServiceKeepsAnEnvironmentSetSinceTheCut(t *testing.T) {
 		t.Fatalf("running with %q, saved %q; want %q", h.ranWith, c.Environment(), since)
 	}
 }
+
+// The service, which is SYSTEM or an account the product trusts, has to be able to take
+// the mark, and nobody else may.
+func TestTheMarkIsOnlyForTheServiceAndAdministrators(t *testing.T) {
+	_, dataDir := holdFixture(t)
+	u := &Updater{Product: Product{Name: "widget"}, DataDir: dataDir}
+	if err := u.writeMark("1.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	assertOnlyTrusted(t, filepath.Join(dataDir, unansweredName))
+}

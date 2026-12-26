@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
@@ -153,12 +156,11 @@ func TestOnlyTheFirstStartCanRefuseForRoom(t *testing.T) {
 		starts []uint64 // how much more each start wants to take
 		want   update.Cause
 	}{
-		"it refuses":                             {[]uint64{refuses}, update.CauseNoRoom},
-		"the second refuses too":                 {[]uint64{refuses, refuses}, update.CauseNoRoom},
-		"the second refuses after a failure":     {[]uint64{passes, refuses}, update.CauseFailed},
-		"the second fails with room":             {[]uint64{refuses, passes}, update.CauseFailed},
-		"the third refuses after a failure":      {[]uint64{refuses, passes, refuses}, update.CauseFailed},
-		"a mark of another release says nothing": {[]uint64{0, refuses}, update.CauseNoRoom},
+		"it refuses":                         {[]uint64{refuses}, update.CauseNoRoom},
+		"the second refuses too":             {[]uint64{refuses, refuses}, update.CauseNoRoom},
+		"the second refuses after a failure": {[]uint64{passes, refuses}, update.CauseFailed},
+		"the second fails with room":         {[]uint64{refuses, passes}, update.CauseFailed},
+		"the third refuses after a failure":  {[]uint64{refuses, passes, refuses}, update.CauseFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
@@ -168,10 +170,6 @@ func TestOnlyTheFirstStartCanRefuseForRoom(t *testing.T) {
 				}
 				for _, grows := range test.starts {
 					update.NextStart()
-					if grows == 0 {
-						writeFile(t, filepath.Join(f.dataDir, "update-room-asked.json"), `{"version":"0.28.5","start":"A"}`)
-						continue
-					}
 					startWith(t, f, grows)
 				}
 				return false
@@ -247,6 +245,82 @@ func TestARefusalAfterACutIsNotTheReason(t *testing.T) {
 	if shown, found := f.updater.HeldBack(); found && (shown.Cause == update.CauseNoRoom || shown.Room != 0) {
 		t.Errorf("held back: %+v, want no wait for room", shown)
 	}
+}
+
+// Whenever the power fails, what a new release is told to be held is held: it would take
+// the room for its own, and the older data would have none to go back.
+func TestNoRoomIsPromisedThatIsNotHeld(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	promised, taken := 0, 0
+	f.updater.AfterStep = func() {
+		raw, err := os.ReadFile(filepath.Join(f.dataDir, "update-undo-room.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		held := slices.ContainsFunc(heldFiles(t, f), func(path string) bool { return filepath.Base(path) == "held-room" })
+		switch says := strings.Contains(string(raw), `"held":`); {
+		case says && !held:
+			t.Errorf("nothing is held, and the release is told %s", raw)
+		case says:
+			promised++
+		default:
+			taken++
+		}
+	}
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+		t.Fatalf("Run = %v, want the update undone", err)
+	}
+	if promised == 0 || taken == 0 {
+		t.Errorf("%d steps with room promised and %d without, want both", promised, taken)
+	}
+}
+
+// An update that ends before the new release is on leaves nothing for a release that is
+// installed by hand later.
+func TestAnUpdateThatEndsEarlyLeavesNoWord(t *testing.T) {
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	blocks := filepath.Join(f.dataDir, unansweredFile+".tmp", "in the way")
+	if err := os.MkdirAll(blocks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "record the update") {
+		t.Fatalf("Run = %v, want the mark not written", err)
+	}
+	for _, name := range []string{"update-undo-room.json", "update-held-room", unansweredFile} {
+		if _, err := os.Lstat(filepath.Join(f.dataDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is left: %v", name, err)
+		}
+	}
+}
+
+// A release that somebody installed since and that does not come up can stay so for days.
+// The room for an undoing that will not happen is not held for as long.
+func TestALaterReleaseThatIsDownHoldsNoRoom(t *testing.T) {
+	f := markedAndCut(t, notServing)
+	if len(heldFiles(t, f)) != 2 {
+		t.Fatal("no room was held")
+	}
+	f.updater.Running = "0.30.0"
+	f.healthy = func(string) bool { return false }
+	if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "does not come up") {
+		t.Errorf("Run = %v", err)
+	}
+	if left := heldFiles(t, f); len(left) != 0 {
+		t.Errorf("still held: %v", left)
+	}
+}
+
+// noRoomLeft is what a write gets on a full disk.
+func noRoomLeft() error {
+	full := syscall.ENOSPC
+	if runtime.GOOS == "windows" {
+		full = syscall.Errno(112) // ERROR_DISK_FULL
+	}
+	return &os.PathError{Op: "write", Path: "widget.db", Err: full}
 }
 
 // startWith is a start of v0.29.0 that lets the data grow by grows, if it may.
