@@ -447,7 +447,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
 	// A run that was cut short had settled that the data stay, and moved the copy.
-	back = back || !u.mixed() && !exists(filepath.Join(work, stateName))
+	back = back || !u.mixed() && u.movedBefore(work, a)
 	if err := u.settleMark(running == a.To); err != nil {
 		return "", err
 	}
