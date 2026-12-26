@@ -50,6 +50,9 @@ func (s *scripted) RecoveryActions() ([]mgr.RecoveryAction, error) {
 	return []mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: s.delay}, {Type: mgr.NoAction}}, nil
 }
 
+func starting(process uint32) svc.Status {
+	return svc.Status{State: svc.StartPending, ProcessId: process}
+}
 func running(process uint32) svc.Status { return svc.Status{State: svc.Running, ProcessId: process} }
 func stopping(process uint32) svc.Status {
 	return svc.Status{State: svc.StopPending, ProcessId: process}
@@ -63,7 +66,7 @@ var (
 
 func TestNow(t *testing.T) {
 	t.Parallel()
-	notReady := windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL
+	starts, notReady := windows.ERROR_INVALID_SERVICE_CONTROL, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL
 	for name, tc := range map[string]struct {
 		after   [][]svc.Status
 		refusal []error
@@ -76,8 +79,8 @@ func TestNow(t *testing.T) {
 			after: [][]svc.Status{{running(1)}, {running(1), stopping(1), stopping(1), stopped}},
 		},
 		"refused twice while it starts": {
-			after:   [][]svc.Status{{running(1)}, {running(1)}, {running(1)}, {stopping(1), stopped}},
-			refusal: []error{notReady, notReady},
+			after:   [][]svc.Status{{starting(1)}, {starting(1)}, {running(1)}, {stopping(1), stopped}},
+			refusal: []error{starts, notReady},
 		},
 		"started again between two looks": {after: [][]svc.Status{{running(1)}, {running(2)}, {stopping(2), stopped}}},
 		"started again after it was seen stopping": {
@@ -87,8 +90,8 @@ func TestNow(t *testing.T) {
 			after: [][]svc.Status{{running(1)}, {stopping(1), running(1)}, {stopped}},
 		},
 		"started again and not ready yet": {
-			after:   [][]svc.Status{{running(1)}, {{State: svc.StartPending, ProcessId: 2}}, {running(2)}, {stopped}},
-			refusal: []error{nil, notReady},
+			after:   [][]svc.Status{{running(1)}, {starting(2)}, {running(2)}, {stopped}},
+			refusal: []error{nil, starts},
 		},
 		"already stopping": {after: [][]svc.Status{{stopping(1), stopping(1), stopped}}},
 		"never takes it": {
