@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -706,5 +707,165 @@ func TestNoRoomForTheCopies(t *testing.T) {
 	update.SetFreeSpace(f.updater, 17<<20)
 	if got, runErr := f.updater.Run(t.Context()); runErr != nil || got != "0.28.0" {
 		t.Errorf("a rollback that just fits = %q, %v; want 0.28.0", got, runErr)
+	}
+}
+
+// changing is the way of installing whose new release changes the data as it starts.
+type changing struct {
+	steppedMethod
+	f *fixture
+	t *testing.T
+}
+
+func (m changing) Start(ctx context.Context) error {
+	if afterCut(m.f, "0.28.0") == "0.29.0" {
+		writeFile(m.t, filepath.Join(m.f.dataDir, "widget.db"), "changed by 0.29.0")
+	}
+	return m.steppedMethod.Start(ctx)
+}
+
+// cutAfter runs f's updater up to the nth step, with a new release that changes the data.
+func (f *fixture) cutAfter(t *testing.T, n int) bool {
+	t.Helper()
+	count := 0
+	step := func() {
+		if count++; count == n {
+			panic(powerCut{})
+		}
+	}
+	f.updater.Method = changing{steppedMethod{f.method, step}, f, t}
+	cut := cutAt(t, f.updater, step)
+	f.updater.Method = f.method
+	return cut
+}
+
+// changedAndCut is an update cut off once the new release has changed the data. from is the
+// first step to try and becomes the one that did it.
+func changedAndCut(t *testing.T, from *int) *fixture {
+	t.Helper()
+	for ; ; *from++ {
+		f := beforeUpdate(t)
+		if !f.cutAfter(t, *from) {
+			t.Fatal("no cut came after the new release had changed the data")
+		}
+		if f.read(t, "widget.db") != "results" {
+			return f
+		}
+	}
+}
+
+func (f *fixture) dataBefore() (path, body string) {
+	path = filepath.Join(filepath.Dir(f.dataDir), replacedData, "before")
+	b, _ := os.ReadFile(filepath.Join(path, "widget.db"))
+	return path, string(b)
+}
+
+// Someone puts another release on by hand after an update was cut off, and it comes up.
+// The data stay as they are. The copy from before the update is kept, unless the new
+// release never went on or that copy is what is live.
+func TestTheCopyFromBeforeAnUpdateIsKept(t *testing.T) {
+	for _, version := range []string{"0.27.0", "0.28.0", "0.30.0"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			kept, dropped := 0, 0
+			for steps := 1; ; steps++ {
+				f := failingUpdate(t)
+				if !f.cutAfter(t, steps) {
+					break
+				}
+				if !f.unfinished() || update.CheckState(f.updater.Product, f.dataDir) != nil {
+					continue
+				}
+				_, err := os.Lstat(filepath.Join(f.attemptDir(t), "restored.json"))
+				wentLive := err == nil
+				live := f.read(t, "widget.db")
+				f.installByHand(t, version, live)
+				f.healthy = func(string) bool { return true }
+				_, err = f.updater.Run(t.Context())
+				if got := f.read(t, "widget.db"); got != live || f.unfinished() {
+					t.Errorf("widget.db = %q, want %q; unfinished = %v; %v", got, live, f.unfinished(), err)
+				}
+				path, before := f.dataBefore()
+				switch {
+				case !slices.Contains(f.method.calls, "apply v0.29.0") && before == "", wentLive && before == "":
+					dropped++
+				case before == "results" && strings.Contains(err.Error(), path) && !wentLive:
+					kept++
+				default:
+					t.Errorf("before = %q, the copy went live = %v; %v", before, wentLive, err)
+				}
+				if t.Failed() {
+					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
+				}
+			}
+			if kept == 0 || dropped == 0 {
+				t.Errorf("%d kept, %d dropped: the test is not cutting where it thinks", kept, dropped)
+			}
+		})
+	}
+}
+
+// The copy moves while the update is still open. After a cut there no run may look for it
+// where it was, or replace the data, whatever is installed then and whether it comes up.
+func TestACutWhileTheCopyFromBeforeMoves(t *testing.T) {
+	for _, version := range []string{"0.28.0", "0.29.0"} {
+		for _, healthy := range []bool{true, false} {
+			t.Run(version+" comes up "+strconv.FormatBool(healthy), func(t *testing.T) {
+				t.Parallel()
+				moved, changed := 0, 1
+				for steps := 1; ; steps++ {
+					f := changedAndCut(t, &changed)
+					f.installByHand(t, "0.28.0", "changed by 0.29.0")
+					if !f.cutAfter(t, steps) {
+						break
+					}
+					if !f.unfinished() {
+						continue
+					}
+					if _, err := os.Lstat(filepath.Join(f.attemptDir(t), "state")); err == nil {
+						continue
+					}
+					moved++
+					f.installByHand(t, version, "saved since")
+					f.healthy = func(string) bool { return healthy }
+					_, err := f.updater.Run(t.Context())
+					if got := f.read(t, "widget.db"); got != "saved since" || f.unfinished() == healthy {
+						t.Fatalf("cut after step %d: widget.db = %q, unfinished = %v; %v", steps, got, f.unfinished(), err)
+					}
+					copies, _ := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), replacedData+"*", "before", "widget.db"))
+					if len(copies) != 1 {
+						t.Fatalf("cut after step %d: %v are kept, want one; %v", steps, copies, err)
+					}
+					if b, _ := os.ReadFile(copies[0]); string(b) != "results" || !strings.Contains(err.Error(), filepath.Dir(copies[0])) {
+						t.Fatalf("cut after step %d: %s holds %q; %v", steps, copies[0], b, err)
+					}
+				}
+				if moved == 0 {
+					t.Error("no cut came after the copy had moved")
+				}
+			})
+		}
+	}
+}
+
+// What cannot be moved stays where it is, and the message says where.
+func TestTheCopyFromBeforeThatCannotMoveStays(t *testing.T) {
+	first := 1
+	f := changedAndCut(t, &first)
+	state := filepath.Join(f.attemptDir(t), "state")
+	f.installByHand(t, "0.28.0", "changed by 0.29.0")
+	update.SetFault(f.updater, func(path string) error {
+		if strings.Contains(path, replacedData) {
+			return errors.New("no")
+		}
+		return nil
+	})
+	_, err := f.updater.Run(t.Context())
+	b, _ := os.ReadFile(filepath.Join(state, "widget.db"))
+	if string(b) != "results" || err == nil || !strings.Contains(err.Error(), state) {
+		t.Errorf("%s holds %q; Run = %v", state, b, err)
+	}
+	if got := f.read(t, "widget.db"); got != "changed by 0.29.0" {
+		t.Errorf("widget.db = %q", got)
 	}
 }
