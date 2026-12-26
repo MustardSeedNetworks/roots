@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,8 +181,10 @@ func TestOldFoldersOfAnotherReleaseAreLeft(t *testing.T) {
 		if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) {
 			t.Fatalf("cut after step %d: %v, want ErrSuperseded", cuts, err)
 		}
-		if update.Unfinished(product, dir, trust) || folders(t, place) != nil {
-			t.Fatalf("cut after step %d: %v is left in the place", cuts, folders(t, place))
+		// Once the installation has begun, the copy from before it is kept.
+		left = slices.DeleteFunc(folders(t, place), func(name string) bool { return name == replacedData })
+		if update.Unfinished(product, dir, trust) || len(left) != 0 {
+			t.Fatalf("cut after step %d: %v is left in the place", cuts, left)
 		}
 		ended++
 	}
