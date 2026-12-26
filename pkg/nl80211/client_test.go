@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mdlayher/genetlink"
@@ -34,6 +35,7 @@ var testFamily = genetlink.Family{
 type fakeConn struct {
 	family    genetlink.Family
 	familyErr error
+	silent    bool // GetFamily blocks until the deadline passes
 	reply     func(req genetlink.Message) ([]genetlink.Message, error)
 	notes     chan []genetlink.Message
 	recvErr   error
@@ -51,6 +53,16 @@ type fakeConn struct {
 func (f *fakeConn) GetFamily(name string) (genetlink.Family, error) {
 	if name != familyName {
 		return genetlink.Family{}, os.ErrNotExist
+	}
+	if f.silent {
+		f.mu.Lock()
+		deadline := f.deadline
+		f.mu.Unlock()
+		if deadline.IsZero() {
+			select {}
+		}
+		time.Sleep(time.Until(deadline))
+		return genetlink.Family{}, os.ErrDeadlineExceeded
 	}
 	return f.family, f.familyErr
 }
@@ -157,6 +169,19 @@ func TestDial(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDialGivesUp: the kernel's answer can be lost, and a caller may hold a
+// radio it has to give back.
+func TestDialGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn, begun := &fakeConn{silent: true}, time.Now()
+		_, err := dial(func() (genlConn, error) { return conn, nil })
+		assertErr(t, err, os.ErrDeadlineExceeded)
+		if took := time.Since(begun); took != maxDialWait || !conn.isClosed() {
+			t.Errorf("gave up after %v, socket closed %v", took, conn.isClosed())
+		}
+	})
 }
 
 // TestDialPlatform runs the real dial: off Linux it must say so, and on Linux

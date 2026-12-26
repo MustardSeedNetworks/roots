@@ -20,6 +20,10 @@ import (
 // blocking forever.
 const maxScanWait = 30 * time.Second
 
+// maxDialWait bounds [Dial]. The kernel answers from memory, so a lookup that
+// takes longer has lost its answer.
+const maxDialWait = 10 * time.Second
+
 // genlConn is the part of *genetlink.Conn the client uses, so tests can stand
 // in for the kernel.
 type genlConn interface {
@@ -41,7 +45,8 @@ type Client struct {
 
 // Dial opens generic netlink and resolves the nl80211 family. It returns
 // [ErrNotAvailable] when the kernel has no nl80211, and [ErrUnsupported]
-// on a platform other than Linux.
+// on a platform other than Linux. It gives up after 10 seconds without an
+// answer; the error then satisfies errors.Is(err, os.ErrDeadlineExceeded).
 func Dial() (*Client, error) {
 	return dial(dialGenl)
 }
@@ -54,7 +59,7 @@ func dial(open func() (genlConn, error)) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nl80211: open generic netlink: %w", err)
 	}
-	family, err := conn.GetFamily(familyName)
+	family, err := lookUp(conn)
 	if err != nil {
 		_ = conn.Close()
 		if errors.Is(err, os.ErrNotExist) {
@@ -63,6 +68,15 @@ func dial(open func() (genlConn, error)) (*Client, error) {
 		return nil, fmt.Errorf("nl80211: resolve family: %w", err)
 	}
 	return &Client{conn: conn, family: family, dial: open}, nil
+}
+
+// lookUp resolves the family within maxDialWait. Each later request sets a
+// deadline of its own.
+func lookUp(conn genlConn) (genetlink.Family, error) {
+	if err := conn.SetDeadline(time.Now().Add(maxDialWait)); err != nil {
+		return genetlink.Family{}, err
+	}
+	return conn.GetFamily(familyName)
 }
 
 // Close closes the connection.

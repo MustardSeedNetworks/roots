@@ -49,6 +49,7 @@ func TestConstantsMatchKernel(t *testing.T) {
 		{"BSS_SIGNAL_MBM", bssSignalMBM, unix.NL80211_BSS_SIGNAL_MBM},
 		{"BSS_SIGNAL_UNSPEC", bssSignalUnspec, unix.NL80211_BSS_SIGNAL_UNSPEC},
 		{"BSS_STATUS", bssStatus, unix.NL80211_BSS_STATUS},
+		{"BSS_SEEN_MS_AGO", bssSeenMsAgo, unix.NL80211_BSS_SEEN_MS_AGO},
 		{"BSS_BEACON_IES", bssBeaconIEs, unix.NL80211_BSS_BEACON_IES},
 		{"BSS_STATUS_ASSOCIATED", bssStatusAssociated, unix.NL80211_BSS_STATUS_ASSOCIATED},
 		{"IFTYPE_UNSPECIFIED", int(IfTypeUnspecified), unix.NL80211_IFTYPE_UNSPECIFIED},

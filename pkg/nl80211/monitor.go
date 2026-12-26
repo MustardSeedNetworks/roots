@@ -58,8 +58,8 @@ func (c *Client) P2PDevices(ctx context.Context) ([]P2PDevice, error) {
 // channel, and a monitor interface beside it then hears nothing on some cards.
 // It stays listed, so wpa_supplicant and NetworkManager keep their hold on it
 // and [Client.StartP2PDevice] resumes it; deleting it would lose it until the
-// network manager starts over. Stopping a stopped device is not an error, and
-// the kernel does not report which state a device is in.
+// network manager starts over. The kernel does not list which state a device is
+// in, but stopping one that is stopped already fails with [syscall.ENETDOWN].
 //
 // A device the radio no longer has fails as [ErrNoSuchDevice]. It needs
 // CAP_NET_ADMIN, as every change here does; without it the error satisfies

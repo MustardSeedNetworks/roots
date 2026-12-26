@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
@@ -47,6 +48,7 @@ func TestParseScan(t *testing.T) {
 		ae.Bytes(bssInformationElements, []byte{0, 3, 'l', 'a', 'b'})
 		ae.Bytes(bssBeaconIEs, []byte{0, 0})
 		ae.Uint32(bssStatus, bssStatusAssociated)
+		ae.Uint32(bssSeenMsAgo, 1500)
 		ae.Uint64(3, 12345) // NL80211_BSS_TSF: not reported, skipped
 	})
 	unspec := bssMessage(t, func(ae *netlink.AttributeEncoder) {
@@ -54,6 +56,11 @@ func TestParseScan(t *testing.T) {
 		ae.Uint8(bssSignalUnspec, 73)
 		ae.Uint32(bssStatus, 0) // authenticated, not associated
 	})
+	justNow := bssMessage(t, func(ae *netlink.AttributeEncoder) {
+		ae.Bytes(bssBSSID, testBSSID)
+		ae.Uint32(bssSeenMsAgo, 0)
+	})
+	bare := bssMessage(t, func(ae *netlink.AttributeEncoder) { ae.Bytes(bssBSSID, testBSSID) })
 	shortBSSID := bssMessage(t, func(ae *netlink.AttributeEncoder) {
 		ae.Bytes(bssBSSID, testBSSID[:4])
 	})
@@ -92,12 +99,19 @@ func TestParseScan(t *testing.T) {
 				IEs:          []byte{0, 3, 'l', 'a', 'b'},
 				BeaconIEs:    []byte{0, 0},
 				Associated:   true,
+				SeenAgo:      1500 * time.Millisecond,
+				HasSeenAgo:   true,
 			}},
 		},
 		{
 			name: "unspecified signal only",
 			msgs: []genetlink.Message{unspec},
 			want: []BSS{{BSSID: testBSSID, SignalUnspec: 73, HasSignalUnspec: true}},
+		},
+		{
+			name: "heard just now, and age unknown",
+			msgs: []genetlink.Message{justNow, bare},
+			want: []BSS{{BSSID: testBSSID, HasSeenAgo: true}, {BSSID: testBSSID}},
 		},
 		{name: "short BSSID dropped", msgs: []genetlink.Message{shortBSSID}, want: []BSS{}},
 		{name: "message without BSS", msgs: []genetlink.Message{noBSS}, want: []BSS{}},
