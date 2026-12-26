@@ -13,8 +13,9 @@ import (
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
-// flushInstalled writes out what the installer put in place, and changed, copies that a
-// hook of the product changed. The updater flushes each file that it writes itself.
+// flushInstalled writes out what the installer put in place, and all files of changed,
+// copies that a hook of the product worked on: it does not say which of them. The updater
+// flushes each file that it writes itself.
 //
 // sync(2) begins with everything, but may return before that is done, and leaves it in the
 // drive's cache. So what the product needs to start is flushed file by file as well.

@@ -7,9 +7,9 @@ import (
 	"os"
 )
 
-// flushInstalled writes out changed, copies that a hook of the product changed. The rest is
-// on the disk already: Windows Installer writes its files through, and the updater flushes
-// each file that it writes itself.
+// flushInstalled writes out all files of changed, copies that a hook of the product worked
+// on: it does not say which of them. The rest is on the disk already: Windows Installer
+// writes its files through, and the updater flushes each file that it writes itself.
 func (u *Updater) flushInstalled(changed ...string) error {
 	for _, dir := range changed {
 		if err := flushFiles(dir); err != nil {

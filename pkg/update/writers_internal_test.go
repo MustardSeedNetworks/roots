@@ -28,7 +28,7 @@ func TestOnlyAtomicfileWritesTheUpdatersRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	seen, copied := map[string]bool{}, false
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
@@ -42,6 +42,12 @@ func TestOnlyAtomicfileWritesTheUpdatersRecords(t *testing.T) {
 			if !ok {
 				continue
 			}
+			if calls(fn, "copyFile") {
+				copied = true
+				if !calls(fn, "flushTree") {
+					t.Errorf("%s: %s copies files that nothing writes out: call flushTree", entry.Name(), fn.Name.Name)
+				}
+			}
 			ast.Inspect(fn, func(node ast.Node) bool {
 				if creates(node) {
 					seen[fn.Name.Name] = true
@@ -53,11 +59,27 @@ func TestOnlyAtomicfileWritesTheUpdatersRecords(t *testing.T) {
 			})
 		}
 	}
+	if !copied {
+		t.Error("nothing calls copyFile any more")
+	}
 	for name := range allowed {
 		if !seen[name] {
 			t.Errorf("%s creates no file any more: take it off the list", name)
 		}
 	}
+}
+
+// calls reports whether fn calls the function name of this package.
+func calls(fn *ast.FuncDecl, name string) bool {
+	found := false
+	ast.Inspect(fn, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			called, plain := call.Fun.(*ast.Ident)
+			found = found || plain && called.Name == name
+		}
+		return true
+	})
+	return found
 }
 
 // creates reports a call that can create a file.
