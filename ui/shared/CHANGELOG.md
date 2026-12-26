@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.17.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.16.0...ui-shared-v0.17.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui-shared:** ErrorBoundary's labels have no details any more. The error text wraps and needs no name; a product that passes one removes it.
+
+### Features
+
+* **ui-shared:** add the box for a command to run on the host ([#959](https://github.com/MustardSeedNetworks/roots/issues/959)) ([a70e159](https://github.com/MustardSeedNetworks/roots/commit/a70e159649202d930d051ca88d17ebd180172462))
+
+
+### Bug Fixes
+
+* **ui-shared:** show every part whole, and a product that answers late ([#968](https://github.com/MustardSeedNetworks/roots/issues/968)) ([e6fa6b3](https://github.com/MustardSeedNetworks/roots/commit/e6fa6b32006861e7dba07afeed6709df084c2f73))
+
+
+### Tests
+
+* **ui-shared:** compare every component with its picture ([#964](https://github.com/MustardSeedNetworks/roots/issues/964)) ([c71430f](https://github.com/MustardSeedNetworks/roots/commit/c71430fae378f850fe242d7709187c69a292e309))
+
 ## [0.16.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.15.0...ui-shared-v0.16.0) (2026-12-26)
 
 

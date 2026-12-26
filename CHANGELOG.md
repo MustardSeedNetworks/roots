@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.81.0](https://github.com/MustardSeedNetworks/roots/compare/v0.80.0...v0.81.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** StartWindowsTask is gone. Use NewStarter with the product, whose WindowsTask names the scheduled task.
+* **session:** Config.Epoch is func(context.Context, string) (uint64, error). Answer session.ErrUnavailable 503, not 401.
+* **license:** refuse withdrawn keys and start a trial once ([#947](https://github.com/MustardSeedNetworks/roots/issues/947))
+
+### Features
+
+* **securedir:** run tests where only administrators can write ([#963](https://github.com/MustardSeedNetworks/roots/issues/963)) ([4b9a660](https://github.com/MustardSeedNetworks/roots/commit/4b9a6606fe8d4526af0d7d2df07e9fda207083da))
+* **sse:** send event streams that end with the session ([#957](https://github.com/MustardSeedNetworks/roots/issues/957)) ([67a8ec3](https://github.com/MustardSeedNetworks/roots/commit/67a8ec32c8fe8c3dee90732dba1bf9c8ad9bedf4))
+* **update:** say when nothing would start the updater ([#945](https://github.com/MustardSeedNetworks/roots/issues/945)) ([8f7bede](https://github.com/MustardSeedNetworks/roots/commit/8f7bede0b593c5069ecc188788525993ef6a89c3))
+* **wlanapi:** join a network with a profile that is not saved ([#956](https://github.com/MustardSeedNetworks/roots/issues/956)) ([4480d3f](https://github.com/MustardSeedNetworks/roots/commit/4480d3f01f2ab5a113739a1125f5769c7cf4d149))
+
+
+### Bug Fixes
+
+* **license:** refuse withdrawn keys and start a trial once ([#947](https://github.com/MustardSeedNetworks/roots/issues/947)) ([dc7796e](https://github.com/MustardSeedNetworks/roots/commit/dc7796e0db355861fa9104d287eeee78004158d0))
+* **msihelper:** end programs that start after others were ended ([#965](https://github.com/MustardSeedNetworks/roots/issues/965)) ([8073add](https://github.com/MustardSeedNetworks/roots/commit/8073adda728ed64d78dc4a50fd2c0d6a8ac28dce))
+* **session:** keep the session when its account cannot be read ([#949](https://github.com/MustardSeedNetworks/roots/issues/949)) ([c80e9dc](https://github.com/MustardSeedNetworks/roots/commit/c80e9dc33b632db04021cbe4229d8750bee2403c))
+* **update:** keep the copy from before an update undone by hand ([#958](https://github.com/MustardSeedNetworks/roots/issues/958)) ([55faf31](https://github.com/MustardSeedNetworks/roots/commit/55faf310265e14902293d22dbdf36774e99dcf52))
+* **winservice:** stop a service that Windows starts again ([#962](https://github.com/MustardSeedNetworks/roots/issues/962)) ([c31c593](https://github.com/MustardSeedNetworks/roots/commit/c31c593af92cc7c3592d7b4325578fc844adcac6))
+
+
+### Performance Improvements
+
+* **update:** do not wait in tests, and look a privilege up once ([#970](https://github.com/MustardSeedNetworks/roots/issues/970)) ([3b0009f](https://github.com/MustardSeedNetworks/roots/commit/3b0009fafe630a9eeb5d30eeaa06aa1ff88ac7fe))
+
+
+### Tests
+
+* **ui-shared:** compare every component with its picture ([#964](https://github.com/MustardSeedNetworks/roots/issues/964)) ([c71430f](https://github.com/MustardSeedNetworks/roots/commit/c71430fae378f850fe242d7709187c69a292e309))
+
 ## [0.80.0](https://github.com/MustardSeedNetworks/roots/compare/v0.79.0...v0.80.0) (2026-12-26)
 
 
