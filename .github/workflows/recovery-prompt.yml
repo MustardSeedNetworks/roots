@@ -1,0 +1,24 @@
+name: Recovery steps
+on:
+  push:
+    branches: [proof/recovery-prompt]
+permissions:
+  contents: read
+jobs:
+  prompt:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download two releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in v0.33.1 v0.33.2; do
+            gh release download "$tag" -R MustardSeedNetworks/trellis -D "releases/$tag"
+          done
+      - name: Run the steps
+        run: python proof/recovery_prompt.py releases
