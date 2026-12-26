@@ -149,7 +149,8 @@ func (u *Updater) restoreState(
 	}
 	// The release that took the copy may have kept other entries.
 	skip := func(name string) bool {
-		return u.stays(name) || name == undoRoomName || name == noRoomName || name == roomAskedName
+		return u.stays(name) || name == undoRoomName || name == noRoomName ||
+			name == noDataRoomName || name == roomAskedName
 	}
 	if err := copyTree(copied, prepared, skip, u.step); err != nil {
 		return err
@@ -243,7 +244,7 @@ func (u *Updater) unmarkLive() error {
 	}
 	defer data.Close()
 	err = handMarkOver(data)
-	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName} {
+	for _, name := range []string{LiveName, undoRoomName, noRoomName, noDataRoomName, roomAskedName, dataHeldName} {
 		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
 			err = errors.Join(err, gone)
 		}

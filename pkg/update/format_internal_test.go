@@ -57,6 +57,7 @@ var firstForm = map[string]struct {
 		`{"version":"1.1.0","place":"/var/lib","copy":1,"held":2}`,
 	},
 	noRoomName:     {noRoom{Version: "1.1.0", Need: 3}, `{"version":"1.1.0","need":3}`},
+	noDataRoomName: {noRoom{Version: "1.1.0", Need: 3}, `{"version":"1.1.0","need":3}`},
 	roomAskedName:  {roomAsked{Start: "one"}, `{"start":"one"}`},
 	unansweredName: {unanswered{Version: "1.1.0"}, `{"version":"1.1.0"}`},
 	LiveName:       {liveMark{State: "newer"}, `{"state":"newer"}`},
@@ -119,7 +120,7 @@ func wantEveryField(t *testing.T, v reflect.Value) {
 	t.Helper()
 	for i := range v.NumField() {
 		field, value := v.Type().Field(i), v.Field(i)
-		if value.IsZero() {
+		if value.IsZero() && field.Tag.Get("json") != "-" {
 			t.Errorf("%s has nothing in %s", v.Type(), field.Name)
 		}
 		if field.Anonymous {

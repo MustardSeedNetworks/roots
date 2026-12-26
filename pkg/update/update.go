@@ -736,7 +736,7 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		if answer == nil || !cutOff {
 			answer = asked
 		}
-		if _, refused := u.refusal(version); refused {
+		if _, _, refused := u.refusal(version); refused {
 			return fmt.Errorf("health check: %s does not change the data: %w", version, answer)
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)

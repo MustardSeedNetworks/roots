@@ -16,7 +16,14 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Alert } from './Alert.js';
 
-const causes = ['start_limit', 'start_silent', 'cut_short', 'no_room', 'failed'] as const;
+const causes = [
+  'start_limit',
+  'start_silent',
+  'cut_short',
+  'no_room',
+  'no_data_room',
+  'failed',
+] as const;
 
 export type UndoneUpdateCause = (typeof causes)[number];
 
@@ -38,7 +45,7 @@ export interface UndoneUpdateNoticeLabels {
   causes: Record<UndoneUpdateCause, string>;
   /** Held without a date: what ends the hold. */
   waitsForNewer: string;
-  /** Held for want of room on the disk: how much has to be free (`room`). */
+  /** Held for want of room: how much has to be free (`room`), and for `no_data_room` where. */
   waitsForRoom: string;
   /** Held until a date: what ends the hold. */
   waitsUntil: string;
@@ -72,7 +79,9 @@ function nextStep(
   if (mode === 'check') return labels.onRequestOnly;
   if (!held) return labels.triedAgain;
   if (until) return labels.waitsUntil;
-  return cause === 'no_room' ? labels.waitsForRoom : labels.waitsForNewer;
+  return cause === 'no_room' || cause === 'no_data_room'
+    ? labels.waitsForRoom
+    : labels.waitsForNewer;
 }
 
 interface ServiceLogProps extends Pick<UndoneUpdateNoticeProps, 'renderLogError'> {

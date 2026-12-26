@@ -140,7 +140,7 @@ func (u *Updater) notKept(dir string, err error) error {
 		return err
 	}
 	need, sizeErr := u.roomToUndo(dir)
-	free, freeErr := u.free(need)
+	free, freeErr := u.free(u.place, need)
 	if sizeErr != nil || freeErr != nil {
 		return err
 	}

@@ -86,6 +86,23 @@ func TestARefusalCountsOnlyWhatBecomesFree(t *testing.T) {
 	}
 }
 
+// An earlier start of the same release may have left the other one.
+func TestOnlyTheLastRefusalStands(t *testing.T) {
+	for _, onData := range []bool{false, true} {
+		dataDir := t.TempDir()
+		for i, about := range []bool{!onData, onData} {
+			if err := RefuseForRoom(dataDir, "v0.29.0", &NoRoomError{Need: uint64(i+1) << 20, onData: about}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		u := &Updater{DataDir: dataDir}
+		said, got, refused := u.refusal("0.29.0")
+		if !refused || got != onData || said.Need != 2<<20 {
+			t.Errorf("refusal = %+v, about the data's disk: %v, refused: %v; want the last one, %v", said, got, refused, onData)
+		}
+	}
+}
+
 func TestADamagedCopyIsNotTheSame(t *testing.T) {
 	want, got := t.TempDir(), filepath.Join(t.TempDir(), "copy")
 	for name, body := range map[string]string{"db": "0123456789", "kept": "old"} {
@@ -134,7 +151,7 @@ func TestMoreRoomThanThereIsIsNotHeld(t *testing.T) {
 	TakeRealRoom(t)
 	place := t.TempDir()
 	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
-	free, err := u.free(1)
+	free, err := u.free(u.place, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

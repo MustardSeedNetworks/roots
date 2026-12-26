@@ -23,6 +23,9 @@ const (
 	// CauseNoRoom is one that refused to change the data, because undoing that would
 	// not have fitted on the disk.
 	CauseNoRoom Cause = "no_room"
+	// CauseNoDataRoom is one that refused because the data are on a disk of their own, and
+	// that has no room for the change.
+	CauseNoDataRoom Cause = "no_data_room"
 	// CauseInUse is one that changed no data, because another copy of the product was
 	// running, which somebody started by hand. It holds no release back.
 	CauseInUse Cause = "in_use"
@@ -33,7 +36,7 @@ const (
 // Causes are all of them, so that a product's test can hold what it documents and
 // shows against the list.
 func Causes() []Cause {
-	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseInUse, CauseFailed}
+	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseNoDataRoom, CauseInUse, CauseFailed}
 }
 
 // UnmarshalText takes a cause that only another release knows for [CauseFailed].
@@ -71,7 +74,10 @@ func causeOf(err error) Cause {
 	if undone, ok := errors.AsType[*undoneError](err); ok {
 		return undone.cause
 	}
-	if _, ok := errors.AsType[*NoRoomError](err); ok {
+	if refused, ok := errors.AsType[*NoRoomError](err); ok {
+		if refused.onData {
+			return CauseNoDataRoom
+		}
 		return CauseNoRoom
 	}
 	switch {

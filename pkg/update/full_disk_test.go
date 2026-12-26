@@ -105,6 +105,86 @@ func TestAFullDiskOfItsOwnDoesNotBarTheWayBack(t *testing.T) {
 	}
 }
 
+// The disk of the data can be too full for what the new release makes of it, while the
+// updater's has room. That is no fault of the release: it waits for that disk.
+func TestAFullDiskOfTheDataIsWaitedFor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the updater's folder is beside the data, on the same volume")
+	}
+	update.TakeRealRoom(t)
+	disk := smallDisk(t)
+	f := newFixture(t, "0.28.0", "v0.29.0")
+	if err := os.CopyFS(disk, os.DirFS(f.dataDir)); err != nil {
+		t.Fatal(err)
+	}
+	f.dataDir, f.method.dataDir, f.updater.DataDir = disk, disk, disk
+	ownPlace(t, disk)
+	// The updater's own records are nothing beside it.
+	writeFile(t, filepath.Join(disk, "data"), strings.Repeat("x", 1<<20))
+	const taken, grows = 200 << 20, 100 << 20 // together with what is kept free, more than the disk has
+	filler := filepath.Join(disk, "filler")
+	f.updater.Product.KeepOnRollback = []string{"filler"}
+	if err := os.WriteFile(filler, make([]byte, taken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enough := false
+	f.healthy = func(version string) bool {
+		if version != "0.29.0" {
+			return true
+		}
+		update.NextStart()
+		checkErr := f.updater.Product.CheckUndoRoom(disk, version, grows)
+		refused, ok := errors.AsType[*update.NoRoomError](checkErr)
+		if ok == enough || !ok && checkErr != nil {
+			t.Errorf("CheckUndoRoom = %v, room: %v", checkErr, enough)
+		}
+		if ok {
+			if err := update.RefuseForRoom(disk, version, refused); err != nil {
+				t.Error(err)
+			}
+			// An earlier release takes that file for a refusal about the other disk.
+			if _, err := os.Lstat(filepath.Join(disk, "update-no-room.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the refusal is where an earlier release reads it: %v", err)
+			}
+		}
+		return !ok
+	}
+	_, err := f.updater.Run(t.Context())
+	if !errors.Is(err, update.ErrRolledBack) || !strings.Contains(err.Error(), disk+" has ") || !strings.Contains(err.Error(), "MB more") {
+		t.Fatalf("Run = %v, want the old release back, the disk and what to free", err)
+	}
+	shown := wantUndone(t, f, "0.28.0", "0.29.0")
+	if shown.Cause != update.CauseNoDataRoom || !shown.Until.IsZero() || shown.Room <= grows || shown.RoomPlace != disk {
+		t.Errorf("shown %+v, want a wait for %s", shown, disk)
+	}
+	f.method.calls = nil
+	for range 2 {
+		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || !strings.Contains(err.Error(), disk+" has ") {
+			t.Fatalf("Run = %v, want ErrHeld and the disk", err)
+		}
+	}
+	if len(f.method.calls) != 0 {
+		t.Errorf("without room the service was touched: %v", f.method.calls)
+	}
+	if err = errors.Join(os.Remove(filler), update.WriteOutDeleted(disk)); err != nil {
+		t.Fatal(err)
+	}
+	// Enough for the data as it was, and not for twice as much of it.
+	update.SetFreeSpace(f.updater, shown.Room+grows/2)
+	more := filepath.Join(disk, "more")
+	writeFile(t, more, strings.Repeat("x", 1<<20))
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Fatalf("with more data, Run = %v, want ErrHeld", err)
+	}
+	if err = os.Remove(more); err != nil {
+		t.Fatal(err)
+	}
+	enough = true
+	if got, runErr := f.updater.Run(t.Context()); runErr != nil || got != "0.29.0" {
+		t.Errorf("with room, Run = %q, %v; want 0.29.0", got, runErr)
+	}
+}
+
 // A release that refuses may have used up what is held beside the data, and the disk fills to
 // the last byte after that. The word that nothing is held any more must not be in the way,
 // whichever way the update ends.

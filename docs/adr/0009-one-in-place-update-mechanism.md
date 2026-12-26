@@ -109,6 +109,18 @@ names the package installed by hand as the way past a wrong figure. A rollback a
 its copies only, without the 384 MB: a full disk must not bar the way back. Once there is
 room and it is tried again, any other failure holds it by the rules above.
 
+The data can be on a disk of its own, and too little room there made the new release fail
+with a full disk and be held for 7 days (until 2026-12-26). `CheckUndoRoom` now asks for
+that disk as well: for what the release makes of the data, and the 256 MB beside it. On one
+disk the first figure covers this one. The refusal has a file of its own
+(`update-no-data-room.json`): the updater of an earlier release would take it for one about
+the other disk, find room there and stop the service every night. It does not see that file,
+and holds the update for 7 days as before. The updater takes the path from its own settings,
+not from the service, and waits for room on that disk. The cause is `no_data_room`, which
+earlier releases read as `failed`, and `UndoneUpdate.RoomPlace` names the directory. A disk
+that cannot be measured is no refusal for room, but as for the updater's own disk, the
+change is not made then either.
+
 Only the first start of the new release can refuse. A package or the updater may start one
 that has failed again, and that start can find the disk full because of the first. So the
 first that asks leaves a mark with its version (`update-room-asked.json`), which is on the
@@ -225,7 +237,7 @@ A disk too slow, or a step that waits for something on the machine, can end as
 
 The UI reads a copy in the data directory (`LoadUndoneUpdate`): which release, when and
 why, whether it is held now (`UndoneUpdate.Held`) and until when (`Until`, empty if it
-waits for a newer release, or for room: then the cause is `no_room` and `Room` says how
+waits for a newer release, or for room: then the cause is `no_room` or `no_data_room` and `Room` says how
 much). Apart from that, a product goes by those two and does not work them out from the
 cause. An automatic run that skips a held release writes that copy again and logs a
 warning.
@@ -247,7 +259,7 @@ data and twice `StartLimit`, or no limit at all.
 The record goes when the release it names, or a later one, is installed, also by hand.
 
 `Status.Cause` and `UndoneUpdate.Cause` say why from a closed list: `start_limit`,
-`start_silent`, `cut_short`, `no_room`, `in_use`, and `failed` for the rest and for a value
+`start_silent`, `cut_short`, `no_room`, `no_data_room`, `in_use`, and `failed` for the rest and for a value
 that only another release knows. Only a status says `in_use`: another copy of the product,
 started by hand, had the data, and `Status.Process` is its process. That holds no release
 back, so the next automatic run tries the same one. A status can say `cut_short` after one cut, which holds nothing. A
