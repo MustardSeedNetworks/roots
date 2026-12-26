@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.15.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.14.1...ui-shared-v0.15.0) (2026-12-25)
+
+
+### Features
+
+* **ui-shared:** add a check for class names the CSS does not define ([#869](https://github.com/MustardSeedNetworks/roots/issues/869)) ([0f02250](https://github.com/MustardSeedNetworks/roots/commit/0f022507e18d6213af5458c9e507f0a9127f438a))
+* **ui-shared:** add the rail and phone menu all four products use ([#865](https://github.com/MustardSeedNetworks/roots/issues/865)) ([67e423a](https://github.com/MustardSeedNetworks/roots/commit/67e423a81e79a992661ac6f121e9092fb2301e62))
+* **ui-shared:** show which update was undone and why ([#847](https://github.com/MustardSeedNetworks/roots/issues/847)) ([f26b726](https://github.com/MustardSeedNetworks/roots/commit/f26b72631cacfe4ced7fd20120e816d0b6ba2590))
+
+
+### Bug Fixes
+
+* **ui-shared:** keep the rail's footer buttons 40px square ([#872](https://github.com/MustardSeedNetworks/roots/issues/872)) ([ce774c8](https://github.com/MustardSeedNetworks/roots/commit/ce774c80d5d0f223ccf48581db714463d11ac5f2))
+* **ui-shared:** leave Escape alone when a tooltip has no text ([#867](https://github.com/MustardSeedNetworks/roots/issues/867)) ([3d17e3f](https://github.com/MustardSeedNetworks/roots/commit/3d17e3f47aec2f8f44881895540ac6f0be524741))
+
+
+### Tests
+
+* **ui:** give waits and tests the longer limits of the products ([#860](https://github.com/MustardSeedNetworks/roots/issues/860)) ([e4eb668](https://github.com/MustardSeedNetworks/roots/commit/e4eb6680074ae0949f2a797408027381f6f5c75b))
+
 ## [0.14.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.14.0...ui-shared-v0.14.1) (2026-12-24)
 
 

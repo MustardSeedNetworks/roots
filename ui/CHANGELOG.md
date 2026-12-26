@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.26.0...auth-ui-v0.26.1) (2026-12-25)
+
+
+### Tests
+
+* **ui:** give waits and tests the longer limits of the products ([#860](https://github.com/MustardSeedNetworks/roots/issues/860)) ([e4eb668](https://github.com/MustardSeedNetworks/roots/commit/e4eb6680074ae0949f2a797408027381f6f5c75b))
+
 ## [0.26.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.25.0...auth-ui-v0.26.0) (2026-12-23)
 
 

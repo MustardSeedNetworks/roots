@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.79.0](https://github.com/MustardSeedNetworks/roots/compare/v0.78.0...v0.79.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** update.Method has a new function, Down, which test doubles of the whole interface need.
+* **update:** update.Detect takes the running release.
+* **securedir:** CreateFile and ReplaceFile take serviceDirs, and setupcode.CLI.RestoreAccess is replaced by Repairs.
+* **license:** every fingerprint changes, so a license or a trial saved by an earlier release cannot be opened; activate the license key again. A host without a machine identity is an error. DeviceFingerprint keeps only Platform and Hash.
+* **update:** work on the service's own certificate and data directory ([#840](https://github.com/MustardSeedNetworks/roots/issues/840))
+
+### Features
+
+* **securedir:** write and repair archives in a service's own folder ([#858](https://github.com/MustardSeedNetworks/roots/issues/858)) ([c0ac9ec](https://github.com/MustardSeedNetworks/roots/commit/c0ac9ec2afb97b8589e5c10298b53c9ac85e3d75))
+* **update:** follow a service that an installer started ([#874](https://github.com/MustardSeedNetworks/roots/issues/874)) ([36d3b86](https://github.com/MustardSeedNetworks/roots/commit/36d3b8667de0205bfb324f8cac82a8455f9c08a2))
+* **update:** say when the previous release is being put back ([#842](https://github.com/MustardSeedNetworks/roots/issues/842)) ([a42a558](https://github.com/MustardSeedNetworks/roots/commit/a42a5585eeb9baee62a104a833ff6e1a35d2c0ee))
+* **update:** work on the service's own certificate and data directory ([#840](https://github.com/MustardSeedNetworks/roots/issues/840)) ([9f70d41](https://github.com/MustardSeedNetworks/roots/commit/9f70d41508d6b94b7e288054729a63e692f0fe7c))
+
+
+### Bug Fixes
+
+* **hostservice:** keep hand starts out of a service's folders ([#856](https://github.com/MustardSeedNetworks/roots/issues/856)) ([0c5836f](https://github.com/MustardSeedNetworks/roots/commit/0c5836fe63a2fe1393479336bb9b45c46524c951))
+* **instance:** let a service start while an update asks for it ([9652463](https://github.com/MustardSeedNetworks/roots/commit/96524636aa7017502d3733182f79f8b7195513e6))
+* **instance:** try for a second before saying that the service is already running, so such a command answers a second later ([9652463](https://github.com/MustardSeedNetworks/roots/commit/96524636aa7017502d3733182f79f8b7195513e6))
+* **license:** bind a license to the machine identity alone ([#849](https://github.com/MustardSeedNetworks/roots/issues/849)) ([b9aa733](https://github.com/MustardSeedNetworks/roots/commit/b9aa733b5deb180b5f712df5107ff1ba22138c85))
+* **update:** find a windows service's settings again after a cut ([#845](https://github.com/MustardSeedNetworks/roots/issues/845)) ([28df91e](https://github.com/MustardSeedNetworks/roots/commit/28df91e53f3d2612c9a361f398cda6e538f6eeaa))
+* **update:** put the program back after an update that was cut off ([#852](https://github.com/MustardSeedNetworks/roots/issues/852)) ([a1fbef4](https://github.com/MustardSeedNetworks/roots/commit/a1fbef4e2d660c17961da4dccd1b3e9fa2a9ca40))
+* **update:** remove the entry that a cut-off removal leaves in Windows ([#854](https://github.com/MustardSeedNetworks/roots/issues/854)) ([a408870](https://github.com/MustardSeedNetworks/roots/commit/a408870e627540df2e85834e27472bf2e8f23995))
+* **update:** remove the folder of an update that was cut off before it began ([#848](https://github.com/MustardSeedNetworks/roots/issues/848)) ([89b97ee](https://github.com/MustardSeedNetworks/roots/commit/89b97eee35e53055160642854650ea52818c1b7b))
+* **update:** tell the install method which release runs ([#877](https://github.com/MustardSeedNetworks/roots/issues/877)) ([ef17c4d](https://github.com/MustardSeedNetworks/roots/commit/ef17c4d1131cfa62c7e297568287fa3f7a24abf4))
+* **update:** update while the service is stopped ([#879](https://github.com/MustardSeedNetworks/roots/issues/879)) ([29fdafd](https://github.com/MustardSeedNetworks/roots/commit/29fdafdae63bb54cea8889d36621bf6b0d1125fd))
+* **winservice:** name the repair in the entry about a refused start ([#861](https://github.com/MustardSeedNetworks/roots/issues/861)) ([f58f74e](https://github.com/MustardSeedNetworks/roots/commit/f58f74e5c462cc2f18642f0745420c0521394a59))
+
+
+### Tests
+
+* **ui:** give waits and tests the longer limits of the products ([#860](https://github.com/MustardSeedNetworks/roots/issues/860)) ([e4eb668](https://github.com/MustardSeedNetworks/roots/commit/e4eb6680074ae0949f2a797408027381f6f5c75b))
+
+
+### Continuous Integration
+
+* pull the hosts of the update test by digest ([#853](https://github.com/MustardSeedNetworks/roots/issues/853)) ([5485d56](https://github.com/MustardSeedNetworks/roots/commit/5485d56af3f859b805c8789014abddc48641b75e))
+* run the Windows tests with the temp folder on the fast disk ([#826](https://github.com/MustardSeedNetworks/roots/issues/826)) ([69f65d3](https://github.com/MustardSeedNetworks/roots/commit/69f65d32a21d1ae1757393e2c794ed36970dc0f1))
+* take the signed-in users' right off the Windows test disk ([#851](https://github.com/MustardSeedNetworks/roots/issues/851)) ([9a71273](https://github.com/MustardSeedNetworks/roots/commit/9a712732600a261ee1e9ea43b8d8b982fdf3f385))
+* **update:** share the cut-off test out over three machines ([#864](https://github.com/MustardSeedNetworks/roots/issues/864)) ([0f16894](https://github.com/MustardSeedNetworks/roots/commit/0f16894c6ae8d8f7bb48b3c012c4a7e1c9a4893b))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.40.0 ([#862](https://github.com/MustardSeedNetworks/roots/issues/862)) ([2754982](https://github.com/MustardSeedNetworks/roots/commit/27549821d376e814bd5330e1195c0552e5cb5bf4))
+
 ## [0.78.0](https://github.com/MustardSeedNetworks/roots/compare/v0.77.0...v0.78.0) (2026-12-24)
 
 
