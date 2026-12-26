@@ -3,6 +3,7 @@
 package winservice
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,6 +57,17 @@ func TestValidate(t *testing.T) {
 				t.Fatalf("validate() = %v, want an error containing %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestNeedsOperatorKeepsTheError(t *testing.T) {
+	t.Parallel()
+	if err := NeedsOperator(nil); err != nil {
+		t.Errorf("NeedsOperator(nil) = %v", err)
+	}
+	cause := errors.New("a later version changed the data")
+	if err := NeedsOperator(cause); !errors.Is(err, cause) || err.Error() != cause.Error() {
+		t.Errorf("NeedsOperator() = %v, want %v as it is", err, cause)
 	}
 }
 

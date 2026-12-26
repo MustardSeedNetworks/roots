@@ -58,6 +58,24 @@ const (
 	StartManual
 )
 
+// needsOperator marks the end of a service that starting it again cannot change.
+type needsOperator struct{ error }
+
+func (e needsOperator) Unwrap() error { return e.error }
+
+// NeedsOperator marks err as one that comes back at every start until somebody
+// does something, such as data of a later version or a folder that others can
+// write to. A service that ends with it in [Service.Run] stays stopped, whatever
+// its [Recovery], and the reason is in the event log once. Leave out what can pass
+// by itself, such as a locked database, a port in use or a disk that is not there
+// yet. It is what exit status 78 with RestartPreventExitStatus is under systemd.
+func NeedsOperator(err error) error {
+	if err == nil {
+		return nil
+	}
+	return needsOperator{err}
+}
+
 // Recovery is what the SCM does when the service fails: its process dies, or
 // it stops with a failure exit code. The zero value configures no recovery.
 type Recovery struct {

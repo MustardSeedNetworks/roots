@@ -231,7 +231,10 @@ func (s Service) waitGone(timeout time.Duration) error {
 //
 // If that function returns before a stop was requested, the service stops
 // with a failure exit code, which is what lets [Recovery] restart it, and its
-// error is kept for [Service.StopReason]. The next start that succeeds drops it.
+// error is kept for [Service.StopReason]. The next start that succeeds drops it. An
+// error marked with [NeedsOperator], from prepare or from that function, is in the
+// event log as well, and the service stops without a failure code: the SCM would
+// start it again otherwise.
 func (s Service) Run(prepare func() (run func(context.Context) error, err error)) error {
 	inService, err := svc.IsWindowsService()
 	if err != nil {
@@ -242,21 +245,39 @@ func (s Service) Run(prepare func() (run func(context.Context) error, err error)
 	}
 	return svc.Run(s.Name, handler{
 		prepare: prepare, refused: s.reportRefusal, started: s.forgetStopReason, ended: s.keepEnd,
+		asked: s.forgetStopReason,
 	})
 }
 
+func staysStopped(err error) bool {
+	_, ok := errors.AsType[needsOperator](err)
+	return ok
+}
+
+// failure is what Execute returns for a service that ended with err. The SCM
+// recovers one that stopped with another code than 0.
+func failure(err error) (serviceSpecific bool, code uint32) {
+	if staysStopped(err) {
+		return false, 0
+	}
+	return true, failureCode
+}
+
 func (s Service) reportRefusal(cause error) {
-	message := "refused to start: " + redact.Cause(cause.Error())
-	// Advice holds paths only, and the redactor can take the digits in a name for a
-	// card number, which would give a wrong command.
-	advice := securedir.RepairAdvice(cause)
-	keepErr := s.keepStopReason(message, advice)
-	if advice != "" {
-		message += "\n" + advice
+	s.reportEvent(s.keepStopReason("refused to start", cause))
+}
+
+func (s Service) keepEnd(cause error) {
+	if cause == nil {
+		cause = errors.New("it gave no reason")
 	}
-	if keepErr != nil {
-		message += "\nThe commands of the service cannot show this: " + keepErr.Error()
+	message := s.keepStopReason("stopped by itself", cause)
+	if staysStopped(cause) {
+		s.reportEvent(message)
 	}
+}
+
+func (s Service) reportEvent(message string) {
 	log, err := eventlog.Open(s.Name)
 	if err != nil {
 		return
@@ -265,25 +286,30 @@ func (s Service) reportRefusal(cause error) {
 	_ = log.Error(1, s.Name+" "+message)
 }
 
-func (s Service) keepEnd(cause error) {
-	if cause == nil {
-		cause = errors.New("it gave no reason")
+// keepStopReason keeps how and why the service ended, and returns the text for the
+// event log. It and forgetStopReason only log what goes wrong: the service must start
+// and stop without them. The event says it too, since a refusal can come before the
+// product has a log.
+func (s Service) keepStopReason(how string, cause error) string {
+	if staysStopped(cause) {
+		how += ", and stays stopped"
 	}
-	_ = s.keepStopReason("stopped by itself: "+redact.Cause(cause.Error()), "")
-}
-
-// keepStopReason and forgetStopReason only log what goes wrong: the service must
-// start and stop without them. The error is for the event log, since a refusal can
-// come before the product has a log.
-func (s Service) keepStopReason(cause, advice string) error {
-	reason := stopreason.Reason{At: time.Now(), Code: failureCode, Text: stopreason.Text(cause, advice)}
-	err := stopreason.Store(s.Name, reason)
+	message := how + ": " + redact.Cause(cause.Error())
+	// Advice holds paths only, and the redactor can take the digits in a name for a
+	// card number, which would give a wrong command.
+	advice := securedir.RepairAdvice(cause)
+	_, code := failure(cause)
+	err := stopreason.Store(s.Name, stopreason.Reason{At: time.Now(), Code: code, Text: stopreason.Text(message, advice)})
+	if advice != "" {
+		message += "\n" + advice
+	}
 	if err != nil {
 		// An older one must not pass for this stop's.
 		err = errors.Join(err, stopreason.Clear(s.Name))
 		slog.Warn("the reason of the stop could not be kept", "error", err)
+		message += "\nThe commands of the service cannot show this: " + err.Error()
 	}
-	return err
+	return message
 }
 
 func (s Service) forgetStopReason() {
@@ -470,9 +496,10 @@ func waitForState(query func() (svc.Status, error), want State, timeout time.Dur
 type handler struct {
 	prepare func() (func(context.Context) error, error)
 	// refused gets why prepare failed, and ended what run returned with before a
-	// stop was asked for. started is called in between, when prepare succeeded.
+	// stop was asked for. started is called in between, when prepare succeeded, and
+	// asked instead of ended after a stop that was asked for.
 	refused, ended func(error)
-	started        func()
+	started, asked func()
 }
 
 // Execute implements svc.Handler.
@@ -483,7 +510,7 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 	run, err := h.prepare()
 	if err != nil {
 		h.refused(err)
-		return true, failureCode
+		return failure(err)
 	}
 
 	h.started()
@@ -496,11 +523,10 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 	for {
 		select {
 		case err = <-done:
-			// Nothing asked it to stop, so it failed; the failure code is what
-			// the recovery actions act on.
+			// Nothing asked it to stop, so it failed.
 			slog.Error("service run function returned before a stop was requested", "error", err)
 			h.ended(err)
-			return true, failureCode
+			return failure(err)
 		case req := <-requests:
 			switch req.Cmd {
 			case svc.Interrogate:
@@ -509,6 +535,7 @@ func (h handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status c
 				status <- svc.Status{State: svc.StopPending, WaitHint: uint32(StateTimeout / time.Millisecond)}
 				cancel()
 				awaitShutdown(done)
+				h.asked()
 				// An operator's stop is a clean stop even if shutdown went
 				// badly, so recovery never restarts what was asked to stop.
 				return false, 0
