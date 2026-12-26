@@ -13,12 +13,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -44,6 +47,13 @@ type ActivationState struct {
 	TrialStartedAt  time.Time `json:"trialStartedAt,omitzero"`
 	IsTrialMode     bool      `json:"isTrialMode"`
 	Features        []string  `json:"features"`
+}
+
+// stateFormat is how this release writes an [ActivationState]. The file lies outside the
+// data directory, so an earlier release meets it as a later one wrote it. The number is
+// inside the seal: another way to seal the state needs another file name.
+func (m *Manager) stateFormat() fileformat.Format {
+	return fileformat.Format{Product: m.policy.ProductName, Number: 1, FirstUnnumbered: true}
 }
 
 // removedRecord is in the state file where a license or a trial was removed. It is
@@ -82,7 +92,8 @@ const (
 	// StatusMissing means there is no license: no state file exists, or only the
 	// record that one was removed.
 	StatusMissing
-	// StatusUnreadable means a state file exists but could not be read.
+	// StatusUnreadable means a state file exists but could not be read, or was
+	// written by a later version ([fileformat.ErrNewer]).
 	StatusUnreadable
 	// StatusMalformed means the bytes were read but did not decrypt or parse.
 	StatusMalformed
@@ -406,7 +417,8 @@ func (m *Manager) StartTrial() *ActivationResult {
 	}
 }
 
-// Activate attempts to activate a license key.
+// Activate attempts to activate a license key. A state that is not usable stays
+// beside the new one, see [LoadStatus.Usable].
 func (m *Manager) Activate(licenseKey string) *ActivationResult {
 	info := m.verifier.Validate(licenseKey)
 	if !info.Valid {
@@ -434,7 +446,11 @@ func (m *Manager) Activate(licenseKey string) *ActivationResult {
 		Features:        info.Features,
 	}
 
-	if saveErr := m.saveState(state); saveErr != nil {
+	save := m.saveState
+	if !m.loadStatus.Usable() {
+		save = m.replaceUnusable
+	}
+	if saveErr := save(state); saveErr != nil {
 		return &ActivationResult{
 			Success: false,
 			Message: fmt.Sprintf("Failed to save activation: %v", saveErr),
@@ -556,8 +572,12 @@ func (m *Manager) loadState() (LoadStatus, error) {
 	}
 
 	state := &ActivationState{}
-	if unmarshalErr := json.Unmarshal(decrypted, state); unmarshalErr != nil {
-		return StatusMalformed, fmt.Errorf("failed to parse license: %w", unmarshalErr)
+	if decodeErr := m.stateFormat().Decode(decrypted, state); decodeErr != nil {
+		status := StatusMalformed
+		if errors.Is(decodeErr, fileformat.ErrNewer) {
+			status = StatusUnreadable
+		}
+		return status, fmt.Errorf("license file %s: %w", licensePath, decodeErr)
 	}
 
 	m.state = state
@@ -612,6 +632,39 @@ func stripGrant(state *ActivationState, reason error) (LoadStatus, error) {
 	state.Tier = tierInvalid
 	state.Features = nil
 	return StatusUnverified, fmt.Errorf("license state is not backed by a valid license: %w", reason)
+}
+
+// replaceUnusable saves state and keeps the file that could not be used beside it: it
+// may hold a license that another version can read. The old file is renamed, because the
+// account of the service may not be allowed to read it. A power cut before the new one is there
+// leaves a device without a license, and the key is entered once more.
+func (m *Manager) replaceUnusable(state *ActivationState) error {
+	if _, err := securedir.Canonical(m.configDir, m.trust); err != nil {
+		return err
+	}
+	root, err := opendir.Open(m.configDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m.saveState(state)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	name := m.policy.LicenseFileName
+	kept, err := fileformat.SetAside(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m.saveState(state)
+	}
+	if err != nil {
+		return fmt.Errorf("the old license file cannot be kept, so nothing was changed: %w", err)
+	}
+	if err = m.saveState(state); err != nil {
+		return errors.Join(err, root.Rename(kept, name))
+	}
+	slog.Default().Warn("the old license could not be used and stays beside the new one",
+		"event", "license.kept", "file", filepath.Join(m.configDir, kept))
+	return nil
 }
 
 func (m *Manager) saveState(state *ActivationState) error {
