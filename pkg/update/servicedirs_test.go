@@ -5,8 +5,11 @@ package update_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/release"
@@ -90,9 +93,11 @@ func TestAFailedServiceDirCheckDownloadsNothing(t *testing.T) {
 	for name, tt := range map[string]struct {
 		err     error
 		refused bool
+		says    string
 	}{
-		"refused":   {securedir.ErrUntrustedOwner, true},
-		"unchecked": {errors.New("the disk does not answer"), false},
+		"refused":   {err: securedir.ErrUntrustedOwner, refused: true},
+		"a link":    {err: securedir.ErrReparsePoint, refused: true, says: "or remove the link"},
+		"unchecked": {err: errors.New("the disk does not answer")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -101,11 +106,51 @@ func TestAFailedServiceDirCheckDownloadsNothing(t *testing.T) {
 			f.updater.Verifier = countingFetcher{fetched: &fetched}
 			update.SetVerifyDir(f.updater, func(string) error { return tt.err })
 			_, err := f.updater.Run(t.Context())
-			if !errors.Is(err, tt.err) || errors.Is(err, update.ErrServiceDir) != tt.refused {
-				t.Fatalf("Run = %v; want a refusal: %t", err, tt.refused)
+			if !errors.Is(err, tt.err) || errors.Is(err, update.ErrServiceDir) != tt.refused || !strings.Contains(err.Error(), tt.says) {
+				t.Fatalf("Run = %v; want a refusal: %t, that says %q", err, tt.refused, tt.says)
 			}
 			if fetched > 0 || len(f.method.calls) > 0 {
 				t.Fatalf("%d downloads, service calls %v", fetched, f.method.calls)
+			}
+		})
+	}
+}
+
+// Without a service nothing else looks at the data before an update on Windows,
+// which cannot go back to data with a link in it.
+func TestALinkInTheDataIsNamed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kept    []string
+		refused bool
+	}{
+		"in the data":                {refused: true},
+		"in what stays in its place": {kept: []string{"certs"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			f.updater.Product.KeepOnRollback = tc.kept
+			if err := os.RemoveAll(filepath.Join(f.dataDir, "current.db")); err != nil { // the fixture's own link
+				t.Fatal(err)
+			}
+			link := filepath.Join(f.dataDir, "certs", "server.crt")
+			if err := errors.Join(update.CheckNoLinks(f.updater), os.Mkdir(filepath.Dir(link), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(t.TempDir(), "server.crt"), link); err != nil {
+				t.Skipf("no links here: %v", err)
+			}
+			err := update.CheckNoLinks(f.updater)
+			if errors.Is(err, update.ErrLinkInData) != tc.refused || tc.refused && !strings.Contains(err.Error(), link) {
+				t.Fatalf("got %v, want the link named: %t", err, tc.refused)
+			}
+			if runtime.GOOS != "windows" {
+				return
+			}
+			if _, err = f.updater.Run(t.Context()); errors.Is(err, update.ErrLinkInData) != tc.refused {
+				t.Errorf("Run = %v, want a refusal: %t", err, tc.refused)
+			}
+			if tc.refused && len(f.method.calls) > 0 {
+				t.Errorf("the refusal did %v", f.method.calls)
 			}
 		})
 	}

@@ -130,3 +130,6 @@ func SetUpdater(c *CLI, u *Updater) {
 
 // TakeSame is takeSame.
 var TakeSame = takeSame
+
+// CheckNoLinks is what refuses a link where there is no Windows service.
+func CheckNoLinks(u *Updater) error { return u.checkNoLinks() }
