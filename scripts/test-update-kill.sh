@@ -309,16 +309,18 @@ settle() { run /usr/bin/widget update >"$work/settle.log" 2>&1; }
 said() { grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater did not say: $1"; }; }
 said_not() { ! grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater said: $1"; }; }
 
-# free_what_is_asked frees the megabytes that the updater named and no more. The program
-# that ran the update takes room until it ends, so the disk is filled again first.
-free_what_is_asked() {
-	local mb
-	mb=$(grep -oE 'free at least [0-9]+ MB more' "$work/settle.log" | grep -oE '[0-9]+' | head -1)
+# make_the_room_named leaves free what the updater saw and what it asked for on top, and no
+# more. The disk is filled first: the program that ran the update takes room until it ends,
+# and what a cut or a stopped program gives back would hide a number that is too small.
+make_the_room_named() {
+	local named mb
+	named=$(grep -oE '[^ ]+ has [0-9]+ MB free and this needs [0-9]+ MB there.*free at least [0-9]+ MB more' "$work/settle.log" | head -1)
+	mb=$(sed -nE 's/.* this needs ([0-9]+) MB there.*/\1/p' <<<"$named")
 	[[ -n $mb ]] || { cat "$work/settle.log" >&2 && fail "the updater did not say how much room it needs"; }
 	run bash -c "$fill_disk" || fail "the disk could not be filled again"
 	run bash -c "file=\$(ls -S /var/full/* | head -1); [ \$(stat -c %s \$file) -ge \$(($mb << 20)) ] && truncate -s -${mb}M \$file && sync" ||
 		fail "$mb MB could not be freed"
-	echo "freed the $mb MB that it asked for"
+	echo "$named; now $mb MB are free"
 }
 
 saved_somewhere() {
@@ -370,7 +372,7 @@ cut_when_answered() {
 		said "the data is not replaced, because no copy of it could be made"
 		[[ $(serving) == 5.0.0 ]] || fail "5.0.0 does not serve any more"
 		[[ $(run cat /var/lib/widget/saved) == 5.0.0 ]] || fail "what 5.0.0 saved is gone"
-		free_what_is_asked
+		make_the_room_named
 	fi
 	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
 	undone "$answered" "$undoing"
@@ -394,7 +396,7 @@ undone_when_there_is_room() {
 	said "the data is not replaced, because no copy of it could be made"
 	said "The undoing waits for that room"
 	[[ $(serving) == "$target" ]] || fail "$target does not serve any more"
-	free_what_is_asked
+	make_the_room_named
 	latest v1.0.0
 	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
 	undone answered
