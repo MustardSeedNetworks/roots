@@ -8,3 +8,8 @@ it('limits a screenshot by pixels, below one changed digit, whatever the page si
   expect(match?.maxDiffPixelRatio).toBeUndefined();
   expect(match?.maxDiffPixels).toBeLessThan(32);
 });
+
+it('counts a pixel whose colour moved a little, which Playwright alone lets pass', () => {
+  expect(SCREENSHOT_MATCH.threshold).toBeGreaterThan(0);
+  expect(SCREENSHOT_MATCH.threshold).toBeLessThanOrEqual(0.02);
+});
