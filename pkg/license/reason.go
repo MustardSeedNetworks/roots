@@ -91,7 +91,7 @@ func (r Reason) Hint() string {
 	case ReasonTrialUsed:
 		return "Enter a license key to use the paid features."
 	case ReasonWrongDevice:
-		return "Enter your license key again."
+		return "Enter your current license key."
 	case ReasonNoMachineID:
 		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, run `dbus-uuidgen --ensure=" +
 			machineIDPath + "`, and only if that file is empty or not valid, delete it first. For a container, keep " +
