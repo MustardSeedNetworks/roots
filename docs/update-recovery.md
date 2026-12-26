@@ -181,14 +181,19 @@ the update is then no longer live:
 3. Copy what is in `before` into the data directory, with its owners and access
    rights: `sudo cp -a` on Linux, `sudo cp -Rp` on macOS, and on Windows
    `robocopy <before> <data directory> /E /COPYALL` in an elevated Command Prompt.
-   The accounts and the logs are often not in `before`. If `auth`, `setup`,
-   `recovery`, names that begin with `auth-`, or `logs` are missing there, move
-   them back from the folder of step 2. Move back nothing that ends in `-wal` or
-   `-shm`: it belongs to the newer database.
-4. Start the service, and check who may sign in. A password that was changed since
-   the update can be the old one again.
+   Do not start the service yet.
+4. Move back what `before` leaves out on purpose, such as accounts, licenses,
+   approvals of network adapters and logs. That is every file and directory,
+   hidden ones too, that is directly in the folder of step 2 and not in `before`,
+   except names that end in `-wal` or `-shm`: they belong to the newer database.
+   Move back `update.json` and all names that begin with `update-` as well, in
+   place of those from `before`: the updater goes by them.
+5. Start the service, and check who may sign in. A password that was changed since
+   the update can be the old one again, and an account or an API token that was
+   removed since can be back.
 
-CI runs the Linux and macOS steps as they are written here, against real packages
+CI puts the release back with the Linux and macOS steps as they are written here,
+against real packages
 (`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`), with a
 new release that has run and changed the data. `pkg/update/updatetest` runs the
 Windows removal and installation against each product's own MSI, without looking
