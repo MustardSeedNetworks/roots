@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // digitRun matches a maximal run of digits joined by single spaces, tabs or
@@ -23,7 +25,35 @@ var groupedRun = regexp.MustCompile(`\d+(?:[ \t./\x{2010}-\x{2015}\-]{1,3}\d+)+`
 // and Diners 4-6-4.
 var cardGroupings = [][]int{{4, 4, 4, 4, 3}, {4, 4, 4, 1}, {4, 6, 5}, {4, 6, 4}}
 
+// identifier matches what a random identifier looks like: a UUID with its version
+// and variant, or 32, 40, 64 or 128 hexadecimal digits, as tokens, commits and
+// checksums have. About one in a hundred holds digits that pass for a card number.
+// A card number that together with other hexadecimal digits is exactly as long stays
+// too: nothing tells it from a random identifier. One without a letter does not.
+var identifier = regexp.MustCompile(`(?i)[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}` +
+	`|[\da-f]{128}|[\da-f]{64}|[\da-f]{40}|[\da-f]{32}`)
+
 func redactCards(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, at := range identifier.FindAllStringIndex(s, -1) {
+		if standsAlone(s, at) && strings.ContainsAny(s[at[0]:at[1]], "abcdefABCDEF") {
+			b.WriteString(redactCardsIn(s[last:at[0]]))
+			b.WriteString(s[at[0]:at[1]])
+			last = at[1]
+		}
+	}
+	return b.String() + redactCardsIn(s[last:])
+}
+
+// standsAlone reports whether no letter or digit is next to s[at[0]:at[1]].
+func standsAlone(s string, at []int) bool {
+	before, _ := utf8.DecodeLastRuneInString(s[:at[0]])
+	after, _ := utf8.DecodeRuneInString(s[at[1]:])
+	return !unicode.In(before, unicode.L, unicode.N) && !unicode.In(after, unicode.L, unicode.N)
+}
+
+func redactCardsIn(s string) string {
 	s = digitRun.ReplaceAllStringFunc(s, func(run string) string {
 		if isCardNumber(run) {
 			return Placeholder
