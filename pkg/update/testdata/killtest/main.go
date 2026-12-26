@@ -58,6 +58,9 @@ const (
 	// by then. The update stops there and makes cutNow. Both go with the boot.
 	cutAt  = "/run/widget-cut-at"
 	cutNow = "/run/widget-cut-now"
+	// patient is written by the script and makes the update wait long for the new release to
+	// be healthy, so that the cut comes before it is undone. It goes with the boot too.
+	patient = "/run/widget-patient"
 
 	neverServes  = "never-serves"
 	neverHealthy = "never-healthy"
@@ -124,7 +127,7 @@ func serve() error {
 		}
 	}
 	for _, name := range names {
-		if err = os.WriteFile(name, []byte(strconv.Itoa(schema())+"\n"), 0o600); err != nil {
+		if err = save(name, strconv.Itoa(schema())+"\n"); err != nil {
 			return err
 		}
 	}
@@ -150,10 +153,18 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(filepath.Join(dataDir, saved), []byte(version+"\n"), 0o600); err != nil {
+	if err = save(filepath.Join(dataDir, saved), version+"\n"); err != nil {
 		return err
 	}
 	return <-serving.Err()
+}
+
+// save leaves alone what is there already: on a full disk that is all a start can do.
+func save(path, content string) error {
+	if have, err := os.ReadFile(path); err == nil && string(have) == content {
+		return nil
+	}
+	return atomicfile.WriteFile(path, []byte(content), 0o600)
 }
 
 func handler() http.Handler {
@@ -224,9 +235,13 @@ func selfUpdate() error {
 	if err != nil {
 		return err
 	}
+	patience := 8 * time.Second
+	if _, statErr := os.Stat(patient); statErr == nil {
+		patience = 2 * time.Minute
+	}
 	installed, err := (&update.Updater{
 		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir, LockDir: dataDir,
-		Running: version, GOARCH: runtime.GOARCH, HealthTimeout: 8 * time.Second,
+		Running: version, GOARCH: runtime.GOARCH, HealthTimeout: patience,
 		Health: update.ServiceHealth(dataDir, func() (string, error) {
 			return "", errors.New("the service does not say which certificate it serves")
 		}),

@@ -299,43 +299,60 @@ fill_disk='mkdir /var/full; n=0
 for size in 1G 64M 1M 64K 4K; do while fallocate -l $size /var/full/$((n += 1)) 2>/dev/null; do :; done; done
 sync; ! head -c 4M /dev/zero >/var/full/more 2>/dev/null'
 
+# A full disk makes dpkg fail, and the update is then undone at once.
+fill_after_dpkg() {
+	reached '! pgrep -x dpkg' || fail "dpkg does not end"
+	run bash -c "$fill_disk" || fail "the disk could not be filled"
+}
+
 settle() { run /usr/bin/widget update >"$work/settle.log" 2>&1; }
 said() { grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater did not say: $1"; }; }
 said_not() { ! grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater said: $1"; }; }
 
+saved_somewhere() {
+	run bash -c "grep -rqx --include=saved $target /var/lib/widget /var/lib/.widget-*" ||
+		{ cat "$work/settle.log" >&2 && fail "DATA LOST: what $target saved is nowhere, $1"; }
+}
+
 # undone checks that the update to $target was undone, and what became of what it saved.
 undone() {
+	# First of all: nothing that is checked later may hide this.
+	[[ $1 != answered ]] || saved_somewhere "after the update was undone"
 	check_settled
 	[[ $version == 1.0.0 ]] || fail "$version is running, and $target was to be undone"
-	said "update to $target failed and 1.0.0 was restored"
+	# An undoing that was cut off can have got as far as 1.0.0.
+	[[ -n ${2:-} ]] || said "update to $target failed and 1.0.0 was restored"
 	if [[ $1 == answered ]]; then
 		said "it had begun to serve: what was saved since the update began is in that copy"
-		run bash -c "grep -rqx --include=saved $target /var/lib/widget-* /var/lib/.widget-*" || fail "what $target saved is in no copy"
 	else
 		said_not "it had begun to serve"
 	fi
 }
 
 cut_when_answered() {
-	local answered=$1 disk=$2 mark=/var/lib/widget/update-unanswered.json
+	local answered=$1 disk=$2 undoing=${3:-} mark=/var/lib/widget/update-unanswered.json
 	target=3.0.0 delay=0
 	[[ $answered != answered ]] || target=5.0.0
 	start_host
 	run bash -c 'head -c 30000000 /dev/urandom >/var/lib/widget/ballast; sync'
 	latest "v$target"
+	[[ -n $undoing ]] || run touch /run/widget-patient
 	run systemd-run -q --unit widget-update /usr/bin/widget update
 	if [[ $answered == answered ]]; then
 		reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e $mark ]" || fail "$target did not answer"
+		[[ -z $undoing ]] || reached "[ -e /var/lib/.widget-update-*/state.restoring ]" || fail "the update to $target is not being undone"
 	else
 		reached "journalctl -b --no-pager -u widget | grep -q 'this release never comes up' && [ -e $mark ]" || fail "$target has no mark"
 	fi
 	latest v1.0.0
-	[[ $disk != full ]] || run bash -c "$fill_disk" || fail "the disk could not be filled"
+	[[ $disk != full ]] || fill_after_dpkg
 	run sync
 	[[ $(run systemctl is-active widget-update) == active ]] || fail "the update ended before it was cut off"
 	host_cut
 	host_start
 	wait_up || fail "the host did not boot again"
+	: >"$work/settle.log"
+	[[ $answered != answered ]] || saved_somewhere "after the cut"
 	if [[ $disk == full && $answered == answered ]]; then
 		! settle || { cat "$work/settle.log" >&2 && fail "the data of a release that had answered were given up"; }
 		said "the data is not replaced, because no copy of it could be made"
@@ -344,15 +361,41 @@ cut_when_answered() {
 		run rm -rf /var/full
 	fi
 	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
-	undone "$answered"
-	echo "ok: $target had $answered when it was killed, on a disk with $disk, and was undone"
+	undone "$answered" "$undoing"
+	echo "ok: $target had $answered when it was killed${undoing:+ while it was undone}, on a disk with $disk, and was undone"
+}
+
+# Without a cut the run that installed 5.0.0 keeps its data too: it leaves 5.0.0 on until
+# there is room.
+undone_when_there_is_room() {
+	local log=/run/widget-update.log # the journal may have no room
+	target=5.0.0 delay=0
+	start_host
+	run bash -c 'head -c 30000000 /dev/urandom >/var/lib/widget/ballast; sync'
+	latest "v$target"
+	run systemd-run -q --unit widget-update -p "StandardOutput=append:$log" -p "StandardError=append:$log" /usr/bin/widget update
+	reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e /var/lib/widget/update-unanswered.json ]" || fail "$target did not answer"
+	fill_after_dpkg
+	reached '! systemctl is-active -q widget-update' 600 || fail "the update does not end"
+	run cat "$log" >"$work/settle.log"
+	saved_somewhere "after the update"
+	said "the data is not replaced, because no copy of it could be made"
+	said "The undoing waits for that room"
+	[[ $(serving) == "$target" ]] || fail "$target does not serve any more"
+	run rm -rf /var/full
+	latest v1.0.0
+	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+	undone answered
+	echo "ok: $target had answered, was kept while the disk was full, and was undone with room"
 }
 if ours; then cut_when_answered "not answered" room; fi
 if ours; then cut_when_answered answered room; fi
+if ours; then cut_when_answered answered room undoing; fi
 # btrfs, on the other machine, shares the blocks of a copy, which then always fits.
 if [[ $kind == deb && ${HOST:-container} == vm ]]; then
 	if ours; then cut_when_answered "not answered" full; fi
 	if ours; then cut_when_answered answered full; fi
+	if ours; then undone_when_there_is_room; fi
 fi
 
 # --- after each change to the updater's records ---------------------------------

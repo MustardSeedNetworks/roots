@@ -355,8 +355,9 @@ jobs:
       matrix:
         kind: [deb, rpm]
         host: [vm]
-        # Each scenario boots a machine of its own, about 50 seconds.
-        part: [1/3, 2/3, 3/3]
+        # Each scenario boots a machine of its own, about 50 seconds, and each of the six
+        # that cut at every change to the records takes 16 minutes.
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
         include:
           - { kind: deb, host: container, part: 1/1 }
           - { kind: rpm, host: container, part: 1/1 }
