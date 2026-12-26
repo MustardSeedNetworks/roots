@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [test/cut-off]
+    branches: [test/cut-off, test/cut-off-old]
   # No push trigger. The pull request already ran this suite, and running it
   # again on main filled the org's 20-job cap. Roots has no merge queue
   # (release-please uses --auto --squash, which a queue rejects), so main is
