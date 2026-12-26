@@ -274,3 +274,53 @@ func TestARecordWithoutItsFolder(t *testing.T) {
 		t.Errorf("Environment = %v, record left %v; want an error that names the key", err, recorded(service))
 	}
 }
+
+func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated token")
+	}
+	first, second := fmt.Sprintf("RootsNoted%d", os.Getpid()), fmt.Sprintf("RootsNoted%d-2", os.Getpid())
+	// A key that is there already, and that everybody can read.
+	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, keyOf("ServiceKept"), registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = key.Close(); err != nil {
+		t.Fatal(err)
+	}
+	open, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, ownerErr := open.Owner()
+	dacl, _, daclErr := open.DACL()
+	if err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+keyOf("ServiceKept"), windows.SE_REGISTRY_KEY,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, service := range []string{first, second} {
+		if err := keptsettings.Note(service, []byte(service)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	windowstest.AsAnotherUser(t, func() {
+		if data, err := keptsettings.Noted(first); err == nil {
+			t.Errorf("another user reads %q", data)
+		}
+	})
+	if err := keptsettings.DropNoted(first); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := keptsettings.Noted(second); string(data) != second || err != nil {
+		t.Errorf("the other service's = %q, %v", data, err)
+	}
+	for range 2 {
+		if err := keptsettings.DropNoted(second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if recorded("ServiceKept") {
+		t.Error("the key stayed without a value")
+	}
+}

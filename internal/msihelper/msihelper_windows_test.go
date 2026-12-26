@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+)
+
+// trustedDir is in Program Files, where the program's folder is made: a user's own
+// temporary directory is one that somebody else can change.
+func trustedDir(t *testing.T) string {
+	t.Helper()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		if os.Getenv("CI") != "" {
+			t.Fatal("CI has to run this elevated")
+		}
+		t.Skip("needs an elevated token to write to Program Files")
+	}
+	if err := securedir.OwnFilesAsAdministrators(); err != nil {
+		t.Fatal(err)
+	}
+	programs, err := programFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(programs, "msihelper-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
+	return dir
+}
+
+func link(t *testing.T, target, at string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+}
+
+func TestOnlyAdministratorsOpenTheFolder(t *testing.T) {
+	parent, exe := programs(t)
+	dir := Product{Name: "P", Version: "1"}.folder(parent)
+	if err := place(dir, exe, &strings.Builder{}); err != nil {
+		t.Fatal(err)
+	}
+	windowstest.AsAnotherUser(t, func() {
+		if _, err := os.ReadDir(dir); err == nil {
+			t.Error("another user can list the folder")
+		}
+		if _, err := os.ReadFile(filepath.Join(dir, programName)); err == nil {
+			t.Error("another user can read the program")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "foreign.dll"), nil, 0o600); err == nil {
+			t.Error("another user can write into the folder")
+		}
+	})
+}
+
+// openToAll is the real ProgramData. What the test makes there has name in its own.
+func openToAll(t *testing.T, name string) string {
+	t.Helper()
+	dir, err := programData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		made, err := filepath.Glob(filepath.Join(dir, "*"+name+"*"))
+		for _, path := range made {
+			err = errors.Join(err, os.RemoveAll(path))
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+// letOthersChange also lets them delete and rename what is in dir.
+func letOthersChange(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "icacls", dir, "/grant", "*S-1-5-32-545:(OI)(CI)(M,DC)").CombinedOutput(); err != nil {
+		t.Fatalf("icacls: %v: %s", err, out)
+	}
+}
+
+func TestAFolderThatOthersCanChangeIsRefused(t *testing.T) {
+	parent, exe := programs(t)
+	dir := Product{Name: "P", Version: "1"}.folder(parent)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	letOthersChange(t, dir)
+	if err := place(dir, exe, &strings.Builder{}); err == nil {
+		t.Error("place used the folder")
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Errorf("the folder is gone: %v", err)
+	}
+}
+
+// The step as the package runs it, with the real Program Files.
+func TestMainPlacesAndDrops(t *testing.T) {
+	trustedDir(t)
+	p := widget
+	p.Name, p.Version = "msihelper-test", "1"
+	product := encode(encoded(t, p))
+	programs, err := programFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name string
+		left bool
+	}{{"Place", true}, {"Place", true}, {"Drop", false}, {"Drop", false}} {
+		var out strings.Builder
+		if code := Main(product, []string{step.name}, &out); code != 0 {
+			t.Fatalf("%s = %d: %s", step.name, code, out.String())
+		}
+		_, err = os.Lstat(filepath.Join(programs, "msihelper-test-setup-1", programName))
+		if (err == nil) != step.left {
+			t.Errorf("after %s: %v", step.name, err)
+		}
+	}
+}
+
+// hold keeps path from being removed: it is open, and not shared.
+func hold(t *testing.T, path string) (letGo func()) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inUse(path) {
+		t.Error("inUse does not see it")
+	}
+	open := true
+	letGo = func() {
+		if open {
+			open = false
+			_ = windows.CloseHandle(handle)
+		}
+	}
+	t.Cleanup(letGo)
+	return letGo
+}
+
+// Real copies of a program: one that is started as the update goes on.
+func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
+	s, _, _ := setupTest(t)
+	program := filepath.Join(makeDir(t, filepath.Dir(s.own), "Widget"), s.Program)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = copyProgram(program, exe); err != nil {
+		t.Fatal(err)
+	}
+	s.system = systemOf(s.Product)
+	if err = s.change(func(f *findings) { f.Program = program }); err != nil {
+		t.Fatal(err)
+	}
+	ended := map[string]chan struct{}{}
+	for _, argument := range []string{"serve", "update"} {
+		cmd := exec.CommandContext(t.Context(), program, argument)
+		cmd.Env = append(os.Environ(), answerEnv+"=hangs")
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = cmd.Wait() // it is ended, so this is an error
+		}()
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		ended[argument] = done
+	}
+	if err = stopPrograms(s); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended["serve"]:
+	case <-time.After(10 * time.Second):
+		t.Error("the other copy is still running")
+	}
+	select {
+	case <-ended["update"]:
+		t.Error("the update was ended")
+	default:
+	}
+	if !inUse(program) {
+		t.Error("the file of a running program is not in use")
+	}
+	s.end(func(path string) bool { return path == program }, func(process) bool { return true })
+	<-ended["update"]
+}
+
+func setOwner(t *testing.T, path, sid string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "icacls", path, "/setowner", "*"+sid, "/L").CombinedOutput(); err != nil {
+		t.Fatalf("icacls: %v: %s", err, out)
+	}
+}
+
+func TestThePurgeGoesByTheOwner(t *testing.T) {
+	const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
+	s, _, _, elsewhere := purgeTest(t)
+	foreign := makeDir(t, filepath.Dir(s.data), "."+s.updater()+"-rollback")
+	setOwner(t, foreign, users)
+	link(t, elsewhere, s.data)
+	setOwner(t, s.data, users)
+	if err := errors.Join(purgeUpdater(s), purgeData(s)); err != nil {
+		t.Fatal(err)
+	}
+	for step, path := range map[string]string{"PurgeUpdater": foreign, "PurgeData": s.data} {
+		if left := mustFind(t, s).Left[step]; !strings.HasPrefix(left, path+" was not removed") || !strings.Contains(left, users) || !isThere(path) {
+			t.Errorf("somebody else's: left %q, there %t", left, isThere(path))
+		}
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "it leads to "+elsewhere) {
+		t.Errorf("somebody else's link: left %q", left)
+	}
+	setOwner(t, s.data, administrators)
+	if err := purgeData(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "it leads to "+elsewhere) || strings.Contains(left, "rmdir") || !isThere(s.data) {
+		t.Errorf("an administrator's link: left %q, there %t", left, isThere(s.data))
+	}
+	// One that nobody else can change passes every check but the comparison of the paths.
+	if out, err := exec.CommandContext(t.Context(), "icacls", s.data, "/inheritance:r", "/grant", "*"+administrators+":F", "/L").CombinedOutput(); err != nil {
+		t.Fatalf("icacls: %v: %s", err, out)
+	}
+	if err := purgeData(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "because it leads to "+elsewhere) || !isThere(s.data) {
+		t.Errorf("a link that only administrators change: left %q, there %t", left, isThere(s.data))
+	}
+	// A folder that somebody else made under the name stays, whoever can change it.
+	if err := os.Remove(s.data); err != nil {
+		t.Fatal(err)
+	}
+	makeDir(t, s.data)
+	letOthersChange(t, s.data)
+	setOwner(t, s.data, users)
+	if err := purgeData(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.HasPrefix(left, s.data+` belongs to BUILTIN\Users, so it was left`) || !isThere(filepath.Join(s.data, "file")) {
+		t.Errorf("somebody else's folder: left %q, there %t", left, isThere(filepath.Join(s.data, "file")))
+	}
+	// A folder above that is somebody else's says nothing about who made the data.
+	parent := makeDir(t, filepath.Dir(filepath.Dir(s.own)), "programdata")
+	s.data = makeDir(t, parent, "data")
+	setOwner(t, parent, users)
+	if err := errors.Join(purgeUpdater(s), purgeData(s)); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left; left["PurgeUpdater"] == "" || !strings.HasPrefix(left["PurgeData"], s.data) || !isThere(s.data) {
+		t.Errorf("a parent that is somebody else's: left %v, there %t", left, isThere(s.data))
+	}
+}
+
+func TestAFileOfTheUpdatersThatIsHeldIsReported(t *testing.T) {
+	s, _, _, _ := purgeTest(t)
+	foreign := filepath.Join(filepath.Dir(s.data), "."+s.updater()+"-update-1")
+	if err := os.WriteFile(foreign, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hold(t, foreign)
+	if err := purgeUpdater(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left; !strings.HasPrefix(left["PurgeUpdater"], foreign+" could not be removed") || strings.Contains(left["PurgeUpdater"], "rmdir") {
+		t.Errorf("left %v", left)
+	}
+}

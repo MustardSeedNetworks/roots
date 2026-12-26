@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+)
+
+// modeEnv is in the environment of the services that these tests register, which run
+// this test program.
+const modeEnv = "MSIHELPER_TEST_SERVICE"
+
+func TestServiceHelper(t *testing.T) {
+	mode := os.Getenv(modeEnv)
+	if mode == "" {
+		t.Skip("runs as the service of the other tests")
+	}
+	if mode == "waits" {
+		time.Sleep(time.Minute)
+		return
+	}
+	if err := svc.Run("", testService(mode)); err != nil {
+		t.Error(err)
+	}
+}
+
+// testService runs until it is stopped, or for good when it is called "hangs".
+type testService string
+
+func (s testService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	if marker, once := strings.CutPrefix(string(s), "starts once:"); once {
+		status <- svc.Status{State: svc.StartPending}
+		time.Sleep(time.Second)
+		if os.Mkdir(marker, 0o700) != nil {
+			return true, 5 // it did start before, and refuses now
+		}
+	}
+	if s == "starts slowly" {
+		status <- svc.Status{State: svc.StartPending}
+		time.Sleep(3 * time.Second)
+	}
+	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop}
+	for request := range requests {
+		switch {
+		case request.Cmd == svc.Interrogate:
+			status <- request.CurrentStatus
+		case request.Cmd == svc.Stop && s != "hangs":
+			return false, 0
+		}
+	}
+	return false, 0
+}
+
+// register makes the service as a package does. It keeps no handle, because Windows
+// removes a service only after the last one is closed.
+func register(t *testing.T, name string, start startType) {
+	t.Helper()
+	manager, err := mgr.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = manager.Disconnect() }()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One that was just removed can be there a moment longer.
+	for deadline := time.Now().Add(endTimeout); ; time.Sleep(100 * time.Millisecond) {
+		service, err := manager.CreateService(name, exe, mgr.Config{StartType: uint32(start)}, "-test.run=^TestServiceHelper$")
+		if err == nil {
+			_ = service.Close()
+			return
+		}
+		if !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func setOperators(t *testing.T, name, mode string) {
+	t.Helper()
+	restart := mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: time.Second}
+	reboot := mgr.RecoveryAction{Type: mgr.ComputerReboot, Delay: time.Hour}
+	if err := allowShutdown(true); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := allowShutdown(false); err != nil { // the steps have to do it themselves
+			t.Error(err)
+		}
+	}()
+	onHost(t, name, func(h windowsHost) error {
+		return h.svc.SetRecoveryActions([]mgr.RecoveryAction{restart, restart, reboot}, 77)
+	})
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	if err = errors.Join(
+		key.SetStringsValue(environment, []string{modeEnv + "=" + mode, "DATA=D:"}),
+		key.SetExpandStringValue("RebootMessage", "%COMPUTERNAME% restarts"),
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// serviceTest is an older version's service that runs, and is gone after the test.
+func serviceTest(t *testing.T, mode string, start startType) (name string, before *serviceState) {
+	t.Helper()
+	trustedDir(t) // needs the same rights
+	name = fmt.Sprintf("RootsMsihelper%d-%s", os.Getpid(), filepath.Base(t.Name()))
+	register(t, name, startAuto)
+	t.Cleanup(func() {
+		onHost(t, name, windowsHost.stop)
+		remove(t, name)
+		if err := keptsettings.DropNoted(name); err != nil {
+			t.Error(err)
+		}
+	})
+	setOperators(t, name, mode)
+	onHost(t, name, windowsHost.start)
+	// A service can run and be manual or disabled, and have a delay noted all the same.
+	onHost(t, name, func(h windowsHost) error { return h.setStart(start) })
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+name, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	if err = key.SetDWordValue(delayedStart, 1); err != nil {
+		t.Fatal(err)
+	}
+	return name, stateOf(t, name)
+}
+
+func onHost(t *testing.T, name string, do func(windowsHost) error) {
+	t.Helper()
+	if err := withHost(name, func(h host) error { return do(h.(windowsHost)) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runStep(t *testing.T, name string, do func(host, io.Writer) error) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) error { return do(h, t.Output()) })
+}
+
+func remove(t *testing.T, name string) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) error { return h.svc.Delete() })
+}
+
+func stateOf(t *testing.T, name string) (state *serviceState) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) (err error) { state, err = h.service(); return err })
+	return state
+}
+
+func same(a, b *serviceState) bool {
+	return a.Settings.equal(b.Settings) && a.Start == b.Start && a.Running == b.Running
+}
+
+func noNotes(t *testing.T, name string) {
+	t.Helper()
+	if data, err := keptsettings.Noted(name); data != nil || err != nil {
+		t.Errorf("notes stayed: %d bytes, %v", len(data), err)
+	}
+}
+
+// starts are how the operator's service starts, each with a delay noted.
+var starts = map[string]startType{"automatic": startAuto, "manual": 3, "disabled": startDisabled}
+
+func TestAGoodUpgradeOfARealService(t *testing.T) {
+	for name, start := range starts {
+		t.Run(name, func(t *testing.T) { testGoodUpgrade(t, start) })
+	}
+}
+
+func testGoodUpgrade(t *testing.T, start startType) {
+	name, before := serviceTest(t, "runs", start)
+	runStep(t, name, keep)
+	if stateOf(t, name).Running {
+		t.Error("keep left the service running")
+	}
+	remove(t, name)
+	register(t, name, startAuto)
+	runStep(t, name, write)
+	onHost(t, name, func(h windowsHost) error {
+		actions, err := h.svc.RecoveryActions()
+		if err != nil || len(actions) != 3 || actions[0].Delay != time.Second || actions[2].Type != mgr.ComputerReboot {
+			t.Errorf("the service manager's recovery actions = %+v, %v", actions, err)
+		}
+		if period, err := h.svc.ResetPeriod(); period != 77 || err != nil {
+			t.Errorf("the service manager's reset period = %d, %v", period, err)
+		}
+		return nil
+	})
+	onHost(t, name, windowsHost.start)
+	runStep(t, name, settle)
+	runStep(t, name, settle)
+	if after := stateOf(t, name); !same(before, after) {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+	runStep(t, name, forget)
+	runStep(t, name, forget)
+	noNotes(t, name)
+}
+
+func TestAFailedUpgradeOfARealService(t *testing.T) {
+	for name, start := range starts {
+		t.Run(name, func(t *testing.T) { testFailedUpgrade(t, start) })
+	}
+}
+
+func testFailedUpgrade(t *testing.T, start startType) {
+	name, before := serviceTest(t, "runs", start)
+	runStep(t, name, keep)
+	remove(t, name)
+	register(t, name, startAuto)
+	runStep(t, name, write)
+	runStep(t, name, unwrite)
+	remove(t, name)
+	register(t, name, start)
+	runStep(t, name, undo)
+	if after := stateOf(t, name); !same(before, after) {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+	noNotes(t, name)
+	runStep(t, name, undo)
+}
+
+// Windows says of a service that a failed upgrade has just made again what it says of
+// one that waits for its delayed start.
+func TestAStoppedServiceStaysStoppedForTheNextUpgrade(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	onHost(t, name, windowsHost.stop)
+	runStep(t, name, keep)
+	remove(t, name)
+	register(t, name, startAuto)
+	runStep(t, name, undo)
+	onHost(t, name, func(h windowsHost) error {
+		status, err := h.svc.Query()
+		if status.State != svc.Stopped || status.Win32ExitCode != neverStarted {
+			t.Errorf("Windows says state %d, exit code %d", status.State, status.Win32ExitCode)
+		}
+		return err
+	})
+	if stateOf(t, name).Running {
+		t.Error("the next upgrade would start it")
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\MustardSeedNetworks\ServiceStopped`, registry.CREATE_SUB_KEY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	// Windows makes no lasting key below one that goes with the next restart.
+	if _, _, err = registry.CreateKey(key, "lasting", registry.READ); err == nil {
+		t.Error("the note outlives a restart", registry.DeleteKey(key, "lasting"))
+	}
+	runStep(t, name, discard)
+	if !stateOf(t, name).Running {
+		t.Error("the note stayed")
+	}
+}
+
+func TestAServiceThatDoesNotStopIsEndedForGood(t *testing.T) {
+	was := stopTimeout
+	stopTimeout = 2 * time.Second
+	t.Cleanup(func() { stopTimeout = was }) // after the test's service is gone
+	name, before := serviceTest(t, "hangs", startAuto)
+	runStep(t, name, keep)
+	time.Sleep(3 * time.Second)                 // its recovery action comes after one
+	onHost(t, name, func(h windowsHost) error { // it ended with an error for Windows, which shouldRun goes by
+		status, err := h.svc.Query()
+		if err == nil && status.State != svc.Stopped {
+			err = fmt.Errorf("after keep it is in state %d", status.State)
+		}
+		return err
+	})
+	if now := stateOf(t, name); now.Start != startDisabled {
+		t.Errorf("after keep: %+v", now)
+	}
+	runStep(t, name, undo)
+	if after := stateOf(t, name); !same(before, after) {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+}
+
+// Windows has started this one, but it refuses after that.
+func TestTheOlderServiceRefusesToStart(t *testing.T) {
+	for name, start := range map[string]startType{"automatic": startAuto, "disabled": startDisabled} {
+		t.Run(name, func(t *testing.T) {
+			name, before := serviceTest(t, "starts once:"+filepath.Join(trustedDir(t), "started"), start)
+			runStep(t, name, keep)
+			remove(t, name)
+			register(t, name, start)
+			err := withHost(name, func(h host) error { return undo(h, t.Output()) })
+			if err == nil || !strings.Contains(err.Error(), "by hand") {
+				t.Errorf("undo = %v", err)
+			}
+			if now := stateOf(t, name); !now.Settings.equal(before.Settings) || now.Start != start {
+				t.Errorf("before %+v\nafter %+v", before, now)
+			}
+			if noted, err := keptsettings.Noted(name); noted != nil || err != nil {
+				t.Errorf("the notes stayed (%v)", err)
+			}
+		})
+	}
+}
+
+// One that is starting takes no request to stop, and may not be ended for that.
+func TestAServiceThatIsStartingFinishesThatFirst(t *testing.T) {
+	name, _ := serviceTest(t, "starts slowly", startAuto)
+	onHost(t, name, windowsHost.stop)
+	onHost(t, name, func(h windowsHost) error {
+		err := h.svc.Start() // and not h.start, which waits until it runs
+		if err != nil {
+			return err
+		}
+		status, err := h.svc.Query()
+		if err == nil && status.State != svc.StartPending {
+			err = fmt.Errorf("it is in state %d, so this test shows nothing", status.State)
+		}
+		return errors.Join(err, h.stop())
+	})
+	onHost(t, name, func(h windowsHost) error {
+		status, err := h.svc.Query()
+		if err == nil && (status.State != svc.Stopped || status.Win32ExitCode != 0) {
+			err = fmt.Errorf("it is in state %d with exit code %d", status.State, status.Win32ExitCode)
+		}
+		return err
+	})
+	if now := stateOf(t, name); now.Start != startAuto || now.Running {
+		t.Errorf("after stop: %+v", now)
+	}
+}
+
+// A service that somebody stopped stays stopped, unless the product's own update,
+// which is a process that waits for the installer, did it.
+func TestAStoppedServiceShouldRunOnlyDuringAnUpdate(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	onHost(t, name, windowsHost.stop)
+	if stateOf(t, name).Running {
+		t.Error("a stopped service should run")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		argument string
+		want     bool
+	}{{"serve", false}, {"update", true}} {
+		other := exec.CommandContext(t.Context(), exe, "-test.run=^TestServiceHelper$", test.argument)
+		other.Env = append(os.Environ(), modeEnv+"=waits")
+		if err = other.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if got := stateOf(t, name).Running; got != test.want {
+			t.Errorf("while %q runs: should run = %t", test.argument, got)
+		}
+		_ = other.Process.Kill()
+		_ = other.Wait()
+		if stateOf(t, name).Running {
+			t.Errorf("after %q ended the service should run", test.argument)
+		}
+	}
+}
+
+func TestDamagedNotesSayWhereTheyAre(t *testing.T) {
+	name, before := serviceTest(t, "runs", startAuto)
+	for _, data := range []string{`{"stage":"noted","settings":{"Environment":SECRET`, `{"stage":"SECRET"}`} {
+		if err := keptsettings.Note(name, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		err := withHost(name, func(h host) error { return keep(h, t.Output()) })
+		if err == nil || !strings.Contains(err.Error(), "ServiceKept") || !strings.Contains(err.Error(), name) ||
+			strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("keep = %v", err)
+		}
+	}
+	if now := stateOf(t, name); !same(before, now) {
+		t.Errorf("before %+v\nafter %+v", before, now)
+	}
+}
+
+func TestParseRecovery(t *testing.T) {
+	good := slices.Concat([]byte{77, 0, 0, 0}, make([]byte, 8), []byte{1, 0, 0, 0}, []byte{20, 0, 0, 0}, []byte{1, 0, 0, 0, 0xe8, 3, 0, 0})
+	reset, actions, err := parseRecovery(good)
+	if err != nil || reset != 77 || !slices.Equal(actions, []mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}}) {
+		t.Errorf("parseRecovery = %d, %+v, %v", reset, actions, err)
+	}
+	for _, bad := range [][]byte{good[:19], good[:27], slices.Concat(good[:12], []byte{0xff, 0xff, 0xff, 0xff}, good[16:])} {
+		if _, _, err = parseRecovery(bad); err == nil {
+			t.Errorf("parseRecovery(%x) succeeded", bad)
+		}
+	}
+}

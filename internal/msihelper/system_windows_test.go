@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+// The tasks as Windows' own scheduler has them.
+func TestTheScheduledTasks(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	s, _, _ := setupTest(t)
+	s.Service, s.UpdateTask, s.BootTask = name, name+" Update", name+" Update after start"
+	s.system = systemOf(s.Product)
+	t.Cleanup(func() {
+		for _, task := range s.tasks() {
+			if exists, err := s.taskExists(task.name); err != nil || exists {
+				t.Error(errors.Join(err, s.deleteTask(task.name)))
+			}
+		}
+	})
+	program, err := s.serviceProgram()
+	if err != nil || s.isOurs(program) != nil {
+		t.Fatalf("serviceProgram = %q, %v", program, err)
+	}
+	for range 2 {
+		if err = setTasks(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for task, trigger := range map[string]string{s.UpdateTask: "<DaysInterval>1</DaysInterval>", s.BootTask: "<Delay>PT2M</Delay>"} {
+		definition, err := schtasks("/Query", "/TN", task, "/XML")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{trigger, "<UserId>S-1-5-18</UserId>", "<RunLevel>HighestAvailable</RunLevel>",
+			"<DisallowStartIfOnBatteries>false<", "<StopIfGoingOnBatteries>false<", `cmd.exe</Command>`, program + ".old.json"} {
+			if !strings.Contains(definition, want) {
+				t.Errorf("%s has no %q:\n%s", task, want, definition)
+			}
+		}
+	}
+	if err = s.enableTask(s.BootTask, false); err != nil {
+		t.Fatal(err)
+	}
+	enabled := func(when string, update, boot bool) {
+		t.Helper()
+		onUpdate, updateErr := s.taskEnabled(s.UpdateTask)
+		onBoot, bootErr := s.taskEnabled(s.BootTask)
+		if err := errors.Join(updateErr, bootErr); err != nil || onUpdate != update || onBoot != boot {
+			t.Errorf("%s: %t, %t, %v; want %t, %t", when, onUpdate, onBoot, err, update, boot)
+		}
+	}
+	enabled("set", true, false)
+	if err = setTasks(s); err != nil {
+		t.Fatal(err)
+	}
+	enabled("set again", true, false)
+	if err = pauseTasks(s); err != nil {
+		t.Fatal(err)
+	}
+	enabled("paused", false, false)
+	if err = resumeTasks(s); err != nil {
+		t.Fatal(err)
+	}
+	enabled("resumed", true, false)
+	for range 2 {
+		if err = removeTasks(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left := mustFind(t, s).Left; len(left) != 0 {
+		t.Errorf("left = %v", left)
+	}
+	for _, task := range s.tasks() {
+		if exists, err := s.taskExists(task.name); exists || err != nil {
+			t.Errorf("%s is still there: %t, %v", task.name, exists, err)
+		}
+	}
+}
+
+func TestFindRefusesAServiceThatRunsAnotherProgram(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	s, _, _ := setupTest(t)
+	s.Service = name
+	s.system = systemOf(s.Product)
+	if err := find(s); err != nil {
+		t.Error(err)
+	}
+	onHost(t, name, func(h windowsHost) error {
+		config, err := h.svc.Config()
+		if err != nil {
+			return err
+		}
+		config.BinaryPathName = `"` + filepath.Join(os.Getenv("SystemRoot"), "explorer.exe") + `" run`
+		return h.svc.UpdateConfig(mgr.Config{ServiceType: config.ServiceType, StartType: config.StartType,
+			ErrorControl: config.ErrorControl, BinaryPathName: config.BinaryPathName, DisplayName: config.DisplayName})
+	})
+	if err := find(s); err == nil || !strings.Contains(err.Error(), "not the product's") {
+		t.Errorf("find with another program = %v", err)
+	}
+}
