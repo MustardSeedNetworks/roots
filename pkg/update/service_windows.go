@@ -15,6 +15,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 )
 
 const (
@@ -24,8 +26,7 @@ const (
 
 // serviceHandle is the part of *mgr.Service the update uses.
 type serviceHandle interface {
-	Query() (svc.Status, error)
-	Control(c svc.Cmd) (svc.Status, error)
+	servicestop.Service
 	Start(args ...string) error
 	Config() (mgr.Config, error)
 }
@@ -112,17 +113,10 @@ func (c *scmService) Resume(environment []string) {
 }
 
 func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
-	st, err := handle.Query()
-	if err != nil {
-		return fmt.Errorf("query service: %w", err)
+	if err := servicestop.ForGood(ctx, handle, serviceStateTimeout); err != nil {
+		return fmt.Errorf("service %s: %w", c.name, err)
 	}
-	if st.State == svc.Stopped {
-		return nil
-	}
-	if _, err = handle.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-		return fmt.Errorf("stop service: %w", err)
-	}
-	return waitForState(ctx, c.name, handle, svc.Stopped)
+	return nil
 }
 
 // Down takes a service that ended with an error for one that has failed, and one
@@ -170,7 +164,7 @@ func (c *scmService) Start(ctx context.Context) error {
 	} else if err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return fmt.Errorf("start service: %w", err)
 	}
-	return waitForState(ctx, c.name, handle, svc.Running)
+	return waitRunning(ctx, c.name, handle)
 }
 
 // restoreEnvironment gives the service the environment it had at the first
@@ -221,24 +215,23 @@ func writeEnvironment(name string, env []string) error {
 	return nil
 }
 
-// waitForState polls the service until it reports want. A service that is
-// Stopped while Running is wanted has failed to start.
-func waitForState(ctx context.Context, name string, handle serviceHandle, want svc.State) error {
+// waitRunning polls the service until it runs. One that is stopped has failed to
+// start.
+func waitRunning(ctx context.Context, name string, handle serviceHandle) error {
 	deadline := time.Now().Add(serviceStateTimeout)
 	for {
 		st, err := handle.Query()
 		if err != nil {
 			return fmt.Errorf("query service: %w", err)
 		}
-		if st.State == want {
+		if st.State == svc.Running {
 			return nil
 		}
-		if want == svc.Running && st.State == svc.Stopped {
+		if st.State == svc.Stopped {
 			return errors.New("the service stopped instead of starting")
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("service %s did not reach state %d within %s",
-				name, want, serviceStateTimeout)
+			return fmt.Errorf("service %s did not start within %s", name, serviceStateTimeout)
 		}
 		select {
 		case <-ctx.Done():

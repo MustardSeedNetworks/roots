@@ -273,51 +273,6 @@ func TestWithinIgnoresCase(t *testing.T) {
 	}
 }
 
-func TestStopUntilStopped(t *testing.T) {
-	t.Parallel()
-	notReady := windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL
-	for _, tt := range []struct {
-		name    string
-		refusal []error // one per stop sent; later stops are taken
-		timeout time.Duration
-		sent    int
-		want    string
-	}{
-		{"taken at once and sent once", nil, time.Minute, 1, ""},
-		{"refused twice while it starts", []error{notReady, notReady}, time.Minute, 3, ""},
-		{"the time is up", nil, -time.Second, 0, "did not take the stop"},
-		{"access denied", []error{windows.ERROR_ACCESS_DENIED}, time.Minute, 1, windows.ERROR_ACCESS_DENIED.Error()},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			state, sent, pending := svc.State(svc.Running), 0, 0
-			query := func() (svc.Status, error) {
-				if state == svc.StopPending {
-					if pending++; pending > 1 {
-						state = svc.Stopped
-					}
-				}
-				return svc.Status{State: state}, nil
-			}
-			stop := func() error {
-				sent++
-				if sent <= len(tt.refusal) {
-					return tt.refusal[sent-1]
-				}
-				state = svc.StopPending
-				return nil
-			}
-			err := stopUntilStopped(query, stop, tt.timeout)
-			if (err == nil) != (tt.want == "") || (err != nil && !strings.Contains(err.Error(), tt.want)) {
-				t.Errorf("stopUntilStopped = %v, want %q", err, tt.want)
-			}
-			if sent != tt.sent {
-				t.Errorf("sent %d stops, want %d", sent, tt.sent)
-			}
-		})
-	}
-}
-
 func TestWaitForState(t *testing.T) {
 	t.Parallel()
 	t.Run("reaches the wanted state", func(t *testing.T) {
@@ -374,7 +329,11 @@ const (
 	helperNameEnv   = "WINSERVICE_TEST_NAME"
 	helperRefuseEnv = "WINSERVICE_TEST_REFUSE"
 	helperEndEnv    = "WINSERVICE_TEST_END"
-	helperCrash     = "crash"
+	// helperRefuseWhileEnv is a folder: while it has a file refuseName, every start is
+	// refused.
+	helperRefuseWhileEnv = "WINSERVICE_TEST_REFUSE_WHILE"
+	refuseName           = "refuse"
+	helperCrash          = "crash"
 	// helperPrepareMarked and helperRunMarked end the service before and after it
 	// runs, for a reason that needs an operator.
 	helperPrepareMarked = "prepare, needs an operator"
@@ -393,6 +352,9 @@ func TestServiceHelper(t *testing.T) {
 		t.Skip("run by the service control manager in TestServiceLifecycle")
 	}
 	err := Service{Name: name}.Run(func() (func(context.Context) error, error) {
+		if refusedFor(os.Getenv(helperRefuseWhileEnv)) {
+			return nil, errors.New("may pass")
+		}
 		if dir := os.Getenv(helperRefuseEnv); dir != "" {
 			return nil, securedir.Verify(dir, securedir.Options{})
 		}
@@ -415,6 +377,16 @@ func TestServiceHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func refusedFor(dir string) bool {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	_, err = root.Stat(refuseName)
+	return err == nil
 }
 
 func countStart(dir string) error {
@@ -747,6 +719,80 @@ func TestWhatNeedsAnOperatorIsNotRestarted(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantReason("after a stop that was asked for", "")
+		})
+	}
+}
+
+// With the real SCM: the restart that Windows plans after a refused start comes after
+// the next start and the next stop too. Stop and Uninstall outlast it, whenever they
+// are called.
+func TestAPlannedRestartDoesNotOutlastAStop(t *testing.T) {
+	requireElevated(t)
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const delay = 2 * time.Second
+	for i, tc := range []struct {
+		name  string
+		start bool          // by hand, which works
+		after time.Duration // the refused start
+	}{
+		{"stopped before it comes", true, 0},
+		{"stopped when it comes", true, delay - pollInterval},
+		{"stopped after it came", true, delay + pollInterval},
+		{"not started", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := fmt.Sprintf("RootsWinservicePlanned%d-%d", os.Getpid(), i)
+			dir := t.TempDir()
+			refuse := filepath.Join(dir, refuseName)
+			s := Service{
+				Name: name, DisplayName: name, Args: []string{"-test.run=^TestServiceHelper$"},
+				InstallDir: filepath.Dir(exe), StartType: StartManual,
+				Recovery:    Recovery{RestartDelay: delay, MaxRestarts: 5, ResetPeriod: time.Hour},
+				Environment: []string{helperNameEnv + "=" + name, helperRefuseWhileEnv + "=" + dir},
+			}
+			t.Cleanup(func() { _ = s.Uninstall() })
+			if _, err := s.Install(); err != nil {
+				t.Fatal(err)
+			}
+			plan := func() {
+				t.Helper()
+				if err := os.WriteFile(refuse, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Start(); err == nil {
+					t.Fatal("the start was not refused")
+				}
+				refused := time.Now()
+				if err := os.Remove(refuse); err != nil {
+					t.Fatal(err)
+				}
+				if tc.start {
+					if err := s.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(time.Until(refused.Add(tc.after)))
+			}
+
+			plan()
+			if err := s.Stop(); err != nil {
+				t.Fatalf("Stop() = %v", err)
+			}
+			for until := time.Now().Add(2 * delay); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				if state, err := s.Status(); err != nil || state != Stopped {
+					t.Fatalf("after Stop() the service is %s, %v", state, err)
+				}
+			}
+			plan()
+			if err := s.Uninstall(); err != nil {
+				t.Fatalf("Uninstall() = %v", err)
+			}
 		})
 	}
 }

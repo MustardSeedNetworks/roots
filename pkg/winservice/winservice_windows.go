@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -109,9 +110,16 @@ func (s Service) Start() error {
 	})
 }
 
-// Stop stops the service, if it is running, and waits until it has stopped.
+// Stop stops the service, if it is running, and waits until it has stopped and stays
+// so: a restart that Windows planned after a failure comes in spite of a stop. That can
+// take [Recovery.RestartDelay] longer, soon after a start or if the last end was a failure.
 func (s Service) Stop() error {
-	return s.withService(stopAndWait)
+	return s.withService(func(h *mgr.Service) error {
+		if err := servicestop.ForGood(context.Background(), h, StateTimeout); err != nil {
+			return fmt.Errorf("winservice: %w", err)
+		}
+		return nil
+	})
 }
 
 // Status reports the service's current state.
@@ -173,11 +181,15 @@ func ownExitCode(st svc.Status) (code uint32, own bool) {
 // and the record of settings that an unfinished update keeps for it. Data the service wrote is left in place.
 func (s Service) Uninstall() error {
 	err := s.withService(func(h *mgr.Service) error {
-		if err := stopAndWait(h); err != nil {
-			return err
+		if err := servicestop.Now(context.Background(), h, StateTimeout); err != nil {
+			return fmt.Errorf("winservice: %w", err)
 		}
 		if err := h.Delete(); err != nil {
 			return fmt.Errorf("winservice: remove service %s: %w", s.Name, err)
+		}
+		// Windows starts it no more from here on, but could have just before.
+		if err := servicestop.Now(context.Background(), h, StateTimeout); err != nil {
+			return fmt.Errorf("winservice: removed service %s: %w", s.Name, err)
 		}
 		_ = eventlog.Remove(s.Name)
 		return keptsettings.Drop(s.Name)
@@ -448,46 +460,6 @@ func (s Service) withService(fn func(*mgr.Service) error) error {
 	}
 	defer func() { _ = h.Close() }()
 	return fn(h)
-}
-
-func stopAndWait(h *mgr.Service) error {
-	return stopUntilStopped(h.Query, func() error {
-		_, err := h.Control(svc.Stop)
-		return err
-	}, StateTimeout)
-}
-
-// stopUntilStopped asks the service to stop and waits until it has. Windows
-// refuses a stop while the service is not ready for one, such as right after a
-// start, and forgets it, so it is sent again until Windows takes it.
-func stopUntilStopped(query func() (svc.Status, error), stop func() error, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	refused := errors.New("no stop sent")
-	for {
-		st, err := query()
-		if err != nil {
-			return fmt.Errorf("winservice: query service: %w", err)
-		}
-		if State(st.State) == Stopped {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			if refused != nil {
-				return fmt.Errorf("winservice: Windows did not take the stop within %s, the service is in state %s: %w",
-					timeout, State(st.State), refused)
-			}
-			return fmt.Errorf("winservice: timed out after %s in state %s, wanted %s", timeout, State(st.State), Stopped)
-		}
-		if refused != nil && st.State != svc.StopPending {
-			refused = stop()
-			if refused != nil &&
-				!errors.Is(refused, windows.ERROR_SERVICE_NOT_ACTIVE) &&
-				!errors.Is(refused, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
-				return fmt.Errorf("winservice: stop service: %w", refused)
-			}
-		}
-		time.Sleep(pollInterval)
-	}
 }
 
 // waitForState polls query until the service reports want, or fails once
