@@ -3,16 +3,34 @@
 package update_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
+
+// busyUntilDown is a service that writes to its lock until it is down. The cut is not inside
+// the stop.
+type busyUntilDown struct {
+	steppedMethod
+
+	lock string
+}
+
+func (m busyUntilDown) Stop(ctx context.Context) error {
+	if err := os.WriteFile(m.lock, []byte("{}"), 0o600); err != nil {
+		return err
+	}
+	return m.fakeMethod.Stop(ctx)
+}
 
 // The updater alone is ended, at each of its steps, and the host keeps running: the next
 // repeated run has the service as it was, without a person and without a restart. A rollback
@@ -31,14 +49,16 @@ func TestARepeatedRunEndsWhatAnEndedUpdaterLeft(t *testing.T) {
 		return f
 	}
 	for name, tt := range map[string]struct {
-		begin        func(*testing.T) *fixture
-		before       string
-		down, forget bool
+		begin              func(*testing.T) *fixture
+		before             string
+		down, forget, busy bool
 	}{
 		"undoing":                             {begin: undo, before: "0.28.0"},
 		"undoing, stopped before":             {begin: undo, before: "0.28.0", down: true},
 		"rollback":                            {begin: back, before: "0.29.0"},
 		"rollback that lost its first record": {begin: back, before: "0.29.0", forget: true},
+		"undoing, busy until it is down":      {begin: undo, before: "0.28.0", busy: true},
+		"rollback, busy until it is down":     {begin: back, before: "0.29.0", busy: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stopped := 0
@@ -60,6 +80,9 @@ func TestARepeatedRunEndsWhatAnEndedUpdaterLeft(t *testing.T) {
 					}
 				}
 				f.updater.Method = steppedMethod{f.method, step}
+				if tt.busy {
+					f.updater.Method = busyUntilDown{steppedMethod{f.method, step}, filepath.Join(f.updater.LockDir, instance.LockFileName)}
+				}
 				if !cutAt(t, f.updater, step) {
 					break
 				}
@@ -139,5 +162,42 @@ func TestARepeatedRunStartsNothingOnDataThatAreInDoubt(t *testing.T) {
 	}
 	if doubted == 0 {
 		t.Error("no cut left the data in doubt, so this shows nothing")
+	}
+}
+
+// cutOnceCopied is a log at which the updater is ended once the data are copied.
+type cutOnceCopied struct{}
+
+func (cutOnceCopied) Write(line []byte) (int, error) {
+	if bytes.Contains(line, []byte("event=update.state_copied")) {
+		panic(powerCut{})
+	}
+	return len(line), nil
+}
+
+// While the data are copied the update has only its first mark. Without the note, which a full
+// disk refuses, that has to do.
+func TestARepeatedRunStartsWhatAnUpdateStoppedWithoutANote(t *testing.T) {
+	f := beforeUpdate(t)
+	askForInstall(t, f, update.TriggerRequest)
+	c := update.CLI{
+		Product: f.updater.Product, Running: "0.28.0", DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust,
+		LockDir: f.updater.LockDir, Log: slog.New(slog.DiscardHandler), Out: io.Discard,
+	}
+	update.SetUpdater(&c, f.updater)
+	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil { // the first since the boot
+		t.Fatal(err)
+	}
+	f.updater.Method = busyUntilDown{steppedMethod{f.method, func() {}}, filepath.Join(f.updater.LockDir, instance.LockFileName)}
+	f.updater.Log = slog.New(slog.NewTextHandler(cutOnceCopied{}, nil))
+	if !cutOff(func() { _, _ = f.updater.Run(t.Context()) }) || f.unfinished() {
+		t.Fatal("the update was not ended while it copied the data")
+	}
+	f.updater.Log, f.updater.Method, f.method.down = nil, f.method, true
+	if err := os.Remove(filepath.Join(filepath.Dir(f.dataDir), ".widget-updating", "stopped.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil || !slices.Equal(f.method.calls, []string{"stop", "start"}) {
+		t.Errorf("Run = %v, calls = %v", err, f.method.calls)
 	}
 }

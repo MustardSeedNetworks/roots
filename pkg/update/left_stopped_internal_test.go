@@ -5,6 +5,8 @@ package update
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +20,8 @@ type managed struct {
 	down, disabled bool
 	starts         int
 	at             func()
+	// failing is called by a start that fails, if there is one.
+	failing func()
 }
 
 func (m *managed) Stop(context.Context) error {
@@ -29,6 +33,10 @@ func (m *managed) Stop(context.Context) error {
 }
 
 func (m *managed) Start(context.Context) error {
+	if m.failing != nil {
+		m.failing()
+		return errors.New("it does not start")
+	}
 	m.down = false
 	m.starts++
 	return nil
@@ -46,10 +54,12 @@ func (m *managed) Down(context.Context) (bool, error) {
 // it is another's doing by now.
 func TestARepeatedRunStartsTheServiceThatAnEndedUpdaterHadStopped(t *testing.T) {
 	for name, tt := range map[string]struct {
+		during bool // the service writes to its lock until it is down
 		since  func(t *testing.T, c CLI, m *managed)
 		starts int
 	}{
-		"ended after the stop": {starts: 1},
+		"ended after the stop":              {starts: 1},
+		"ended after a stop that took time": {during: true, starts: 1},
 		"ended before the stop": {since: func(_ *testing.T, _ CLI, m *managed) {
 			m.down = false
 		}},
@@ -60,6 +70,9 @@ func TestARepeatedRunStartsTheServiceThatAnEndedUpdaterHadStopped(t *testing.T) 
 			c, u, m := stoppable(t)
 			if err := c.Run(t.Context(), Args{Settle: true}); err != nil { // the first since the boot
 				t.Fatal(err)
+			}
+			if tt.during {
+				m.at = func() { useData(t, c) }
 			}
 			if err := u.stop(t.Context()); err != nil {
 				t.Fatal(err)
@@ -106,6 +119,45 @@ func TestARepeatedRunMakesTheStartThatFailed(t *testing.T) {
 		if m.down != since {
 			t.Errorf("used since: %v; the service is down: %v", since, m.down)
 		}
+	}
+}
+
+// A service that takes its lock and then does not start has not been used by anybody else, so
+// the run after that tries again. It does whatever says that the service is to be started.
+func TestAStartThatFailedAgainIsTriedAgain(t *testing.T) {
+	for name, leave := range map[string]func(*Updater) error{
+		"the note": func(u *Updater) error { return u.stop(t.Context()) },
+		"the mark of an update": func(u *Updater) error {
+			_, err := u.stagingDir(attempt{Restart: true})
+			return err
+		},
+		"an update that ended early": func(u *Updater) error {
+			work, err := u.stagingDir(attempt{Restart: true})
+			if err == nil && u.abandon(t.Context(), work) == nil {
+				err = errors.New("the start did not fail")
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, u, m := stoppable(t)
+			if err := c.Run(t.Context(), Args{Settle: true}); err != nil {
+				t.Fatal(err)
+			}
+			m.failing = func() { useData(t, c) }
+			if err := leave(u); err != nil {
+				t.Fatal(err)
+			}
+			m.down = true
+			_ = c.Run(t.Context(), Args{Settle: true})
+			if !m.down {
+				t.Fatal("the start did not fail")
+			}
+			m.failing = nil
+			if err := c.Run(t.Context(), Args{Settle: true}); err != nil || m.down {
+				t.Errorf("Run = %v, and the service is down: %v", err, m.down)
+			}
+		})
 	}
 }
 
@@ -161,4 +213,50 @@ func stoppable(t *testing.T) (CLI, *Updater, *managed) {
 	}
 	u.Method, u.LockDir = m, dataDir
 	return c, u, m
+}
+
+// An updater is used for one run after another by a product that keeps it.
+func TestARunForgetsThatTheDataWereOpenInAnEarlierOne(t *testing.T) {
+	_, u, _ := stoppable(t)
+	u.open, u.Source = true, latestSource{err: errors.New("no network")}
+	if _, err := u.Run(t.Context()); u.open {
+		t.Errorf("Run = %v, and the data still count as open", err)
+	}
+}
+
+// The time that the system gives the lock file and the clock of the note are compared, so a
+// process that has the data right after the note must be the later one.
+func TestTheDataCountAsUsedByAnotherProcessRightAfterTheNote(t *testing.T) {
+	const takes = "UPDATE_TEST_TAKE_LOCK"
+	if dir := os.Getenv(takes); dir != "" {
+		lock, err := instance.Acquire(dir)
+		if err == nil {
+			err = lock.Release()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	_, u, _ := stoppable(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		if err = u.stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		note, readErr := u.readStopNote()
+		child := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
+		child.Env = append(os.Environ(), takes+"="+u.LockDir)
+		out, runErr := child.CombinedOutput()
+		used, heldErr := u.lastHeld()
+		if err = errors.Join(readErr, runErr, heldErr); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if t.Logf("noted at %v, used %v later", note.At, used.Sub(note.At)); !used.After(note.At) {
+			t.Error("the use looks earlier than the note")
+		}
+	}
 }

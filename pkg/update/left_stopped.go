@@ -21,6 +21,9 @@ import (
 const stoppedName = "stopped.json"
 
 type stoppedNote struct {
+	// Began is when the updater began to stop the service, and tells one note from another.
+	Began time.Time `json:"began"`
+	// At is from when on somebody else's use of the data counts.
 	At time.Time `json:"at"`
 }
 
@@ -30,19 +33,39 @@ var errLeftStopped = errors.New("the updater was ended while it had the service 
 // noteStop is on the disk before the service is stopped. Without it, on a full disk, the
 // service is stopped all the same.
 func (u *Updater) noteStop(ctx context.Context) {
+	began := time.Now().UTC()
 	private, err := u.ownRunningDir()
 	if err == nil {
-		err = errors.Join(private.Close(), writePrivate(u.stoppedNote(), stoppedNote{At: time.Now().UTC()}))
+		err = private.Close()
 	}
 	if err != nil {
-		u.log().WarnContext(ctx, "if this run is ended while the service is stopped, the next one may not start it",
-			"event", "update.stop_not_noted", "error", err)
-		return
+		u.stopNotNoted(ctx, err)
+	} else if u.noteStopAgain(ctx, began) {
+		u.stopNoted = began
 	}
-	u.stopNoted = true
+}
+
+// noteStopAgain is for once the service is down, or a start of it has failed. Until then it
+// can write to its lock itself, which must not look like somebody else's use of the data.
+func (u *Updater) noteStopAgain(ctx context.Context, began time.Time) bool {
+	err := writePrivate(u.stoppedNote(), stoppedNote{Began: began, At: time.Now().UTC()})
+	if err != nil {
+		u.stopNotNoted(ctx, err)
+	}
+	return err == nil
+}
+
+func (u *Updater) stopNotNoted(ctx context.Context, why error) {
+	u.log().WarnContext(ctx, "if this run is ended while the service is stopped, the next one may not start it",
+		"event", "update.stop_not_noted", "error", why)
 }
 
 func (u *Updater) stoppedNote() string { return filepath.Join(u.runningDir(), stoppedName) }
+
+func (u *Updater) readStopNote() (note stoppedNote, err error) {
+	err = readPrivate(u.runningDir(), stoppedName, u.DataDirTrust, &note)
+	return note, err
+}
 
 func (u *Updater) forgetStop(ctx context.Context) {
 	if err := ignoreMissing(os.Remove(u.stoppedNote())); err != nil {
@@ -57,8 +80,7 @@ func (u *Updater) forgetStop(ctx context.Context) {
 // if the service runs, is disabled, or was used since: then somebody else has stopped it.
 // The caller holds the updater's own lock.
 func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
-	var note stoppedNote
-	err := readPrivate(u.runningDir(), stoppedName, u.DataDirTrust, &note)
+	note, err := u.readStopNote()
 	if errors.Is(err, fs.ErrNotExist) || u.unfinished() || u.leftToStart() || u.mixed() || len(u.withoutRecord()) > 0 {
 		return false, nil
 	}
@@ -82,7 +104,8 @@ func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
 	if err = u.unmarkLive(); err != nil {
 		return false, err
 	}
-	if err = u.Method.Start(ctx); err != nil {
+	if err = u.startStopped(ctx); err != nil {
+		u.noteStopAgain(ctx, note.Began)
 		return false, fmt.Errorf("start the service, which an updater that was ended had stopped: %w", err)
 	}
 	u.log().WarnContext(ctx, errLeftStopped.Error(), "event", "update.left_stopped", "since", note.At)

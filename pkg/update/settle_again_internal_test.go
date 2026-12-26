@@ -75,6 +75,28 @@ func TestAnUpdateThatCannotBeFinishedIsTriedLessOften(t *testing.T) {
 	}
 }
 
+// A service that was stopped just now does not wait because an older update is stuck.
+func TestANewStopStartsTheCountOfTriesAnew(t *testing.T) {
+	c, u, tries := cannotFinish(t)
+	for range settleSoon {
+		_ = c.Run(t.Context(), Args{Settle: true})
+	}
+	private, err := u.ownRunningDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = private.Close(); err != nil {
+		t.Fatal(err)
+	}
+	u.noteStop(t.Context())
+	if err = c.Run(t.Context(), Args{Settle: true}); err == nil || *tries != settleSoon+1 {
+		t.Errorf("Run = %v after %d tries, want one more", err, *tries)
+	}
+	if s := settlingNow(t, u); s.Tries != 1 {
+		t.Errorf("%d tries are counted since the stop, want 1", s.Tries)
+	}
+}
+
 // Once it is finished, whoever did that, the count starts anew.
 func TestTheCountOfTriesEndsWithTheUpdate(t *testing.T) {
 	c, u, _ := cannotFinish(t)

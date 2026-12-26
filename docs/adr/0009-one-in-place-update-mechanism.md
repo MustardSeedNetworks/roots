@@ -349,20 +349,27 @@ Linux and macOS give every boot a name, and on Windows it keeps one in a registr
 that a restart removes. A later run with nothing to finish only reads and says nothing.
 
 - **Slower after three tries.** Then it tries once an hour, and the status says when
-  (`nextTry`). The nightly run always tries. The count is in the updater's private
-  directory, because the service account can write the status.
+  (`nextTry`). A service that was stopped since starts the count anew. The nightly run
+  always tries. The count is in the updater's private directory, because the service
+  account can write the status.
 - **The service is not taken from anybody.** An undoing that was put off leaves the
   service running, and the repeated run leaves it alone while a process has the data.
 - **Stopped by the updater.** Before the updater stops the service it notes that on the
   disk. Such a note left behind means that it was ended meanwhile. If the service is
   still stopped, not disabled, and nobody has used the data since, the run starts it.
-  Anything else is somebody's wish, and the note goes. A service that an administrator
+  Anything else is somebody's wish, and the note goes. The note is written anew once the
+  service is down, because until then the service itself uses the data. If the updater is
+  ended while it waits for that, the service can stay down. A service that an administrator
   stops in the few minutes between the cut and the next run cannot be told apart, unless
   it had been started since.
   To keep a service down, disable it in a way that also stops others from starting it:
   `systemctl mask`, `launchctl disable`, or the start type "disabled" on Windows. No
   run starts such a service. `systemctl disable` only says that it does not start with
   the host, and an updater does not go by it.
+
+What an earlier run has left over and nothing finishes is reported by the first run after a
+boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key
+can survive, and then the first full run is the nightly one.
 
 The timer uses `OnUnitInactiveSec=`: `OnActiveSec=` begins again with every
 `systemctl daemon-reload`, and every package install does one. The unit sets

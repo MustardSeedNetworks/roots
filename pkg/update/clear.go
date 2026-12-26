@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -68,6 +69,7 @@ func (u *Updater) clearDisposable(ctx context.Context, start func(context.Contex
 			if err = start(ctx); err != nil {
 				u.log().Error("an update that was cut off had stopped the service, and it does not start",
 					"event", "update.restart_failed", "error", err)
+				u.stampDisposable(ctx, dir)
 				continue
 			}
 			u.log().Info("started the service, which an update that was cut off had stopped", "event", "update.restarted")
@@ -79,6 +81,28 @@ func (u *Updater) clearDisposable(ctx context.Context, start func(context.Contex
 		}
 		u.log().Info("removed what an earlier update left", "event", "update.leftover_removed", "folder", dir)
 	}
+}
+
+// stampDisposable gives the mark of dir the time from which on somebody else's use of the
+// data counts: a service can write to its lock until it has stopped, and one that does not
+// start can have taken it.
+func (u *Updater) stampDisposable(ctx context.Context, dir string) {
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(dir, disposableName), now, now); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		u.stopNotNoted(ctx, err)
+	}
+}
+
+// startStopped starts the service that an earlier run had stopped, with the environment
+// which that run may have saved.
+func (u *Updater) startStopped(ctx context.Context) error {
+	if err := u.findPlace(); err != nil {
+		return err
+	}
+	if exists(filepath.Join(u.runningDir(), serviceName)) {
+		u.resumeService(ctx, u.log(), u.runningDir())
+	}
+	return u.Method.Start(ctx)
 }
 
 // wantsRestart reports whether the update of the disposable folder dir was cut off
@@ -134,13 +158,16 @@ func judgeFolder(dir, running string, trust securedir.Options) (disposable bool,
 	if err = readMark(folder, keepingName, &a); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	// A run that was cut off before the mark was there had put nothing else in it.
+	// A run that was cut off before the mark was there had put nothing in it but perhaps
+	// that the service was stopped before, which only matters with the mark.
 	entries, err := fs.ReadDir(folder.FS(), ".")
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "."+disposableName+".tmp-") {
+		name := entry.Name()
+		early := name == askedName || strings.HasPrefix(name, "."+askedName+".tmp-") || strings.HasPrefix(name, "."+disposableName+".tmp-")
+		if !entry.Type().IsRegular() || !early {
 			return false, errUnmarked
 		}
 	}

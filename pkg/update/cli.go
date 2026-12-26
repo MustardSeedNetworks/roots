@@ -445,7 +445,7 @@ func (c CLI) clearDisposable(ctx context.Context) {
 			if buildErr != nil {
 				return buildErr
 			}
-			return whole.Method.Start(ctx)
+			return whole.startStopped(ctx)
 		})
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return c.build(ctx, DefaultSource) })
 	}

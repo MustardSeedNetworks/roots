@@ -34,6 +34,8 @@ type settling struct {
 	Boot  string    `json:"boot"`
 	Tries int       `json:"tries,omitempty"`
 	Last  time.Time `json:"last,omitzero"`
+	// Stop is the stop of the service that the tries are counted from, if one was noted.
+	Stop time.Time `json:"stop,omitzero"`
 }
 
 // next is when a repeated run may try again, or zero if the next one may.
@@ -82,11 +84,17 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 	u.LockDir = c.LockDir
 	boot, err := bootID()
 	if err != nil {
-		c.Log.WarnContext(ctx, "the first run after a start of the computer cannot be told from a later one",
-			"event", "update.boot_unknown", "error", err)
+		if onceAnHour() {
+			c.Log.WarnContext(ctx, "the first run after a start of the computer cannot be told from a later one",
+				"event", "update.boot_unknown", "error", err)
+		}
 		return false
 	}
 	s, first := u.loadSettling(boot)
+	// What another update could not finish does not make a service wait that was just stopped.
+	if note, noteErr := u.readStopNote(); noteErr == nil && !note.Began.Equal(s.Stop) {
+		s.Tries, s.Last, s.Stop = 0, time.Time{}, note.Began
+	}
 	toDo := u.unfinished() || exists(u.stoppedNote()) || u.leftToStart() || c.downWithoutRecord(ctx)
 	switch {
 	case first:
@@ -114,12 +122,15 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 // it soon after there is room. That it was said is not on the disk either, so it is said
 // once an hour, by the clock.
 func (c CLI) unrecorded(ctx context.Context, why error, toDo bool) bool {
-	if time.Now().Minute() < int(settleEvery.Minutes()) {
+	if onceAnHour() {
 		c.Log.WarnContext(ctx, "the runs that look for an unfinished update cannot be counted, so each of them does all "+
 			"its work, every few minutes", "event", "update.settling_not_recorded", "error", why)
 	}
 	return toDo && c.inUse()
 }
+
+// onceAnHour is true for one of an hour's repeated runs, by the clock.
+func onceAnHour() bool { return time.Now().Minute() < int(settleEvery.Minutes()) }
 
 // inUse reports that an update which a run has put off is not finished now because somebody
 // works with the data. That run started the service again, and one that comes every few

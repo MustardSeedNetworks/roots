@@ -32,6 +32,7 @@ const StartLimit = 30 * time.Minute
 var (
 	// errStartLimit is a release that was still starting at StartLimit.
 	errStartLimit = fmt.Errorf("it was not done with its start after %s", StartLimit)
+	errNotStarted = errors.New("start the service")
 	// errStartSilent is one that is still at a step and did not get on.
 	errStartSilent = errors.New("it was starting and did not get on")
 )
@@ -217,8 +218,8 @@ type Updater struct {
 	// openSince is when somebody had last had the data by then.
 	open      bool
 	openSince time.Time
-	// stopNoted says that this run has written stoppedName.
-	stopNoted bool
+	// stopNoted is when this run began to stop the service, if it has written stoppedName.
+	stopNoted time.Time
 	// began is when this run did. It waits for a process started by hand no longer than
 	// holderUntil, which is set when it first looks for one.
 	began, holderUntil time.Time
@@ -264,8 +265,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
-	u.answered, u.settles, u.unkept, u.unmarked, u.served, u.stopNoted = false, false, false, false, false, false
-	u.began, u.holderUntil = time.Now(), time.Time{}
+	u.answered, u.settles, u.unkept, u.unmarked, u.served, u.open = false, false, false, false, false, false
+	u.began, u.holderUntil, u.stopNoted = time.Now(), time.Time{}, time.Time{}
 	if u.LockDir == "" {
 		return "", errors.New("update: Updater.LockDir is missing")
 	}
@@ -285,12 +286,12 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 			base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
 				"event", "update.left_stopped_unknown", "error", startErr)
 		}
-		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error { return u.Method.Start(ctx) })
+		u.clearDisposable(context.WithoutCancel(ctx), u.startStopped)
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	installed, err := u.answer(ctx, base)
 	// Not deferred: an updater that crashes has not ended this.
-	if u.stopNoted {
+	if !u.stopNoted.IsZero() {
 		u.forgetStop(context.WithoutCancel(ctx)) // whatever the service is in now, this run has left it so
 	}
 	return installed, err
@@ -490,6 +491,7 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), u.abandon(ctx, work))
 	}
+	u.stampDisposable(ctx, work)
 	waited := false
 	// Nothing has begun during the wait, so a cut there must not count against the release.
 	u.onWait = func() { takeBack(); waited = true }
@@ -620,7 +622,13 @@ func (u *Updater) stop(ctx context.Context) error {
 	if !u.down {
 		u.noteStop(ctx)
 	}
-	return u.Method.Stop(ctx)
+	if err := u.Method.Stop(ctx); err != nil {
+		return err
+	}
+	if !u.stopNoted.IsZero() {
+		u.noteStopAgain(ctx, u.stopNoted)
+	}
+	return nil
 }
 
 // checkAutomatic refuses an install that nobody asked for: one of a release that is
@@ -649,6 +657,7 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 func (u *Updater) abandon(ctx context.Context, work string) error {
 	unmarked := u.unmarkLive()
 	if err := u.startAgain(ctx); err != nil {
+		u.stampDisposable(ctx, work)
 		return errors.Join(fmt.Errorf("start the service: %w", err), unmarked)
 	}
 	return errors.Join(unmarked, removeDisposable(work, u.DataDirTrust))
@@ -825,7 +834,7 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 // restarted it.
 func (u *Updater) startHealthy(ctx context.Context, version string, limit time.Time) error {
 	if err := u.Method.Start(ctx); err != nil {
-		return fmt.Errorf("start the service: %w", err)
+		return fmt.Errorf("%w: %w", errNotStarted, err)
 	}
 	restarts, err := u.Method.Restarts(ctx)
 	if err != nil {
