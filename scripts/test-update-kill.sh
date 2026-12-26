@@ -153,9 +153,9 @@ else
 	latest() { echo "$1" >"$work/releases/latest"; }
 fi
 
-target=none delay=0
+target=none delay=0 change=
 fail() {
-	echo "FAIL ($kind, target $target, killed after ${delay}s): $*" >&2
+	echo "FAIL ($kind, target $target, killed after ${change:-${delay}s}): $*" >&2
 	run journalctl --no-pager -n 40 >&2 || true
 	run bash -c 'ls -la /var/lib/ /var/lib/.widget* 2>/dev/null' >&2 || true
 	exit 1
@@ -285,9 +285,9 @@ done
 # what 5.0.0 saved is in that copy. Without it only the first is: 5.0.0 stays until
 # there is room, since its data would be lost.
 
-# reached waits until the update that runs has got the release as far as $1 looks for.
+# reached waits, for $2 tries, until the update that runs has got as far as $1 looks for.
 reached() {
-	for _ in $(seq 100); do
+	for _ in $(seq "${2:-100}"); do
 		run bash -c "$1" >/dev/null 2>&1 && return 0
 		sleep 0.2
 	done
@@ -353,6 +353,43 @@ if ours; then cut_when_answered answered room; fi
 if [[ $kind == deb && ${HOST:-container} == vm ]]; then
 	if ours; then cut_when_answered "not answered" full; fi
 	if ours; then cut_when_answered answered full; fi
+fi
+
+# --- after each change to the updater's records ---------------------------------
+# 3.0.0 is installed and undone, and the host is cut off once at each change. "named"
+# puts the names on the disk first, so what the updater did not flush is an empty file.
+# Only a virtual machine loses anything. The rounds share a host.
+cut_at_each_record() {
+	local at=$1 step=$2 how=$3 cuts=0
+	target=3.0.0
+	start_host
+	for (( ; ; at += step)); do
+		change="change $at, $how"
+		run bash -c "rm -rf /var/lib/.widget-*; find /var/lib/widget -maxdepth 1 -name 'update-*' -delete; echo '$at $how' >/run/widget-cut-at; sync"
+		latest "v$target"
+		run systemctl reset-failed widget-update 2>/dev/null || true
+		run systemd-run -q --unit widget-update /usr/bin/widget update
+		reached '[ -e /run/widget-cut-now ] || ! systemctl is-active -q widget-update' 600 || fail "the update neither stopped nor ended"
+		run test -e /run/widget-cut-now || break
+		host_cut
+		host_start
+		wait_up || fail "the host did not boot again"
+		latest v1.0.0
+		settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+		check_settled
+		[[ $version == 1.0.0 ]] || fail "$version is running"
+		cuts=$((cuts + 1))
+	done
+	((cuts > 0)) || fail "there was nothing to cut at"
+	change=
+	echo "ok: cut off at $cuts changes to the records from change $1 on, every ${step}th, $how"
+}
+if [[ ${HOST:-container} == vm ]]; then
+	for how in named plain; do
+		for first in 1 2 3; do
+			if ours; then cut_at_each_record "$first" 3 "$how"; fi
+		done
+	done
 fi
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------

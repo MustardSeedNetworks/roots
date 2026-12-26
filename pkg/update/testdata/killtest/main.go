@@ -53,6 +53,11 @@ const (
 	addr     = "127.0.0.1:9123"
 	// saved is what the service saves once it serves, in the data directory.
 	saved = "saved"
+	// cutAt is written by the script and says after which change to the updater's records
+	// the host is to be cut off, and with "named" after it that the names are on the disk
+	// by then. The update stops there and makes cutNow. Both go with the boot.
+	cutAt  = "/run/widget-cut-at"
+	cutNow = "/run/widget-cut-now"
 
 	neverServes  = "never-serves"
 	neverHealthy = "never-healthy"
@@ -225,13 +230,72 @@ func selfUpdate() error {
 		Health: update.ServiceHealth(dataDir, func() (string, error) {
 			return "", errors.New("the service does not say which certificate it serves")
 		}),
-		AfterRestore: keepAccess,
+		AfterRestore: keepAccess, AfterStep: stopToBeCut(),
 	}).Run(context.Background())
 	slog.Info("update ended", "installed", installed, "error", err)
 	if errors.Is(err, update.ErrNotNewer) || errors.Is(err, update.ErrRolledBack) {
 		return nil
 	}
 	return err
+}
+
+// stopToBeCut returns what stops the update as cutAt says, or nil.
+func stopToBeCut() func() {
+	raw, err := os.ReadFile(cutAt)
+	if err != nil {
+		return nil
+	}
+	number, named := strings.CutSuffix(strings.TrimSpace(string(raw)), " named")
+	left, err := strconv.Atoi(number)
+	if err != nil {
+		panic(err)
+	}
+	before := records()
+	return func() {
+		now := records()
+		if now == before {
+			return
+		}
+		if before, left = now, left-1; left > 0 {
+			return
+		}
+		if named {
+			commitNames()
+		}
+		if err = os.WriteFile(cutNow, nil, 0o600); err != nil {
+			panic(err)
+		}
+		time.Sleep(time.Hour)
+	}
+}
+
+// commitNames flushes a file of its own. ext4 then puts all names on the disk that were
+// given so far, but not what is in a file that was not flushed.
+func commitNames() {
+	file, err := os.Create("/var/log/widget-commit")
+	if err == nil {
+		err = errors.Join(file.Sync(), file.Close())
+	}
+	if err != nil {
+		panic(err)
+	}
+}
+
+// records tells one state of the updater's own files from another.
+func records() string {
+	var all strings.Builder
+	for _, pattern := range []string{dataDir + "/update-*", "/var/lib/.widget-*/*.json", "/var/lib/.widget-*/held-room", "/var/lib/.widget-*/state.*"} {
+		names, err := filepath.Glob(pattern)
+		if err != nil {
+			panic(err)
+		}
+		for _, name := range names {
+			if info, statErr := os.Lstat(name); statErr == nil {
+				fmt.Fprintln(&all, name, info.Size(), info.ModTime().UnixNano())
+			}
+		}
+	}
+	return all.String()
 }
 
 // local serves the releases the script built. Signatures are pkg/release's to
