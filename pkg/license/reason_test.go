@@ -4,6 +4,7 @@ package license_test
 
 import (
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -31,12 +32,12 @@ func TestValidateReportsTheReason(t *testing.T) {
 		{"empty", "", license.ReasonMalformed, "not a complete license key"},
 		{"half a paste", parts[0] + "." + parts[1], license.ReasonMalformed, "not a complete license key"},
 		{"wrong scheme", "MSN9." + parts[1] + "." + parts[2], license.ReasonMalformed, "not a complete license key"},
-		{"tampered payload", tampered, license.ReasonBadSignature, "signature does not verify"},
-		{"signed by another key", signToken(t, otherPriv, "testprod", "9001", "SER1", 2, 0), license.ReasonBadSignature, "signature does not verify"},
+		{"tampered payload", tampered, license.ReasonBadSignature, "a new key has replaced it"},
+		{"signed by another key", signToken(t, otherPriv, "testprod", "9001", "SER1", 2, 0), license.ReasonBadSignature, "a new key has replaced it"},
 		{"another product", signToken(t, priv, "seed", "9001", "SER1", 2, 0), license.ReasonWrongProduct, "for seed, not testprod"},
 		{"unknown tier", signToken(t, priv, "testprod", "9001", "SER1", 99, 0), license.ReasonUnknownTier, "tier (99)"},
 		{"code mismatch", signToken(t, priv, "testprod", "1234", "SER1", 2, 0), license.ReasonCodeMismatch, "product code does not match"},
-		{"expired", signToken(t, priv, "testprod", "9001", "SER1", 2, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).Unix()), license.ReasonExpired, "expired on 2026-01-02"},
+		{"expired", signToken(t, priv, "testprod", "9001", "SER1", 2, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).Unix()), license.ReasonExpired, "expired on 2026-01-02 (UTC)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,15 +73,23 @@ func TestActivateCarriesTheReason(t *testing.T) {
 	if res.Success || res.Reason != license.ReasonWrongProduct || res.Hint == "" {
 		t.Errorf("Activate = %+v", res)
 	}
+	ended := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	res = m.Activate(signToken(t, priv, "testprod", "9001", "SER1", 2, ended.Unix()))
+	if res.Reason != license.ReasonExpired || !res.ExpiresAt.Equal(ended) {
+		t.Errorf("a key that ended: %+v", res)
+	}
 }
 
 func TestEveryReasonHasAHint(t *testing.T) {
 	t.Parallel()
-	for _, r := range []license.Reason{
-		license.ReasonMalformed, license.ReasonBadSignature, license.ReasonUnsupportedVersion,
-		license.ReasonWrongProduct, license.ReasonUnknownTier, license.ReasonCodeMismatch,
-		license.ReasonExpired, license.ReasonWrongDevice,
-	} {
+	source, err := os.ReadFile("reason.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declared := strings.Count(string(source), ` Reason = "`); len(license.Reasons()) != declared {
+		t.Errorf("Reasons has %d of %d", len(license.Reasons()), declared)
+	}
+	for _, r := range license.Reasons() {
 		if r.Hint() == "" {
 			t.Errorf("%s has no hint", r)
 		}

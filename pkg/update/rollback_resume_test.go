@@ -245,7 +245,7 @@ func TestKeptNames(t *testing.T) {
 	for name, ok := range map[string]bool{
 		"list.json": true, "kept-lists": true, "logs": true,
 		"": false, ".": false, "..": false, "update-mixed.json": false, "update-live.json": false, "a/b": false, `a\b`: false, "/etc": false, "c:": false, "lists.": false,
-		".hidden": false, "Lists": false, "run.lock": false, ".instance.lock": false, "update.json": false,
+		".license": true, "..license": false, ".license.": false, "Lists": false, "run.lock": false, ".instance.lock": false, "update.json": false,
 		"update-request.json": false, "update-status.json": false, "update-rollback.json": false,
 	} {
 		p := widget

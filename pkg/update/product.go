@@ -61,8 +61,9 @@ type WindowsPackage struct {
 var productName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // keptName is one lowercase path element that names the same file on every
-// platform: no separator, no leading or trailing dot, no drive or stream colon.
-var keptName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$`)
+// platform: no separator, no trailing dot, no drive or stream colon. A leading dot
+// is for a file such as the license.
+var keptName = regexp.MustCompile(`^\.?[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$`)
 
 // Validate reports a Product that would name the wrong files or service.
 func (p Product) Validate() error {

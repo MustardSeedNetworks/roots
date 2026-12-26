@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Reason is why a license key, or the saved activation, was not accepted. The
+// Reason is why a license key, the saved activation or a trial was not accepted. The
 // set is closed and is the wire value products send to their UI and CLI; each
 // has an operator-facing message and a next step.
 //
@@ -38,6 +38,11 @@ const (
 	ReasonCodeMismatch Reason = "code_mismatch"
 	// ReasonExpired: authentic, and its term has run out.
 	ReasonExpired Reason = "expired"
+	// ReasonWithdrawn: authentic, and no longer accepted.
+	ReasonWithdrawn Reason = "withdrawn"
+	// ReasonTrialUsed: a trial was refused because this device already had a
+	// license or a trial, which was removed since.
+	ReasonTrialUsed Reason = "trial_used"
 	// ReasonWrongDevice: the saved activation will not open on this device. It
 	// is sealed with a key derived from the device fingerprint, so a file
 	// copied from another machine, one from before that fingerprint changed and
@@ -57,27 +62,40 @@ const (
 	ReasonNoPlatformUUID Reason = "no_platform_uuid"
 )
 
+// Reasons are all of them, so that a product can test that it knows each one.
+func Reasons() []Reason {
+	return []Reason{
+		ReasonMalformed, ReasonBadSignature, ReasonUnsupportedVersion, ReasonWrongProduct,
+		ReasonUnknownTier, ReasonCodeMismatch, ReasonExpired, ReasonWithdrawn, ReasonTrialUsed,
+		ReasonWrongDevice, ReasonNoMachineID, ReasonMachineIDUnreadable, ReasonNoMachineGUID, ReasonNoPlatformUUID,
+	}
+}
+
 // Hint is the operator's next step for r.
 func (r Reason) Hint() string {
 	switch r {
 	case ReasonMalformed:
 		return "Paste the whole key exactly as issued: it starts with MSN1. and contains two dots, with no spaces or line breaks."
 	case ReasonBadSignature:
-		return "Copy the key again from your license email. If it still fails, contact support with the key."
+		return "Enter a new license key. If this is already your newest one, copy it again from your license email. If it still fails, contact support and name your order. Do not send the key."
 	case ReasonUnsupportedVersion, ReasonUnknownTier:
 		return "Upgrade to the current release, then activate the key again."
 	case ReasonWrongProduct:
 		return "Use the key issued for this product; each product has its own key."
 	case ReasonCodeMismatch:
-		return "Contact support with the key: it was issued incorrectly and needs replacing."
+		return "Contact support and name your order: the key was issued incorrectly and needs replacing. Do not send the key."
 	case ReasonExpired:
 		return "To renew, contact Mustard Seed Networks, then enter the new key here."
+	case ReasonWithdrawn:
+		return "Contact Mustard Seed Networks for a new key, then enter it here."
+	case ReasonTrialUsed:
+		return "Enter a license key to use the paid features."
 	case ReasonWrongDevice:
-		return "Enter your license key again."
+		return "Enter your current license key."
 	case ReasonNoMachineID:
-		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, delete " + machineIDPath +
-			" and run `dbus-uuidgen --ensure=" + machineIDPath + "`. For a container, keep the output of " +
-			"`systemd-id128 new` in a file of its own and mount it at " + machineIDPath +
+		return "Outside a container, run `systemd-machine-id-setup` as root; without systemd, run `dbus-uuidgen --ensure=" +
+			machineIDPath + "`, and only if that file is empty or not valid, delete it first. For a container, keep " +
+			"the output of `systemd-id128 new` in a file of its own and mount it at " + machineIDPath +
 			". Then restart the service."
 	case ReasonMachineIDUnreadable:
 		return "Run `chmod 444 " + machineIDPath + "` as root, then restart the service."
@@ -125,11 +143,11 @@ func rejectMalformed(cause error) *RejectError {
 
 func rejectBadSignature() *RejectError {
 	return reject(ReasonBadSignature,
-		"The license key's signature does not verify: the key was altered, or it was not issued for this fleet.",
+		"This license key is not valid. It was altered, or a new key has replaced it.",
 		errBadSignature)
 }
 
 func rejectExpired(at time.Time) *RejectError {
 	return reject(ReasonExpired,
-		fmt.Sprintf("The license expired on %s.", at.UTC().Format(time.DateOnly)), nil)
+		fmt.Sprintf("The license expired on %s (UTC).", at.UTC().Format(time.DateOnly)), nil)
 }

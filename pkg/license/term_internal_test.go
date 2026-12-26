@@ -21,12 +21,12 @@ func TestTermWarnsBeforeTheEnd(t *testing.T) {
 	}{
 		{"31 days", 31 * day, TermActive, 31, ""},
 		{"a second over 30 days", 30*day + time.Second, TermActive, 31, ""},
-		{"30 days", 30 * day, TermEnding, 30, "The license ends on 2027-01-22, in 30 days."},
-		{"8 days", 8 * day, TermEnding, 8, "The license ends on 2027-01-22, in 8 days."},
-		{"7 days", 7 * day, TermLastDays, 7, "The license ends on 2027-01-22, in 7 days."},
-		{"1 day", day, TermLastDays, 1, "The license ends on 2027-01-22, in 1 day."},
-		{"the last second", time.Second, TermLastDays, 1, "The license ends on 2027-01-22, in 1 day."},
-		{"a second after", -time.Second, TermExpired, 0, "The license expired on 2027-01-22."},
+		{"30 days", 30 * day, TermEnding, 30, "The license ends on 2027-01-22 (UTC), in 30 days."},
+		{"8 days", 8 * day, TermEnding, 8, "The license ends on 2027-01-22 (UTC), in 8 days."},
+		{"7 days", 7 * day, TermLastDays, 7, "The license ends on 2027-01-22 (UTC), in 7 days."},
+		{"1 day", day, TermLastDays, 1, "The license ends on 2027-01-22 (UTC), in less than a day."},
+		{"the last second", time.Second, TermLastDays, 1, "The license ends on 2027-01-22 (UTC), in less than a day."},
+		{"a second after", -time.Second, TermExpired, 0, "The license expired on 2027-01-22 (UTC)."},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
