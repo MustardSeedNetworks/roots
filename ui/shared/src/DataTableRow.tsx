@@ -131,7 +131,9 @@ export function TableRow<T>({
       {expandable && expanded ? (
         <tr id={detailId} data-testid="data-table-detail-row">
           <td colSpan={columnCount} className="bg-surface-base px-4 py-3">
-            {expandable.render(row)}
+            {/* As wide as the frame, not the table: long text wraps in view, and stays there
+                while the columns scroll. */}
+            <div className="sticky left-4 w-[calc(100cqw-2rem)]">{expandable.render(row)}</div>
           </td>
         </tr>
       ) : null}

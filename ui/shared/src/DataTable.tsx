@@ -193,7 +193,7 @@ export function DataTable<T>({
           ref={frameRef}
           {...frameAttributes}
           className={cx(
-            'relative overflow-x-auto',
+            '@container relative overflow-x-auto',
             bounded && 'overflow-y-auto',
             frame.scrolls &&
               'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary',

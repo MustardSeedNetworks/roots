@@ -10,6 +10,7 @@ describe('Skeleton', () => {
     const bar = container.firstElementChild;
     expect(bar?.getAttribute('aria-hidden')).toBe('true');
     expect(bar?.className).toContain('motion-safe:animate-pulse');
+    expect(bar?.className).toContain('bg-hairline-strong');
     expect(bar?.className).toContain('w-24');
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
