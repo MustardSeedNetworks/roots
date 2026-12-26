@@ -32,8 +32,14 @@ type fakeSystem struct {
 	tasks    map[string]bool // whether each is on
 	trusts   string
 	programs []process // those that run
-	updating uint32    // which of them is the product's update
-	busy     int       // how often a file is still in use
+	starters []process // one of them starts each time a program was ended
+	late     int       // the look that shows a starter, counted from the last end; 0 is at once
+	looks    int
+	stays    uint32 // which of them cannot be ended
+	updating uint32 // which of them is the product's update
+	unread   int    // how often a program's arguments cannot be read yet
+	held     bool   // whether the program's file is, until one is ended
+	busy     int    // how often a file is still in use
 	events   []string
 	broken   string
 }
@@ -46,6 +52,10 @@ func (f *fakeSystem) fails(what string) error {
 }
 
 func (f *fakeSystem) running(want func(path string) bool) ([]process, error) {
+	f.looks++
+	if len(f.starters) > 0 && f.looks == f.late {
+		f.programs, f.starters = append(f.programs, f.starters[0]), f.starters[1:]
+	}
 	var found []process
 	for _, p := range f.programs {
 		if want(p.path) {
@@ -55,11 +65,26 @@ func (f *fakeSystem) running(want func(path string) bool) ([]process, error) {
 	return found, f.fails("running")
 }
 
-func (f *fakeSystem) isUpdate(p process) bool { return p.id == f.updating }
+func (f *fakeSystem) isUpdate(p process) (bool, error) {
+	if f.unread > 0 {
+		f.unread--
+		return false, errBroken
+	}
+	return p.id == f.updating, nil
+}
+
+func (f *fakeSystem) isStarted(string) bool { return f.held }
 
 func (f *fakeSystem) kill(p process) error {
+	if err := f.fails("kill"); err != nil || p.id == f.stays {
+		return errBroken
+	}
+	f.looks, f.held = 0, false
 	f.programs = slices.DeleteFunc(f.programs, func(other process) bool { return other == p })
-	return f.fails("kill")
+	if len(f.starters) > 0 && f.late == 0 {
+		f.programs, f.starters = append(f.programs, f.starters[0]), f.starters[1:]
+	}
+	return nil
 }
 
 func (f *fakeSystem) report(_, text string) error {

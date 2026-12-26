@@ -67,17 +67,19 @@ func isUpdating(serviceCommand string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(running, isUpdate), nil
+	return slices.ContainsFunc(running, func(p process) bool {
+		update, err := isUpdate(p)
+		return update || err != nil
+	}), nil
 }
 
-// isUpdate is true too for a running program whose arguments cannot be read.
-func isUpdate(p process) bool {
+// isUpdate is an error only for a program that still runs.
+func isUpdate(p process) (bool, error) {
 	arguments, err := argumentsOf(p.id)
-	if err != nil {
-		path, goneErr := programOf(p.id)
-		return goneErr == nil && path == p.path
+	if path, goneErr := programOf(p.id); goneErr != nil || path != p.path {
+		err = nil
 	}
-	return slices.Contains(arguments, "update")
+	return slices.Contains(arguments, "update"), err
 }
 
 // kill ends p, if it is still the same program, and waits until it is gone.
@@ -107,15 +109,28 @@ func kill(p process) error {
 
 // inUse is whether somebody has the file open, so that it cannot be replaced.
 func inUse(path string) bool {
+	err := tryOpen(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0)
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+}
+
+// isStarted asks for the right to write, which Windows refuses while a program runs from
+// the file or is being started from it. Reading alone is never refused then. Everything
+// is shared, so that this look does not stand in anybody's way.
+func isStarted(path string) bool {
+	err := tryOpen(path, windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
+func tryOpen(path string, access, share uint32) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return false
+		return err
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
-	if err == nil {
-		_ = windows.CloseHandle(handle)
+	handle, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return err
 	}
-	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	return windows.CloseHandle(handle)
 }
 
 // argumentsOf is what the process was started with, without its own name.
