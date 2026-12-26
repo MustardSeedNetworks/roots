@@ -174,14 +174,9 @@ func (s systemd) Start(ctx context.Context) error {
 }
 
 func (s systemd) Down(ctx context.Context) (bool, error) {
-	out, err := s.run(ctx, "systemctl", "show", "--property=LoadState,ActiveState", s.unit)
+	shown, err := systemdState(ctx, s.run, "systemctl", s.unit)
 	if err != nil {
 		return false, err
-	}
-	shown := map[string]string{}
-	for line := range strings.Lines(string(out)) {
-		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-		shown[name] = value
 	}
 	switch state := shown["LoadState"]; state {
 	case "loaded":
@@ -191,6 +186,20 @@ func (s systemd) Down(ctx context.Context) (bool, error) {
 	default:
 		return false, fmt.Errorf("systemd does not have the unit %s loaded; its state is %q", s.unit, state)
 	}
+}
+
+// systemdState asks for a unit's LoadState and ActiveState.
+func systemdState(ctx context.Context, run Runner, systemctl, unit string) (map[string]string, error) {
+	out, err := run(ctx, systemctl, "show", "--property=LoadState,ActiveState", unit)
+	if err != nil {
+		return nil, err
+	}
+	shown := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		shown[name] = value
+	}
+	return shown, nil
 }
 
 // replaced reports whether the program that process pid runs was replaced on the

@@ -32,6 +32,9 @@ type Product struct {
 	// WindowsService is the Windows service name, when the product registers
 	// one: "Seed". Empty means the Windows install has no service.
 	WindowsService string
+	// WindowsTask is the scheduled task the MSI registers for the update verb:
+	// "Seed Update".
+	WindowsTask string
 	// WindowsPackage identifies the MSI the product ships. A binary the MSI
 	// installed is updated with the release's MSI. The zero value means the
 	// product ships only a zip.

@@ -4,12 +4,10 @@
 
 package update
 
-import "context"
+import "errors"
 
 // newServiceController has nothing to control outside Windows: the .deb,
 // .rpm and macOS installs restart their service through systemd or launchd.
 func newServiceController(string) serviceController { return nil }
 
-// StartWindowsTask has nothing to do outside Windows: a systemd path unit or a
-// launchd WatchPaths job starts the verb when a request is written.
-func StartWindowsTask(context.Context, string) error { return nil }
+func systemDirectory() (string, error) { return "", errors.ErrUnsupported }

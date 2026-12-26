@@ -536,8 +536,13 @@ still leaves it missing, and installing the newest release by hand mends it.
 
 - Stem keeps its own copy until it adopts this package (msn-plans STM-24), and
   gains the notice and the separate check opt-in when it does.
-- The Install button waits for the trigger. On Windows no file watch exists, so
-  the daemon starts the scheduled task itself (`StartWindowsTask`).
+- The Install button waits for whatever starts the verb (`Starter`). Before a
+  product saves a request it asks whether the systemd path unit, the launchd job
+  or the scheduled task is there, and refuses if it is missing, switched off or
+  failed: such a request would wait without a word, and run by surprise later.
+  A system that gives no usable answer does not block the request. On Windows no
+  file watch exists, so the daemon also starts the task itself, and withdraws
+  the request if that fails.
 - The state copy covers the data directory only. Configuration a product
   keeps elsewhere (seed's `/etc/seed`) is not rolled back with it; a release
   that changes that layout has to migrate it forward-compatibly.
