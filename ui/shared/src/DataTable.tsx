@@ -95,7 +95,7 @@ function toggled(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
 }
 
 function MoreShades({ moreLeft, moreRight }: Pick<ScrollState, 'moreLeft' | 'moreRight'>) {
-  const shade = 'pointer-events-none absolute inset-y-0 w-6 from-text-primary/20 to-transparent';
+  const shade = 'pointer-events-none absolute inset-y-0 z-10 w-6 from-text-primary/20 to-transparent';
   return (
     <>
       {moreLeft ? (
