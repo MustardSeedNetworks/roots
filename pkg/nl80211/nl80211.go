@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/mdlayher/genetlink"
 	"github.com/mdlayher/netlink"
@@ -87,6 +88,7 @@ const (
 	bssSignalMBM           = 7
 	bssSignalUnspec        = 8
 	bssStatus              = 9
+	bssSeenMsAgo           = 10
 	bssBeaconIEs           = 11
 
 	bssStatusAssociated = 1
@@ -150,6 +152,13 @@ type BSS struct {
 	// last beacon's, when the kernel kept it separately.
 	IEs       []byte
 	BeaconIEs []byte
+
+	// SeenAgo is how long before the read the radio last heard this BSS, valid
+	// when HasSeenAgo. The kernel keeps entries for a while after the scan that
+	// found them, so an entry alone does not say the BSS is there now. Without
+	// HasSeenAgo the age is unknown, not zero.
+	SeenAgo    time.Duration
+	HasSeenAgo bool
 
 	// Associated is true for the BSS this interface is joined to.
 	Associated bool
@@ -231,6 +240,8 @@ func (b *BSS) decode(ad *netlink.AttributeDecoder) error {
 			b.BeaconIEs = ad.Bytes()
 		case bssStatus:
 			b.Associated = ad.Uint32() == bssStatusAssociated
+		case bssSeenMsAgo:
+			b.SeenAgo, b.HasSeenAgo = time.Duration(ad.Uint32())*time.Millisecond, true
 		}
 	}
 	return nil
