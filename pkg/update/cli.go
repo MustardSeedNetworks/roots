@@ -447,7 +447,8 @@ func (c CLI) reportDamaged(ctx context.Context) error {
 		return err
 	}
 	u.Log = c.Log
-	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil && !strings.Contains(last.Error, leftoverNote) {
+	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil &&
+		!strings.Contains(last.Error, leftoverNote) && !strings.HasPrefix(last.Error, errRecordLost.Error()) {
 		if _, cause := u.damaged(); cause == nil {
 			return nil
 		}
@@ -573,7 +574,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	installed, err := c.install(ctx, source, &req)
 	switch {
 	case errors.Is(err, ErrNotNewer):
-		return c.upToDate(err)
+		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
 	case errors.Is(err, ErrUpdateRunning):
 		return ErrUpdateRunning
 	case errors.Is(err, ErrRunActive):

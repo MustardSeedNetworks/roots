@@ -116,6 +116,9 @@ func (u *Updater) leftover(ctx context.Context) error {
 			u.forgetRollbackPoint(ctx)
 		}
 		rest = u.wayOut(why, folder)
+		if exists(filepath.Join(folder, staysDownName)) {
+			rest = "" // the outcome says what to do, and that is not to delete it
+		}
 	}
 	u.log().ErrorContext(ctx, "an earlier update was cut off and cannot be finished",
 		"event", "update.unfinished_unreadable", "folder", folder, "error", cause)
@@ -253,6 +256,9 @@ func (u *Updater) damageIn(dir string) error {
 		}
 	} else {
 		found, err = readIn(folder, attemptName, new(attempt))
+		if err == nil && !found && (has(folder, leftToItselfName) || has(folder, staysDownName)) {
+			err = fmt.Errorf("%s is missing", attemptName)
+		}
 	}
 	if err == nil && found {
 		// It is readable, but a run passes over a folder others may use.

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
@@ -23,6 +24,9 @@ import (
 
 // leftToItselfName says that this was done once. The service may be stopped by hand later.
 const leftToItselfName = "left-to-itself.json"
+
+// staysDownName says that the service stays stopped until somebody has moved the folder.
+const staysDownName = "stays-down.json"
 
 var errRecordLost = errors.New("an update or a rollback was cut off and cannot be finished, because its record is damaged")
 
@@ -88,7 +92,7 @@ func (u *Updater) withoutRecord() []string {
 			continue
 		}
 		damage := u.damageIn(dir)
-		if damage == nil && !isPoint {
+		if damage == nil && !isPoint && stoppedFor(dir) {
 			if _, doubt := judgeFolder(dir, u.Running, u.DataDirTrust); errors.Is(doubt, errUnmarked) {
 				damage = doubt
 			}
@@ -98,6 +102,15 @@ func (u *Updater) withoutRecord() []string {
 		}
 	}
 	return lost
+}
+
+// stoppedFor reports whether the update whose staging directory is dir had stopped the
+// service: only then does it begin to copy the data. Without that somebody else has.
+func stoppedFor(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		return strings.HasPrefix(entry.Name(), stateName)
+	})
 }
 
 // startWithoutRecord starts the service that a run was cut off with, on the data as it is,
@@ -128,9 +141,17 @@ func (u *Updater) startWithoutRecord(ctx context.Context, log *slog.Logger, fold
 			return err
 		}
 	}
-	return fmt.Errorf("%w; %s goes on with the data as it is, and what is left of that run stays in %s", errRecordLost,
-		strings.TrimPrefix(u.Running, "v"), strings.Join(folders, " and "))
+	if reason := u.leftover(ctx); reason != nil {
+		return leftToItselfError{reason}
+	}
+	return errRecordLost
 }
+
+// leftToItselfError is [errRecordLost] with nothing but the reason of [Updater.leftover],
+// so that the status says no more once the folder is gone.
+type leftToItselfError struct{ error }
+
+func (leftToItselfError) Is(target error) bool { return target == errRecordLost }
 
 // stayDown keeps the service from starting, at the next boot too, until somebody has seen
 // to the data.
@@ -145,7 +166,8 @@ func (u *Updater) stayDown(ctx context.Context, log *slog.Logger, dir string) er
 	if !has(data, undoingName) {
 		err = writeIn(data, undoingName, nil, unansweredMode)
 	}
+	err = errors.Join(err, atomicfile.WriteFile(filepath.Join(dir, staysDownName), []byte("{}\n"), 0o600))
 	return errors.Join(fmt.Errorf("%w. Whether the data in %s are whole and of %s cannot be told, so the service stays stopped. "+
-		"The data from before are in %s. Put them in place, or check the ones that are there; then move %s elsewhere and %s",
+		"The data from before are in %s. Put them in place, or check the ones that are there; then move %s elsewhere, %s, and start the service",
 		errRecordLost, u.DataDir, strings.TrimPrefix(u.Running, "v"), filepath.Join(dir, stateName), dir, u.Product.runUpdate()), err)
 }

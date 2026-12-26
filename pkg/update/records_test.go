@@ -3,8 +3,10 @@
 package update_test
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -300,5 +302,151 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 		if !slices.Contains(left, what) {
 			t.Errorf("%s: %v; then %v", what, err, laterErr)
 		}
+	}
+}
+
+// workFolder is the folder of the run that was cut off.
+func (f *fixture) workFolder(t *testing.T) string {
+	t.Helper()
+	found := f.workFolders(t)
+	if len(found) != 1 {
+		t.Fatalf("folders = %v, want one", found)
+	}
+	return filepath.Dir(found[0])
+}
+
+// With whole data the message names a folder that may go. The next update goes on.
+func TestAfterALostRecordTheNextUpdateWorks(t *testing.T) {
+	f := courses["update"](t)
+	cutWhen(t, f, func() bool { return f.hasStateCopy(t) })
+	folder := f.workFolder(t)
+	damage(t, filepath.Join(folder, "attempt.json"), "empty")
+	if err := f.again(t); err == nil || !strings.Contains(err.Error(), folder) || f.down() {
+		t.Fatalf("Run = %v and down = %v, want the folder named and the service up", err, f.down())
+	}
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.again(t); err != nil {
+		t.Errorf("the next update = %v", err)
+	}
+	if release, wrong := f.ended(t); release != "0.29.0" || len(wrong) > 0 {
+		t.Errorf("%s is on: %q", release, wrong)
+	}
+	if left := f.workFolders(t); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func (f *fixture) workFolders(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func (f *fixture) hasStateCopy(t *testing.T) bool {
+	t.Helper()
+	return len(f.workFolders(t)) == 1
+}
+
+// The run that was cut off had taken the new release's mark, and that release would not
+// serve with it.
+func TestAfterALostRecordTheServiceMayServe(t *testing.T) {
+	f := courses["undone"](t)
+	cutWhen(t, f, func() bool { return slices.Contains(f.marks(t), undoingFile) })
+	damage(t, filepath.Join(f.workFolder(t), "attempt.json"), "empty")
+	f.updater.Running = afterCut(f, "0.28.0")
+	starts := 0
+	f.updater.Method = onStart{f.method, func() error {
+		starts++
+		if err := errors.Join(update.CheckState(f.updater.Product, f.dataDir), f.answer()); err != nil {
+			t.Errorf("the service is started and may not serve: %v", err)
+		}
+		return nil
+	}}
+	if _, err := f.updater.Run(t.Context()); err == nil || starts != 1 {
+		t.Errorf("Run = %v after %d starts, want the reason after one", err, starts)
+	}
+}
+
+// An update that was cut off in its download had not stopped the service. If it is down,
+// somebody else has stopped it.
+func TestALostRecordOfADownloadStartsNothing(t *testing.T) {
+	f := courses["update"](t)
+	var folders []string
+	cutWhen(t, f, func() bool {
+		var err error
+		folders, err = filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "disposable.json"))
+		return err == nil && len(folders) == 1
+	})
+	damage(t, folders[0], "empty")
+	f.healthy = func(string) bool { return false }
+	f.method.down, f.method.calls = true, nil
+	f.updater.Source = fakeSource{latest: "v0.28.0"}
+	var logged strings.Builder
+	f.updater.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	if err := f.again(t); !errors.Is(err, update.ErrNotNewer) || slices.Contains(f.method.calls, "start") {
+		t.Errorf("Run = %v with %v, want nothing to do and nothing started", err, f.method.calls)
+	}
+	if !strings.Contains(logged.String(), "folder="+filepath.Dir(folders[0])) {
+		t.Errorf("the folder is not named:\n%s", &logged)
+	}
+}
+
+// Another run can end what this one saw before it had the lock.
+func TestARecordThatIsGoneUnderTheLockIsNotLost(t *testing.T) {
+	f := courses["update"](t)
+	cutWhen(t, f, func() bool { return f.hasStateCopy(t) })
+	folder := f.workFolder(t)
+	damage(t, filepath.Join(folder, "attempt.json"), "empty")
+	inner := f.healthy
+	f.healthy = func(version string) bool {
+		up := inner(version)
+		if err := os.RemoveAll(folder); err != nil { // the first look has been taken
+			t.Error(err)
+		}
+		return up
+	}
+	if err := f.again(t); err != nil {
+		t.Errorf("Run = %v, want the update", err)
+	}
+	if release, wrong := f.ended(t); release != "0.29.0" || len(wrong) > 0 {
+		t.Errorf("%s is on: %q", release, wrong)
+	}
+}
+
+// Where the data may be of two versions the message says how to go on, and that works.
+func TestTheWayOutOfDataOfTwoVersions(t *testing.T) {
+	f := courses["one by one"](t)
+	cutWhen(t, f, func() bool {
+		mixed, _ := f.unclear(t)
+		_, err := os.Lstat(filepath.Join(f.dataDir, "widget.db"))
+		return mixed && err != nil
+	})
+	folder := f.workFolder(t)
+	damage(t, filepath.Join(folder, "attempt.json"), "empty")
+	err := f.again(t)
+	if err == nil || !f.down() || !strings.Contains(err.Error(), filepath.Join(folder, "state")) {
+		t.Fatalf("Run = %v and down = %v, want the service down and the way out", err, f.down())
+	}
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err = errors.Join(
+		os.RemoveAll(f.dataDir),
+		os.CopyFS(f.dataDir, os.DirFS(filepath.Join(folder, "state"))),
+		os.Rename(folder, elsewhere),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.again(t); !errors.Is(err, update.ErrNotNewer) {
+		t.Errorf("Run = %v, want nothing to do", err)
+	}
+	if err = update.CheckState(f.updater.Product, f.dataDir); err != nil || f.unfinished() || len(f.marks(t)) > 0 {
+		t.Errorf("CheckState = %v, unfinished = %v, marks = %v: the service would not start", err, f.unfinished(), f.marks(t))
+	}
+	if got := f.read(t, "widget.db"); got != "results" {
+		t.Errorf("widget.db = %q", got)
 	}
 }

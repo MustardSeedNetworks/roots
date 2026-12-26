@@ -340,7 +340,10 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	u.stopped = updateCut || u.revertCutShort()
 	unfinished = u.stopped || keepCut
 	if !unfinished && len(lost) > 0 {
-		return "", u.startWithoutRecord(context.WithoutCancel(ctx), base, lost)
+		// Another run may have dealt with it before this one had the lock.
+		if lost = u.downWithoutRecord(ctx); len(lost) > 0 {
+			return "", u.startWithoutRecord(context.WithoutCancel(ctx), base, lost)
+		}
 	}
 	if !unfinished && u.mixed() {
 		// Its folder was not taken, or is gone. An update would copy the mixture.

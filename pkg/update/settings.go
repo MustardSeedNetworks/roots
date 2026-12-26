@@ -485,6 +485,9 @@ func (st Status) PuttingBack() (version string, ok bool) {
 func (st Status) withLeftover(reason error) Status {
 	own, _, noted := strings.Cut(st.Error, leftoverNote)
 	own = strings.TrimSpace(own)
+	if reason == nil && strings.HasPrefix(own, errRecordLost.Error()) {
+		own, noted = "", true
+	}
 	switch {
 	case reason == nil && !noted:
 		return st

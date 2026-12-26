@@ -121,6 +121,7 @@ func TestCLIStartsTheServiceOfARunWithoutItsRecord(t *testing.T) {
 				if err = c.Run(t.Context(), args); errors.Is(err, errRecordLost) || starts != 1 {
 					t.Errorf("a second Run = %v after %d starts, want an ordinary run", err, starts)
 				}
+				followsTheStatus(t, c, dataDir, filepath.Dir(record))
 			})
 		}
 	}
@@ -445,3 +446,68 @@ func listing(t *testing.T, dir string) string {
 }
 
 func chmod(path string, perm fs.FileMode) error { return os.Chmod(path, perm) }
+
+// followsTheStatus does what the status says about folder, and wants nothing left to say.
+func followsTheStatus(t *testing.T, c CLI, dataDir, folder string) {
+	t.Helper()
+	st, _, err := LoadStatus(dataDir)
+	if err != nil || !strings.HasSuffix(st.Error, removeCommand(folder)) {
+		t.Errorf("status = %+v, %v; want the command that ends it", st, err)
+	}
+	if err = os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+		t.Errorf("Run = %v once the folder is gone", err)
+	}
+	if st, _, err = LoadStatus(dataDir); err != nil || strings.Contains(st.Error, folder) {
+		t.Errorf("status = %+v, %v; the folder is gone", st, err)
+	}
+}
+
+// Where the data may be of two versions the service stays down, and the status says how to
+// go on until somebody has moved the folder.
+func TestCLIStatusWhileTheServiceStaysDown(t *testing.T) {
+	for _, damage := range []string{"", "missing"} {
+		t.Run(damage, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+			c, _, _ := testCLI(t, dataDir)
+			folder := cutOff(t, &c, dataDir, "1.3.0", nil)
+			record := filepath.Join(folder, attemptName)
+			err := errors.Join(os.WriteFile(record, nil, 0o600), os.WriteFile(filepath.Join(dataDir, MixedName), nil, 0o600),
+				os.WriteFile(filepath.Join(folder, stateName), nil, 0o600))
+			if damage == "missing" {
+				err = errors.Join(err, os.Remove(record))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.DaemonHealth = func(context.Context, string) error { return errors.New("it is down") }
+			build := c.updater
+			c.updater = func(ctx context.Context, source string) (*Updater, error) {
+				u, buildErr := build(ctx, source)
+				u.Health = c.DaemonHealth
+				return u, buildErr
+			}
+			for range 2 {
+				if err = c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, errRecordLost) {
+					t.Errorf("Run = %v", err)
+				}
+				st, _, loadErr := LoadStatus(dataDir)
+				if loadErr != nil || !strings.Contains(st.Error, "then move "+folder+" elsewhere") || strings.Contains(st.Error, removeCommand(folder)) {
+					t.Errorf("status = %+v, %v; want the way out, and not to delete the folder", st, loadErr)
+				}
+			}
+			if err = errors.Join(os.Remove(filepath.Join(dataDir, MixedName)), os.Rename(folder, filepath.Join(t.TempDir(), "elsewhere"))); err != nil {
+				t.Fatal(err)
+			}
+			if err = c.Run(t.Context(), Args{Scheduled: true}); err != nil {
+				t.Errorf("Run = %v once the folder is gone", err)
+			}
+			if st, found, loadErr := LoadStatus(dataDir); loadErr != nil || found {
+				t.Errorf("status = %+v, %v; want none", st, loadErr)
+			}
+		})
+	}
+}
