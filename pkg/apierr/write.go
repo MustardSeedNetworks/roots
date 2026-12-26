@@ -207,7 +207,9 @@ func (r Resolver) WriteJSON(w http.ResponseWriter, req *http.Request, status int
 // is the closed-set member for that status, and the middleware's own code
 // string is kept in the log and chooses the hint when it names a refusal this
 // package knows (a CSRF refusal is a 403, but its next step is a fresh token,
-// not another account).
+// not another account). A refused CSRF token also names [csrf.HeaderName] in
+// Field, and no other middleware refusal has a Field, so a page can tell a
+// stale token from "you may not do this".
 func ErrorFunc(logger *slog.Logger) func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
 	return Resolver{Logger: logger}.ErrorFunc()
 }
@@ -216,6 +218,9 @@ func ErrorFunc(logger *slog.Logger) func(w http.ResponseWriter, r *http.Request,
 func (res Resolver) ErrorFunc() func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
 	return func(w http.ResponseWriter, r *http.Request, status int, code, message string) {
 		e := &Error{Code: codeForStatus(status), Message: message, Hint: middlewareHint(status, code)}
+		if refusedCSRFToken(code) {
+			e.Field = csrf.HeaderName
+		}
 		if code != "" {
 			e.cause = middlewareCode(code)
 		}
@@ -262,19 +267,24 @@ func codeForStatus(status int) Code {
 // reloading; a script must fetch a token for its session and send it.
 const csrfHint = "Reload the page so it fetches a fresh security token, then retry. A script must fetch a new token for its session and send it in the `X-CSRF-Token` header."
 
-// middlewareHint is the next step for a middleware refusal: chosen by the
-// middleware's code when this package knows it, otherwise by the status.
 // corsHint is the next step for a page whose origin CORS refused.
 const corsHint = "Open the interface at the daemon's own address, or ask the administrator to allow this page's origin."
 
+// middlewareHint is the next step for a middleware refusal: chosen by the
+// middleware's code when this package knows it, otherwise by the status.
 func middlewareHint(status int, code string) string {
-	switch code {
-	case csrf.CodeMissing, csrf.CodeExpired, csrf.CodeInvalid:
+	switch {
+	case refusedCSRFToken(code):
 		return csrfHint
-	case route.CodeCORSRefused:
+	case code == route.CodeCORSRefused:
 		return corsHint
 	}
 	return hintForStatus(status)
+}
+
+// refusedCSRFToken leaves out csrf.CodeUnavailable, which a fresh token cannot fix.
+func refusedCSRFToken(code string) bool {
+	return code == csrf.CodeMissing || code == csrf.CodeExpired || code == csrf.CodeInvalid
 }
 
 func hintForStatus(status int) string {

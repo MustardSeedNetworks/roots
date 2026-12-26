@@ -17,6 +17,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/csrf"
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver/route"
 )
 
 func TestCodeMapping(t *testing.T) {
@@ -252,7 +253,8 @@ func TestErrorFunc(t *testing.T) {
 }
 
 // The hint follows the refusal the middleware names, not just its status: a
-// CSRF 403 needs a fresh token, a role 403 needs another account.
+// CSRF 403 needs a fresh token, a role 403 needs another account. Only a refused
+// token names the header: a page sends a request again on that field alone.
 func TestErrorFuncHint(t *testing.T) {
 	const reload = "Reload the page so it fetches a fresh security token"
 	tests := []struct {
@@ -269,6 +271,7 @@ func TestErrorFuncHint(t *testing.T) {
 		{"registrar method gate", http.StatusMethodNotAllowed, "method_not_allowed", apierr.InvalidInput, "Update the client"},
 		{"registrar panic", http.StatusInternalServerError, "internal_server_error", apierr.Internal, "under request_id="},
 		{"unknown 403 code falls back to the role hint", http.StatusForbidden, "insufficient_role", apierr.PermissionDenied, "whose role allows this action"},
+		{"cross-origin refusal", http.StatusForbidden, route.CodeCORSRefused, apierr.PermissionDenied, "daemon's own address"},
 		{"no code falls back to the status hint", http.StatusUnauthorized, "", apierr.Unauthenticated, "Sign in again"},
 	}
 	for _, tc := range tests {
@@ -286,6 +289,13 @@ func TestErrorFuncHint(t *testing.T) {
 			}
 			if !strings.Contains(b.Hint, tc.hint) {
 				t.Errorf("hint = %q, want it to contain %q", b.Hint, tc.hint)
+			}
+			field := ""
+			if tc.hint == reload {
+				field = csrf.HeaderName
+			}
+			if b.Field != field {
+				t.Errorf("field = %q, want %q", b.Field, field)
 			}
 			if tc.code == csrf.CodeInvalid && strings.Contains(b.Hint, "role") {
 				t.Errorf("CSRF refusal carries the role hint: %q", b.Hint)
