@@ -225,14 +225,15 @@ jobs:
       # would be reported as a test failure rather than a coverage problem.
       - run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
-      # Only root can hand a directory to another account, so these skip above. Whole packages,
-      # so that no test is left out by its name. Only pkg/update goes by name: it takes too long
-      # to run twice.
-      - name: Ownership tests, as root
+      # Only root can hand a directory to another account, or mount a small disk, so these skip above.
+      # Whole packages, so that no test is left out by its name. Only pkg/update goes by name: it
+      # takes too long to run twice.
+      - name: Ownership and full-disk tests, as root
         run: |
           as_root() { sudo env "CI=$CI" "PATH=$PATH" "GOCACHE=$RUNNER_TEMP/root-cache" "GOMODCACHE=$(go env GOMODCACHE)" "$@"; }
           as_root go test ./pkg/securedir ./pkg/truststore ./pkg/runas ./pkg/setupcode ./pkg/instance ./pkg/supportbundle ./pkg/httpserver ./pkg/ifpolicy
-          as_root go test -v -run 'ServiceAccount|UntrustedOwner' ./pkg/update
+          command -v mkfs.btrfs >/dev/null || sudo apt-get install -y --no-install-recommends btrfs-progs
+          as_root go test -v -run 'ServiceAccount|UntrustedOwner|FullDisk|WithoutACopy|CannotHoldTheRoom' ./pkg/update
 
       # A rollback leaves the credential store to the previous release, so that
       # release's own code reads one written here.
