@@ -38,6 +38,10 @@ type computer struct {
 	kept  *notes
 	// delays is what Windows itself knows of the delayed start.
 	delays bool
+	// neverRan is what Windows knows of a service that has not run since the computer
+	// started, also of one that an installer has just made.
+	neverRan    bool
+	leftStopped bool
 	// broken are the methods that fail. cutAt ends everything before a step, as a
 	// power cut does.
 	broken []string
@@ -73,11 +77,18 @@ func (c *computer) writeNotes(n notes) error {
 
 func (c *computer) dropNotes() error { c.kept = nil; return nil }
 
+func (c *computer) leaveStopped() error { c.leftStopped = true; return nil }
+
+func (c *computer) dropStopped() error { c.leftStopped = false; return nil }
+
 func (c *computer) service() (*serviceState, error) {
 	if c.svc == nil {
 		return nil, nil
 	}
 	s := *c.svc
+	if !s.Running && c.neverRan {
+		s.Running = shouldRun(true, true, false, c.leftStopped, neverStarted, s.Start)
+	}
 	return &s, nil
 }
 
@@ -120,7 +131,7 @@ func (c *computer) start() error {
 	if err := c.broke("start"); err != nil {
 		return err
 	}
-	c.svc.Running = true
+	c.svc.Running, c.neverRan = true, false
 	c.bare = c.bare || c.older && len(c.svc.Settings[environment].Data) == 0
 	return nil
 }
@@ -168,13 +179,13 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		}, func() error {
 			if removed != nil {
 				c.svc, c.older = &serviceState{Settings: defaults, Start: removed.Start}, true
-				c.delays = removed.Start == startAuto
+				c.delays, c.neverRan = removed.Start == startAuto, true
 			}
 			return nil
 		}},
 		{"create", func() error {
 			if c.svc == nil {
-				c.svc, c.delays = &serviceState{Settings: defaults, Start: startAuto}, true
+				c.svc, c.delays, c.neverRan = &serviceState{Settings: defaults, Start: startAuto}, true, true
 			}
 			return nil
 		}, func() error { c.svc = nil; return nil }},
@@ -196,6 +207,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 			if c.svc != nil {
 				c.svc.Running = false
 			}
+			c.neverRan, c.leftStopped = true, false
 			panic(cutOff{})
 		}
 	}
@@ -265,6 +277,10 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 		{row: "G1", before: auto, tries: []try{good}, after: auto},
 		{row: "G2", before: was(startAuto, false), tries: []try{good}, after: was(startAuto, false)},
 		{row: "G2 failed", before: was(startAuto, false), tries: []try{{failAt: "end"}}, older: true, after: was(startAuto, false)},
+		{row: "G2 failed twice", before: was(startAuto, false), tries: []try{{failAt: "end"}, {failAt: "end"}}, older: true, after: was(startAuto, false)},
+		{row: "G2 failed, then good", before: was(startAuto, false), tries: []try{{failAt: "end"}, good}, after: was(startAuto, false)},
+		{row: "its delayed start is still to come", before: was(startAuto, false),
+			tries: []try{{before: func(c *computer) { c.neverRan = true }, failAt: "end"}, good}, after: auto},
 		{row: "G3 manual", before: was(startManual, false), tries: []try{good}, after: was(startManual, false)},
 		{row: "G3 disabled", before: off, tries: []try{good}, after: off},
 		{row: "G4 manual", before: was(startManual, true), tries: []try{good}, after: was(startManual, true)},
@@ -379,22 +395,24 @@ func TestAFirstInstallHasNothingToKeep(t *testing.T) {
 func TestShouldRun(t *testing.T) {
 	const crashed = 1067
 	for name, test := range map[string]struct {
-		readable, stopped, updating bool
-		exitCode                    uint32
-		start                       startType
-		want                        bool
+		readable, stopped, updating, left bool
+		exitCode                          uint32
+		start                             startType
+		want                              bool
 	}{
-		"runs":                              {true, false, false, 0, startAuto, true},
-		"stopped by somebody":               {true, true, false, 0, startAuto, false},
-		"stopped by the product's update":   {true, true, true, 0, startAuto, true},
-		"ended with an error":               {true, true, false, crashed, startAuto, true},
-		"waits for its delayed start":       {true, true, false, neverStarted, startAuto, true},
-		"manual and never started":          {true, true, false, neverStarted, startManual, false},
-		"disabled and never started":        {true, true, false, neverStarted, startDisabled, false},
-		"the state cannot be read":          {false, false, false, 0, startManual, true},
-		"disabled, and ended with an error": {true, true, false, 1, startDisabled, true},
+		"runs":                              {true, false, false, false, 0, startAuto, true},
+		"stopped by somebody":               {true, true, false, false, 0, startAuto, false},
+		"stopped by the product's update":   {true, true, true, false, 0, startAuto, true},
+		"ended with an error":               {true, true, false, false, crashed, startAuto, true},
+		"waits for its delayed start":       {true, true, false, false, neverStarted, startAuto, true},
+		"stopped, by a failed upgrade too":  {true, true, false, true, neverStarted, startAuto, false},
+		"ended with an error since":         {true, true, false, true, crashed, startAuto, true},
+		"manual and never started":          {true, true, false, false, neverStarted, startManual, false},
+		"disabled and never started":        {true, true, false, false, neverStarted, startDisabled, false},
+		"the state cannot be read":          {false, false, false, false, 0, startManual, true},
+		"disabled, and ended with an error": {true, true, false, false, 1, startDisabled, true},
 	} {
-		if got := shouldRun(test.readable, test.stopped, test.updating, test.exitCode, test.start); got != test.want {
+		if got := shouldRun(test.readable, test.stopped, test.updating, test.left, test.exitCode, test.start); got != test.want {
 			t.Errorf("%s: %t", name, got)
 		}
 	}

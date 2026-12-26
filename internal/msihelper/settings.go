@@ -70,13 +70,14 @@ const neverStarted = 1077
 // shouldRun is whether a service has to run after an upgrade. One that somebody
 // stopped stays stopped, also one that starts with the computer. But one whose
 // state cannot be read, that the product's own update has stopped for this, that
-// ended with an error, or that waits for its delayed start would run by now.
-func shouldRun(readable, stopped, updating bool, exitCode uint32, start startType) bool {
+// ended with an error, or that waits for its delayed start would run by now. A failed
+// upgrade that left the service stopped made a new one, so leftStopped says that.
+func shouldRun(readable, stopped, updating, leftStopped bool, exitCode uint32, start startType) bool {
 	switch {
 	case !readable || !stopped || updating:
 		return true
 	case exitCode == neverStarted:
-		return start == startAuto
+		return start == startAuto && !leftStopped
 	}
 	return exitCode != 0
 }
@@ -103,6 +104,10 @@ type host interface {
 	readNotes() (*notes, error)
 	writeNotes(n notes) error
 	dropNotes() error
+	// leaveStopped records until the computer starts again that the service, which
+	// Windows has just made, is stopped on purpose. dropStopped forgets that.
+	leaveStopped() error
+	dropStopped() error
 	service() (*serviceState, error)
 	// apply makes the service's settings these and no others. A delayed start is only
 	// written down: Windows itself hears of it from setDelayed.
@@ -287,6 +292,8 @@ func undo(h host, out io.Writer) error {
 	_, _ = fmt.Fprintln(out, "The earlier version's service has its settings again")
 	if n.Running {
 		err = startLikeBefore(h, *n)
+	} else if err = h.leaveStopped(); err != nil {
+		err = fmt.Errorf("note that the service was stopped, or the next upgrade starts it: %w", err)
 	}
 	// Whatever came of the start: the next upgrade would put them over what somebody
 	// has changed since, to repair the service for example.
@@ -336,11 +343,11 @@ func forget(h host, out io.Writer) error {
 		_, _ = fmt.Fprintln(out, "The noted settings stay for the next upgrade")
 		return nil
 	}
-	return h.dropNotes()
+	return errors.Join(h.dropStopped(), h.dropNotes())
 }
 
 // discard is for the removal of the product.
-func discard(h host, _ io.Writer) error { return h.dropNotes() }
+func discard(h host, _ io.Writer) error { return errors.Join(h.dropStopped(), h.dropNotes()) }
 
 func read(h host) (n *notes, now *serviceState, err error) {
 	if n, err = h.readNotes(); err != nil {

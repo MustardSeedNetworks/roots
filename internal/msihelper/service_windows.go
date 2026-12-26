@@ -96,6 +96,10 @@ func (h windowsHost) writeNotes(n notes) error {
 
 func (h windowsHost) dropNotes() error { return keptsettings.DropNoted(h.name) }
 
+func (h windowsHost) leaveStopped() error { return keptsettings.LeaveStopped(h.name) }
+
+func (h windowsHost) dropStopped() error { return keptsettings.DropStopped(h.name) }
+
 func (h windowsHost) service() (*serviceState, error) {
 	if h.svc == nil {
 		return nil, nil
@@ -107,8 +111,12 @@ func (h windowsHost) service() (*serviceState, error) {
 	state := serviceState{Settings: settings{}, Start: startType(config.StartType)}
 	status, statusErr := h.svc.Query()
 	updating, updatingErr := isUpdating(config.BinaryPathName)
+	leftStopped, err := keptsettings.LeftStopped(h.name)
+	if err != nil {
+		return nil, fmt.Errorf("read whether an upgrade left it stopped: %w", err)
+	}
 	state.Running = shouldRun(statusErr == nil && updatingErr == nil, status.State == svc.Stopped, updating,
-		status.Win32ExitCode, state.Start)
+		leftStopped, status.Win32ExitCode, state.Start)
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+h.name, registry.QUERY_VALUE)
 	if err != nil {
 		return nil, err

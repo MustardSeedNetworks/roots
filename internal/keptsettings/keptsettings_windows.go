@@ -32,6 +32,10 @@ const (
 	// be secret, so only SYSTEM and administrators read them.
 	notedKey    = "ServiceKept"
 	notedAccess = "O:BAG:SYD:P(A;;KA;;;SY)(A;;KA;;;BA)"
+	// stoppedKey has a value for each service that [LeaveStopped] named.
+	stoppedKey = "ServiceStopped"
+	// volatile keys are gone when the computer starts again. x/sys has no name for it.
+	volatile = 1
 	// keyWrites are the rights that change a key, or who may.
 	keyWrites = windows.KEY_SET_VALUE | windows.KEY_CREATE_SUB_KEY | windows.KEY_CREATE_LINK | windows.DELETE |
 		windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
@@ -65,7 +69,7 @@ func point(service, folder string) error {
 	if err = registry.DeleteKey(vendor, service); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
-	key, err := createKey(vendor, service, keyAccess)
+	key, err := createKey(vendor, service, keyAccess, 0)
 	if err != nil {
 		return err
 	}
@@ -89,7 +93,7 @@ func flush(key registry.Key) error {
 func openVendorKey() (registry.Key, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey, registry.ALL_ACCESS|registry.WOW64_64KEY)
 	if errors.Is(err, registry.ErrNotExist) {
-		return createKey(registry.LOCAL_MACHINE, vendorKey, keyAccess)
+		return createKey(registry.LOCAL_MACHINE, vendorKey, keyAccess, 0)
 	}
 	if err != nil {
 		return 0, err
@@ -145,7 +149,7 @@ func isAdministrators(sid *windows.SID) bool {
 // createKey makes name with its rights from the start. If they were set afterwards,
 // a cut in between would leave a key that belongs to the administrator's own
 // account, and every later update would refuse it.
-func createKey(parent registry.Key, name, access string) (registry.Key, error) {
+func createKey(parent registry.Key, name, access string, options uint32) (registry.Key, error) {
 	sd, err := windows.SecurityDescriptorFromString(access)
 	if err != nil {
 		return 0, err
@@ -157,7 +161,7 @@ func createKey(parent registry.Key, name, access string) (registry.Key, error) {
 	attributes := windows.SecurityAttributes{SecurityDescriptor: sd}
 	attributes.Length = uint32(unsafe.Sizeof(attributes))
 	var key registry.Key
-	code, _, _ := procRegCreateKeyExW.Call(uintptr(parent), uintptr(unsafe.Pointer(path)), 0, 0, 0,
+	code, _, _ := procRegCreateKeyExW.Call(uintptr(parent), uintptr(unsafe.Pointer(path)), 0, 0, uintptr(options),
 		registry.ALL_ACCESS|registry.WOW64_64KEY,
 		uintptr(unsafe.Pointer(&attributes)), uintptr(unsafe.Pointer(&key)), 0)
 	if code != 0 {
@@ -275,7 +279,7 @@ func Note(service string, data []byte) error {
 		return err
 	}
 	defer vendor.Close()
-	key, err := createKey(vendor, notedKey, notedAccess)
+	key, err := createKey(vendor, notedKey, notedAccess, 0)
 	if err != nil {
 		return err
 	}
@@ -356,6 +360,55 @@ func openNoted(access uint32) (registry.Key, error) {
 		return 0, nil
 	}
 	return key, err
+}
+
+// LeaveStopped records, until the computer starts again, that service is stopped
+// because somebody wanted that. Windows only knows that it has not run yet.
+func LeaveStopped(service string) error {
+	vendor, err := openVendorKey()
+	if err != nil {
+		return err
+	}
+	defer vendor.Close()
+	key, err := createKey(vendor, stoppedKey, keyAccess, volatile)
+	if err != nil {
+		return err
+	}
+	return errors.Join(key.SetDWordValue(service, 1), key.Close())
+}
+
+// LeftStopped is whether [LeaveStopped] recorded service.
+func LeftStopped(service string) (bool, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+stoppedKey,
+		registry.QUERY_VALUE|windows.READ_CONTROL|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer key.Close()
+	if err = onlyAdministratorsWrite(key); err != nil {
+		return false, err
+	}
+	_, _, err = key.GetIntegerValue(service)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// DropStopped removes what [LeaveStopped] recorded. The key goes with the next
+// start of the computer.
+func DropStopped(service string) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+stoppedKey, registry.SET_VALUE|registry.WOW64_64KEY)
+	if err == nil {
+		err = errors.Join(key.DeleteValue(service), key.Close())
+	}
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // FlushService writes the settings of service to the disk.

@@ -245,6 +245,40 @@ func testFailedUpgrade(t *testing.T, start startType) {
 	runStep(t, name, undo)
 }
 
+// Windows says of a service that a failed upgrade has just made again what it says of
+// one that waits for its delayed start.
+func TestAStoppedServiceStaysStoppedForTheNextUpgrade(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	onHost(t, name, windowsHost.stop)
+	runStep(t, name, keep)
+	remove(t, name)
+	register(t, name, startAuto)
+	runStep(t, name, undo)
+	onHost(t, name, func(h windowsHost) error {
+		status, err := h.svc.Query()
+		if status.State != svc.Stopped || status.Win32ExitCode != neverStarted {
+			t.Errorf("Windows says state %d, exit code %d", status.State, status.Win32ExitCode)
+		}
+		return err
+	})
+	if stateOf(t, name).Running {
+		t.Error("the next upgrade would start it")
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\MustardSeedNetworks\ServiceStopped`, registry.CREATE_SUB_KEY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	// Windows makes no lasting key below one that goes with the next restart.
+	if _, _, err = registry.CreateKey(key, "lasting", registry.READ); err == nil {
+		t.Error("the note outlives a restart", registry.DeleteKey(key, "lasting"))
+	}
+	runStep(t, name, discard)
+	if !stateOf(t, name).Running {
+		t.Error("the note stayed")
+	}
+}
+
 func TestAServiceThatDoesNotStopIsEndedForGood(t *testing.T) {
 	was := stopTimeout
 	stopTimeout = 2 * time.Second
