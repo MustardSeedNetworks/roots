@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppSwitcher, type FleetSibling, parseSiblings, siblingURL } from '../src/AppSwitcher.js';
 import { expectNoAxeViolations } from '../src/test/a11y.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 const stem: FleetSibling = { product: 'stem', displayName: 'Stem', port: 8444, version: 'v1.0.0' };
 const niac: FleetSibling = { product: 'niac', displayName: 'NIAC', port: 8447, version: 'v2.0.0' };
@@ -15,6 +18,10 @@ const trellis: FleetSibling = {
 };
 
 async function mount(load: () => Promise<unknown>, collapsed = false) {
+  const first = render(<AppSwitcher collapsed={collapsed} label="Mustard Seed apps" load={load} />);
+  await act(async () => {});
+  // The next page load, which starts with what this one heard.
+  first.unmount();
   render(<AppSwitcher collapsed={collapsed} label="Mustard Seed apps" load={load} />);
   await act(async () => {});
 }
@@ -114,49 +121,36 @@ describe('AppSwitcher', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('ignores an answer that arrives after unmount', async () => {
-    let resolve: (body: unknown) => void = () => {};
-    let reject: (err: unknown) => void = () => {};
-    const ok = vi.fn(() => new Promise((r) => (resolve = r)));
-    const { unmount } = render(<AppSwitcher collapsed={false} label="apps" load={ok} />);
-    unmount();
-    await act(async () => resolve({ siblings: [stem] }));
+  it('shows a change at the next page load, not under the pointer', async () => {
+    const load = vi.fn(() => Promise.resolve({ siblings: [stem] }));
+    const page = () => render(<AppSwitcher collapsed={false} label="apps" load={load} />);
+    const first = page();
+    await act(async () => {});
+    expect(screen.queryByTestId('app-switcher')).toBeNull();
+    first.unmount();
 
-    const failing = vi.fn(() => new Promise((_, r) => (reject = r)));
-    const second = render(<AppSwitcher collapsed={false} label="apps" load={failing} />);
+    load.mockResolvedValue({ siblings: [] });
+    const second = page();
+    expect(screen.getByTestId('app-switcher')).toBeTruthy();
+    await act(async () => {});
+    expect(screen.getByTestId('app-switcher')).toBeTruthy();
     second.unmount();
-    await act(async () => reject(new Error('late')));
+
+    page();
     expect(screen.queryByTestId('app-switcher')).toBeNull();
   });
 
-  it('changes no state when the lookup fails or finds nothing, so a late answer needs no act()', async () => {
-    let resolve: (body: unknown) => void = () => {};
-    let reject: (err: unknown) => void = () => {};
-    render(
-      <AppSwitcher collapsed={false} label="apps" load={() => new Promise((r) => (resolve = r))} />,
-    );
-    render(
-      <AppSwitcher
-        collapsed={false}
-        label="apps"
-        load={() => new Promise((_, r) => (reject = r))}
-      />,
-    );
-    // Products run with React's act environment on (this package's suite does
-    // not set it), which is when React logs an update outside act().
-    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    env.IS_REACT_ACT_ENVIRONMENT = true;
-    const errors = vi.spyOn(console, 'error');
+  it('keeps the last answer when a lookup fails', async () => {
+    await mount(() => Promise.resolve({ siblings: [stem] }));
+    cleanup();
+    await mount(() => Promise.reject(new Error('unreachable')));
+    expect(screen.getByTestId('app-switcher')).toBeTruthy();
+  });
 
-    // Settled outside act(): a state update here would log React's act warning.
-    resolve({ siblings: [] });
-    reject(new Error('no session'));
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(errors).not.toHaveBeenCalled();
+  it('draws nothing from a stored answer it cannot read', async () => {
+    localStorage.setItem('msn-fleet-siblings', '{');
+    render(<AppSwitcher collapsed={false} label="apps" load={() => new Promise(() => {})} />);
     expect(screen.queryByTestId('app-switcher')).toBeNull();
-    errors.mockRestore();
-    delete env.IS_REACT_ACT_ENVIRONMENT;
   });
 
   it('looks the siblings up once, however often the header re-renders', async () => {

@@ -11,6 +11,11 @@
  * and opens in a new tab; every product keeps its own sign-in. With no sibling
  * running, the menu is not drawn at all.
  *
+ * The answer comes after the first paint, and a button that appears then would
+ * push the ones beside it from under the pointer, Sign out among them. So the
+ * menu shows what this browser heard last time, and an answer changes only what
+ * the next page load, or the next opening of the phone menu, starts with.
+ *
  * `load` is the product's own authenticated GET of {@link SIBLINGS_PATH}: the
  * route needs a session, and only the product knows how it sends one.
  */
@@ -25,6 +30,7 @@ import {
   useState,
 } from 'react';
 import { cx } from './cx.js';
+import { createSafeStorage } from './storage.js';
 import { Tooltip } from './Tooltip.js';
 import { touchTarget } from './touchTarget.js';
 
@@ -103,6 +109,17 @@ export function parseSiblings(body: unknown): FleetSibling[] {
   return Array.isArray(list) ? list.filter(isSibling) : [];
 }
 
+const HEARD_KEY = 'msn-fleet-siblings';
+const storage = createSafeStorage(() => {});
+
+function lastHeard(): FleetSibling[] {
+  try {
+    return parseSiblings(JSON.parse(storage.getItem(HEARD_KEY) ?? 'null'));
+  } catch {
+    return [];
+  }
+}
+
 /** Where a sibling answers, on the host this page was loaded from. */
 export function siblingURL(sibling: FleetSibling, hostname = window.location.hostname): string {
   return `https://${hostname}:${sibling.port}/`;
@@ -115,7 +132,7 @@ export function AppSwitcher({
   'data-testid': testId = 'app-switcher',
 }: AppSwitcherProps & { collapsed: boolean }) {
   const menuId = useId();
-  const [siblings, setSiblings] = useState<FleetSibling[]>([]);
+  const [siblings] = useState(lastHeard);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -126,22 +143,13 @@ export function AppSwitcher({
   const lookUp = useEffectEvent(load);
 
   useEffect(() => {
-    let live = true;
-    // The menu starts empty and is looked up once, so only a non-empty answer
-    // changes state. A failed or empty lookup renders nothing new, which keeps
-    // a product's shell tests from seeing a late update they never awaited.
     lookUp().then(
       (body) => {
-        const found = parseSiblings(body);
-        if (live && found.length > 0) {
-          setSiblings(found);
-        }
+        storage.setItem(HEARD_KEY, JSON.stringify({ siblings: parseSiblings(body) }));
       },
+      // A failed lookup says nothing about what runs, so the last answer stays.
       () => {},
     );
-    return () => {
-      live = false;
-    };
   }, []);
 
   useEffect(() => {

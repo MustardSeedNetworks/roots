@@ -425,12 +425,29 @@ describe('RailFooter touch targets', () => {
 });
 
 describe('RailFooter apps', () => {
+  const siblings = [{ product: 'stem', displayName: 'Stem', port: 8444, version: 'v1' }];
+  const heard = () => localStorage.setItem('msn-fleet-siblings', JSON.stringify({ siblings }));
+  afterEach(() => localStorage.clear());
+
+  it.each([
+    ['appears', false, siblings],
+    ['goes away', true, []],
+  ])('keeps every button where it is when another product %s', async (_, before, found) => {
+    vi.useRealTimers();
+    if (before) heard();
+    let answer: (body: unknown) => void = () => {};
+    const load = () => new Promise((resolve) => (answer = resolve));
+    render(<RailFooter {...full()} apps={{ label: 'apps', load }} />);
+    const row = screen.getByTestId('rail-help').closest('div.flex.mx-1');
+    const painted = row?.innerHTML;
+    await act(async () => answer({ siblings: found }));
+    expect(row?.innerHTML).toBe(painted);
+  });
+
   it('fits all five actions, equally wide and at least 40px, in the 215px row of a 224px rail', async () => {
     vi.useRealTimers();
-    const load = () =>
-      Promise.resolve({
-        siblings: [{ product: 'stem', displayName: 'Stem', port: 8444, version: 'v1' }],
-      });
+    heard();
+    const load = () => Promise.resolve({ siblings });
     render(<RailFooter {...full()} apps={{ label: 'Mustard Seed apps', load }} />);
     await act(async () => {});
 
@@ -453,10 +470,8 @@ describe('RailFooter apps', () => {
 
   it('leads the actions with the app switcher when siblings run', async () => {
     vi.useRealTimers();
-    const load = () =>
-      Promise.resolve({
-        siblings: [{ product: 'stem', displayName: 'Stem', port: 8444, version: 'v1' }],
-      });
+    heard();
+    const load = () => Promise.resolve({ siblings });
     render(<RailFooter {...full()} apps={{ label: 'Mustard Seed apps', load }} />);
     await act(async () => {});
 
