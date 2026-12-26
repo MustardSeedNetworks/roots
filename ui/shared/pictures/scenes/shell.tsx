@@ -23,7 +23,7 @@ const siblings = {
     { product: 'niac', displayName: 'NIAC', port: 8445, version: '1.0.0' },
   ],
 };
-// The switcher shows what it heard on the last visit, so this is that visit.
+// The switcher starts with what it heard on the last visit, so this is that visit.
 localStorage.setItem('msn-fleet-siblings', JSON.stringify(siblings));
 const apps = { label: 'Aplicaciones', load: () => Promise.resolve(siblings) };
 const slot: RailProductSlotProps = {
@@ -81,6 +81,10 @@ const nav: AppNavProps = {
     expand: 'Ampliar',
   },
 };
+const alone: AppNavProps = {
+  ...nav,
+  footer: { ...nav.footer, apps: { ...apps, load: () => Promise.resolve({ siblings: [] }) } },
+};
 const collapse = { collapseLabel: 'Contraer', expandLabel: 'Ampliar', onToggle: nothing };
 const states: readonly RailState[] = ['connected', 'reconnecting', 'disconnected', 'degraded'];
 const boundary = {
@@ -92,11 +96,11 @@ const boundary = {
   details: 'Detalles',
 };
 
-function rail(collapsed: boolean) {
+function rail(collapsed: boolean, shown = nav) {
   return (
     <div className="lg:flex">
-      <MobileNav {...nav} />
-      <AppRail {...nav} storage={{ getItem: () => String(collapsed), setItem: () => true }} />
+      <MobileNav {...shown} />
+      <AppRail {...shown} storage={{ getItem: () => String(collapsed), setItem: () => true }} />
       <p className="p-4">{LONG_TEXT}</p>
     </div>
   );
@@ -110,6 +114,8 @@ export const scenes: Scenes = {
   nav: { view: rail(false) },
   'nav-collapsed': { view: rail(true) },
   'nav-menu-open': { view: rail(false), press: ['button[aria-label="Abrir el menú"]'] },
+  // No other product runs: the rail, and the phone's menu, without the switcher.
+  'nav-alone': { view: rail(false, alone), press: ['button[aria-label="Abrir el menú"]'] },
   'nav-parts': {
     view: (
       <div className="w-56">

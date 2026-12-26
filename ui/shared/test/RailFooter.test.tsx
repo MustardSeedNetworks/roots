@@ -432,12 +432,17 @@ describe('RailFooter apps', () => {
   it.each([
     ['appears', false, siblings],
     ['goes away', true, []],
-  ])('keeps every button where it is when another product %s', async (_, before, found) => {
+  ])('keeps every button under the pointer when another product %s', async (_, before, found) => {
     vi.useRealTimers();
     if (before) heard();
     let answer: (body: unknown) => void = () => {};
     const load = () => new Promise((resolve) => (answer = resolve));
-    render(<RailFooter {...full()} apps={{ label: 'apps', load }} />);
+    render(
+      <aside data-testid="rail">
+        <RailFooter {...full()} apps={{ label: 'apps', load }} />
+      </aside>,
+    );
+    fireEvent.pointerEnter(screen.getByTestId('rail'));
     const row = screen.getByTestId('rail-help').closest('div.flex.mx-1');
     const painted = row?.innerHTML;
     await act(async () => answer({ siblings: found }));
