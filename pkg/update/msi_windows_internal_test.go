@@ -93,22 +93,6 @@ func unpackGUID(packed string) string {
 	return "{" + string(out[:8]) + "-" + string(out[8:12]) + "-" + string(out[12:16]) + "-" + string(out[16:20]) + "-" + string(out[20:]) + "}"
 }
 
-func TestCertificateIn(t *testing.T) {
-	property := func(id, length byte, content string) string {
-		return string([]byte{id, 0, 0, 0, 1, 0, 0, 0, length, 0, 0, 0}) + content
-	}
-	for name, tt := range map[string]struct{ blob, want string }{
-		"after another property": {property(3, 2, "ab") + property(32, 4, "cert") + property(4, 1, "z"), "cert"},
-		"none":                   {property(3, 2, "ab"), ""},
-		"one that is cut":        {property(32, 9, "cert"), ""},
-		"nothing":                {"", ""},
-	} {
-		if got := string(certificateIn([]byte(tt.blob))); got != tt.want {
-			t.Errorf("%s: certificateIn = %q, want %q", name, got, tt.want)
-		}
-	}
-}
-
 func TestIsRuleOf(t *testing.T) {
 	const rule = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Domain|Profile=Private|LPort=8445|Name=NiAC web interface|"
 	for _, text := range []string{rule, rule + "Desc=|"} { // the package's, and the same after a repair

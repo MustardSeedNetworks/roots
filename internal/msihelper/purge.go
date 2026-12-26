@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+)
+
+// purgeTimeout is for files that a program which has just ended still holds.
+var purgeTimeout = 15 * time.Second
+
+// maxSaid is how many of the files that stayed are named in the log.
+const maxSaid = 20
+
+// purgeUpdater removes the updater's copies of the data, which are beside the data
+// folder. Only a folder that nobody but the system and administrators can change is
+// the updater's. A file or a link goes
+// without a question, because it holds no copy of the data. For the same reason it is
+// only in the log if it stays.
+func purgeUpdater(s setup) error {
+	const step = "PurgeUpdater"
+	parent := filepath.Dir(s.data)
+	if err := onlyAdministratorsChange(parent); err != nil {
+		return s.leave(step, fmt.Sprintf("The updater's copies of the data in %s were not removed (%v). An administrator "+
+			"should look for folders there whose names begin with .%s-, and at what is in them before deleting them", parent, err, s.updater()))
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return err
+	}
+	name := regexp.QuoteMeta(s.updater())
+	theirs := regexp.MustCompile(`(?i)^(\.` + name + `-(rollback|moving|updating|update-.+|taken-.+)|\.\.` + name + `-taken-\w+\.tmp-\w+)$`)
+	var left []string
+	end := time.Now().Add(purgeTimeout)
+	for _, entry := range entries {
+		path := filepath.Join(parent, entry.Name())
+		if !theirs.MatchString(entry.Name()) {
+			continue
+		}
+		folder := entry.IsDir() // a junction is none
+		if folder {
+			if err = onlyAdministratorsChange(path); err != nil {
+				if text := s.refused(path, err); text != "" {
+					left = append(left, text)
+				}
+				continue
+			}
+		}
+		if err = s.remove(root, entry.Name(), end); err != nil && folder {
+			left = append(left, notRemoved(path, err))
+		}
+	}
+	return s.leave(step, strings.Join(left, "\n"))
+}
+
+// onlyAdministratorsChange judges a folder on the way to something in it, and not by
+// what is in it. The name is one that nobody can have put a link at.
+func onlyAdministratorsChange(dir string) error {
+	inside := filepath.Join(dir, rand.Text())
+	real, err := securedir.Canonical(inside, securedir.Options{})
+	if err == nil && !strings.EqualFold(real, inside) {
+		err = fmt.Errorf("it leads to %s", filepath.Dir(real))
+	}
+	return err
+}
+
+// refused returns what to say about something that was not touched because of err,
+// when the folder that it is in is in order.
+// What the system and administrators do not own is only for the log: neither the
+// service nor the updater made it.
+func (s setup) refused(path string, err error) string {
+	if errors.Is(err, securedir.ErrUntrustedOwner) {
+		s.say("Left alone, not the product's: %s: %v", path, err)
+		return ""
+	}
+	return leftAlone(path, err)
+}
+
+// updater is the product's name in what the updater makes.
+func (p Product) updater() string { return strings.TrimSuffix(p.Program, filepath.Ext(p.Program)) }
+
+// purgeData removes the data folder, when nothing is left that writes to it. Its
+// name is the product's, so it goes whoever could change what is in it.
+func purgeData(s setup) error {
+	if err := onlyAdministratorsChange(filepath.Dir(s.data)); err != nil {
+		return s.leave("PurgeData", leftAlone(s.data, err))
+	}
+	real, err := securedir.Canonical(s.data, securedir.Options{})
+	if err != nil {
+		return s.leave("PurgeData", s.refused(s.data, err))
+	}
+	if !strings.EqualFold(real, s.data) {
+		return s.leave("PurgeData", fmt.Sprintf("%s was not removed, because it leads to %s. "+
+			"The data is there, and an administrator has to delete it there by hand", s.data, real))
+	}
+	program, programErr := s.program()
+	if programErr != nil {
+		s.say("Only programs in the data folder are ended: %v", programErr)
+	}
+	s.end(func(path string) bool {
+		inData := len(path) > len(s.data) && strings.EqualFold(path[:len(s.data)+1], s.data+string(filepath.Separator))
+		return inData || programErr == nil && runsProduct(program)(path)
+	}, func(process) bool { return true })
+	root, err := os.OpenRoot(filepath.Dir(s.data))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = s.remove(root, filepath.Base(s.data), time.Now().Add(purgeTimeout)); err != nil {
+		return s.leave("PurgeData", notRemoved(s.data, err))
+	}
+	return s.leave("PurgeData", "")
+}
+
+// remove tries until end. It follows no link: it goes by the folder that root holds
+// open, and removes links as such.
+func (s setup) remove(root *os.Root, name string, end time.Time) error {
+	if _, err := root.Lstat(name); err != nil {
+		return unlessMissing(err)
+	}
+	for ; ; time.Sleep(200 * time.Millisecond) {
+		err := root.RemoveAll(name)
+		if err == nil {
+			s.say("Removed %s", filepath.Join(root.Name(), name))
+			return nil
+		}
+		if time.Now().After(end) {
+			said := 0
+			_ = fs.WalkDir(root.FS(), name, func(rest string, _ fs.DirEntry, _ error) error {
+				if said++; said > maxSaid {
+					s.say("and more")
+					return fs.SkipAll
+				}
+				s.say("Not removed: %s", filepath.Join(root.Name(), filepath.FromSlash(rest)))
+				return nil
+			})
+			return err
+		}
+	}
+}
+
+func unlessMissing(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// leftAlone names no command, because somebody has to look at the folder first.
+func leftAlone(path string, why error) string {
+	return fmt.Sprintf("%s was not removed (%v). It can hold data of the product. "+
+		"An administrator should look at what is in it before deleting it", path, why)
+}
+
+func notRemoved(dir string, why error) string {
+	return fmt.Sprintf(`%s could not be removed (%v). Remove it with: rmdir /s /q "%s"`, dir, why, dir)
+}
+
+// end ends the running programs that want and also accept, and says so.
+func (s setup) end(want func(path string) bool, also func(p process) bool) {
+	running, err := s.running(want)
+	if err != nil {
+		s.say("Which programs are running could not be read: %v", err)
+	}
+	for _, p := range running {
+		if !also(p) {
+			continue
+		}
+		s.say("Ending %s (pid %d)", p.path, p.id)
+		if err = s.kill(p); err != nil {
+			s.say("It could not be ended: %v", err)
+		}
+	}
+}
+
+// stopPrograms ends the copies of the product's program that are no service: they
+// hold the program's file and the data. The product's own update is left alone,
+// which runs this installer.
+func stopPrograms(s setup) error {
+	program, err := s.program()
+	if err != nil {
+		s.say("No program was ended: %v", err)
+		return nil
+	}
+	s.end(func(path string) bool { return strings.EqualFold(path, program) }, func(p process) bool { return !s.isUpdate(p) })
+	return nil
+}
+
+// waitForFiles waits until the programs in the product's folder can be replaced.
+// Windows can hold one for a moment after it ended, and the installer would ask for
+// a restart then.
+func waitForFiles(s setup) error {
+	program, err := s.program()
+	if err != nil {
+		s.say("The product's files were not waited for: %v", err)
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Dir(program))
+	if err != nil {
+		return unlessMissing(err)
+	}
+	end := time.Now().Add(purgeTimeout)
+	for _, entry := range entries {
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".exe") {
+			continue
+		}
+		for s.inUse(filepath.Join(filepath.Dir(program), entry.Name())) {
+			if time.Now().After(end) {
+				s.say("%s is still in use", entry.Name())
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return nil
+}

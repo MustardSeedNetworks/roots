@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+)
+
+// An upgrade removes the older version's service, and with it what an operator
+// set on that. The steps here note it before anything is removed, and write it on
+// the new service, or on the older one when the upgrade is undone. The older
+// version never runs without its settings.
+
+const (
+	// environment is the setting that no package makes: one on a service is always
+	// somebody's.
+	environment = "Environment"
+	// delayedStart makes an automatic service start some time after the computer.
+	delayedStart = "DelayedAutostart"
+)
+
+// value is one as the registry has it, with its kind and nothing expanded.
+type value struct {
+	Kind uint32 `json:"kind"`
+	Data []byte `json:"data"`
+}
+
+// settings leaves out what is absent, which is a setting too.
+type settings map[string]value
+
+func (s settings) equal(other settings) bool { return maps.EqualFunc(s, other, value.equal) }
+
+func (v value) equal(other value) bool {
+	return v.Kind == other.Kind && bytes.Equal(v.Data, other.Data)
+}
+
+// startType has Windows' own numbers.
+type startType uint32
+
+const (
+	startAuto     startType = 2
+	startDisabled startType = 4
+)
+
+// number is a REG_DWORD's, and 0 for anything else.
+func (v value) number() uint32 {
+	if len(v.Data) < 4 {
+		return 0
+	}
+	return binary.LittleEndian.Uint32(v.Data)
+}
+
+// serviceState is what is set on a service, and whether it should run.
+type serviceState struct {
+	Settings settings  `json:"settings"`
+	Start    startType `json:"start"`
+	// Running is what [shouldRun] says.
+	Running bool `json:"running"`
+}
+
+// neverStarted is Windows' exit code for a service that has not run since the
+// computer started.
+const neverStarted = 1077
+
+// shouldRun is whether a service has to run after an upgrade. One that somebody
+// stopped stays stopped, also one that starts with the computer. But one whose
+// state cannot be read, that the product's own update has stopped for this, that
+// ended with an error, or that waits for its delayed start would run by now.
+func shouldRun(readable, stopped, updating bool, exitCode uint32, start startType) bool {
+	switch {
+	case !readable || !stopped || updating:
+		return true
+	case exitCode == neverStarted:
+		return start == startAuto
+	}
+	return exitCode != 0
+}
+
+// stage says how far an upgrade came with the notes.
+type stage string
+
+const (
+	stageNoted   stage = "noted"
+	stageWritten stage = "written" // the new service has them, and has not been proven
+	stageSettled stage = "settled" // the new version is proven, and all is as noted
+)
+
+// notes hold what the first try of an upgrade found, until one is finished.
+type notes struct {
+	serviceState
+	Stage stage `json:"stage"`
+}
+
+// host is Windows, for one service. What a method changed is on the disk when it
+// returns.
+type host interface {
+	// readNotes and service return nil for what is not there.
+	readNotes() (*notes, error)
+	writeNotes(n notes) error
+	dropNotes() error
+	service() (*serviceState, error)
+	// apply makes the service's settings these and no others. A delayed start is only
+	// written down: Windows itself hears of it from setDelayed.
+	apply(s settings) error
+	// setStart may lose the delayed start of a service that is not automatic.
+	setStart(s startType) error
+	// setDelayed is refused for a service that is not automatic.
+	setDelayed(on bool) error
+	// start returns when the service runs.
+	start() error
+	// stop returns when the service has stopped, and ends one that does not. It may
+	// leave that one disabled, so that Windows does not start it again.
+	stop() error
+}
+
+// keep notes the older service's state and stops it, before anything is removed.
+func keep(h host, out io.Writer) error {
+	n, now, err := read(h)
+	if err != nil {
+		return err
+	}
+	switch {
+	case now == nil && n == nil:
+		return nil // a first install
+	case now == nil: // an earlier try was cut off after the removal
+		n.Stage = stageNoted
+	default:
+		n = merge(n, *now)
+	}
+	if err = h.writeNotes(*n); err != nil {
+		return fmt.Errorf("note the settings of the service: %w", err)
+	}
+	_, _ = fmt.Fprintln(out, "Noted the settings of the service")
+	if now == nil {
+		return nil
+	}
+	if err = h.stop(); err != nil {
+		return fmt.Errorf("stop the service: %w", err)
+	}
+	return nil
+}
+
+// merge is what to note when an earlier try left n and the service is as now.
+func merge(n *notes, now serviceState) *notes {
+	if n == nil || n.Stage == stageSettled {
+		return &notes{serviceState: now, Stage: stageNoted}
+	}
+	kept := *n
+	if n.Stage == stageWritten {
+		// The service has what was noted, and what somebody changed since. Whether it
+		// runs says nothing yet, and an installer always makes it automatic.
+		kept.Settings = now.Settings
+		if now.Start != startAuto {
+			kept.Start = now.Start
+		}
+	} else {
+		// An installer made the service without what was noted, or disabled it.
+		kept.Settings = withEnvironmentOf(n.Settings, now.Settings)
+	}
+	kept.Stage = stageNoted
+	return &kept
+}
+
+// withEnvironmentOf is noted with the environment that somebody set since, if any.
+func withEnvironmentOf(noted, now settings) settings {
+	since, ok := now[environment]
+	if !ok {
+		return noted
+	}
+	merged := maps.Clone(noted)
+	if merged == nil {
+		merged = settings{}
+	}
+	merged[environment] = since
+	return merged
+}
+
+// write sets what was noted on the new service, before it starts.
+func write(h host, out io.Writer) error {
+	n, now, err := read(h)
+	if err != nil || n == nil {
+		return err
+	}
+	if now == nil {
+		return errors.New("there is no service to write the noted settings to")
+	}
+	if err = h.apply(n.Settings); err != nil {
+		return fmt.Errorf("write the noted settings to the service: %w", err)
+	}
+	// A try that was cut off can have settled it already, and it has to start again.
+	if err = startAs(h, startAuto, n.Settings); err != nil {
+		return fmt.Errorf("let the service start: %w", err)
+	}
+	if err = setStage(h, *n, stageWritten); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(out, "The service has its settings again")
+	return nil
+}
+
+// startAs sets how the service starts, with the delay that s has. The delay of one
+// that is not automatic is kept for when somebody makes it so again.
+func startAs(h host, start startType, s settings) error {
+	if err := h.setStart(start); err != nil {
+		return err
+	}
+	if start == startAuto {
+		return h.setDelayed(s[delayedStart].number() != 0)
+	}
+	return h.apply(s)
+}
+
+// settle stops the service if it did not run, and makes it manual or disabled again
+// if it was, once the new version has proven itself: a disabled service cannot be
+// started.
+func settle(h host, out io.Writer) error {
+	n, now, err := read(h)
+	if err != nil || n == nil || n.Stage != stageWritten {
+		return err
+	}
+	if now == nil {
+		return errors.New("there is no service")
+	}
+	if !n.Running {
+		// Before its start type, because one that has to be ended is disabled for that.
+		if err = h.stop(); err != nil {
+			return fmt.Errorf("stop the service, which did not run before: %w", err)
+		}
+		_, _ = fmt.Fprintln(out, "The service is stopped, as before the upgrade")
+	}
+	if err = startAs(h, n.Start, n.Settings); err != nil {
+		return fmt.Errorf("set how the service starts, as it was before: %w", err)
+	}
+	return setStage(h, *n, stageSettled)
+}
+
+// unwrite is for a failed upgrade: the service that had the settings goes.
+func unwrite(h host, _ io.Writer) error {
+	n, err := h.readNotes()
+	if err != nil || n == nil {
+		return err
+	}
+	return setStage(h, *n, stageNoted)
+}
+
+// undo puts the settings on the older service, which Windows has just made again
+// without them, and starts it if it ran.
+func undo(h host, out io.Writer) error {
+	now, err := h.service()
+	if err != nil {
+		return leaveOff(h, err)
+	}
+	if now == nil {
+		return nil // there was no earlier version, or it is not back
+	}
+	n, err := h.readNotes()
+	if err != nil {
+		return leaveOff(h, err)
+	}
+	if n == nil || n.Stage == stageSettled {
+		return nil
+	}
+	// This service does not have the settings, should the rest fail. The next
+	// upgrade would take what is on it for the operator's.
+	stageErr := setStage(h, *n, stageNoted)
+	n.Settings = withEnvironmentOf(n.Settings, now.Settings)
+	if missing := !now.Settings.equal(n.Settings); missing || !n.Running {
+		if err = h.stop(); err == nil && missing {
+			err = h.apply(n.Settings)
+		}
+		if err != nil {
+			return leaveOff(h, errors.Join(err, stageErr))
+		}
+	}
+	first := n.Start
+	if n.Running {
+		first = startAuto // a disabled service cannot be started
+	}
+	if err = startAs(h, first, n.Settings); err != nil {
+		return leaveOff(h, errors.Join(err, stageErr))
+	}
+	_, _ = fmt.Fprintln(out, "The earlier version's service has its settings again")
+	if n.Running {
+		err = startLikeBefore(h, *n)
+	}
+	// Whatever came of the start: the next upgrade would put them over what somebody
+	// has changed since, to repair the service for example.
+	if dropErr := h.dropNotes(); dropErr != nil {
+		err = errors.Join(err, fmt.Errorf("remove the noted settings: %w", dropErr), stageErr)
+	}
+	return err
+}
+
+// startLikeBefore starts the earlier version's service and then sets how it starts.
+func startLikeBefore(h host, n notes) error {
+	startErr, typeErr := h.start(), error(nil)
+	if n.Start != startAuto {
+		typeErr = startAs(h, n.Start, n.Settings)
+	}
+	if startErr != nil {
+		startErr = fmt.Errorf("the earlier version's service is installed with its settings, but it is not running. "+
+			"Start it by hand in the list of services: %w", startErr)
+	}
+	if typeErr != nil {
+		typeErr = fmt.Errorf("the earlier version's service has its settings again, but not how it starts, "+
+			"which was manual or disabled. Set that in the list of services: %w", typeErr)
+	}
+	return errors.Join(startErr, typeErr)
+}
+
+// leaveOff keeps the older version from running without its settings: it could use
+// another data folder or address than the operator chose.
+func leaveOff(h host, why error) error {
+	why = fmt.Errorf("the earlier version is installed again, but the settings of its service could not be put back: %w", why)
+	if err := errors.Join(h.setStart(startDisabled), h.stop()); err != nil {
+		return fmt.Errorf("%w. Stop the service and disable it, so that it does not run without them, "+
+			"and install the newer version again, which uses the noted settings. Doing that here failed: %w", why, err)
+	}
+	return fmt.Errorf("%w. The service is stopped and disabled, so that it does not run without them. "+
+		"Install the newer version again, which uses the noted settings", why)
+}
+
+// forget is for the end of a good upgrade. Notes of a service that could not be
+// settled stay, and the next upgrade settles it.
+func forget(h host, out io.Writer) error {
+	n, err := h.readNotes()
+	if err != nil || n == nil {
+		return err
+	}
+	if n.Stage != stageSettled {
+		_, _ = fmt.Fprintln(out, "The noted settings stay for the next upgrade")
+		return nil
+	}
+	return h.dropNotes()
+}
+
+// discard is for the removal of the product.
+func discard(h host, _ io.Writer) error { return h.dropNotes() }
+
+func read(h host) (n *notes, now *serviceState, err error) {
+	if n, err = h.readNotes(); err != nil {
+		return nil, nil, fmt.Errorf("read the noted settings of the service: %w", err)
+	}
+	if now, err = h.service(); err != nil {
+		return nil, nil, fmt.Errorf("read the settings of the service: %w", err)
+	}
+	return n, now, nil
+}
+
+func setStage(h host, n notes, to stage) error {
+	if n.Stage == to {
+		return nil
+	}
+	n.Stage = to
+	if err := h.writeNotes(n); err != nil {
+		return fmt.Errorf("note how far the upgrade came: %w", err)
+	}
+	return nil
+}

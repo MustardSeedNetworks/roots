@@ -3,7 +3,6 @@
 package update
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"github.com/MustardSeedNetworks/roots/internal/rootstore"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -159,23 +159,12 @@ func (msiPackage) Parts(name, certificate string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the firewall rules: %w", err)
 	}
-	const roots = `SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates`
-	err = withKey(roots, func(key registry.Key) error {
-		thumbprints, err := key.ReadSubKeyNames(-1)
-		for _, thumbprint := range thumbprints {
-			ours := withKey(roots+`\`+thumbprint, func(key registry.Key) error {
-				blob, _, err := key.GetBinaryValue("Blob")
-				if err == nil && httpserver.Fingerprint(certificateIn(blob)) == certificate {
-					parts = append(parts, certificatePart)
-				}
-				return err
-			})
-			err = errors.Join(err, ours)
-		}
-		return err
-	})
+	thumbprint, err := rootstore.Trusted(func(der []byte) bool { return httpserver.Fingerprint(der) == certificate })
 	if err != nil {
 		return nil, fmt.Errorf("list the trusted certificates: %w", err)
+	}
+	if thumbprint != "" {
+		parts = append(parts, certificatePart)
 	}
 	return parts, nil
 }
@@ -193,23 +182,6 @@ func withKey(path string, read func(registry.Key) error) error {
 // isRuleOf reports whether rule is one that the package of the product called name
 // adds. Its name begins with the product's.
 func isRuleOf(rule, name string) bool { return strings.Contains(rule, "|Name="+name+" ") }
-
-// certificateIn returns the certificate of a store's registry value. The value is a
-// list of properties: a number, a reserved field, a length and the content.
-func certificateIn(blob []byte) []byte {
-	const header, certificate = 12, 32
-	for len(blob) >= header {
-		length := int64(binary.LittleEndian.Uint32(blob[8:]))
-		if int64(len(blob)-header) < length {
-			break
-		}
-		if binary.LittleEndian.Uint32(blob) == certificate {
-			return blob[header : header+length]
-		}
-		blob = blob[header+length:]
-	}
-	return nil
-}
 
 // productInfo reads one property of an installed product.
 func productInfo(code, property string) (string, error) {

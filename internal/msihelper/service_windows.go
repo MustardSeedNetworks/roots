@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package msihelper
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+)
+
+// settingNames are the values of a service's registry key that are kept.
+var settingNames = []string{
+	environment, "FailureActions", "FailureActionsOnNonCrashFailures", "FailureCommand",
+	"RebootMessage", delayedStart,
+}
+
+const (
+	servicesKey = `SYSTEM\CurrentControlSet\Services\`
+	// startTimeout is the time that a service gets to finish its start.
+	startTimeout = time.Minute
+	// endTimeout is for Windows to end a process.
+	endTimeout = 15 * time.Second
+)
+
+// stopTimeout is the service's time to stop by itself.
+var stopTimeout = time.Minute
+
+var (
+	advapi32           = windows.NewLazySystemDLL("advapi32.dll")
+	procRegSetValueExW = advapi32.NewProc("RegSetValueExW")
+)
+
+// windowsHost is the service by that name, and service nil if there is none.
+type windowsHost struct {
+	name string
+	svc  *mgr.Service
+}
+
+func withHost(name string, do func(host) error) error {
+	return openHost(name, func(h windowsHost) error { return do(h) })
+}
+
+func openHost(name string, do func(windowsHost) error) error {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("connect to the service manager: %w", err)
+	}
+	defer func() { _ = manager.Disconnect() }()
+	service, err := manager.OpenService(name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return do(windowsHost{name: name})
+	}
+	if err != nil {
+		return fmt.Errorf("open service %s: %w", name, err)
+	}
+	defer service.Close()
+	return do(windowsHost{name: name, svc: service})
+}
+
+func (h windowsHost) readNotes() (*notes, error) {
+	data, err := keptsettings.Noted(h.name)
+	if err == nil && data == nil {
+		return nil, nil
+	}
+	var n notes
+	if err == nil && (json.Unmarshal(data, &n) != nil || !slices.Contains([]stage{stageNoted, stageWritten, stageSettled}, n.Stage)) {
+		err = errors.New("the value is damaged") // more could show what is in it
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w. An earlier install that was not finished left them in %s. "+
+			"Delete that value in the registry editor and run the installer again: "+
+			"it then goes by the settings that the service has now", err, keptsettings.NotedAt(h.name))
+	}
+	return &n, nil
+}
+
+func (h windowsHost) writeNotes(n notes) error {
+	data, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	return keptsettings.Note(h.name, data)
+}
+
+func (h windowsHost) dropNotes() error { return keptsettings.DropNoted(h.name) }
+
+func (h windowsHost) service() (*serviceState, error) {
+	if h.svc == nil {
+		return nil, nil
+	}
+	config, err := h.svc.Config()
+	if err != nil {
+		return nil, err
+	}
+	state := serviceState{Settings: settings{}, Start: startType(config.StartType)}
+	status, statusErr := h.svc.Query()
+	updating, updatingErr := isUpdating(config.BinaryPathName)
+	state.Running = shouldRun(statusErr == nil && updatingErr == nil, status.State == svc.Stopped, updating,
+		status.Win32ExitCode, state.Start)
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+h.name, registry.QUERY_VALUE)
+	if err != nil {
+		return nil, err
+	}
+	defer key.Close()
+	for _, name := range settingNames {
+		size, kind, err := key.GetValue(name, nil)
+		if errors.Is(err, registry.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		data := make([]byte, size)
+		if size > 0 {
+			if size, _, err = key.GetValue(name, data); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		state.Settings[name] = value{Kind: kind, Data: data[:size]}
+	}
+	if state.Settings[delayedStart].number() == 0 {
+		delete(state.Settings, delayedStart) // Windows writes a 0 where there was none
+	}
+	return &state, nil
+}
+
+// apply tells the service manager first, which goes by its own copy until the
+// computer is started again, and then writes the values as they were noted.
+func (h windowsHost) apply(s settings) error {
+	if err := h.setRecovery(s); err != nil {
+		return err
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+h.name, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	for _, name := range settingNames {
+		v, ok := s[name]
+		if ok {
+			err = setValue(key, name, v)
+		} else if err = key.DeleteValue(name); errors.Is(err, registry.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return keptsettings.FlushService(h.name)
+}
+
+// setValue is for any kind of value, which the registry package has no function for.
+func setValue(key registry.Key, name string, v value) error {
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return err
+	}
+	var data *byte
+	if len(v.Data) > 0 {
+		data = &v.Data[0]
+	}
+	code, _, _ := procRegSetValueExW.Call(uintptr(key), uintptr(unsafe.Pointer(path)), 0, uintptr(v.Kind),
+		uintptr(unsafe.Pointer(data)), uintptr(len(v.Data)))
+	if code != 0 {
+		return windows.Errno(code)
+	}
+	return nil
+}
+
+func (h windowsHost) setRecovery(s settings) error {
+	reset, actions, err := parseRecovery(s["FailureActions"].Data)
+	if err != nil {
+		return err
+	}
+	if len(actions) == 0 {
+		err = h.svc.ResetRecoveryActions()
+	} else {
+		err = h.setActions(actions, reset)
+	}
+	if err != nil {
+		return fmt.Errorf("recovery actions: %w", err)
+	}
+	if err = h.svc.SetRebootMessage(s["RebootMessage"].text()); err != nil {
+		return fmt.Errorf("message before a restart: %w", err)
+	}
+	if err = h.svc.SetRecoveryCommand(s["FailureCommand"].text()); err != nil {
+		return fmt.Errorf("recovery command: %w", err)
+	}
+	if err = h.svc.SetRecoveryActionsOnNonCrashFailures(s["FailureActionsOnNonCrashFailures"].number() != 0); err != nil {
+		return fmt.Errorf("recovery after a refusal: %w", err)
+	}
+	return nil
+}
+
+// setActions has the right to restart the computer while it sets an action that
+// does, which Windows asks for.
+func (h windowsHost) setActions(actions []mgr.RecoveryAction, reset uint32) (err error) {
+	if slices.ContainsFunc(actions, func(a mgr.RecoveryAction) bool { return a.Type == mgr.ComputerReboot }) {
+		if err = allowShutdown(true); err != nil {
+			return fmt.Errorf("turn on the right to restart the computer: %w", err)
+		}
+		defer func() { err = errors.Join(err, allowShutdown(false)) }()
+	}
+	err = h.svc.SetRecoveryActions(actions, reset)
+	if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+		// Turning on a right that the account does not have is no error to Windows.
+		return fmt.Errorf("this account may not restart the computer, which one of them does: %w", err)
+	}
+	return err
+}
+
+func allowShutdown(on bool) error {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	name, err := windows.UTF16PtrFromString("SeShutdownPrivilege")
+	if err != nil {
+		return err
+	}
+	rights := windows.Tokenprivileges{PrivilegeCount: 1}
+	if on {
+		rights.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	}
+	if err = windows.LookupPrivilegeValue(nil, name, &rights.Privileges[0].Luid); err != nil {
+		return err
+	}
+	return windows.AdjustTokenPrivileges(token, false, &rights, 0, nil, nil)
+}
+
+// recoveryHeader is what SERVICE_FAILURE_ACTIONS looks like in the registry: the
+// reset period, two texts that are values of their own, the number of actions, and
+// where they were. Each action is its type and its delay in milliseconds.
+const (
+	recoveryHeader = 20
+	recoveryAction = 8
+)
+
+func parseRecovery(data []byte) (reset uint32, actions []mgr.RecoveryAction, err error) {
+	if len(data) == 0 {
+		return 0, nil, nil
+	}
+	if len(data) < recoveryHeader {
+		return 0, nil, errors.New("the recovery actions are damaged")
+	}
+	count, rest := binary.LittleEndian.Uint32(data[12:]), data[recoveryHeader:]
+	if uint64(count)*recoveryAction > uint64(len(rest)) {
+		return 0, nil, errors.New("the recovery actions are damaged")
+	}
+	for i := range count {
+		action := rest[i*recoveryAction:]
+		actions = append(actions, mgr.RecoveryAction{
+			Type:  int(binary.LittleEndian.Uint32(action)),
+			Delay: time.Duration(binary.LittleEndian.Uint32(action[4:])) * time.Millisecond,
+		})
+	}
+	return binary.LittleEndian.Uint32(data), actions, nil
+}
+
+// text is that of a REG_SZ or REG_EXPAND_SZ, and nothing in it is expanded.
+func (v value) text() string {
+	units := make([]uint16, len(v.Data)/2)
+	for i := range units {
+		units[i] = binary.LittleEndian.Uint16(v.Data[2*i:])
+	}
+	return windows.UTF16ToString(units)
+}
+
+func (h windowsHost) setDelayed(on bool) error {
+	var info windows.SERVICE_DELAYED_AUTO_START_INFO
+	if on {
+		info.IsDelayedAutoStartUp = 1
+	}
+	err := windows.ChangeServiceConfig2(h.svc.Handle, windows.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (*byte)(unsafe.Pointer(&info)))
+	if err != nil {
+		return fmt.Errorf("delayed start: %w", err)
+	}
+	return keptsettings.FlushService(h.name)
+}
+
+func (h windowsHost) setStart(s startType) error {
+	if h.svc == nil {
+		return windows.ERROR_SERVICE_DOES_NOT_EXIST
+	}
+	err := windows.ChangeServiceConfig(h.svc.Handle, windows.SERVICE_NO_CHANGE, uint32(s), windows.SERVICE_NO_CHANGE,
+		nil, nil, nil, nil, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+	return keptsettings.FlushService(h.name)
+}
+
+// start returns when the service runs: one that Windows has started can still refuse.
+func (h windowsHost) start() error {
+	if err := h.svc.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return err
+	}
+	return h.wait(startTimeout, func(now svc.State) (bool, error) {
+		if now == svc.Stopped {
+			return false, errors.New("it stopped while it was starting, see the event log")
+		}
+		return now == svc.Running, nil
+	})
+}
+
+// stop lets a service that is starting finish that first: it takes no request until
+// then, and could be in the middle of work on its data.
+func (h windowsHost) stop() error {
+	if h.svc == nil {
+		return nil
+	}
+	err := h.wait(startTimeout, func(now svc.State) (bool, error) { return now != svc.StartPending, nil })
+	if err == nil {
+		err = h.askToStop()
+	}
+	if err == nil {
+		return nil
+	}
+	if endErr := h.end(); endErr != nil {
+		return errors.Join(err, endErr)
+	}
+	return nil
+}
+
+func (h windowsHost) askToStop() error {
+	asked := false
+	return h.wait(stopTimeout, func(now svc.State) (bool, error) {
+		if asked || now == svc.Stopped || now == svc.StopPending {
+			return now == svc.Stopped, nil
+		}
+		_, err := h.svc.Control(svc.Stop)
+		if errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) || errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return false, nil // it is changing its state
+		}
+		asked = err == nil
+		return false, err
+	})
+}
+
+func (h windowsHost) waitStopped() error {
+	return h.wait(endTimeout, func(now svc.State) (bool, error) { return now == svc.Stopped, nil })
+}
+
+// wait asks about the service's state until done says so.
+func (h windowsHost) wait(timeout time.Duration, done func(now svc.State) (bool, error)) error {
+	for deadline := time.Now().Add(timeout); ; time.Sleep(200 * time.Millisecond) {
+		status, err := h.svc.Query()
+		if err != nil {
+			return err
+		}
+		if ok, err := done(status.State); ok || err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("it neither started nor stopped within %s", timeout)
+		}
+	}
+}
+
+// end ends the service's process. Windows would start the service again by its
+// recovery actions, but not one that is disabled.
+func (h windowsHost) end() error {
+	if err := h.setStart(startDisabled); err != nil {
+		return err
+	}
+	status, err := h.svc.Query()
+	if err != nil || status.State == svc.Stopped {
+		return err
+	}
+	process, err := os.FindProcess(int(status.ProcessId))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = process.Release() }()
+	// The process is held now, so its number cannot become another's. It is the
+	// service's if the service still has it.
+	if again, queryErr := h.svc.Query(); queryErr != nil || again.ProcessId != status.ProcessId {
+		return errors.Join(queryErr, h.waitStopped())
+	}
+	if err = process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return fmt.Errorf("end the service's process: %w", err)
+	}
+	return h.waitStopped()
+}
