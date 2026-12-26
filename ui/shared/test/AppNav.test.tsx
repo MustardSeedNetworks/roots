@@ -243,6 +243,7 @@ it('offers a way past the navigation', () => {
 
 it('scrolls the list just far enough to show the current page', () => {
   // A list 100px high; each page is 40px, in the order of the list.
+  // The observer reports nothing by itself, so the first place is measured before it.
   let resized: () => void = () => undefined;
   vi.stubGlobal(
     'ResizeObserver',
@@ -250,9 +251,7 @@ it('scrolls the list just far enough to show the current page', () => {
       constructor(callback: () => void) {
         resized = callback;
       }
-      observe() {
-        resized();
-      }
+      observe() {}
       disconnect() {}
     },
   );
