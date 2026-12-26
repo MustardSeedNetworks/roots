@@ -1,0 +1,41 @@
+name: Cut after the answer
+on:
+  push:
+    branches: [test/cut-answered]
+permissions:
+  contents: read
+jobs:
+  cut:
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [deb, rpm]
+        lates: ['- - - - - - -', '- -  - - - - -', '- - -  - - - -', '6 7 8 9 10 11', '6.5 7.5 8.5 9.5 10.5 12']
+        disk: [room]
+        include:
+          - { kind: deb, lates: '0 1 2 3 4 5 6', disk: full }
+          - { kind: deb, lates: '0.5 1.5 2.5 3.5 4.5 5.5 6.5', disk: full }
+          - { kind: deb, lates: '6.3 6.4 6.6 6.7 6.8 6.9 7', disk: full }
+          - { kind: rpm, lates: '0 1 2 3 4 5 6', disk: full }
+          - { kind: rpm, lates: '6.2 6.5 6.8 7 7.3 7.6 8', disk: full }
+          - { kind: rpm, lates: '8.5 9 9.5 10 11 12 14', disk: full }
+          - { kind: deb, lates: '- - - - - -', disk: refuse }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+      - name: Install QEMU
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+        with:
+          packages: qemu-system-x86 qemu-utils cloud-image-utils
+          no-install-recommends: 'true'
+      - run: sudo chmod 666 /dev/kvm
+      - env:
+          ENGINE: sudo podman
+          HOST: vm
+          DISK: ${{ matrix.disk }}
+          LATES: ${{ matrix.lates }}
+        run: ./scripts/test-update-kill.sh ${{ matrix.kind }} 6

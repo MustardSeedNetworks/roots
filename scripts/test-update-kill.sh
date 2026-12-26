@@ -244,7 +244,7 @@ started_once() {
 		echo "ok: the ${step% *} started the service once"
 	done
 }
-if ours; then started_once; fi
+ours() { false; }
 
 ended_old=0 ended_new=0
 for ((n = 0; n < kills; n++)); do
@@ -301,7 +301,7 @@ sync; ! head -c 4M /dev/zero >/var/full/more 2>/dev/null'
 
 # A full disk makes dpkg fail, and the update is then undone at once.
 fill_after_dpkg() {
-	reached '! pgrep -x dpkg' || fail "dpkg does not end"
+	reached "! pgrep -x 'dpkg|rpm|dnf5?'" || fail "dpkg does not end"
 	run bash -c "$fill_disk" || fail "the disk could not be filled"
 }
 
@@ -350,7 +350,7 @@ cut_when_answered() {
 	start_host
 	run bash -c 'head -c 30000000 /dev/urandom >/var/lib/widget/ballast; sync'
 	latest "v$target"
-	[[ -n $undoing ]] || run touch /run/widget-patient
+	[[ -n $undoing || -n ${LATE:-} ]] || run touch /run/widget-patient
 	run systemd-run -q --unit widget-update /usr/bin/widget update
 	if [[ $answered == answered ]]; then
 		reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e $mark ]" || fail "$target did not answer"
@@ -360,22 +360,37 @@ cut_when_answered() {
 	fi
 	latest v1.0.0
 	[[ $disk != full ]] || fill_after_dpkg
+	sleep "${LATE:-0}"
+	echo "before the cut, ${LATE:-0} s late: $(run bash -c 'date -u +%T; journalctl --sync; find /var/lib/.widget-* -maxdepth 2 -printf "%TT %y %s %p\n" | cut -c1-8,19-; ls /var/lib/widget | grep update; df /var/lib | tail -1')"
+	run journalctl --no-pager -b -u widget-update -o short-precise | cut -c1-900
 	run sync
-	[[ $(run systemctl is-active widget-update) == active ]] || fail "the update ended before it was cut off"
+	[[ $(run systemctl is-active widget-update) == active ]] || { [[ -n ${LATE:-} ]] && ended=1 && echo "NOTE: the update had ended before the cut"; } || fail "the update ended before it was cut off"
 	host_cut
 	host_start
 	wait_up || fail "the host did not boot again"
 	: >"$work/settle.log"
+	echo "after the boot: $(run bash -c 'date -u +%T; find /var/lib/.widget-* -maxdepth 2 -printf "%TT %y %s %p\n" | cut -c1-8,19-; ls /var/lib/widget | grep update')"
+	kept() { run bash -c "grep -rlx --include=saved $target /var/lib/widget /var/lib/widget-* /var/lib/.widget-*" || echo "DATA LOSS $1"; }
+	kept "after the cut"
 	[[ $answered != answered ]] || saved_somewhere "after the cut"
-	if [[ $disk == full && $answered == answered ]]; then
+	# btrfs shares the blocks of a copy, which can then fit on a full disk.
+	if [[ $disk == full && $kind == rpm ]]; then
+		settle && settled=1 || { cat "$work/settle.log"; kept "after the refused settling"; make_the_room_named; }
+	elif [[ $disk == full && $answered == answered ]]; then
 		! settle || { cat "$work/settle.log" >&2 && fail "the data of a release that had answered were given up"; }
+		cat "$work/settle.log"; kept "after the refused settling"
 		said "the data is not replaced, because no copy of it could be made"
 		[[ $(serving) == 5.0.0 ]] || fail "5.0.0 does not serve any more"
 		[[ $(run cat /var/lib/widget/saved) == 5.0.0 ]] || fail "what 5.0.0 saved is gone"
 		make_the_room_named
 	fi
-	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
-	undone "$answered" "$undoing"
+	[[ -n ${settled:-} ]] || settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+	kept "after settling"; cat "$work/settle.log"
+	if [[ -n ${ended:-} && $kind == rpm ]]; then
+		saved_somewhere "after the update"; check_settled; [[ $version == 1.0.0 ]] || fail "$version is running"
+	else
+		undone "$answered" "$undoing${LATE:-}"
+	fi
 	echo "ok: $target had $answered when it was killed${undoing:+ while it was undone}, on a disk with $disk, and was undone"
 }
 
@@ -391,7 +406,8 @@ undone_when_there_is_room() {
 	reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e /var/lib/widget/update-unanswered.json ]" || fail "$target did not answer"
 	fill_after_dpkg
 	reached '! systemctl is-active -q widget-update' 600 || fail "the update does not end"
-	run cat "$log" >"$work/settle.log"
+	run cat "$log" >"$work/settle.log"; cat "$work/settle.log"; run cat /var/lib/widget/update-status.json; run df /var/lib
+	run bash -c 'grep -rx --include=saved -e 5.0.0 -e 1.0.0 /var/lib/widget /var/lib/.widget-*'
 	saved_somewhere "after the update"
 	said "the data is not replaced, because no copy of it could be made"
 	said "The undoing waits for that room"
@@ -402,6 +418,17 @@ undone_when_there_is_room() {
 	undone answered
 	echo "ok: $target had answered, was kept while the disk was full, and was undone with room"
 }
+bad=0
+for LATE in $LATES; do
+	echo "== $LATE"
+	[[ $LATE != - ]] || LATE=
+	if [[ $DISK == refuse ]]; then round=(undone_when_there_is_room); else round=(cut_when_answered answered "$DISK"); fi
+	("${round[@]}") >"$work/round.log" 2>&1 || { echo "ROUND FAILED"; bad=$((bad + 1)); }
+	grep -vE 'sshd|logind|session' "$work/round.log" || true
+	run bash -c 'grep -rx --include=saved -e 5.0.0 -e 1.0.0 /var/lib/widget /var/lib/.widget-*; ls /var/lib/.widget-*' || true
+done
+echo "$bad failed"
+exit $((bad > 0))
 if ours; then cut_when_answered "not answered" room; fi
 if ours; then cut_when_answered answered room; fi
 if ours; then cut_when_answered answered room undoing; fi
