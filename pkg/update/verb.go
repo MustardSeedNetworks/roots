@@ -110,6 +110,9 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 	}
 	if st.hasCause() {
 		st.Cause = causeOf(err)
+		if inUse, ok := errors.AsType[*inUseError](err); ok {
+			st.Process = inUse.pid
+		}
 	}
 	return st
 }

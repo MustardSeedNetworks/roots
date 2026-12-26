@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -51,6 +52,12 @@ func WriteOutDeleted(dir string) error { return writeOutDeleted(dir) }
 func SetFreeSpace(u *Updater, free uint64) {
 	u.freeSpace = func(string) (uint64, error) { return free, nil }
 }
+
+// SetHolderWait bounds how long u waits for a process that has the data.
+func SetHolderWait(u *Updater, wait time.Duration) { u.holderWait = wait }
+
+// HolderDeadline is until when a run waits for such a process.
+func HolderDeadline(began, now time.Time) time.Time { return holderDeadline(began, now, holderWait) }
 
 // SetAfterStep calls fn after each change a rollback by u makes.
 func SetAfterStep(u *Updater, fn func()) { u.AfterStep = fn }

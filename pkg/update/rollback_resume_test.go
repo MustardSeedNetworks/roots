@@ -307,10 +307,15 @@ func TestRollbackCutShortAnywhereCanBeRunAgain(t *testing.T) {
 					break
 				}
 				f.assertLive(t, true)
-				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil && !tc.oneByOne && !tc.noExchange && runtime.GOOS != "windows" {
-					t.Errorf("step %d: the data directory was not swapped in one step: %v", steps, err)
+				// While the data are copied nobody may start the release, so CheckState can refuse here too.
+				_, mixed := os.Lstat(filepath.Join(f.dataDir, update.MixedName))
+				if mixed == nil && !tc.oneByOne && !tc.noExchange && runtime.GOOS != "windows" {
+					t.Errorf("step %d: the data directory was not swapped in one step", steps)
 				}
 				assertSecondRun(t, f, steps, tc.install, tc.unhealthy)
+				if err := update.CheckState(f.updater.Product, f.dataDir); err != nil {
+					t.Errorf("step %d: the release still cannot start after the second run: %v", steps, err)
+				}
 				if t.Failed() {
 					t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
 				}
@@ -669,8 +674,8 @@ func TestALaterReleaseWithoutTheNewerStateTellsTheHook(t *testing.T) {
 		}) {
 			t.Fatal("no cut left the state mixed")
 		}
-		if update.CheckState(f.updater.Product, f.dataDir) == nil {
-			continue
+		if _, err := os.Lstat(filepath.Join(f.dataDir, update.MixedName)); err != nil {
+			continue // CheckState refuses earlier: once the updater has taken the mark
 		}
 		kept, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "current"))
 		if err != nil || len(kept) != 1 {

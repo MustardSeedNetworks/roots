@@ -215,6 +215,12 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		u.down = asked.Down
 		u.resumeService(ctx, log, dir)
 	}
+	if u.revertCutShort() && !u.mixed() {
+		// It was cut off before it replaced anything, or after.
+		if err := u.giveMarkBack(); err != nil {
+			return "", err
+		}
+	}
 	if u.revertCutShort() && u.installedSince(point, running) {
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
@@ -240,6 +246,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	ctx = context.WithoutCancel(ctx)
 	if u.replacedIn(dir) && !u.mixed() {
 		if err = u.keepSince(dir); err != nil {
+			err = errors.Join(err, u.giveMarkBack())
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
@@ -404,12 +411,20 @@ func (u *Updater) goForward(
 	if err := u.stop(ctx); err != nil {
 		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
 	}
+	if err := u.waitForHolder(ctx, dataStays); err != nil {
+		return restoreFailure(log, attempt, running, cause, err, false, current)
+	}
 	// Once the newer release runs on its state again, that state is ahead of
 	// every copy, and only the package may need repair.
 	nextOn := filepath.Join(dir, nextOnName)
 	if !exists(nextOn) && (u.liveState() != liveNewer || strings.TrimPrefix(u.Running, "v") != running) {
 		if !u.mixed() {
-			if err := u.keepSince(dir); err != nil {
+			err := u.shutOut(ctx, false)
+			if err == nil {
+				err = u.keepSince(dir)
+			}
+			if err != nil {
+				err = errors.Join(err, u.giveMarkBack())
 				return restoreFailure(log, attempt, running, cause, err, false, current)
 			}
 		}
@@ -496,18 +511,26 @@ func (u *Updater) prepareRevert(
 		u.step()
 	}
 
+	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 	if err = u.stop(ctx); err != nil {
 		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startNowOrLater(ctx))
+	}
+	if err = u.waitForHolder(interruptible, notRolledBack); err != nil {
+		return "", "", errors.Join(err, u.startNowOrLater(ctx))
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
 		err = errors.Join(u.saveService(dir), os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
 	}
 	if err == nil {
+		err = u.shutOut(ctx, false)
+	}
+	if err == nil {
 		err = u.keepCurrentState(dir)
 	}
 	if err != nil {
+		err = errors.Join(err, u.giveMarkBack())
 		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startNowOrLater(ctx))
 	}
 	return previous, next, nil

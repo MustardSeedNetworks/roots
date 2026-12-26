@@ -22,6 +22,9 @@ const (
 	// CauseNoRoom is one that refused to change the data, because undoing that would
 	// not have fitted on the disk.
 	CauseNoRoom Cause = "no_room"
+	// CauseInUse is one that changed no data, because another copy of the product was
+	// running, which somebody started by hand. It holds no release back.
+	CauseInUse Cause = "in_use"
 	// CauseFailed is everything else.
 	CauseFailed Cause = "failed"
 )
@@ -29,7 +32,7 @@ const (
 // Causes are all of them, so that a product's test can hold what it documents and
 // shows against the list.
 func Causes() []Cause {
-	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseFailed}
+	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseInUse, CauseFailed}
 }
 
 // UnmarshalText takes a cause that only another release knows for [CauseFailed].
@@ -60,6 +63,10 @@ type attemptError struct {
 func (e *attemptError) Unwrap() error { return e.error }
 
 func causeOf(err error) Cause {
+	// An undoing that waits for that copy also has the cause of the update it undoes.
+	if _, ok := errors.AsType[*inUseError](err); ok {
+		return CauseInUse
+	}
 	if undone, ok := errors.AsType[*undoneError](err); ok {
 		return undone.cause
 	}

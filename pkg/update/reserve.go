@@ -132,14 +132,18 @@ func (u *Updater) giveRoomBack(work string) error {
 	}
 	if found && word.Held > 0 {
 		word.Held = 0
-		if err = writeFile(u.DataDir, undoRoomName, word); diskFull(err) {
+		write := func() error { return writeFile(u.DataDir, undoRoomName, word) }
+		if err = write(); diskFull(err) && writeOutDeleted(u.DataDir) == nil {
+			err = write() // what was held beside the data counts as free now
+		}
+		if diskFull(err) {
 			// The word can only be written with what the update holds. After a cut in between
 			// a release that starts could take that for its own, but the undoing gets on.
 			if err = letRoomGo(work); err != nil {
 				return err
 			}
-			counted := errors.Join(writeOutDeleted(work), writeOutDeleted(u.DataDir))
-			if err = writeFile(u.DataDir, undoRoomName, word); err != nil {
+			counted := writeOutDeleted(work)
+			if err = write(); err != nil {
 				err = errors.Join(err, counted)
 			}
 		}

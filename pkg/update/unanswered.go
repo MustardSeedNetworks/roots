@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -230,16 +231,7 @@ func (u *Updater) writeMark(to string) error {
 	if err = errors.Join(ignoreMissing(data.Remove(answeredName)), ignoreMissing(data.Remove(tmp))); err != nil {
 		return err
 	}
-	file, err := data.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, unansweredMode)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(append(raw, '\n'))
-	err = errors.Join(err, file.Sync(), file.Close())
-	if err == nil {
-		err = shareInDataDir(data, tmp)
-	}
-	if err == nil {
+	if err = createMark(data, tmp, append(raw, '\n')); err == nil {
 		err = data.Rename(tmp, unansweredName)
 	}
 	if err == nil {
@@ -250,6 +242,19 @@ func (u *Updater) writeMark(to string) error {
 	}
 	u.step()
 	return nil
+}
+
+// createMark writes a mark that belongs to the service's account.
+func createMark(data *os.Root, name string, raw []byte) error {
+	file, err := data.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, unansweredMode)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(raw)
+	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return shareInDataDir(data, name)
 }
 
 // isMark reports a file of the mark's. No copy of the data takes one.
@@ -292,6 +297,9 @@ func (u *Updater) giveMarkBack() error {
 		return err
 	}
 	defer data.Close()
+	if info, statErr := data.Lstat(undoingName); statErr == nil && info.Size() == 0 {
+		return errors.Join(handMarkOver(data), syncDir(data, ".")) // there was none before
+	}
 	if err = ignoreMissing(takeMark(data, undoingName, unansweredName)); err != nil {
 		return fmt.Errorf("let the release start again: %w", err)
 	}
@@ -304,83 +312,238 @@ func (u *Updater) dropMarks() error {
 		return err
 	}
 	defer data.Close()
-	return errors.Join(
-		handMarkOver(data),
-		ignoreMissing(patiently(func() error { return data.Remove(undoingName) })),
-		syncDir(data, "."))
+	return errors.Join(handMarkOver(data), syncDir(data, "."))
 }
 
-// handMarkOver drops the mark for a release. One that saw it as it started, and has not
-// got to serve yet, would take a mark that is just gone for data that were replaced.
-func handMarkOver(data *os.Root) error {
-	err := takeMark(data, unansweredName, answeredName)
-	if diskFull(err) {
-		// Such a release then refuses, and serves when it is started again.
-		err = patiently(func() error { return data.Remove(unansweredName) })
+// handMarkOver drops the mark for a release, also one that an updater had taken without
+// replacing anything then. A release that saw it as it started, and has not got to serve
+// yet, would take a mark that is just gone for data that were replaced.
+func handMarkOver(data *os.Root) (err error) {
+	for _, name := range []string{undoingName, unansweredName} {
+		dropped := takeMark(data, name, answeredName)
+		if diskFull(dropped) {
+			// Such a release then refuses, and serves when it is started again.
+			dropped = patiently(func() error { return data.Remove(name) })
+		}
+		err = errors.Join(err, ignoreMissing(dropped))
 	}
-	return ignoreMissing(err)
+	return err
 }
 
 // errAnsweredSince keeps the data of a release that answered after all.
 var errAnsweredSince = errors.New("the data is not replaced, because the new release has answered since and there is " +
 	"no room for a copy of what it saved")
 
-// holderPatience is how long the instance lock may still be held once the service has stopped.
-const holderPatience = 5 * time.Second
+const (
+	// holderPatience is how long the instance lock may still be held once the service has stopped.
+	holderPatience = 5 * time.Second
+	// holderWait is how long a run waits, with the service stopped, for a process that somebody
+	// started by hand. The next run by itself can be a day away.
+	holderWait = 10 * time.Minute
+	// holderLatest is how long after its begin a run may still do so. A host that limits the
+	// job has to leave the release it goes back to [StartLimit] after that.
+	holderLatest = 30 * time.Minute
+)
 
-// takeData makes sure that nobody works with the data, which are about to be replaced and
-// of which there is no copy. After a power cut the mark has to be there still; the run that
-// installed the release knows itself that it never answered as it should.
-func (u *Updater) takeData(ctx context.Context) error {
+// copyAtRest makes the copy that an undoing goes back to. Nobody is shut out for it, so that a
+// cut does not keep the service down. If somebody started the product by hand meanwhile, also
+// if it has ended again, the copy can be of two moments and is made once more. ready is called
+// before each, when nobody has the data.
+func (u *Updater) copyAtRest(ctx context.Context, state string, ready func()) error {
+	copied := u.copied
+	if copied == nil {
+		copied = func() {}
+	}
+	var holder instance.Info
+	for range 2 {
+		if err := u.waitForHolder(ctx, notUpdated); err != nil {
+			return err
+		}
+		ready()
+		before, err := u.lastHeld()
+		if err != nil {
+			return err
+		}
+		u.copiedAt = time.Now()
+		if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
+			return fmt.Errorf("copy the state directory: %w", err)
+		}
+		after, err := u.lastHeld()
+		var held bool
+		if err == nil {
+			holder, held, err = instance.Probe(u.LockDir)
+		}
+		if err != nil || !held && after.Equal(before) {
+			return err
+		}
+		u.log().WarnContext(ctx, u.Product.Name+" was started by hand while its data were copied; that copy is not used",
+			"event", "update.copied_in_use", "pid", holder.PID)
+		if err = errors.Join(os.RemoveAll(state), writeOutDeleted(filepath.Dir(state))); err != nil {
+			return err
+		}
+	}
+	return &inUseError{product: u.Product, pid: holder.PID, outcome: notUpdated}
+}
+
+// lastHeld is when a process last took the instance lock, or later: it writes its record then.
+// Looking for a holder writes nothing.
+func (u *Updater) lastHeld() (time.Time, error) {
+	info, err := os.Lstat(filepath.Join(u.LockDir, instance.LockFileName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
+}
+
+// shutOut makes [CheckState] refuse, and then makes sure that nobody works with the data. It
+// comes before the data are copied, or somebody could start the product, save something and
+// end it again before they are replaced, and that would be in no copy. It takes the mark. If
+// there is none, as in a rollback or once a release has served, an empty one does the same.
+//
+// A full disk can refuse both until the room for the undoing is given back. takeData, which
+// comes after that, then does this, and is the last chance.
+func (u *Updater) shutOut(ctx context.Context, last bool) error {
+	if u.mixed() {
+		return nil // that refuses as well
+	}
 	data, err := OpenDataDir(u.DataDir)
 	if err != nil {
 		return err
 	}
 	defer data.Close()
-	err = takeMark(data, unansweredName, undoingName)
-	switch {
-	case errors.Is(err, fs.ErrNotExist) && u.settles:
-		return errAnsweredSince
-	case errors.Is(err, fs.ErrNotExist):
-		u.served = true
-		u.log().ErrorContext(ctx, "the new release had begun to serve; what was saved since its update began is lost",
-			"event", "update.served_data_lost", "since", u.copiedAt.Format(time.RFC3339))
-		return nil
-	case err != nil:
-		return err
+	if !has(data, undoingName) {
+		err = takeMark(data, unansweredName, undoingName)
+		if u.unmarked = errors.Is(err, fs.ErrNotExist); u.unmarked {
+			u.unmarked = !has(data, answeredName)
+			err = createMark(data, undoingName, nil)
+		}
+		if err == nil {
+			err = flushMark(data, undoingName)
+		}
+		if !last && diskFull(err) {
+			u.log().WarnContext(ctx, "the disk is too full to keep the product from being started by hand yet",
+				"event", "update.not_shut_out", "error", err)
+			return u.giveMarkBack()
+		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("the data is not replaced, because %s could still be started by hand: %w",
+				u.Product.Name, err), u.giveMarkBack())
+		}
+		u.step()
 	}
-	if err = flushMark(data, undoingName); err != nil {
-		return err
+	// One that was handed over to a release which then did not come up.
+	err = ignoreMissing(patiently(func() error { return data.Remove(answeredName) }))
+	if err == nil {
+		err = u.checkNobodyHolds(ctx, time.Time{}, dataStays)
 	}
-	u.step()
-	if !u.settles {
-		return nil
+	if err != nil {
+		return errors.Join(err, u.giveMarkBack())
 	}
-	if !u.markSays(undoingName, u.to) {
-		return errAnsweredSince
-	}
-	// No release that starts from here on gets to the data, and one that started before
-	// has to end.
-	if err = u.stop(ctx); err != nil {
-		return fmt.Errorf("stop the service: %w", err)
-	}
-	return u.checkNobodyHolds(ctx)
+	return nil
 }
 
-// checkNobodyHolds refuses while a process the service manager does not know has the data.
-func (u *Updater) checkNobodyHolds(ctx context.Context) error {
-	deadline := time.Now().Add(holderPatience)
+// takeData comes right before the data are replaced. Without a copy, after a power cut, the
+// mark has to be there still; the run that installed the release knows itself that it never
+// answered as it should. again says that an earlier run has replaced the data already, which
+// leaves no mark.
+func (u *Updater) takeData(ctx context.Context, again bool) error {
+	if err := u.shutOut(ctx, true); err != nil {
+		return err
+	}
+	u.served = u.unmarked && !again
+	if u.served && u.unkept && !u.settles {
+		u.log().ErrorContext(ctx, "the new release had begun to serve; what was saved since its update began is lost",
+			"event", "update.served_data_lost", "since", u.copiedAt.Format(time.RFC3339))
+	}
+	if u.unkept && u.settles && !u.markSays(undoingName, u.to) {
+		return errAnsweredSince
+	}
+	return nil
+}
+
+// What a run says that another copy of the product kept from its work.
+const (
+	notUpdated    = "the update did not begin"
+	notRolledBack = "the rollback did not begin"
+	dataStays     = "the data is not replaced"
+)
+
+// inUseError is a run that changed no data because another copy of the product has them.
+type inUseError struct {
+	product Product
+	pid     int
+	outcome string
+}
+
+func (e *inUseError) Error() string {
+	process, next := "", e.product.runUpdate()
+	if e.pid != 0 {
+		process = fmt.Sprintf(" as process %d", e.pid)
+	}
+	if e.outcome == notRolledBack {
+		next = "ask for the rollback again"
+	}
+	return fmt.Sprintf("%s, because another copy of %s is running%s: stop it, then %s", e.outcome, e.product.Name, process, next)
+}
+
+// waitForHolder waits for a process that has the data and does not end with the service. It
+// comes before the data are copied, or what that saves meanwhile would not be in the copy.
+// Nothing is held that the process could need: no mark is taken yet, and it may save.
+func (u *Updater) waitForHolder(ctx context.Context, outcome string) error {
+	if u.holderUntil.IsZero() {
+		u.holderUntil = holderDeadline(u.began, time.Now(), cmp.Or(u.holderWait, holderWait))
+	}
+	return u.checkNobodyHolds(ctx, u.holderUntil, outcome)
+}
+
+func holderDeadline(began, now time.Time, wait time.Duration) time.Time {
+	until, latest := now.Add(wait), began.Add(holderLatest)
+	if latest.Before(until) {
+		return latest
+	}
+	return until
+}
+
+// checkNobodyHolds refuses if a process still has the data at until, or shortly after now if
+// that is later.
+func (u *Updater) checkNobodyHolds(ctx context.Context, until time.Time, outcome string) error {
+	stopped, waits, waiting := false, false, 0
+	began := time.Now()
+	if soon := began.Add(min(cmp.Or(u.holderWait, holderPatience), holderPatience)); until.Before(soon) {
+		until = soon
+	}
 	for {
 		holder, held, err := instance.Probe(u.LockDir)
 		if err != nil {
 			return fmt.Errorf("see whether %s still runs: %w", u.Product.Name, err)
 		}
 		if !held {
+			if waits {
+				u.log().InfoContext(ctx, "the process that had the data has ended",
+					"event", "update.holder_ended", "pid", waiting, "took", time.Since(began).Round(time.Second))
+			}
 			return nil
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the data is not replaced, because %s was started by hand and still runs as process %d: "+
-				"stop it, then %s", u.Product.Name, holder.PID, u.Product.runUpdate())
+		if !stopped { // it may have been started since
+			if err = u.stop(context.WithoutCancel(ctx)); err != nil {
+				return fmt.Errorf("stop the service: %w", err)
+			}
+			stopped = true
+			continue
+		}
+		if time.Now().After(until) {
+			return &inUseError{product: u.Product, pid: holder.PID, outcome: outcome}
+		}
+		if !waits {
+			waits, waiting = true, holder.PID
+			if u.onWait != nil {
+				u.onWait()
+			}
+			u.log().WarnContext(ctx, u.Product.Name+" was started by hand and has the data; the update waits for that process to end",
+				"event", "update.holder_waits", "pid", holder.PID, "until", until.Format(time.RFC3339))
 		}
 		select {
 		case <-ctx.Done():
@@ -390,12 +553,18 @@ func (u *Updater) checkNobodyHolds(ctx context.Context) error {
 	}
 }
 
-// lostSince tells what is gone if a release had begun to serve, was not in order, and there
-// was no room to keep its data.
-func (u *Updater) lostSince() string {
-	if !u.unkept || !u.served {
+// sinceServed tells what became of what was saved since the update began, if a release had
+// begun to serve by then. kept is where a copy of the data is said to be, or nothing.
+func (u *Updater) sinceServed(kept string) string {
+	switch {
+	case !u.served:
 		return ""
+	case u.unkept:
+		return fmt.Sprintf(" (it had begun to serve, and no copy of its data could be made: what was saved since %s is gone)",
+			u.copiedAt.Format(time.RFC3339))
+	case kept == "":
+		return ""
+	default:
+		return " (it had begun to serve: what was saved since the update began is in that copy, not in the data that is live now)"
 	}
-	return fmt.Sprintf(" (it had begun to serve, and no copy of its data could be made: what was saved since %s is gone)",
-		u.copiedAt.Format(time.RFC3339))
 }

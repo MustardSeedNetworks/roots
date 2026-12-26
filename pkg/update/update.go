@@ -215,6 +215,15 @@ type Updater struct {
 	// copiedAt when the data to go back to were copied.
 	served   bool
 	copiedAt time.Time
+	// unmarked says that there was no mark when the updater shut everybody out.
+	unmarked bool
+	// began is when this run did. It waits for a process started by hand no longer than
+	// holderUntil, which is set when it first looks for one.
+	began, holderUntil time.Time
+	// onWait is called when such a wait begins.
+	onWait func()
+	// holderWait replaces the longest such wait, for tests.
+	holderWait time.Duration
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
@@ -253,7 +262,8 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
-	u.answered, u.settles, u.unkept, u.served, u.copiedAt = false, false, false, false, time.Time{}
+	u.answered, u.settles, u.unkept, u.served, u.unmarked, u.copiedAt = false, false, false, false, false, time.Time{}
+	u.began, u.holderUntil = time.Now(), time.Time{}
 	if u.LockDir == "" {
 		return "", errors.New("update: Updater.LockDir is missing")
 	}
@@ -428,7 +438,8 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
-	// deadline.
+	// deadline. Only the wait for another copy of the product can still be interrupted.
+	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 
 	if u.down, err = u.Method.Down(ctx); err != nil {
@@ -444,15 +455,19 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), u.abandon(ctx, work))
 	}
-	u.copiedAt = time.Now()
+	waited := false
+	// Nothing has begun during the wait, so a cut there must not count against the release.
+	u.onWait = func() { takeBack(); waited = true }
 	state := filepath.Join(work, stateName)
-	copied := u.copied
-	if copied == nil {
-		copied = func() {}
-	}
-	if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
+	err = u.copyAtRest(interruptible, state, func() {
+		if waited {
+			takeBack, waited = u.begin(ctx, to), false
+		}
+	})
+	u.onWait = nil
+	if err != nil {
 		takeBack()
-		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.abandon(ctx, work))
+		return "", errors.Join(err, u.abandon(ctx, work))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
 	if err = u.markAttempt(work, a); err == nil {
@@ -546,7 +561,7 @@ func (u *Updater) undoFailed(
 		return errors.Join(fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause), err)
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
-	where += u.lostSince()
+	where += u.sinceServed(where)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
@@ -651,11 +666,17 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous str
 	if err := u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
+	if err := u.waitForHolder(ctx, dataStays); err != nil {
+		return false, err
+	}
 	if err := u.holdRoomAgain(ctx, log, work); err != nil {
 		return false, err
 	}
-	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
+	if err := u.shutOut(ctx, false); err != nil {
 		return false, err
+	}
+	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
+		return false, errors.Join(err, u.giveMarkBack())
 	}
 	current := filepath.Join(work, currentName)
 	switch {
@@ -691,10 +712,10 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous str
 // release answered. A later one goes by the mark, which explains only a copy that had
 // no room.
 func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to string) error {
-	u.unkept, u.served = false, false
+	u.unkept = false
 	// The release that was put on has to be the one installed: under the old one, put back
 	// by hand, people may have worked since.
-	unused := strings.TrimPrefix(u.Running, "v") == to && u.markSays(unansweredName, to)
+	unused := strings.TrimPrefix(u.Running, "v") == to && (u.markSays(undoingName, to) || u.markSays(unansweredName, to))
 	if u.replacedIn(work) {
 		if u.mixed() {
 			return nil // nothing has run on it, and what was whole is kept

@@ -449,6 +449,8 @@ type Status struct {
 	// Cause is set for OutcomeRolledBack and OutcomeFailed. For why automatic runs
 	// leave a release alone ask [LoadUndoneUpdate]: the next run replaces this.
 	Cause Cause `json:"cause,omitempty"`
+	// Process is the other copy's process for CauseInUse, or zero if it is not known.
+	Process int `json:"process,omitempty"`
 }
 
 // hasCause reports an outcome that has a cause.

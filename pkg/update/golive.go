@@ -121,7 +121,12 @@ func leftAlone(name string) bool {
 // the service may have changed what was already back.
 func (u *Updater) restoreState(
 	ctx context.Context, copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
-) error {
+) (err error) {
+	defer func() {
+		if err != nil && !u.mixed() {
+			err = errors.Join(err, u.giveMarkBack())
+		}
+	}()
 	// On a full disk not even the next mark can be written without it.
 	if err := u.giveRoomBack(filepath.Dir(copied)); err != nil {
 		return err
@@ -175,15 +180,12 @@ func (u *Updater) restoreState(
 			return err
 		}
 	}
-	if u.unkept && whole {
-		if err := u.takeData(ctx); err != nil {
-			return errors.Join(err, u.giveMarkBack())
+	if whole {
+		if err := u.takeData(ctx, again); err != nil {
+			return err
 		}
 	}
 	if err := u.swap(prepared, replaced); err != nil {
-		if !u.mixed() {
-			err = errors.Join(err, u.giveMarkBack())
-		}
 		return err
 	}
 	return errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced))
@@ -238,7 +240,7 @@ func (u *Updater) unmarkLive() error {
 	}
 	defer data.Close()
 	err = handMarkOver(data)
-	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName, undoingName} {
+	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName} {
 		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
 			err = errors.Join(err, gone)
 		}
