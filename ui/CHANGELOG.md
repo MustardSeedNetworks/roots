@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.27.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.26.1...auth-ui-v0.27.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* take out the code for earlier certificates and error answers ([#932](https://github.com/MustardSeedNetworks/roots/issues/932))
+* **auth-ui:** Manager.RefreshCookies leaves the cookies in place when a refresh is refused. A product that takes the cookie's presence for a session must ask Manager.Renewable instead.
+
+### Features
+
+* **apierr:** give each failure a text code, and do not log abandoned requests as faults ([#896](https://github.com/MustardSeedNetworks/roots/issues/896)) ([768ef6a](https://github.com/MustardSeedNetworks/roots/commit/768ef6a2706c1e60d15e7c1b218271c6ebec72fd))
+* **auth-ui:** send every request of a session through one place ([#924](https://github.com/MustardSeedNetworks/roots/issues/924)) ([40ac7d2](https://github.com/MustardSeedNetworks/roots/commit/40ac7d2ef0026d17cd3bed85df2698591a727d77))
+
+
+### Code Refactoring
+
+* take out the code for earlier certificates and error answers ([#932](https://github.com/MustardSeedNetworks/roots/issues/932)) ([d163dcc](https://github.com/MustardSeedNetworks/roots/commit/d163dcc94b1d4863e70fada89b1aebf2f6e01ab2))
+
 ## [0.26.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.26.0...auth-ui-v0.26.1) (2026-12-25)
 
 
