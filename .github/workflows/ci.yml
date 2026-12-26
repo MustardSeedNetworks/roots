@@ -233,7 +233,7 @@ jobs:
           as_root() { sudo env "CI=$CI" "PATH=$PATH" "GOCACHE=$RUNNER_TEMP/root-cache" "GOMODCACHE=$(go env GOMODCACHE)" "$@"; }
           as_root go test ./pkg/securedir ./pkg/truststore ./pkg/runas ./pkg/setupcode ./pkg/instance ./pkg/supportbundle ./pkg/httpserver ./pkg/ifpolicy
           command -v mkfs.btrfs >/dev/null || sudo apt-get install -y --no-install-recommends btrfs-progs
-          as_root go test -v -run 'ServiceAccount|UntrustedOwner|FullDisk|WithoutACopy|CannotHoldTheRoom' ./pkg/update
+          as_root env UPDATE_TEST_FLUSH=1 go test -v -run 'ServiceAccount|UntrustedOwner|FullDisk|WithoutACopy|CannotHoldTheRoom' ./pkg/update
 
       # A rollback leaves the credential store to the previous release, so that
       # release's own code reads one written here.

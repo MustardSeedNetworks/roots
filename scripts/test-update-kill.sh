@@ -338,7 +338,7 @@ cut_when_answered() {
 	wait_up || fail "the host did not boot again"
 	if [[ $disk == full && $answered == answered ]]; then
 		! settle || { cat "$work/settle.log" >&2 && fail "the data of a release that had answered were given up"; }
-		said "the new release has answered since"
+		said "the data is not replaced, because no copy of it could be made"
 		[[ $(serving) == 5.0.0 ]] || fail "5.0.0 does not serve any more"
 		[[ $(run cat /var/lib/widget/saved) == 5.0.0 ]] || fail "what 5.0.0 saved is gone"
 		run rm -rf /var/full
