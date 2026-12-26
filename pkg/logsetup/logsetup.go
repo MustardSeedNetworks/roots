@@ -10,6 +10,7 @@
 // slog.Default() here would loop through the standard log package's own
 // bridge to slog.
 //
+// [Tail] keeps the last lines in memory for a support bundle.
 // [RotatingFile] opens an owner-only log file that rotates; the rotation
 // bounds, field renames and environment variable names stay in the product.
 package logsetup
