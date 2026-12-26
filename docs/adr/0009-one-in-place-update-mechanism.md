@@ -535,6 +535,26 @@ read stays inside the data directory (`os.OpenRoot`), is capped at 4 KiB and is
 strict JSON. The account gains nothing by writing them: it can ask for an
 install, never choose what is installed.
 
+**The updater's files have a format (2026-12-26).** After an update is undone or taken
+back, the earlier release's updater meets what the later one's wrote, and has to finish
+what that one began. So these files only gain fields. Format 1 is what 0.80.0 writes,
+and has no number: a file without one is of format 1, and a field that is not known is
+refused in it. A later format carries `format`, and `readable_from: 1` for as long as a
+release of format 1 can work with it (`pkg/fileformat`). That release then ignores the
+fields it does not know, and does not write them again. A test holds every file of
+format 1 to the letter, so a new field needs format 2. A file of a later format that
+has lost its number is taken for format 1, and then refused only if it has a field that
+this release does not know.
+
+A file that cannot be read is never written over. A damaged `hold.json` holds every
+release back from automatic runs until somebody asks for an update. A record of an
+update that was undone, or `update.json` when it is saved again, stays beside the new
+one with `.unread-` and the time in its name. Not kept are a request, which is answered
+with the reason, and what the next run writes anew: the last outcome, the service's log
+for the page, and when a repeated run may try again. The marks that a release has not
+answered yet count by being there, whatever is in them. `update-live.json` and the
+record beside the Windows program need no number: unknown fields in them are ignored.
+
 **macOS installs the signed `.pkg`.** Stem replaced only the binary from the
 tarball. Seed's package also carries a Wi-Fi helper app and launchd plists, and
 every product's package scripts already stop the daemon before the payload and

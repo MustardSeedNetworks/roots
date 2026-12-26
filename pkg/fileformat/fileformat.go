@@ -49,6 +49,9 @@ var (
 	ErrUnreadable = errors.New("cannot be read")
 )
 
+// UnreadMark is in the name of every file that was set aside, before the time.
+const UnreadMark = ".unread-"
+
 const (
 	defaultField      = "format"
 	readableFromField = "readable_from"
@@ -73,6 +76,9 @@ type Format struct {
 	// means only Number. A format that names ReadableFrom needs it as well: the older
 	// release writes its own format again, which this one meets after the next update.
 	Reads int
+	// FirstUnnumbered is a kind of file that was in use before it had a number: a file
+	// without one is of format 1. A later format has one, like any other.
+	FirstUnnumbered bool
 }
 
 // Decode reads raw into v. The numbers come first: a file that this release must not
@@ -111,12 +117,18 @@ func (f Format) header(raw []byte) (map[string]json.RawMessage, int, error) {
 		return nil, 0, err
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	err := json.Unmarshal(raw, &fields)
+	if err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
-	number, err := positive(fields, f.field())
-	if err != nil {
-		return nil, 0, err
+	if fields == nil {
+		return nil, 0, fmt.Errorf("%w: it is empty", ErrUnreadable)
+	}
+	number := 1
+	if _, ok := fields[f.field()]; ok || !f.FirstUnnumbered {
+		if number, err = positive(fields, f.field()); err != nil {
+			return nil, 0, err
+		}
 	}
 	from := number
 	if _, ok := fields[readableFromField]; ok {
@@ -167,15 +179,18 @@ func (f Format) Encode(v any) ([]byte, error) {
 			return nil, fmt.Errorf("fileformat: %T has a field %q of its own", v, name)
 		}
 	}
-	head := fmt.Sprintf(`{%q:%d`, f.field(), f.Number)
-	if f.ReadableFrom != 0 && f.ReadableFrom != f.Number {
-		head += fmt.Sprintf(`,%q:%d`, readableFromField, f.ReadableFrom)
-	}
-	if len(fields) > 0 {
-		head += ","
+	if !f.FirstUnnumbered || f.Number > 1 {
+		head := fmt.Sprintf(`{%q:%d`, f.field(), f.Number)
+		if f.ReadableFrom != 0 && f.ReadableFrom != f.Number {
+			head += fmt.Sprintf(`,%q:%d`, readableFromField, f.ReadableFrom)
+		}
+		if len(fields) > 0 {
+			head += ","
+		}
+		body = append([]byte(head), body[1:]...)
 	}
 	var out bytes.Buffer
-	if err = json.Indent(&out, append([]byte(head), body[1:]...), "", "  "); err != nil {
+	if err = json.Indent(&out, body, "", "  "); err != nil {
 		return nil, fmt.Errorf("fileformat: %w", err)
 	}
 	return append(out.Bytes(), '\n'), nil
@@ -213,7 +228,26 @@ func (f Format) WriteFile(root *os.Root, name string, v any, perm os.FileMode) e
 
 // SetAside renames the file name in root to a free name beside it, which it returns.
 func SetAside(root *os.Root, name string) (string, error) {
-	stamped := name + ".unread-" + time.Now().UTC().Format("20060102T150405Z")
+	aside, err := freeName(root, name)
+	if err != nil {
+		return "", err
+	}
+	return aside, root.Rename(name, aside)
+}
+
+// KeepBeside gives the file name in root a second, free name beside it, which it
+// returns. It is for a file whose absence means something, a default for example: the
+// caller then replaces the first name in one step, and there always is a file.
+func KeepBeside(root *os.Root, name string) (string, error) {
+	aside, err := freeName(root, name)
+	if err != nil {
+		return "", err
+	}
+	return aside, root.Link(name, aside)
+}
+
+func freeName(root *os.Root, name string) (string, error) {
+	stamped := name + UnreadMark + time.Now().UTC().Format("20060102T150405Z")
 	aside := stamped
 	for n := 2; ; n++ {
 		_, err := root.Lstat(aside)
@@ -225,7 +259,7 @@ func SetAside(root *os.Root, name string) (string, error) {
 		}
 		aside = fmt.Sprintf("%s-%d", stamped, n)
 	}
-	return aside, root.Rename(name, aside)
+	return aside, nil
 }
 
 // valid refuses a Format that no release can have. That is a mistake in the program

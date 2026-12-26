@@ -152,13 +152,22 @@ func (u *Updater) forgetRollbackPoint(ctx context.Context) {
 	}
 }
 
-// held is the release an administrator rolled back, if any.
-func (u *Updater) held() string {
+// held is the release an administrator rolled back, if any. An error is a record of one
+// that cannot be read. It holds every release until somebody asks for an update.
+func (u *Updater) held() (string, error) {
 	var h hold
-	if err := readPrivate(u.rollbackDir(), holdName, u.DataDirTrust, &h); err != nil {
-		return ""
+	folder, err := openPrivateDir(u.rollbackDir(), u.DataDirTrust)
+	if err == nil {
+		defer folder.Close()
+		err = readMark(folder, holdName, &h)
+		if err == nil && h.Version == "" {
+			err = fmt.Errorf("%s names no release", filepath.Join(folder.Name(), holdName))
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return h.Version, err
+		}
 	}
-	return h.Version
+	return "", nil // a folder that others can write to holds nothing
 }
 
 // step reports a change made by a rollback.
@@ -636,10 +645,9 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	u.forgetRollbackPoint(ctx)
 	u.step()
 	u.tellUndone(ctx)
-	held, err := json.Marshal(hold{Version: point.ReplacedBy})
-	if err == nil {
-		err = atomicfile.WriteFile(filepath.Join(dir, holdName), append(held, '\n'), 0o600)
-	}
+	_, err := u.held()
+	u.asideUnusable(ctx, holdName, err)
+	err = u.record(holdName, hold{Version: point.ReplacedBy})
 	if err == nil {
 		err = u.wentBackTo(point.Version)
 	}

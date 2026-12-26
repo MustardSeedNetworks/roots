@@ -3,7 +3,6 @@
 package update
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 )
@@ -142,12 +142,30 @@ func LoadSettings(dataDir string) (Settings, error) {
 	return settings, nil
 }
 
-// SaveSettings replaces the update choice in dataDir atomically.
+// SaveSettings replaces the update choice in dataDir atomically. One that cannot be read
+// stays beside it, as update.json.unread-<time>.
 func SaveSettings(dataDir string, settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
+	if _, unread := LoadSettings(dataDir); unread != nil {
+		if err := keepUnreadSettings(dataDir); err != nil {
+			return errors.Join(unread, err)
+		}
+	}
 	return writeFile(dataDir, SettingsName, settings)
+}
+
+func keepUnreadSettings(dataDir string) error {
+	root, err := OpenDataDir(dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if _, err = fileformat.KeepBeside(root, SettingsName); err != nil {
+		return fmt.Errorf("keep it before it is replaced: %w", err)
+	}
+	return nil
 }
 
 // SaveSetupChoice persists the operator's first-run update choice: on is
@@ -615,10 +633,17 @@ func readCapped(root *os.Root, name string, limit int64, v any) (bool, error) {
 	return true, decodeStrict(data, filepath.Join(root.Name(), name), v)
 }
 
+// records is the format of every file the updater writes for a later run, which can be
+// of another release. The first one has no number. A later release gives its files one,
+// and names 1 as readable for as long as this one can finish with them what it began:
+// after an update is undone or gone back on, nobody else can.
+//
+// This release does not keep what a later one added: where it writes such a file again,
+// that is gone. See [fileformat] for what must not be added that way.
+var records = fileformat.Format{Product: "the updater", Number: 1, FirstUnnumbered: true}
+
 func decodeStrict(data []byte, path string, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := records.Decode(data, v); err != nil {
 		return fmt.Errorf("%s is not valid: %w", path, err)
 	}
 	return nil
