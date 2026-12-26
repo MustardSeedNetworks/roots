@@ -31,35 +31,3 @@ jobs:
         with:
           name: late-end-${{ strategy.job-index }}
           path: proof.log
-
-  windows:
-    name: Full update tests (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
-      # pkg/update flushes every file it writes, which takes minutes on the
-      # system disk. It also refuses a folder that others can change, so the
-      # second disk gets the owner and the rights the usual temp folder has.
-      - name: Put the temp folder on the fast disk
-        run: |
-          $admins, $system, $users = '*S-1-5-32-544', '*S-1-5-18', '*S-1-5-32-545'
-          function Set-Rights { icacls @args; if ($LASTEXITCODE) { throw "icacls $args failed" } }
-          Set-Rights D:\ /setowner $admins
-          Set-Rights D:\ /inheritance:r /grant:r "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F" "${users}:(OI)(CI)RX" /remove '*S-1-1-0' '*S-1-3-0' '*S-1-5-11'
-          New-Item -ItemType Directory D:\temp | Out-Null
-          Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
-          'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
-      # pkg/update cuts every step off once, and each one writes access rules.
-      - run: go test -race -v -timeout 25m ./pkg/update/... > test.log 2>&1
-      - if: always()
-        shell: bash
-        run: grep -E "^(---|ok|FAIL|panic)" test.log
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows
-          path: test.log

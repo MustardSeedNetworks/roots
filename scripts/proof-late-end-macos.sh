@@ -50,7 +50,7 @@ build_package() {
 	<key>ProgramArguments</key><array><string>/usr/local/widget/widget</string><string>serve</string></array>
 	<key>RunAtLoad</key><true/>
 	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-	<key>ExitTimeOut</key><integer>300</integer>
+	<key>ExitTimeOut</key><integer>0</integer>
 	<key>ThrottleInterval</key><integer>5</integer>
 </dict>
 </plist>
@@ -130,6 +130,24 @@ rollback_too_late() {
 	loaded || fail "the service is not loaded after the next run"
 	runs "$(sudo cat "$data"/part1/schema | tr -d '\n').0.0" "after the next run"
 }
+# measure LIMIT: how long launchd leaves a service that ignores SIGTERM, 150 s at most.
+measure() {
+	local plist=/Library/LaunchDaemons/com.widget-measure.plist limit='' t0 last='' state pid
+	[[ $1 == default ]] || limit="<key>ExitTimeOut</key><integer>$1</integer>"
+	printf '%s\n' '#!/bin/bash' "trap '' TERM" 'while :; do sleep 1; done' | sudo tee /usr/local/bin/widget-measure >/dev/null; sudo chmod 755 /usr/local/bin/widget-measure
+	printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>com.widget-measure</string><key>ProgramArguments</key><array><string>/usr/local/bin/widget-measure</string></array><key>RunAtLoad</key><true/>%s</dict></plist>' "$limit" | sudo tee "$plist" >/dev/null
+	sudo launchctl bootstrap system "$plist"; sleep 3; pid=$(pgrep -f widget-measure | head -1)
+	sudo launchctl print system/com.widget-measure | grep -E 'exit timeout|state =' | head -2
+	t0=$(date +%s); sudo launchctl bootout system/com.widget-measure; echo "  bootout ended with $? after $(($(date +%s) - t0)) s"
+	while (($(date +%s) - t0 < 150)); do
+		state=$(sudo launchctl print system/com.widget-measure 2>/dev/null | grep -m1 'state =' || echo unloaded)
+		[[ $state == "$last" ]] || echo "  limit $1, after $(($(date +%s) - t0)) s: $state"; last=$state
+		[[ $state != unloaded ]] || break; sleep 1
+	done
+	sudo pkill -KILL -f widget-measure || true; sleep 3; sudo rm -f "$plist" /usr/local/bin/widget-measure
+}
+sw_vers
+for limit in default 300 0; do say "=== measure $limit"; (trap - EXIT; set +e; measure $limit); done
 one a_little_late
 one much_too_late
 one rollback_too_late
