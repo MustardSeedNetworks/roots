@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -249,15 +248,4 @@ func waitForState(ctx context.Context, name string, handle serviceHandle, want s
 	}
 }
 
-// StartWindowsTask runs the product's scheduled update task now. Windows has
-// no file watch for the task to start on, so a daemon calls this after it
-// writes or raises a request, which would otherwise wait for the task's daily
-// run. A daemon that runs as LocalSystem may start it.
-func StartWindowsTask(ctx context.Context, task string) error {
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return fmt.Errorf("locate schtasks.exe: %w", err)
-	}
-	_, err = ExecRunner(ctx, filepath.Join(system, "schtasks.exe"), "/Run", "/TN", task)
-	return err
-}
+func systemDirectory() (string, error) { return windows.GetSystemDirectory() }

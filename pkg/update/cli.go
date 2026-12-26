@@ -27,7 +27,7 @@ import (
 // ErrNotPrivileged is the update verb run without root or an elevated token.
 // Each product maps it to its own exit code.
 var ErrNotPrivileged = errors.New(
-	"run this as root (an elevated Administrator prompt on Windows): " +
+	"run this as root (in PowerShell as administrator on Windows): " +
 		"an update replaces the installed package and restarts the service")
 
 // Args are the update verb's flags: --mode, --source and --scheduled. Set

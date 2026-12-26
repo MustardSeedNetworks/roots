@@ -751,7 +751,7 @@ func reportElsewhere(w io.Writer, cd certData, res Result) {
 // elevationHint names no whole command, since install-ca has more than one action.
 func elevationHint(goos string) string {
 	if goos == "windows" {
-		return "run the same command again from an elevated prompt (Run as administrator)"
+		return "run the same command again in PowerShell as administrator"
 	}
 	return "run the same command again with sudo"
 }

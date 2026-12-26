@@ -10,7 +10,7 @@ undone, state included. Until then the product's log says
 sudo <product> update
 ```
 
-On Windows, run `<product> update` in an elevated PowerShell.
+On Windows, run `<product> update` in PowerShell as administrator.
 
 If the service refuses to start and says that an update was cut off while it was
 replacing the data, that is the same case. Run the command, then start the
@@ -90,7 +90,7 @@ sudo test -f "$old" &&
   sudo <product> update
 ```
 
-**Windows**, in an elevated PowerShell. An MSI does not replace a newer one, so
+**Windows**, in PowerShell as administrator. An MSI does not replace a newer one, so
 the new release comes off first. `UPGRADINGPRODUCTCODE` makes that the kind of
 removal an upgrade does, which leaves your data alone. Do not leave it out.
 

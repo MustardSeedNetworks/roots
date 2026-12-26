@@ -363,7 +363,7 @@ func TestElevationHint(t *testing.T) {
 	if got := elevationHint("linux"); !strings.Contains(got, "with sudo") {
 		t.Errorf("unix hint = %q", got)
 	}
-	if got := elevationHint("windows"); !strings.Contains(got, "elevated prompt") || strings.Contains(got, "sudo") {
+	if got := elevationHint("windows"); !strings.Contains(got, "PowerShell as administrator") || strings.Contains(got, "sudo") {
 		t.Errorf("windows hint = %q", got)
 	}
 }
