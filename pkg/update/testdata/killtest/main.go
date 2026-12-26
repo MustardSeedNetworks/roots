@@ -8,14 +8,18 @@
 // Its state has a schema. A release raises an older schema to its own and
 // refuses a newer one, which is what makes an old release on new state, or the
 // reverse of a half-finished restore, visible as a service that does not start.
+// It starts as the products do: the instance lock comes before [update.CheckState],
+// and nothing is saved before [httpserver.Start] has returned but the raised schema.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,6 +29,9 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+	"github.com/MustardSeedNetworks/roots/pkg/buildinfo"
+	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
+	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -32,8 +39,11 @@ import (
 // Set by the linker.
 var (
 	version = "0.0.0"
+	// broken is neverServes, neverHealthy or empty.
 	broken  = ""
 	dataDir = "/var/lib/widget"
+	// certDir holds server.crt, which the scripts trust.
+	certDir = "/var/lib/widget-certs"
 )
 
 const (
@@ -41,6 +51,11 @@ const (
 	served   = "/var/log/widget-served"
 	releases = "/opt/releases"
 	addr     = "127.0.0.1:9123"
+	// saved is what the service saves once it serves, in the data directory.
+	saved = "saved"
+
+	neverServes  = "never-serves"
+	neverHealthy = "never-healthy"
 )
 
 func main() {
@@ -78,7 +93,12 @@ func schema() int {
 
 // serve checks every state file, so state of two versions is refused.
 func serve() error {
-	if err := update.CheckState(product(), dataDir); err != nil {
+	lock, err := instance.Acquire(dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	if err = update.CheckState(product(), dataDir); err != nil {
 		return err
 	}
 	names, err := filepath.Glob(filepath.Join(dataDir, "part*", "schema"))
@@ -106,12 +126,42 @@ func serve() error {
 	if err = recordAccess(names); err != nil {
 		return err
 	}
-	if broken != "" {
+	if broken == neverServes {
 		return errors.New("this release never comes up")
 	}
-	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, version) })
-	server := &http.Server{Addr: addr, ReadHeaderTimeout: time.Second}
-	return server.ListenAndServe()
+	ln, err := httpserver.Listen(context.Background(), httpserver.Config{
+		Addr: addr, Explicit: true, CertDir: certDir, BeforeServing: product().Answering(dataDir),
+	})
+	if err != nil {
+		return err
+	}
+	if bound, ok := ln.Addr().(*net.TCPAddr); ok {
+		err = lock.Publish(bound.AddrPort(), ln.Fingerprint())
+	}
+	if err != nil {
+		return errors.Join(err, ln.Close())
+	}
+	serving, err := httpserver.Start(&http.Server{Handler: handler(), ReadHeaderTimeout: time.Second}, ln)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dataDir, saved), []byte(version+"\n"), 0o600); err != nil {
+		return err
+	}
+	return <-serving.Err()
+}
+
+func handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, version) })
+	mux.HandleFunc(buildinfo.Path, func(w http.ResponseWriter, _ *http.Request) {
+		if broken == neverHealthy {
+			http.Error(w, "not healthy", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(buildinfo.Info{Product: "widget", Version: version, UIBuildHash: "none"})
+	})
+	return mux
 }
 
 // recordAccess appends every access rule the state holds to the served file.
@@ -170,30 +220,16 @@ func selfUpdate() error {
 		return err
 	}
 	installed, err := (&update.Updater{
-		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir,
-		Running: version, GOARCH: runtime.GOARCH, Health: healthy, HealthTimeout: 8 * time.Second,
+		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir, LockDir: dataDir,
+		Running: version, GOARCH: runtime.GOARCH, HealthTimeout: 8 * time.Second,
+		Health: update.ServiceHealth(dataDir, func() (string, error) {
+			return "", errors.New("the service does not say which certificate it serves")
+		}),
 		AfterRestore: keepAccess,
 	}).Run(context.Background())
 	slog.Info("update ended", "installed", installed, "error", err)
 	if errors.Is(err, update.ErrNotNewer) || errors.Is(err, update.ErrRolledBack) {
 		return nil
-	}
-	return err
-}
-
-func healthy(ctx context.Context, want string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	if err == nil && string(got) != want {
-		err = fmt.Errorf("%s is running, want %s", got, want)
 	}
 	return err
 }
