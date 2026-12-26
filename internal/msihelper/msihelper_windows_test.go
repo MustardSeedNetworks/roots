@@ -3,6 +3,7 @@
 package msihelper
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
@@ -164,10 +165,14 @@ func hold(t *testing.T, path string) (letGo func()) {
 	return letGo
 }
 
-// Real copies of a program: one that is started as the update goes on.
-func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
-	s, _, _ := setupTest(t)
-	program := filepath.Join(makeDir(t, filepath.Dir(s.own), "Widget"), s.Program)
+// newFiles is how many programs that Windows has never run are started.
+const newFiles = 3
+
+// installedProgram is a real program in the product's folder, for a setup on this computer.
+func installedProgram(t *testing.T) (s setup, program string) {
+	t.Helper()
+	s, _, _ = setupTest(t)
+	program = filepath.Join(makeDir(t, filepath.Dir(s.own), "Widget"), s.Program)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -179,11 +184,17 @@ func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
 	if err = s.change(func(f *findings) { f.Program = program }); err != nil {
 		t.Fatal(err)
 	}
+	return s, program
+}
+
+// Real copies of a program: one that is started as the update goes on.
+func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
+	s, program := installedProgram(t)
 	ended := map[string]chan struct{}{}
 	for _, argument := range []string{"serve", "update"} {
 		cmd := exec.CommandContext(t.Context(), program, argument)
 		cmd.Env = append(os.Environ(), answerEnv+"=hangs")
-		if err = cmd.Start(); err != nil {
+		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
@@ -194,7 +205,7 @@ func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
 		t.Cleanup(func() { _ = cmd.Process.Kill() })
 		ended[argument] = done
 	}
-	if err = stopPrograms(s); err != nil {
+	if err := stopPrograms(s); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -212,6 +223,72 @@ func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
 	}
 	s.end(func(path string) bool { return path == program }, func(process) bool { return true })
 	<-ended["update"]
+}
+
+// Windows' own command line starts the second copy when the first has been ended. The
+// step comes while the first is still starting: from a new file that takes a moment, in
+// which the file is in use and no program can be seen.
+func TestTheNextCopyOfACommandLineIsEndedToo(t *testing.T) {
+	s, program := installedProgram(t)
+	image, err := os.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := filepath.Join(t.TempDir(), "twice.cmd")
+	line := `"` + program + `" serve` + "\r\n"
+	if err = os.WriteFile(commands, []byte("@echo off\r\n"+line+line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range newFiles {
+		if err = securedir.WriteFile(program, append(image, rand.Text()...), securedir.Options{}); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		s.out = &out
+		cmd := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", commands)
+		cmd.Env = append(os.Environ(), answerEnv+"=hangs")
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = cmd.Wait() // its copies are ended, so this is an error
+		}()
+		for end := time.Now().Add(10 * time.Second); !isStarted(program); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the first copy did not start")
+			}
+		}
+		if err = stopPrograms(s); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the command line is still running. The step says:\n%s", &out)
+		}
+		if ended := strings.Count(out.String(), "Ending "); ended != 2 || inUse(program) {
+			t.Fatalf("in use: %t. The step says:\n%s", inUse(program), &out)
+		}
+	}
+}
+
+// Somebody who reads the program's file, as a virus scanner does, is not waited for.
+func TestAReaderOfTheProgramIsNotWaitedFor(t *testing.T) {
+	s, program := installedProgram(t)
+	reader, err := os.Open(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	began := time.Now()
+	if err = stopPrograms(s); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took >= quietTime {
+		t.Errorf("it took %s", took)
+	}
 }
 
 func setOwner(t *testing.T, path, sid string) {
