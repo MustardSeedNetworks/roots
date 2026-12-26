@@ -20,6 +20,12 @@ sent so it outlives the page, and one more try after a refused one. A refresh
 that settled nothing throws `SessionUndecidedError`. No CSRF token, session
 state or sign-out belongs here.
 
+## Session requests
+
+`src/session.ts` exports `createSession`: every request of a signed-in page goes
+through its `send`, which adds the CSRF token, sends a write again once after a
+stale one, and reports the end of the session the request belonged to.
+
 ## Product boundary
 
 Each screen takes a product adapter: transport, copy and test IDs. Adapters

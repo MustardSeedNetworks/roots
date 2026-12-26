@@ -27,6 +27,10 @@
       "types": "./dist/refresh.d.ts",
       "import": "./dist/refresh.js"
     },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
     "./stepup": {
       "types": "./dist/stepup.d.ts",
       "import": "./dist/stepup.js"
@@ -84,7 +88,7 @@
     "lint": "biome check . --error-on-warnings",
     "fmt-check": "biome format .",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,clientMessages,refresh,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.include=\"src/signin/**\" --coverage.include=\"src/{HostStepCommand,RestartProgress}.tsx\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
+    "test:coverage": "vitest run --coverage --coverage.include=\"src/{webauthn,errors,clientMessages,refresh,session,stepup,restart,hoststep,firstrun,readiness}.ts\" --coverage.include=\"src/setup/**\" --coverage.include=\"src/readiness-panel/**\" --coverage.include=\"src/recovery/**\" --coverage.include=\"src/account/**\" --coverage.include=\"src/signin/**\" --coverage.include=\"src/{HostStepCommand,RestartProgress}.tsx\" --coverage.thresholds.lines=100 --coverage.thresholds.functions=100 --coverage.thresholds.statements=100 --coverage.thresholds.branches=90",
     "test:package": "node scripts/test-package.ts",
     "prepack": "npm run build && node scripts/prepare-package.ts"
   },

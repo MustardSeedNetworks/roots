@@ -366,6 +366,62 @@ describe('two tabs', () => {
   });
 });
 
+describe('a refresh abandoned for another session', () => {
+  const lapsed = () => Promise.resolve(new Response(null, { status: 401 }));
+
+  test('does not count for a request sent since, even once it is answered', async () => {
+    const taken = gate();
+    const refresh = vi.fn(() => Promise.resolve(new Response(null, { status: 200 })));
+    vi.stubGlobal('fetch', refresh);
+    const withSession = createSessionRefresh({
+      onSessionChanged: (result) => {
+        changed(result);
+        return taken.opened;
+      },
+    });
+    const old = withSession(lapsed);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    withSession.abandon();
+    const refused = gate();
+    const next = withSession(async () => {
+      await refused.opened;
+      return lapsed();
+    });
+    taken.open();
+    await old;
+    refused.open();
+    await next;
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  test('leaves the next one to be shared', async () => {
+    const answers = [gate(), gate()];
+    let refreshes = 0;
+    vi.stubGlobal('fetch', async () => {
+      const mine = answers[refreshes];
+      refreshes += 1;
+      await mine?.opened;
+      return new Response(null, { status: 200 });
+    });
+    const withSession = createSessionRefresh({ onSessionChanged: changed });
+    const sendOld = vi.fn(lapsed);
+    const old = withSession(sendOld);
+    await vi.waitFor(() => expect(refreshes).toBe(1));
+    withSession.abandon();
+    const first = withSession(lapsed);
+    await vi.waitFor(() => expect(refreshes).toBe(2));
+    answers[0]?.open();
+    // Once more after its own refresh, then in the new session.
+    await vi.waitFor(() => expect(sendOld).toHaveBeenCalledTimes(3));
+    const send = vi.fn(lapsed);
+    const second = withSession(send);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    answers[1]?.open();
+    await Promise.all([old, first, second]);
+    expect(refreshes).toBe(2);
+  });
+});
+
 describe('a transport that throws its refusal', () => {
   class Unauthenticated extends Error {}
   const refused = (outcome: Outcome<string>) =>

@@ -7,7 +7,8 @@ independent package version is not the Roots Go module version.
 ## Boundary
 
 The shared interface receives semantic outcomes, never access or refresh tokens.
-Product adapters own validated HTTP responses, secure cookies, CSRF, refresh,
+Of a session it holds only the CSRF token, in memory (`./session`).
+Product adapters own validated HTTP responses, secure cookies, their routes,
 authorization and publication of the authenticated session. An authenticated
 outcome is permitted only after required credential state is durably saved.
 TOTP challenges remain in memory and are not successful sign-ins.
@@ -75,15 +76,51 @@ request's 401 back then. It throws `SessionUndecidedError`, an `ApiError` with
 what the daemon said: show it like any failure, and do not sign out. So a 401
 that does come back means the session is over, for every request alike. Show
 sign-in then, but do not send a sign-out to get rid of the cookies: it could end
-the session another tab was just given. The daemon clears a dead session's
-cookies itself (`RefreshCookies` in roots' `pkg/session`).
+the session another tab was just given. The daemon leaves the dead cookies in
+place for the same reason, so a cookie alone is no sign of a session (`Renewable`
+in roots' `pkg/session`).
 
-CSRF tokens stay in the product. `onSessionChanged` runs after every refresh,
+`onSessionChanged` runs after every refresh,
 before anything is sent again, with its result: `refreshed` and the daemon's
 answer, `refused`, or `undecided`. Drop the token kept for the old session
 there. A transport that throws its refusals (Connect) passes a second argument
 that recognises one, as does a session check that answers 200 and says
 "anonymous" in its body.
+
+## Session requests
+
+`@mustardseednetworks/auth-ui/session` adds the CSRF token to that refresh.
+`createSession({ readToken, onSessionOver })` returns one object per page. Tell
+it when the page signs in (`begin`), goes on in a new session after a password
+change (`renewed`) and signs out (`end`), and hand every request that needs the
+session to `send`:
+
+```ts
+const response = await session.send(
+  (csrfToken) => fetch(url, { method: 'POST', headers: { [CSRF_HEADER]: csrfToken }, body }),
+  { write: true },
+);
+```
+
+- The token is read once and shared. A refresh, a sign-in or another tab's
+  refresh replaces it, and an answer from before the change is not kept.
+- A write refused for its token is sent once more with the current one. Any
+  other refusal, a timeout or a lost connection is never sent again.
+- `onSessionOver` runs when a request of the current session is still refused
+  after the refresh: once, and only for a page that was signed in. A request
+  from an earlier session cannot end the new one, nor act in it.
+- A `quiet` request, such as a crash report, never ends the session.
+- Await `beforeSignIn()` before every request that brings a new session: a
+  sign-in, a password change. It waits up to 3 seconds for a refresh still under
+  way, which cannot be called back: the browser finishes a keepalive request the
+  page has aborted and stores its cookies, which would replace the new session's.
+  No other refresh starts until the function it returns is called, for at most 20
+  seconds. Call that in a `finally`, after `begin` or `renewed`. A password change
+  that goes through `send` itself passes `replacesSession`.
+
+A daemon that sends the token with the refresh answer passes `tokenFrom`. URLs,
+error classes, timeouts, step-up and sign-out stay in the product. The daemon's
+refusal has to name the header in `field`, as roots' `apierr.ErrorFunc` does.
 
 ## Step-up
 

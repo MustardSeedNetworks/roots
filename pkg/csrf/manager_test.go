@@ -4,6 +4,7 @@ package csrf
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -214,5 +215,18 @@ func TestSessionKey_HashedNotPlaintext(t *testing.T) {
 	}
 	if len(key) != 64 { // sha256 hex = 64 chars
 		t.Errorf("session key length = %d, want 64 (sha256 hex)", len(key))
+	}
+}
+
+// auth-ui sends the token in this header and recognises a refusal by its name;
+// its own test holds CSRF_HEADER against the same file.
+func TestHeaderNameIsTheOneAuthUISends(t *testing.T) {
+	t.Parallel()
+	want, err := os.ReadFile("testdata/header-name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HeaderName != strings.TrimSpace(string(want)) {
+		t.Errorf("HeaderName = %q, auth-ui sends %q", HeaderName, want)
 	}
 }
