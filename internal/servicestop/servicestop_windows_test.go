@@ -211,9 +211,9 @@ func TestForUpgrade(t *testing.T) {
 		said     string
 	}{
 		"no restart planned": {after: [][]svc.Status{{stopped}}, delay: time.Minute, to: time.Second},
-		"soon":               {after: [][]svc.Status{{refusing}}, delay: 10 * time.Second, from: 10 * time.Second, to: 11 * time.Second, said: "Waiting 10 seconds"},
-		"soon, and it stops": {after: [][]svc.Status{{refusing, refusing, running(2)}, {stopped}}, delay: 5 * time.Second, from: 5 * time.Second, to: 6 * time.Second, said: "Waiting 5 seconds"},
-		"late":               {after: [][]svc.Status{{refusing}}, delay: time.Minute, to: time.Second, disabled: 1, said: "in 60 seconds, so it is disabled"},
+		"soon":               {after: [][]svc.Status{{refusing}}, delay: 10 * time.Second, from: 10 * time.Second, to: 11 * time.Second, said: "Waiting up to 10 s"},
+		"soon, and it stops": {after: [][]svc.Status{{refusing, refusing, running(2)}, {stopped}}, delay: 5 * time.Second, from: 5 * time.Second, to: 6 * time.Second, said: "Waiting up to 5 s"},
+		"late":               {after: [][]svc.Status{{refusing}}, delay: time.Minute, to: time.Second, disabled: 1, said: "in up to 60 s, so it is disabled"},
 		"late, but it ran":   {after: [][]svc.Status{{refusing, running(2)}, {stopped}}, delay: time.Minute, to: time.Second, disabled: 1, said: "disabled"},
 		"cannot be disabled": {after: [][]svc.Status{{refusing}}, delay: time.Minute, to: time.Second, refused: errRefused, disabled: 1},
 		"fails time and again": {

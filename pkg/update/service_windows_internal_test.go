@@ -156,7 +156,7 @@ func TestWindowsServiceIsDisabledBeforeALateRestart(t *testing.T) {
 		if err := c.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if h.startType != mgr.StartDisabled || !strings.Contains(said, "600 seconds") && !strings.Contains(said, "601 seconds") {
+		if h.startType != mgr.StartDisabled || !strings.Contains(said, "in up to 601 s") {
 			t.Errorf("start type %d, said %q", h.startType, said)
 		}
 		next := controllerFor(h)

@@ -66,6 +66,8 @@ type Upgrade struct {
 // ForUpgrade is [Now], and Windows does not start the service again afterwards. For a
 // restart that is planned it waits up to 15 seconds in all. If that is not enough the
 // service is disabled, and whoever ends the upgrade has to put its start type back.
+// A restart that came counts as a new start, after which another can be planned, so a
+// delay of more than half the wait ends with a disabled service too.
 func ForUpgrade(ctx context.Context, s Service, u Upgrade) error {
 	delay, err := restartDelay(s)
 	if err != nil {
@@ -130,16 +132,16 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 				if waits.IsZero() {
 					waits = time.Now()
 					if left <= longestWait {
-						s.upgrade.Say(fmt.Sprintf("Windows may restart the service after a failure. Waiting %d seconds for that", seconds(left)))
+						s.upgrade.Say(fmt.Sprintf("Windows may restart the service after a failure. Waiting up to %d s for that", seconds(left)))
 					}
 				}
 				if overdue || planned.Sub(waits) > longestWait {
 					disabled, err := s.upgrade.Disable()
 					if err != nil {
-						return fmt.Errorf("disable the service, which Windows may restart in %d seconds: %w", seconds(left), err)
+						return fmt.Errorf("disable the service, which Windows may restart in up to %d s: %w", seconds(left), err)
 					}
 					if disabled {
-						s.upgrade.Say(fmt.Sprintf("Windows may restart the service in %d seconds, so it is disabled until the upgrade is done", seconds(left)))
+						s.upgrade.Say(fmt.Sprintf("Windows may restart the service in up to %d s, so it is disabled until the upgrade is done", seconds(left)))
 					}
 					// It can have started just before that.
 					delay, planned = 0, time.Time{}

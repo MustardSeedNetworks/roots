@@ -313,24 +313,36 @@ func isDisabled(t *testing.T, name string) (disabled bool) {
 	return disabled
 }
 
-// Windows starts a failed service again after its delay. Ten seconds are waited for, and
-// for longer ones the service is disabled until it is made again.
+// Windows starts a failed service again after its delay. The upgrade waits for that, and
+// for a long delay it disables the service until it is made again. After ten seconds the
+// restart has come, and too little is left to be sure that it was the last.
 func TestAnUpgradeWhileWindowsPlansARestart(t *testing.T) {
+	undone := func(t *testing.T, name string) { runStep(t, name, undo) }
+	cut := func(t *testing.T, name string) {
+		runStep(t, name, keep)
+		finishUpgrade(t, name)
+	}
+	const manual = startType(mgr.StartManual)
 	for title, test := range map[string]struct {
-		delay time.Duration
-		start startType
-		waits bool
-		again func(t *testing.T, name string) // what comes after keep
+		delay    time.Duration
+		start    startType
+		waits    time.Duration // at least
+		disabled bool
+		again    func(t *testing.T, name string) // what comes after keep
 	}{
-		"soon":           {10 * time.Second, startAuto, true, finishUpgrade},
-		"late":           {10 * time.Minute, startAuto, false, finishUpgrade},
-		"late, manual":   {10 * time.Minute, 3, false, finishUpgrade},
-		"late, undone":   {10 * time.Minute, 3, false, func(t *testing.T, name string) { runStep(t, name, undo) }},
-		"late, cut off":  {10 * time.Minute, 3, false, func(t *testing.T, name string) { runStep(t, name, keep); finishUpgrade(t, name) }},
-		"late, disabled": {10 * time.Minute, startDisabled, false, finishUpgrade},
+		"5 s":             {5 * time.Second, startAuto, 5 * time.Second, false, finishUpgrade},
+		"10 s":            {10 * time.Second, startAuto, 10 * time.Second, true, finishUpgrade},
+		"10 min":          {10 * time.Minute, startAuto, 0, true, finishUpgrade},
+		"10 min, manual":  {10 * time.Minute, manual, 0, true, finishUpgrade},
+		"10 min, undone":  {10 * time.Minute, manual, 0, true, undone},
+		"10 min, cut off": {10 * time.Minute, manual, 0, true, cut},
+		"disabled before": {10 * time.Minute, startDisabled, 0, true, finishUpgrade},
 	} {
 		t.Run(title, func(t *testing.T) {
 			name, _ := serviceTest(t, "runs", startAuto)
+			t.Cleanup(func() { // or the end of the test waits for a restart as well
+				onHost(t, name, func(h windowsHost) error { return h.svc.ResetRecoveryActions() })
+			})
 			onHost(t, name, func(h windowsHost) error {
 				return h.svc.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: test.delay}}, 77)
 			})
@@ -339,10 +351,10 @@ func TestAnUpgradeWhileWindowsPlansARestart(t *testing.T) {
 			crash(t, name)
 			began := time.Now()
 			runStep(t, name, keep)
-			if took := time.Since(began); test.waits != (took > 9*time.Second) || took > 15*time.Second {
+			if took := time.Since(began); took < test.waits || test.waits == 0 && took > 3*time.Second || took > 16*time.Second {
 				t.Errorf("keep took %s", took)
 			}
-			if got, want := isDisabled(t, name), !test.waits; got != want {
+			if got, want := isDisabled(t, name), test.disabled; got != want {
 				t.Errorf("disabled: %t, want %t", got, want)
 			}
 			if now := stateOf(t, name); now.Start != test.start {
