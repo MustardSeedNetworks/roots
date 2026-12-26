@@ -239,7 +239,11 @@ func (u *Updater) removeOtherEntries(ctx context.Context, m msiMethod, version s
 				return fmt.Errorf("%w: %w", errNothingToRepairWith, errors.Join(err, inPoint))
 			}
 		}
-		if err = u.removeEntries(ctx, m, others, path, begun); err == nil {
+		err = u.removeEntries(ctx, m, others, path, begun)
+		if u.stopNoted {
+			u.forgetStop(ctx)
+		}
+		if err == nil {
 			u.log().InfoContext(ctx, "removed the entry of a release that is no longer installed",
 				"event", "update.other_entry_removed", "installed", version)
 			return errors.Join(u.endRemoval(), u.forgetRepair())

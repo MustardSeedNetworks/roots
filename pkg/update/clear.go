@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
@@ -81,10 +82,29 @@ func (u *Updater) clearDisposable(ctx context.Context, start func(context.Contex
 }
 
 // wantsRestart reports whether the update of the disposable folder dir was cut off
-// with the service stopped, or about to be.
+// with the service stopped, or about to be. If it was started since, somebody else has
+// stopped it.
 func (u *Updater) wantsRestart(dir string) bool {
 	var a attempt
-	return readPrivate(dir, disposableName, u.DataDirTrust, &a) == nil && a.Restart
+	if readPrivate(dir, disposableName, u.DataDirTrust, &a) != nil || !a.Restart {
+		return false
+	}
+	mark, err := os.Lstat(filepath.Join(dir, disposableName))
+	used, heldErr := u.lastHeld()
+	return err != nil || heldErr != nil || !used.After(mark.ModTime())
+}
+
+// leftToStart reports whether [Updater.clearDisposable] would start the service.
+func (u *Updater) leftToStart() bool {
+	entries, err := os.ReadDir(u.place)
+	return err == nil && slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		dir := filepath.Join(u.place, entry.Name())
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), u.stagingPrefix()) {
+			return false
+		}
+		disposable, _ := judgeFolder(dir, u.Running, u.DataDirTrust)
+		return disposable && u.wantsRestart(dir)
+	})
 }
 
 var (

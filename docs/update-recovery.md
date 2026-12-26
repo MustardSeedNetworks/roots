@@ -1,7 +1,7 @@
 # When an update was cut off
 
 An update that loses power, or whose host crashes, is settled by the next run
-of `<product> update`: from the timer, or by hand. It needs no network and runs
+of `<product> update`: from a timer, within minutes, or by hand. It needs no network and runs
 whatever the update mode is. A release that comes up is kept. Anything else is
 undone, state included. Until then the product's log says
 `event=update.unsettled`, and its Updates page says the update is not finished.

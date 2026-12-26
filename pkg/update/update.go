@@ -213,6 +213,8 @@ type Updater struct {
 	served bool
 	// unmarked says that there was no mark when the updater shut everybody out.
 	unmarked bool
+	// stopNoted says that this run has written stoppedName.
+	stopNoted bool
 	// began is when this run did. It waits for a process started by hand no longer than
 	// holderUntil, which is set when it first looks for one.
 	began, holderUntil time.Time
@@ -258,7 +260,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
-	u.answered, u.settles, u.unkept, u.unmarked, u.served = false, false, false, false, false
+	u.answered, u.settles, u.unkept, u.unmarked, u.served, u.stopNoted = false, false, false, false, false, false
 	u.began, u.holderUntil = time.Now(), time.Time{}
 	if u.LockDir == "" {
 		return "", errors.New("update: Updater.LockDir is missing")
@@ -275,9 +277,23 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
+		if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
+			base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
+				"event", "update.left_stopped_unknown", "error", startErr)
+		}
 		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error { return u.Method.Start(ctx) })
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
+	installed, err := u.answer(ctx, base)
+	// Not deferred: an updater that crashes has not ended this.
+	if u.stopNoted {
+		u.forgetStop(context.WithoutCancel(ctx)) // whatever the service is in now, this run has left it so
+	}
+	return installed, err
+}
+
+// answer is the part of [Updater.run] under the updater's own lock.
+func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error) {
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
 	if u.request != nil {
@@ -594,6 +610,9 @@ func (u *Updater) undoFailed(
 // stop stops the service for the rest of the run.
 func (u *Updater) stop(ctx context.Context) error {
 	u.stopped = true
+	if !u.down {
+		u.noteStop(ctx)
+	}
 	return u.Method.Stop(ctx)
 }
 
