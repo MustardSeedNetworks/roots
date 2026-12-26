@@ -488,3 +488,32 @@ func TestAReleaseIsNotStartedOnDataOfWhichNobodyKnows(t *testing.T) {
 		t.Errorf("calls = %v, want nothing started", after)
 	}
 }
+
+func TestARefusedRollbackStartsNothingOnMixedData(t *testing.T) {
+	for name, refuse := range map[string]func(f *fixture){
+		"a package is gone": func(f *fixture) {
+			if err := os.RemoveAll(filepath.Join(rollbackDir(f), "previous")); err != nil {
+				t.Error(err)
+			}
+		},
+		"the service does not stop": func(f *fixture) { f.method.failStop = f.method.stops + 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := recordedRollback(t, func(string) bool { return true })
+			update.SetOneByOne(f.updater)
+			cutWhen(t, f, func() bool {
+				mixed, _ := f.unclear(t)
+				return mixed
+			})
+			f.method.calls = append(f.method.calls, "cut")
+			refuse(f)
+			err := f.again(t)
+			if mixed, _ := f.unclear(t); err == nil || !mixed {
+				t.Fatalf("Run = %v, mixed = %v; want the rollback refused", err, mixed)
+			}
+			if after := f.method.calls[slices.Index(f.method.calls, "cut"):]; slices.Contains(after, "start") {
+				t.Errorf("calls = %v, want nothing started", after)
+			}
+		})
+	}
+}

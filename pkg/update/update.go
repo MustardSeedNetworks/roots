@@ -637,8 +637,11 @@ func (u *Updater) startAgain(ctx context.Context) error {
 }
 
 // startNowOrLater is startAgain for a rollback, which has no folder of its own that
-// makes the next run start the service.
+// makes the next run start the service. Nothing is started on mixed data.
 func (u *Updater) startNowOrLater(ctx context.Context) error {
+	if u.mixed() {
+		return nil
+	}
 	err := u.startAgain(ctx)
 	if err == nil {
 		return nil
