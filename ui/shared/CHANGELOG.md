@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.16.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.15.0...ui-shared-v0.16.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** start an update only if it can be undone ([#920](https://github.com/MustardSeedNetworks/roots/issues/920))
+
+### Features
+
+* **ui-shared:** add useEventStream for the products' event streams ([#871](https://github.com/MustardSeedNetworks/roots/issues/871)) ([0a5de37](https://github.com/MustardSeedNetworks/roots/commit/0a5de378bf3482bff9e852a3aced59a733f7e8da))
+* **update:** start an update only if it can be undone ([#920](https://github.com/MustardSeedNetworks/roots/issues/920)) ([62b31ee](https://github.com/MustardSeedNetworks/roots/commit/62b31ee2845461b9c01b8bdc98edf1ab9589e37c))
+
+
+### Bug Fixes
+
+* **ui-shared:** keep the keys with an open dialog and the rail's buttons in place ([#909](https://github.com/MustardSeedNetworks/roots/issues/909)) ([67b6e2d](https://github.com/MustardSeedNetworks/roots/commit/67b6e2daf3f1a6a986f155eb21dd6c336ee07612))
+* **ui-shared:** show the current page before watching the rail's size ([#926](https://github.com/MustardSeedNetworks/roots/issues/926)) ([484aa9a](https://github.com/MustardSeedNetworks/roots/commit/484aa9af5b01d802754d9ddd34666892e7068953))
+
 ## [0.15.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.14.1...ui-shared-v0.15.0) (2026-12-25)
 
 

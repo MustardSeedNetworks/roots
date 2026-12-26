@@ -1,5 +1,69 @@
 # Changelog
 
+## [0.80.0](https://github.com/MustardSeedNetworks/roots/compare/v0.79.0...v0.80.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** start an update only if it can be undone ([#920](https://github.com/MustardSeedNetworks/roots/issues/920))
+* take out the code for earlier certificates and error answers ([#932](https://github.com/MustardSeedNetworks/roots/issues/932))
+* **auth-ui:** Manager.RefreshCookies leaves the cookies in place when a refresh is refused. A product that takes the cookie's presence for a session must ask Manager.Renewable instead.
+* **truststore:** Record.Read returns the accepted and the refused certificates, and Record.Write takes a list of certificates.
+* **update:** update.LoadRollbackPoint takes the running release.
+
+### Features
+
+* **apierr:** give each failure a text code, and do not log abandoned requests as faults ([#896](https://github.com/MustardSeedNetworks/roots/issues/896)) ([768ef6a](https://github.com/MustardSeedNetworks/roots/commit/768ef6a2706c1e60d15e7c1b218271c6ebec72fd))
+* **apierr:** name the header in a refused CSRF token's answer ([#912](https://github.com/MustardSeedNetworks/roots/issues/912)) ([2e127bb](https://github.com/MustardSeedNetworks/roots/commit/2e127bba419939e9933729bc6dbb447fa3d069e5))
+* **auth-ui:** send every request of a session through one place ([#924](https://github.com/MustardSeedNetworks/roots/issues/924)) ([40ac7d2](https://github.com/MustardSeedNetworks/roots/commit/40ac7d2ef0026d17cd3bed85df2698591a727d77))
+* **clihelp:** show a product's command examples as Windows takes them ([37cfd28](https://github.com/MustardSeedNetworks/roots/commit/37cfd2809ec132effdf24b76605097c94a1a8001))
+* **fileformat:** number stored files and leave a refused one as it is ([#910](https://github.com/MustardSeedNetworks/roots/issues/910)) ([6d9312e](https://github.com/MustardSeedNetworks/roots/commit/6d9312e6c77b4932344ae3bbadfe5907b4f8e2bc))
+* **logsetup:** keep the last lines of the log in memory ([#915](https://github.com/MustardSeedNetworks/roots/issues/915)) ([43c428c](https://github.com/MustardSeedNetworks/roots/commit/43c428cb70b8077f7f4def417e3d89bc0bd52e80))
+* **msihelper:** do the Windows installer's steps in one small program ([#943](https://github.com/MustardSeedNetworks/roots/issues/943)) ([70afc68](https://github.com/MustardSeedNetworks/roots/commit/70afc68fd223d28df1301e2b0358cb65c3840011))
+* **nl80211:** report how old a scan entry is, and give up on a dial without an answer ([#927](https://github.com/MustardSeedNetworks/roots/issues/927)) ([f042eae](https://github.com/MustardSeedNetworks/roots/commit/f042eae80fade88711fbd2c040f3b2dcf7d0d15e))
+* **pdfdoc:** print any name in a report and write it in the reader's language ([#922](https://github.com/MustardSeedNetworks/roots/issues/922)) ([76ec3e8](https://github.com/MustardSeedNetworks/roots/commit/76ec3e8f31b9e73fdd928bc5437b746b595476ed))
+* **securedir:** create a file under the next free name ([#916](https://github.com/MustardSeedNetworks/roots/issues/916)) ([9b3acc9](https://github.com/MustardSeedNetworks/roots/commit/9b3acc958428c7e29cf76948ad18d699dd0b0373))
+* **securedir:** tell whether two paths are one file ([#885](https://github.com/MustardSeedNetworks/roots/issues/885)) ([4269dc4](https://github.com/MustardSeedNetworks/roots/commit/4269dc47faa15f30be1f7502e551eae543e19058))
+* **stopwatch:** measure short times precisely on Windows too ([#940](https://github.com/MustardSeedNetworks/roots/issues/940)) ([d80758b](https://github.com/MustardSeedNetworks/roots/commit/d80758b433da39b56a3da7b9e7049507d88c26b5))
+* **update:** start an update only if it can be undone ([#920](https://github.com/MustardSeedNetworks/roots/issues/920)) ([62b31ee](https://github.com/MustardSeedNetworks/roots/commit/62b31ee2845461b9c01b8bdc98edf1ab9589e37c))
+* **winservice:** leave a service stopped that needs its operator ([#886](https://github.com/MustardSeedNetworks/roots/issues/886)) ([86e297d](https://github.com/MustardSeedNetworks/roots/commit/86e297df87f74b0de2769b1e5a8febff155f70d6))
+* **winservice:** say why a service stopped or refused to start ([#875](https://github.com/MustardSeedNetworks/roots/issues/875)) ([ad46298](https://github.com/MustardSeedNetworks/roots/commit/ad46298fe21137ee33c117bda8f2c36b1d2106e8))
+* **wlanapi:** read and change a Windows computer's Wi-Fi without netsh ([#934](https://github.com/MustardSeedNetworks/roots/issues/934)) ([7498d6a](https://github.com/MustardSeedNetworks/roots/commit/7498d6ae317d5399757e022f6914aaa4a90d2819))
+
+
+### Bug Fixes
+
+* **instance:** say why a file with a second name is refused ([#897](https://github.com/MustardSeedNetworks/roots/issues/897)) ([4405ada](https://github.com/MustardSeedNetworks/roots/commit/4405ada703091648385f3b8d07b52137bb94ca98))
+* **redact:** leave identifiers whole when looking for card numbers ([#904](https://github.com/MustardSeedNetworks/roots/issues/904)) ([87724d8](https://github.com/MustardSeedNetworks/roots/commit/87724d816ffd91db2cd71588777f81d7def4657f))
+* **securedir:** refuse a directory in place of a file the same on Windows ([37cfd28](https://github.com/MustardSeedNetworks/roots/commit/37cfd2809ec132effdf24b76605097c94a1a8001))
+* **setupcode:** refuse a password file that is not plain UTF-8 ([37cfd28](https://github.com/MustardSeedNetworks/roots/commit/37cfd2809ec132effdf24b76605097c94a1a8001))
+* **truststore:** change the Windows root store without PowerShell ([#905](https://github.com/MustardSeedNetworks/roots/issues/905)) ([a3e7033](https://github.com/MustardSeedNetworks/roots/commit/a3e7033ae7c0a292394759d328c40f7d3f09c53b))
+* **truststore:** end the recorded trust when the served certificate cannot be read ([#919](https://github.com/MustardSeedNetworks/roots/issues/919)) ([0be5a1c](https://github.com/MustardSeedNetworks/roots/commit/0be5a1c90cec0c15e448d8506628ee51ecfa480e))
+* **truststore:** remove only the certificates install-ca trusted ([#888](https://github.com/MustardSeedNetworks/roots/issues/888)) ([3d86cf0](https://github.com/MustardSeedNetworks/roots/commit/3d86cf05fec07777c197abf33ecf8fad3254e71e))
+* **truststore:** say on Windows who must own the certificate's folder ([#930](https://github.com/MustardSeedNetworks/roots/issues/930)) ([ee29918](https://github.com/MustardSeedNetworks/roots/commit/ee29918ea7d9b6a7eae7016655bf9af8850f7bc4))
+* **update:** in rare cases a cut-off update on a Mac left the service stopped ([#902](https://github.com/MustardSeedNetworks/roots/issues/902)) ([a7a0eac](https://github.com/MustardSeedNetworks/roots/commit/a7a0eacff18f0a6701a1ebd191fd32c5ae73aac1))
+* **update:** keep the way back if an update is cut off, from the next update on ([#899](https://github.com/MustardSeedNetworks/roots/issues/899)) ([f68d415](https://github.com/MustardSeedNetworks/roots/commit/f68d41517901dc17ecd4a7c9a99e6589b7aab02f))
+* **update:** leave a kept entry that is a link where it is ([#893](https://github.com/MustardSeedNetworks/roots/issues/893)) ([5a5bc4e](https://github.com/MustardSeedNetworks/roots/commit/5a5bc4ea67c396315be8dc51e362d05a036835ef))
+* **update:** offer to roll back only when it can work ([#883](https://github.com/MustardSeedNetworks/roots/issues/883)) ([2f1beae](https://github.com/MustardSeedNetworks/roots/commit/2f1beaefaa6e4d0fc951a6bb8035ecddbdf98db5))
+* **update:** refuse a link in the data on Windows without a service ([#907](https://github.com/MustardSeedNetworks/roots/issues/907)) ([048198e](https://github.com/MustardSeedNetworks/roots/commit/048198ed0b6be55900ebdc618b1a448eaf671956))
+* **winservice:** send a stop again until Windows takes it ([#939](https://github.com/MustardSeedNetworks/roots/issues/939)) ([c385606](https://github.com/MustardSeedNetworks/roots/commit/c385606b87da6db08938949d2e422ddb666c0e9b))
+
+
+### Code Refactoring
+
+* take out the code for earlier certificates and error answers ([#932](https://github.com/MustardSeedNetworks/roots/issues/932)) ([d163dcc](https://github.com/MustardSeedNetworks/roots/commit/d163dcc94b1d4863e70fada89b1aebf2f6e01ab2))
+
+
+### Continuous Integration
+
+* run every job in the nightly run and hold releases on a red one ([#935](https://github.com/MustardSeedNetworks/roots/issues/935)) ([183b465](https://github.com/MustardSeedNetworks/roots/commit/183b465e8002f31634da6bb095cd1cbdfcaf2f7b))
+* run whole packages as root, so that no test is left out by its name ([#881](https://github.com/MustardSeedNetworks/roots/issues/881)) ([9674225](https://github.com/MustardSeedNetworks/roots/commit/967422557e9389691f1dff6d00c72d836421f365))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.42.0 ([#928](https://github.com/MustardSeedNetworks/roots/issues/928)) ([d867d3c](https://github.com/MustardSeedNetworks/roots/commit/d867d3c17c58c3e86b6af903feed498fd29f9fbe))
+
 ## [0.79.0](https://github.com/MustardSeedNetworks/roots/compare/v0.78.0...v0.79.0) (2026-12-25)
 
 
