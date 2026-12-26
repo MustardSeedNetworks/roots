@@ -26,8 +26,8 @@ func TestCheckUndone(t *testing.T) {
 			if err := checkUndone(s); errors.Is(err, errUndone) != test.stops || (err != nil) != test.stops {
 				t.Errorf("checkUndone = %v, want it to stop: %t", err, test.stops)
 			}
-			if reported := len(f.events) == 1; reported != (test.broken != "") {
-				t.Errorf("events = %q", f.events)
+			if err := checkVersions(s); (err != nil) != (test.broken != "") {
+				t.Errorf("checkVersions = %v", err)
 			}
 		})
 	}
