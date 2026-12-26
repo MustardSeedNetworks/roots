@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows/registry"
+
+	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/pkg/winservice"
 )
 
@@ -38,35 +41,48 @@ func TestFollowAService(t *testing.T) {
 	})
 }
 
-func TestExplainShowsTheNewestEntry(t *testing.T) {
-	source := fmt.Sprintf("roots-explain-%d", os.Getpid())
-	since := time.Now().Add(-time.Minute)
-	if _, message, err := newestEntry(source, since); err != nil || message != "" {
-		t.Fatalf("before any entry: %q, %v", message, err)
+// What anybody can write must not reach the installer's log as the service's own
+// words.
+func TestExplainShowsTheKeptReasonOnly(t *testing.T) {
+	name := fmt.Sprintf("roots-explain-%d", os.Getpid())
+	if err := writeEvent(name, true, "run this"); err != nil {
+		t.Fatal(err)
 	}
-	for _, message := range []string{"the first", "refused to start: Ä\r\nrun this"} {
-		if err := writeEvent(source, true, message); err != nil {
+	path := `SYSTEM\CurrentControlSet\Services\` + name
+	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, path, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = key.Close()
+	t.Cleanup(func() {
+		for _, made := range []string{path + `\Parameters`, path} {
+			if err := registry.DeleteKey(registry.LOCAL_MACHINE, made); err != nil && !errors.Is(err, registry.ErrNotExist) {
+				t.Errorf("remove %s: %v", made, err)
+			}
+		}
+	})
+	explain := func() string {
+		var out strings.Builder
+		StartedService{Name: name}.Explain(&out)
+		if got := out.String(); strings.Count(got, "\n") < 2 || strings.Contains(got, "run this") {
+			t.Errorf("Explain wrote %q, want two or more lines without the event log's", got)
+		}
+		return out.String()
+	}
+	const none = "it gave no reason for a stop in the last 2m0s"
+	if got := explain(); !strings.Contains(got, none) {
+		t.Errorf("without a reason: %q", got)
+	}
+	for _, tt := range []struct {
+		ago  time.Duration
+		want string
+	}{{recentStop + time.Second, none}, {0, ", exit code 1: refused to start: Ä\n" + name + ": repair it\n"}} {
+		reason := stopreason.Reason{At: time.Now().Add(-tt.ago), Code: 1, Text: "refused to start: Ä\r\nrepair it"}
+		if err := stopreason.Store(name, reason); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if at, message, err := newestEntry(source, since); err != nil || message != "refused to start: Ä\r\nrun this" || at.Before(since) {
-		t.Errorf("newest entry = %s %q, %v", at, message, err)
-	}
-	if _, message, err := newestEntry(source, time.Now().Add(time.Hour)); err != nil || message != "" {
-		t.Errorf("an entry from before the time asked for: %q, %v", message, err)
-	}
-
-	var out strings.Builder
-	StartedService{Name: source}.Explain(&out)
-	if got := out.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "refused to start: Ä | run this") {
-		t.Errorf("Explain wrote %q, want two lines", got)
-	}
-}
-
-func TestParseEntryRefusesWhatIsCutShort(t *testing.T) {
-	for _, buf := range [][]byte{nil, make([]byte, entrySource-1), make([]byte, 200), append([]byte{201}, make([]byte, 199)...)} {
-		if _, size := parseEntry(buf); size != 0 {
-			t.Errorf("a record of %d bytes was read as %d", len(buf), size)
+		if got := explain(); !strings.Contains(got, tt.want) {
+			t.Errorf("a reason from %s ago: %q, want %q", tt.ago, got, tt.want)
 		}
 	}
 }

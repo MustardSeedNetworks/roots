@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/winservice"
 )
@@ -31,11 +32,12 @@ const (
 
 const (
 	followPoll = 250 * time.Millisecond
-	// recentEntry is how old the entry in the event log may be that [StartedService.Explain]
+	// recentStop is how old the reason of a stop may be that [StartedService.Explain]
 	// shows. An older one is about another start.
-	recentEntry = 2 * time.Minute
-	// maxEntry is how much of it is shown, in characters.
-	maxEntry = 1000
+	recentStop = 2 * time.Minute
+	// maxLine is how long a line in the installer's log may be, in characters.
+	// Windows Installer takes one of 2000 whole.
+	maxLine = 2000
 )
 
 // StartedService is a Windows service that an installer has just started without
@@ -43,7 +45,7 @@ const (
 // and of the product's data they open the instance lock's file alone. They need
 // no more rights than the service manager and that file ask for.
 type StartedService struct {
-	// Name is the service's name, and its source in the event log.
+	// Name is the service's name.
 	Name string
 	// LockDir is where the service holds its instance lock.
 	LockDir string
@@ -111,7 +113,8 @@ func (s StartedService) outcome(out io.Writer, note string, err error) int {
 }
 
 // Explain writes to out, for the installer's log, how the service is and what it
-// wrote to the event log in the last two minutes, each in one line.
+// gave as its reason if it stopped by itself in the last two minutes. The advice
+// that comes with a reason has lines of its own.
 func (s StartedService) Explain(out io.Writer) {
 	line := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(out, "%s: %s\n", s.Name, oneLine(fmt.Sprintf(format, args...)))
@@ -124,14 +127,15 @@ func (s StartedService) Explain(out io.Writer) {
 	default:
 		line("the service is %s", now)
 	}
-	at, message, err := newestEntry(s.Name, time.Now().Add(-recentEntry))
-	switch {
+	switch reason, err := stopreason.Read(s.Name); {
 	case err != nil:
-		line("its entries in the event log cannot be read: %v", err)
-	case message == "":
-		line("it wrote nothing to the event log in the last %s", recentEntry)
+		line("why it last stopped cannot be read: %v", err)
+	case time.Since(reason.At) > recentStop:
+		line("it gave no reason for a stop in the last %s", recentStop)
 	default:
-		line("event log, %s: %s", at.Format(time.DateTime), message)
+		for text := range strings.Lines(reason.String()) {
+			line("%s", text)
+		}
 	}
 }
 
@@ -231,8 +235,8 @@ func oneLine(text string) string {
 		}
 		return ' '
 	}, strings.Join(lines, " | ")))
-	if len(shown) > maxEntry {
-		return string(shown[:maxEntry]) + "..."
+	if len(shown) > maxLine {
+		return string(shown[:maxLine]) + "..."
 	}
 	return string(shown)
 }
