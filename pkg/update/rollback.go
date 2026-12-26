@@ -177,10 +177,8 @@ func (u *Updater) step() {
 
 // revertCutShort reports a rollback that was asked for, had started and did
 // not finish.
-func (u *Updater) revertCutShort() bool { return u.revertCutShortIn(u.rollbackDir()) }
-
-func (u *Updater) revertCutShortIn(dir string) bool {
-	folder, err := openPrivateDir(dir, u.DataDirTrust)
+func (u *Updater) revertCutShort() bool {
+	folder, err := openPrivateDir(u.rollbackDir(), u.DataDirTrust)
 	if err != nil {
 		return false
 	}
@@ -646,9 +644,6 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	_, err := u.held()
 	u.asideUnusable(ctx, holdName, err)
 	err = u.record(holdName, hold{Version: point.ReplacedBy})
-	if err == nil {
-		err = u.wentBackTo(point.Version)
-	}
 	if err != nil {
 		return err
 	}

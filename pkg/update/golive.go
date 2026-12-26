@@ -93,8 +93,7 @@ func (u *Updater) mixed() bool { return exists(filepath.Join(u.DataDir, MixedNam
 
 // mixedWithoutFolder tells an administrator how to go on where the verb cannot.
 func (u *Updater) mixedWithoutFolder() error {
-	return fmt.Errorf("%w, and the folder to finish it from is not in %s. If the log names a folder that was left alone "+
-		"(event=update.old_folder_ignored) and it is the last update's, move it there and run this again. Otherwise check that "+
+	return fmt.Errorf("%w, and the folder to finish it from is not in %s. Check that "+
 		"the data in %s is complete, or restore a backup of it; then remove %s and run this again",
 		ErrStateMixed, u.place, u.DataDir, filepath.Join(u.DataDir, MixedName))
 }
@@ -148,7 +147,7 @@ func (u *Updater) restoreState(
 	if err := errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced)); err != nil {
 		return err
 	}
-	// A copy an older version took may still hold a kept entry.
+	// The release that took the copy may have kept other entries.
 	skip := func(name string) bool {
 		return u.stays(name) || name == undoRoomName || name == noRoomName || name == roomAskedName
 	}

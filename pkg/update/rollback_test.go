@@ -93,19 +93,14 @@ func TestRollbackRestoresThePreviousRelease(t *testing.T) {
 	if len(f.method.calls) != 0 {
 		t.Fatalf("a held run touched the service: %v", f.method.calls)
 	}
-	// ...and from an automatic run kept as a request, in the file format
-	// before the trigger too, which does not say who asked...
-	for _, kept := range []string{
-		`{"action":"install","trigger":"automatic","requestedAt":"2026-12-22T03:00:00Z","by":"widget (scheduled)","version":"0.29.0"}`,
-		`{"action":"install","requestedAt":"2026-12-22T03:00:00Z","by":"widget (scheduled)"}`,
-	} {
-		writeFile(t, filepath.Join(f.dataDir, update.RequestName), kept)
-		if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
-			t.Fatalf("Run on the kept request %s = %v; want ErrHeld", kept, err)
-		}
-		if _, pending, pendErr := update.PendingRequest(f.dataDir); pending || pendErr != nil {
-			t.Fatalf("the held request is still waiting: %v, %v", pending, pendErr)
-		}
+	// ...and from an automatic run kept as a request...
+	writeFile(t, filepath.Join(f.dataDir, update.RequestName),
+		`{"action":"install","trigger":"automatic","requestedAt":"2026-12-22T03:00:00Z","by":"widget (scheduled)","version":"0.29.0"}`)
+	if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Fatalf("Run on the kept request = %v; want ErrHeld", err)
+	}
+	if _, pending, pendErr := update.PendingRequest(f.dataDir); pending || pendErr != nil {
+		t.Fatalf("the held request is still waiting: %v, %v", pending, pendErr)
 	}
 	// ...a second rollback has nothing to restore...
 	requestRollback(t, f.dataDir)
@@ -498,17 +493,10 @@ func TestRequestsNeedATrigger(t *testing.T) {
 	if err := update.SaveRequest(dir, nameless); !errors.Is(err, update.ErrRollbackTarget) {
 		t.Errorf("SaveRequest of a rollback without a version = %v; want ErrRollbackTarget", err)
 	}
-	// A file from before the trigger is still read: a rollback was only ever
-	// an administrator's, an install may have been a scheduled one.
-	for action, want := range map[update.Action]update.Trigger{
-		update.ActionInstall:  update.TriggerAutomatic,
-		update.ActionRollback: update.TriggerRequest,
-	} {
-		writeFile(t, filepath.Join(dir, update.RequestName),
-			`{"action":"`+string(action)+`","requestedAt":"2026-12-22T03:00:00+02:00","by":"admin"}`)
-		if req, found, err := update.TakeRequest(dir); err != nil || !found || req.Trigger != want {
-			t.Errorf("old %s request = %+v, %v, %v; want trigger %q", action, req, found, err, want)
-		}
+	writeFile(t, filepath.Join(dir, update.RequestName),
+		`{"action":"install","requestedAt":"2026-12-22T03:00:00+02:00","by":"admin"}`)
+	if req, _, err := update.TakeRequest(dir); !errors.Is(err, update.ErrTrigger) {
+		t.Errorf("a file without a trigger = %+v, %v; want ErrTrigger", req, err)
 	}
 }
 

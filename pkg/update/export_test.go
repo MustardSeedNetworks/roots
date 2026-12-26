@@ -87,9 +87,6 @@ func PlannedMoves(u *Updater, ready, live *os.Root) (incoming, outgoing []string
 // RunUpdate is how a message names the command that runs an update.
 func (p Product) RunUpdate() string { return p.runUpdate() }
 
-// TakeOldFolders is what a run does first under the run lock.
-func (u *Updater) TakeOldFolders() error { return errors.Join(u.findPlace(), u.takeOldFolders()) }
-
 // UpdateRunning asks whether another process runs an update.
 func (u *Updater) UpdateRunning() (bool, error) {
 	if err := u.findPlace(); err != nil {
