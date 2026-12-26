@@ -143,7 +143,9 @@ type Updater struct {
 	// prepared is the older state, in a directory only the verb can write:
 	// nothing uses it until the hook has returned. newer is a data directory to
 	// read and not to change, a database's write-ahead log included. It is
-	// empty when the newer state could not be kept.
+	// the live one when the newer state could not be kept, and empty when that is
+	// of two versions as well. What the hook writes to prepared, a database's
+	// journal included, has to fit in the 128 MB the updater holds for going back.
 	//
 	// After an attempt that was cut short the hook runs again on a fresh
 	// prepared. If the live state is of one version it then runs twice: with
@@ -364,7 +366,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
 	if err = u.checkUndoneRoom(to); err == nil {
-		err = u.checkRoom(updateCopies, undoReserve)
+		err = u.checkRoom(updateCopies, undoReserve+wayBackRoom)
 	}
 	if err != nil {
 		return "", err
@@ -390,6 +392,16 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	next, previous := artifacts[0], artifacts[1]
 	log.InfoContext(ctx, "update verified", "event", "update.verified")
+	// While the service still runs: without the room, nothing has changed.
+	size, err := stateSize(u.DataDir, u.Product.KeepOnRollback)
+	var held uint64
+	if err == nil {
+		held, err = u.holdRoom(ctx, work, size)
+	}
+	if err != nil {
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
+	}
+	u.step()
 
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
@@ -423,7 +435,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		err = u.saveService(work)
 	}
 	if err == nil {
-		err = u.offerUndoRoom(work, to)
+		err = u.offerUndoRoom(work, to, held)
 	}
 	if err != nil {
 		takeBack()
@@ -447,6 +459,9 @@ func (u *Updater) refuseWaiting(cause error, why string) error {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
+	if err := letRoomGo(work); err != nil {
+		return fmt.Errorf("%s is installed, but the room held to undo that could not be given back: %w", a.To, err)
+	}
 	if err := flushInstalled(u.DataDir, u.place); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
@@ -595,12 +610,21 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, fr
 	if err := u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
+	if err := u.holdRoomAgain(ctx, log, work); err != nil {
+		return false, err
+	}
 	if err := u.keepNewer(ctx, log, work, cause); err != nil {
 		return false, err
 	}
 	current := filepath.Join(work, currentName)
-	if !exists(current) {
+	switch {
+	case exists(current):
+	case u.mixed():
 		current = ""
+	default:
+		// It could not be kept, but nothing has replaced it yet. After a cut it may
+		// be the older state, with what AfterRestore made of that.
+		current = u.DataDir
 	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
 		// The state went live just now. The mark must not reach the disk before it.

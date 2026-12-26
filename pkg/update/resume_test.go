@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -192,6 +193,24 @@ func assertSettled(t *testing.T, f *fixture, step int, unhealthy string, migrate
 	if f.method.halfInstalled {
 		t.Errorf("step %d: the package manager was left halfway", step)
 	}
+	if held := heldFiles(t, f); len(held) != 0 {
+		t.Errorf("step %d: room is still held: %v", step, held)
+	}
+}
+
+// heldFiles are the files that hold room for going back.
+func heldFiles(t *testing.T, f *fixture) (held []string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Dir(f.dataDir), func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "held-room" {
+			held = append(held, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
 }
 
 // The service may have been saving for hours when an update that never went on

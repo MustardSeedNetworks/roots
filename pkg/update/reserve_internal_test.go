@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: BUSL-1.1
+
+package update
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestTheRoomToGoBackIsReallyHeld(t *testing.T) {
+	place := t.TempDir()
+	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
+	const size = 8 << 20
+	held, err := u.holdRoom(t.Context(), place, size)
+	if err != nil || held != size+wayBackRoom {
+		t.Fatalf("holdRoom = %d, %v; want %d held", held, err, size+wayBackRoom)
+	}
+	file, err := os.Open(filepath.Join(place, heldName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := allocated(file)
+	if err = errors.Join(err, file.Close()); err != nil || got < size+wayBackRoom {
+		t.Errorf("%d bytes are allocated, %v; want at least %d", got, err, size+wayBackRoom)
+	}
+	for range 2 {
+		if err = letRoomGo(place); err != nil {
+			t.Error(err)
+		}
+	}
+	wantEmpty(t, place)
+}
+
+func TestMoreRoomThanThereIsIsNotHeld(t *testing.T) {
+	place := t.TempDir()
+	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
+	free, err := u.free()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = u.holdRoom(t.Context(), place, free+1<<33)
+	if refused, ok := errors.AsType[*NoRoomError](err); !ok || refused.Free > refused.Need {
+		t.Errorf("holdRoom = %v, want a NoRoomError", err)
+	}
+	wantEmpty(t, place)
+}
+
+func wantEmpty(t *testing.T, dir string) {
+	t.Helper()
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("%s holds %v (%v), want nothing", dir, entries, err)
+	}
+}
+
+// An updater from before it could hold the room says nothing about it, and one
+// whose file system promises none says the same.
+func TestCheckUndoRoomAsksForWhatIsNotHeld(t *testing.T) {
+	dataDir := t.TempDir()
+	need := func(word string) uint64 {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dataDir, undoRoomName), []byte(word), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := Product{Name: "widget"}.CheckUndoRoom(dataDir, "0.29.0", 1<<50)
+		refused, ok := errors.AsType[*NoRoomError](err)
+		if !ok {
+			t.Fatalf("CheckUndoRoom = %v, want a refusal", err)
+		}
+		return refused.Need
+	}
+	word := func(held string) string {
+		place, err := json.Marshal(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Padded, as the word itself counts as data.
+		return fmt.Sprintf("%-200s", `{"version":"0.29.0","copy":5000000,`+held+`"place":`+string(place)+`}`)
+	}
+	held := need(word(`"held":139217728,`))
+	for name, less := range map[string]string{"nothing said": "", "too little": `"held":4999999,`} {
+		if got := need(word(less)); got != held+5000000+wayBackRoom {
+			t.Errorf("%s: it asks for %d, and with the room held for %d", name, got, held)
+		}
+	}
+}
+
+// Copying what stays into the prepared data fails halfway, as on a full disk.
+// Those copies go, and the data that is live is as it was.
+func TestAFailedSwapLeavesTheLiveDataAlone(t *testing.T) {
+	dir := t.TempDir()
+	live, prepared := filepath.Join(dir, "widget"), filepath.Join(dir, "prepared")
+	write := func(path, content string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(content), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a-kept/one", "a-kept/two", "b-kept", "widget.db", RunLockName} {
+		write(filepath.Join(live, filepath.FromSlash(name)), "live "+name)
+	}
+	write(filepath.Join(prepared, "widget.db"), "older")
+	write(filepath.Join(prepared, "b-kept", "in the way"), "")
+	u := &Updater{Product: Product{Name: "widget", KeepOnRollback: []string{"a-kept", "b-kept"}}, DataDir: live}
+
+	before := contents(t, live)
+	if err := u.swapWhole(prepared); err == nil || errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("swapWhole = %v, want the copy to fail", err)
+	}
+	if after := contents(t, live); !maps.Equal(before, after) {
+		t.Errorf("the live data was %v and is %v", before, after)
+	}
+	if left := contents(t, prepared); !maps.Equal(left, map[string]string{"widget.db": "older"}) {
+		t.Errorf("prepared holds %v, want the older data alone", left)
+	}
+}
+
+func contents(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, tree := map[string]string{}, os.DirFS(dir)
+	err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := fs.ReadFile(tree, name)
+		files[name] = string(content)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}

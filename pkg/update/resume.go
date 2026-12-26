@@ -227,7 +227,7 @@ func (u *Updater) endAttemptRecord(work string, end func(path string) error) err
 // endWork closes the attempt in work and discards the folder, but for the package of
 // running if that is needed for a repair.
 func (u *Updater) endWork(ctx context.Context, log *slog.Logger, work, running string, moved bool) error {
-	closed := u.closeAttempt(work)
+	closed := errors.Join(letRoomGo(work), u.closeAttempt(work))
 	if closed == nil {
 		u.keepForRepair(ctx, log, filepath.Join(work, running), running)
 	}

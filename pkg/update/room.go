@@ -33,6 +33,9 @@ type undoRoom struct {
 	Version string `json:"version"`
 	Place   string `json:"place"`
 	Copy    uint64 `json:"copy"` // the size of the data to go back to
+	// Held is the room the updater holds to make Copy ready again. One that holds
+	// none, or is from before it could, says nothing.
+	Held uint64 `json:"held,omitempty"`
 }
 
 type noRoom struct {
@@ -87,7 +90,10 @@ func (p Product) CheckUndoRoom(dataDir, running string, grows uint64) error {
 	// The place is nearly always on the disk of the data, which grows first. On
 	// another one this asks for that much too much.
 	grows = min(grows, maxNeed)
-	need := held.Copy + size + 2*grows + undoReserve
+	need := size + 2*grows + undoReserve
+	if held.Held < held.Copy {
+		need += held.Copy + wayBackRoom
+	}
 	if free >= need {
 		return nil
 	}
@@ -103,12 +109,12 @@ func RefuseForRoom(dataDir, running string, refused *NoRoomError) error {
 }
 
 // offerUndoRoom leaves word for the release to, which is about to be started.
-func (u *Updater) offerUndoRoom(work, to string) error {
+func (u *Updater) offerUndoRoom(work, to string, held uint64) error {
 	size, err := stateSize(filepath.Join(work, stateName), nil)
 	if err != nil {
 		return err
 	}
-	return writeFile(u.DataDir, undoRoomName, undoRoom{Version: to, Place: u.place, Copy: size})
+	return writeFile(u.DataDir, undoRoomName, undoRoom{Version: to, Place: u.place, Copy: size, Held: held})
 }
 
 // refusedForRoom is what the release version needs to be undone, if it refused.
@@ -166,9 +172,10 @@ func (u *Updater) checkUndoneRoom(version string) error {
 	if err != nil {
 		return err
 	}
-	need := max(min(undone.Room, 2*maxNeed), undoReserve)
+	const fixed = undoReserve + wayBackRoom
+	need := max(min(undone.Room, 2*maxNeed), fixed)
 	if undone.State > 0 && size > undone.State {
-		need = undoReserve + uint64(float64(need-undoReserve)*(float64(size)/float64(undone.State)))
+		need = fixed + uint64(float64(need-fixed)*(float64(size)/float64(undone.State)))
 	}
 	if free < need {
 		// The release says how much it grows. If that is wrong, this is the way past it.

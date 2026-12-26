@@ -313,7 +313,7 @@ func (u *Updater) adapt(ctx context.Context, newer string) func(prepared string,
 		return nil
 	}
 	return func(prepared string, again, whole bool) error {
-		if err := u.AfterRestore(ctx, newer, prepared); err != nil || !again || !whole {
+		if err := u.AfterRestore(ctx, newer, prepared); err != nil || !again || !whole || newer == u.DataDir {
 			return err
 		}
 		return u.AfterRestore(ctx, u.DataDir, prepared)

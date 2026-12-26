@@ -700,16 +700,16 @@ func TestAForeignFolderIsNotTakenForTheReplacedData(t *testing.T) {
 func TestNoRoomForTheCopies(t *testing.T) {
 	f := beforeUpdate(t)
 	writeFile(t, filepath.Join(f.dataDir, "big"), strings.Repeat("x", 4<<20))
-	update.SetFreeSpace(f.updater, 267<<20)
+	update.SetFreeSpace(f.updater, 395<<20)
 	_, err := f.updater.Run(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "267 MB free") || !strings.Contains(err.Error(), "needs 269 MB") ||
+	if err == nil || !strings.Contains(err.Error(), "395 MB free") || !strings.Contains(err.Error(), "needs 397 MB") ||
 		!strings.Contains(err.Error(), "free at least 2 MB more") {
 		t.Errorf("Run = %v, want the room there is and the room needed", err)
 	}
 	if len(f.method.calls) != 0 || len(f.leftovers(t)) != 0 || f.unfinished() {
 		t.Errorf("calls %v, left behind %v", f.method.calls, f.leftovers(t))
 	}
-	update.SetFreeSpace(f.updater, 269<<20)
+	update.SetFreeSpace(f.updater, 397<<20)
 	if _, err = f.updater.Run(t.Context()); err != nil {
 		t.Errorf("with room, Run = %v", err)
 	}

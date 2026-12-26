@@ -113,6 +113,11 @@ func leftAlone(name string) bool {
 func (u *Updater) restoreState(
 	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
 ) error {
+	// On a full disk not even the next mark can be written without it.
+	if err := letRoomGo(filepath.Dir(copied)); err != nil {
+		return err
+	}
+	u.step()
 	again := exists(copied + begunSuffix)
 	whole := !u.mixed()
 	if !again {
@@ -271,7 +276,8 @@ func (u *Updater) swapWhole(prepared string) error {
 		return top == RunLockName || top == MixedName || !u.stays(top)
 	}, func() {})
 	if err != nil {
-		return err
+		// Moving the entries one by one leaves these in place. On a full disk it needs their room.
+		return errors.Join(err, u.dropStaying(ready))
 	}
 	if u.noExchange {
 		return errors.ErrUnsupported
@@ -281,6 +287,17 @@ func (u *Updater) swapWhole(prepared string) error {
 	}
 	u.step()
 	return nil
+}
+
+// dropStaying removes from ready the copies of what stays in the data directory.
+func (u *Updater) dropStaying(ready *os.Root) error {
+	entries, err := fs.ReadDir(ready.FS(), ".")
+	for _, entry := range entries {
+		if u.stays(entry.Name()) {
+			err = errors.Join(err, ready.RemoveAll(entry.Name()))
+		}
+	}
+	return err
 }
 
 // swapEntries makes the entries of prepared those of the data directory by

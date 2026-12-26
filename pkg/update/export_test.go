@@ -15,6 +15,9 @@ import (
 // directory.
 var TestDataDirTrust = testDataDirTrust
 
+// DiskFull reports whether err is a disk without room.
+func DiskFull(err error) bool { return diskFull(err) }
+
 // SetOneByOne makes u move entries where it could swap directories.
 func SetOneByOne(u *Updater) { u.oneByOne = true }
 
