@@ -64,6 +64,7 @@ try {
     'FormField',
     'FormSection',
     'HelpIcon',
+    'HostCommand',
     'Input',
     'InputModal',
     'MobileNav',
