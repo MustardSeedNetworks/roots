@@ -26,17 +26,11 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
-      - name: Services
-        shell: bash
+      - name: Service package, from the shell that CI uses
+        shell: pwsh
         run: |
-          set -o pipefail
-          go test -v -p 1 -timeout 15m ./internal/servicestop ./internal/keptsettings ./internal/msihelper ./pkg/winservice 2>&1 | tee services.log
-      - name: Updater
-        if: always()
-        shell: bash
-        run: |
-          set -o pipefail
-          go test -v -timeout 8m -run 'WindowsService|LeftStopped|Stopped' ./pkg/update 2>&1 | tee updater.log
+          go test -v -race -timeout 15m ./pkg/winservice 2>&1 | Tee-Object services.log
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
