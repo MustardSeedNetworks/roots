@@ -60,6 +60,8 @@ try {
     'dist/refresh.js',
     'dist/restart.d.ts',
     'dist/restart.js',
+    'dist/session.d.ts',
+    'dist/session.js',
     ...[
       'AccountStep',
       'ReadinessStep',
@@ -125,6 +127,7 @@ import { type HostStep, isHostStep } from '@mustardseednetworks/auth-ui/hoststep
 import { isReadinessReport, type ReadinessReport } from '@mustardseednetworks/auth-ui/readiness';
 import { type ReadinessCapability, ReadinessPanel } from '@mustardseednetworks/auth-ui/readiness-panel';
 import { createSessionRefresh, type SessionRefreshOptions } from '@mustardseednetworks/auth-ui/refresh';
+import { createSession, type SessionOptions } from '@mustardseednetworks/auth-ui/session';
 import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui/stepup';
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
 import { RestartProgress, type RestartProgressCopy } from '@mustardseednetworks/auth-ui/restart-progress';
@@ -156,6 +159,8 @@ const grant: StepUpGrant = { token: 't', expiresAt: '2026-12-14T00:00:00Z' };
 if (grant.token !== 't' || isStepUpRequired(normalised, 'X-Step-Up')) throw new Error('Invalid stepup export');
 const refreshOptions: SessionRefreshOptions = { onSessionChanged: () => undefined };
 if (typeof createSessionRefresh(refreshOptions) !== 'function') throw new Error('Invalid refresh export');
+const sessionOptions: SessionOptions = { readToken: () => Promise.resolve('t'), onSessionOver: () => undefined };
+if (typeof createSession(sessionOptions).send !== 'function') throw new Error('Invalid session export');
 const waitOptions: Pick<WaitForRestartOptions, 'since'> = { since: 'x' };
 if (typeof waitForRestart !== 'function' || waitOptions.since !== 'x') throw new Error('Invalid restart export');
 const restartCopy: Pick<RestartProgressCopy, 'keepWaiting'> = { keepWaiting: 'k' };

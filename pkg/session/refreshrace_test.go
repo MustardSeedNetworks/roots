@@ -99,7 +99,53 @@ func TestRefreshCookies_TwoTabsAtOnceKeepTheSession(t *testing.T) {
 	}
 }
 
-func TestRefreshCookies_ClearsDeadCookies(t *testing.T) {
+// The daemon renews the session, and the operator signs out before the answer
+// is back. The pair in it must be dead when the browser stores it.
+func TestLogout_EndsASessionWhoseRenewalIsOnItsWay(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name            string
+		access, refresh bool
+		expireAccess    bool
+	}{
+		{name: "both cookies", access: true, refresh: true},
+		{name: "access cookie only", access: true},
+		{name: "expired access cookie", access: true, expireAccess: true},
+		{name: "refresh cookie only", refresh: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			old := f.start(t)
+			if tt.expireAccess {
+				f.clock.Advance(session.AccessTTL + time.Minute)
+			}
+			late := httptest.NewRecorder()
+			if _, err := f.m.RefreshCookies(late, request(t, old, false, true)); err != nil {
+				t.Fatal(err)
+			}
+			if user := f.m.Logout(httptest.NewRecorder(), request(t, old, tt.access, tt.refresh)); user != "admin" {
+				t.Errorf("Logout returned %q, want admin", user)
+			}
+
+			b := browser{}
+			b.keep(late)
+			if b.access() == "" {
+				t.Fatal("the renewal set no access cookie")
+			}
+			if f.valid(b.access()) {
+				t.Error("the renewed access token is still live")
+			}
+			if _, err := b.refresh(t, f.m); !errors.Is(err, session.ErrInvalidToken) {
+				t.Errorf("the renewed refresh token: got %v, want ErrInvalidToken", err)
+			}
+		})
+	}
+}
+
+// The answer can arrive after another tab, a sign-in or a password change gave
+// the browser a new pair, and clearing would delete that one.
+func TestRefreshCookies_ARefusalLeavesTheCookiesAlone(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
@@ -143,9 +189,11 @@ func TestRefreshCookies_ClearsDeadCookies(t *testing.T) {
 			if !errors.Is(err, session.ErrInvalidToken) || errors.Is(err, session.ErrRotated) {
 				t.Fatalf("got %v, want a plain ErrInvalidToken", err)
 			}
-			b.keep(answer)
-			if len(b) != 0 {
-				t.Errorf("the browser still holds %d dead cookies", len(b))
+			if len(answer.Result().Cookies()) != 0 {
+				t.Error("the refusal touched the shared cookies")
+			}
+			if m.Renewable(request(t, session.Tokens{Refresh: b[prefix+"_refresh"]}, false, true)) {
+				t.Error("a dead cookie counts as a session worth renewing")
 			}
 		})
 	}
@@ -221,5 +269,33 @@ func TestRefresh_LosingTheRaceDoesNotExtendTheSession(t *testing.T) {
 	}
 	if f.valid(second.Access) {
 		t.Error("the session outlived the end its login set")
+	}
+}
+
+func TestRenewable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	first := f.start(t)
+	if f.m.Renewable(request(t, first, true, false)) {
+		t.Error("a request without a refresh cookie counts as renewable")
+	}
+	for range 3 {
+		if !f.m.Renewable(request(t, first, false, true)) {
+			t.Fatal("a live session's cookie is not renewable")
+		}
+	}
+	second, err := f.m.Refresh(first.Refresh)
+	if err != nil {
+		t.Fatalf("asking spent the token: %v", err)
+	}
+	// Refresh has to see a token that turns up again, to end the session.
+	f.clock.Advance(time.Hour)
+	if !f.m.Renewable(request(t, first, false, true)) || !f.m.Renewable(request(t, second, false, true)) {
+		t.Error("a live session's current and previous token are not both renewable")
+	}
+	// Only the caller's clock moved: asking must not have extended the session.
+	f.clock.Advance(lifetime - time.Hour)
+	if f.m.Renewable(request(t, second, false, true)) {
+		t.Error("a session past its end is renewable")
 	}
 }

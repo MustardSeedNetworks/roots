@@ -93,26 +93,46 @@ func (m *Manager) RefreshToken(r *http.Request) (string, bool) {
 }
 
 // RefreshCookies redeems the request's refresh cookie and sends the new pair,
-// and is what a product's refresh route should call. A dead or unknown token's
-// cookies are cleared, so the browser stops presenting them. On [ErrRotated]
-// they are left alone: the tabs share them, and clearing them would delete the
-// pair the other tab was just given. Answer it 409 rather than 401, so the page
-// tries again instead of showing sign-in. For the same reason a browser must
-// not sign out because a refresh was refused. A request with no refresh cookie gets
-// [ErrNoToken] and has nothing cleared.
+// and is what a product's refresh route should call. A refusal leaves the
+// cookies alone: the tabs share them, and by the time it arrives they can be
+// the pair another tab, a sign-in or a password change was just given. So a
+// cookie can outlive its session; ask [Manager.Renewable], not whether there is
+// one. Answer [ErrRotated] 409 rather than 401, so the page tries again instead
+// of showing sign-in. A browser must not sign out because a refresh was
+// refused. A request with no refresh cookie gets [ErrNoToken].
 func (m *Manager) RefreshCookies(w http.ResponseWriter, r *http.Request) (Tokens, error) {
 	refresh, ok := m.RefreshToken(r)
 	if !ok {
 		return Tokens{}, ErrNoToken
 	}
 	tokens, err := m.Refresh(refresh)
-	switch {
-	case err == nil:
+	if err == nil {
 		m.SetCookies(w, tokens)
-	case errors.Is(err, ErrInvalidToken) && !errors.Is(err, ErrRotated):
-		m.ClearCookies(w)
 	}
 	return tokens, err
+}
+
+// Renewable reports whether the request's refresh cookie belongs to a live
+// session, so a page can tell a session worth renewing from a dead cookie. It
+// changes nothing and spends nothing. A token already spent counts while its
+// session lives: only [Manager.Refresh] may judge its reuse.
+func (m *Manager) Renewable(r *http.Request) bool {
+	refresh, ok := m.RefreshToken(r)
+	if !ok {
+		return false
+	}
+	hash := hashToken(refresh)
+	account, ok := m.refreshAccount(hash)
+	if !ok {
+		return false
+	}
+	epoch := m.cfg.Epoch(account)
+	now := m.now()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.sessions[m.refresh[hash]]
+	return s != nil && epoch != 0 && epoch == s.epoch && now.Before(s.expires)
 }
 
 // CSRFKey is the csrf.SessionKeyFunc for this manager's requests: the CSRF
