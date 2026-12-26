@@ -4,6 +4,7 @@ package update_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,24 +26,40 @@ func smallDisk(t *testing.T) string {
 		t.Skip("only an administrator can attach a small disk")
 	}
 	ctx := context.WithoutCancel(t.Context()) // for the cleanup as well
+	try := func(name string, args ...string) error {
+		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s %v: %w\n%s", name, args, err, out)
+		}
+		return nil
+	}
 	run := func(name string, args ...string) {
 		t.Helper()
-		if out, err := exec.CommandContext(ctx, name, args...).CombinedOutput(); err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		if err := try(name, args...); err != nil {
+			t.Fatal(err)
 		}
 	}
-	dir, volume := outsideTempDir(t), freeLetter(t)
+	dir := outsideTempDir(t)
 	image := filepath.Join(dir, "small.vhd")
-	diskpart := func(lines ...string) {
+	tryDiskpart := func(lines ...string) error {
 		t.Helper()
 		script := filepath.Join(dir, "script.txt")
 		writeFile(t, script, strings.Join(lines, "\r\n"))
-		run("diskpart", "/s", script)
+		return try("diskpart", "/s", script)
+	}
+	diskpart := func(lines ...string) {
+		t.Helper()
+		if err := tryDiskpart(lines...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	diskpart(fmt.Sprintf(`create vdisk file="%s" maximum=%d type=expandable`, image, smallDiskMB))
 	t.Cleanup(func() { diskpart(fmt.Sprintf(`select vdisk file="%s"`, image), "detach vdisk noerr") })
 	diskpart(fmt.Sprintf(`select vdisk file="%s"`, image), "attach vdisk",
-		"create partition primary", "format fs=ntfs quick", "assign letter="+volume[:1])
+		"create partition primary", "format fs=ntfs quick")
+	volume := takeLetter(t, func(letter string) error {
+		return tryDiskpart(fmt.Sprintf(`select vdisk file="%s"`, image), "select partition 1", "assign letter="+letter)
+	})
 	// pkg/update refuses a folder that others can change, as anyone can a new volume.
 	const admins, system = "*S-1-5-32-544", "*S-1-5-18"
 	run("icacls", volume, "/setowner", admins)
@@ -51,12 +68,22 @@ func smallDisk(t *testing.T) string {
 	return volume
 }
 
-func freeLetter(t *testing.T) string {
+// takeLetter tries the free drive letters until assign gets one. Another test process may
+// take a letter between the look and the assignment.
+func takeLetter(t *testing.T, assign func(letter string) error) string {
 	t.Helper()
+	const letterTaken = 0x8004255c // VDS_E_DRIVE_LETTER_NOT_FREE
 	for letter := 'Z'; letter > 'D'; letter-- {
 		volume := string(letter) + `:\`
-		if _, err := os.Stat(volume); err != nil {
+		if _, err := os.Stat(volume); err == nil {
+			continue
+		}
+		err := assign(string(letter))
+		if err == nil {
 			return volume
+		}
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != letterTaken {
+			t.Fatal(err)
 		}
 	}
 	t.Fatal("every drive letter is taken")
