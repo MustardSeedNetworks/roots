@@ -332,13 +332,17 @@ func NotedAt(service string) string {
 // DropNoted removes what [Note] kept for service, and the key after the last one.
 // The notes are gone from the disk when it returns.
 func DropNoted(service string) error {
+	return dropNoted(service, func() error { return FlushService(service) })
+}
+
+func dropNoted(service string, flushSettings func() error) error {
 	key, err := openNoted(registry.QUERY_VALUE | registry.SET_VALUE)
 	if key == 0 || err != nil {
 		return err
 	}
 	defer key.Close()
 	// Its settings are in another hive, as in [Forget].
-	if err = FlushService(service); err != nil && !errors.Is(err, registry.ErrNotExist) {
+	if err = flushSettings(); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
 	if err = key.DeleteValue(service); err != nil && !errors.Is(err, registry.ErrNotExist) {
@@ -411,11 +415,20 @@ func DropStopped(service string) error {
 	return err
 }
 
-// FlushService writes the settings of service to the disk.
+// FlushService writes the settings of service to the disk. A service that is not there, or
+// is removed meanwhile, is [registry.ErrNotExist].
 func FlushService(service string) error {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+service, registry.QUERY_VALUE)
 	if err != nil {
 		return err
 	}
-	return errors.Join(flush(key), key.Close())
+	return errors.Join(flushService(key), key.Close())
+}
+
+func flushService(key registry.Key) error {
+	err := flush(key)
+	if errors.Is(err, windows.ERROR_KEY_DELETED) {
+		return registry.ErrNotExist
+	}
+	return err
 }

@@ -60,8 +60,22 @@ func kept(t *testing.T) (service, folder string) {
 
 func keyOf(service string) string { return `SOFTWARE\MustardSeedNetworks\` + service }
 
-func recorded(service string) bool {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, keyOf(service), registry.QUERY_VALUE)
+func recorded(service string) bool { return there(keyOf(service)) }
+
+// ownVendorKey is where the test's records are, apart from those of any other test.
+func ownVendorKey(t *testing.T) string {
+	t.Helper()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an elevated token")
+	}
+	path := fmt.Sprintf(`SOFTWARE\RootsKeptSettings%d-%s`, os.Getpid(), t.Name())
+	t.Cleanup(keptsettings.SetVendorKey(path))
+	t.Cleanup(func() { _ = registry.DeleteKey(registry.LOCAL_MACHINE, path) })
+	return path
+}
+
+func there(path string) bool {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
 	if err == nil {
 		_ = key.Close()
 	}
@@ -276,16 +290,11 @@ func TestARecordWithoutItsFolder(t *testing.T) {
 }
 
 func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Skip("needs an elevated token")
-	}
-	first, second := fmt.Sprintf("RootsNoted%d", os.Getpid()), fmt.Sprintf("RootsNoted%d-2", os.Getpid())
+	// The key goes with its last value, and other packages' tests use the real one meanwhile.
+	noted := ownVendorKey(t) + `\ServiceKept`
+	const first, second = "first", "second"
 	// A key that is there already, and that everybody can read.
-	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, keyOf("ServiceKept"), registry.ALL_ACCESS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = key.Close(); err != nil {
+	if err := keptsettings.Note(first, nil); err != nil {
 		t.Fatal(err)
 	}
 	open, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)")
@@ -294,7 +303,7 @@ func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
 	}
 	owner, _, ownerErr := open.Owner()
 	dacl, _, daclErr := open.DACL()
-	if err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+keyOf("ServiceKept"), windows.SE_REGISTRY_KEY,
+	if err = errors.Join(ownerErr, daclErr, windows.SetNamedSecurityInfo(`MACHINE\`+noted, windows.SE_REGISTRY_KEY,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		owner, nil, dacl, nil)); err != nil {
 		t.Fatal(err)
@@ -320,7 +329,44 @@ func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if recorded("ServiceKept") {
+	if there(noted) {
 		t.Error("the key stayed without a value")
+	}
+}
+
+// Windows removes a service in its own time, which can be after its key was opened. The
+// notes about it go all the same, and stay after any other failure.
+func TestNotesGoWithAServiceThatIsRemovedMeanwhile(t *testing.T) {
+	path := ownVendorKey(t) + "-service"
+	const service = "Widget"
+	if err := keptsettings.Note(service, []byte("settings")); err != nil {
+		t.Fatal(err)
+	}
+	denied := func() error { return windows.ERROR_ACCESS_DENIED }
+	if err := keptsettings.DropNotedAfter(service, denied); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Errorf("DropNoted = %v, want the settings' error", err)
+	}
+	if data, err := keptsettings.Noted(service); string(data) != "settings" || err != nil {
+		t.Fatalf("the notes after a failure = %q, %v", data, err)
+	}
+	removed := func() error {
+		key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, path, registry.ALL_ACCESS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer key.Close()
+		if err = keptsettings.FlushOpenService(key); err != nil {
+			t.Errorf("a service that is there: %v", err)
+		}
+		if err = registry.DeleteKey(registry.LOCAL_MACHINE, path); err != nil {
+			t.Fatal(err)
+		}
+		return keptsettings.FlushOpenService(key)
+	}
+	if err := keptsettings.DropNotedAfter(service, removed); err != nil {
+		t.Errorf("DropNoted = %v", err)
+	}
+	if data, err := keptsettings.Noted(service); data != nil || err != nil {
+		t.Errorf("the notes stayed: %q, %v", data, err)
 	}
 }
