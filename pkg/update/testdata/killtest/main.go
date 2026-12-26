@@ -245,7 +245,7 @@ func stopToBeCut() func() {
 	if err != nil {
 		return nil
 	}
-	number, named := strings.CutSuffix(strings.TrimSpace(string(raw)), " named")
+	number, how, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	left, err := strconv.Atoi(number)
 	if err != nil {
 		panic(err)
@@ -259,7 +259,7 @@ func stopToBeCut() func() {
 		if before, left = now, left-1; left > 0 {
 			return
 		}
-		if named {
+		if how == "named" {
 			commitNames()
 		}
 		if err = os.WriteFile(cutNow, nil, 0o600); err != nil {

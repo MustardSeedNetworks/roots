@@ -111,7 +111,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 		}
 		return darwinMethod{
 			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
-			plist: "/Library/LaunchDaemons/" + p.LaunchdLabel + ".plist", log: p.ServiceLog,
+			plist: daemonFile(p.LaunchdLabel), log: p.ServiceLog,
 		}, nil
 	case "windows":
 		zipped := windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}
@@ -638,3 +638,6 @@ func extractMember(root *os.Root, member *zip.File) error {
 	}
 	return nil
 }
+
+// daemonFile is where launchd finds the daemon with that label.
+func daemonFile(label string) string { return "/Library/LaunchDaemons/" + label + ".plist" }

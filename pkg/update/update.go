@@ -515,7 +515,7 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 	if err := u.dropRoom(work); err != nil {
 		return fmt.Errorf("%s is installed, but the room held to undo that could not be given back: %w", a.To, err)
 	}
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
 	// While the attempt is open: the next run comes here again after a cut.
@@ -562,7 +562,7 @@ func (u *Updater) undoFailed(
 	}
 	u.tellUndone(ctx)
 	u.step()
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
 	if err := u.wentBackTo(a.From); err != nil {

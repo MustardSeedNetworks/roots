@@ -48,7 +48,7 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous str
 	}
 	return u.restore(ctx, func(ctx context.Context, artifact string) error {
 		// The state went live just now. The mark must not reach the disk before it.
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
+		if err := u.flushInstalled(); err != nil {
 			return err
 		}
 		if err := atomicfile.WriteFile(restored, []byte("{}\n"), 0o600); err != nil {

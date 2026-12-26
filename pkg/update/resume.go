@@ -68,7 +68,7 @@ func (u *Updater) marked(
 		if err := apply(ctx, artifact); err != nil {
 			return err
 		}
-		err := flushInstalled(u.DataDir, u.place)
+		err := u.flushInstalled()
 		if err == nil {
 			err = atomicfile.WriteFile(mark, []byte("{}\n"), 0o600)
 		}
@@ -417,7 +417,7 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	if !u.comesUp(ctx, log, running) {
 		return fmt.Errorf("%s was installed since and does not come up; check its log, or install a release that does", running)
 	}
-	return flushInstalled(u.DataDir, u.place)
+	return u.flushInstalled()
 }
 
 // superseded is the outcome of an attempt that ended under a release installed since. If
@@ -479,7 +479,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 				a.To, a.From, err, filepath.Join(work, stateName))
 		}
 		u.tellUndone(ctx)
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
+		if err := u.flushInstalled(); err != nil {
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)

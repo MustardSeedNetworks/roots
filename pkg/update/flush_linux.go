@@ -21,15 +21,15 @@ const flushEachFile = false
 // flushTree writes out what was copied into dst.
 func flushTree(dst *os.Root, _ []string) error { return syncFS(dst.Name()) }
 
-// flushInstalled writes out what the package manager installed, the data
-// directory, which may be a file system of its own, and what was changed beside
-// it and in place, a copy that a hook of the product changed included. dpkg flushes its files itself and rpm does not, and an
-// update must not be called finished while its program could still turn out
-// empty after a power cut. It names the file systems, because a plain sync also
-// waits for every other one on the host, a network mount that is down included.
-func flushInstalled(dataDir, place string, _ ...string) error {
+// flushInstalled writes out what the package manager installed, the data directory, which
+// may be a file system of its own, and what was changed beside it and in place, a copy that
+// a hook of the product changed included. dpkg flushes its files itself and rpm does not,
+// and an update must not be called finished while its program could still turn out empty
+// after a power cut. It names the file systems, because a plain sync also waits for every
+// other one on the host, a network mount that is down included.
+func (u *Updater) flushInstalled(_ ...string) error {
 	var problems []error
-	for _, path := range []string{dataDir, filepath.Dir(dataDir), place, "/var/lib", "/usr", "/etc"} {
+	for _, path := range []string{u.DataDir, filepath.Dir(u.DataDir), u.place, "/var/lib", "/usr", "/etc"} {
 		if err := syncFS(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			problems = append(problems, err)
 		}
