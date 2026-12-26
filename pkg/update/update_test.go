@@ -221,7 +221,8 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 			}
 			return nil
 		},
-		HealthTimeout: 50 * time.Millisecond,
+		// Many tests wait this long, some of them a hundred times.
+		HealthTimeout: time.Millisecond,
 		Log:           slog.New(slog.DiscardHandler),
 	}
 	return f
@@ -314,6 +315,7 @@ func TestUpdateRollsBack(t *testing.T) {
 			// The end of the time cuts the second question off.
 			name: "refused, then no answer",
 			sabotage: func(f *fixture) {
+				f.updater.HealthTimeout = 50 * time.Millisecond
 				asked, health := 0, f.updater.Health
 				f.updater.Health = func(ctx context.Context, version string) error {
 					if version != "0.29.0" {

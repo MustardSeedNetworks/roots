@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -42,6 +43,26 @@ func setDefaultOwner(owner *windows.SID) error {
 	return nil
 }
 
+// privilegeNumbers has the numbers that this computer gives privileges, by name. They stay
+// the same until it restarts, and a program that copies files needs two for every one.
+var privilegeNumbers sync.Map
+
+func privilegeNumber(name string) (windows.LUID, error) {
+	if known, ok := privilegeNumbers.Load(name); ok {
+		return known.(windows.LUID), nil
+	}
+	var number windows.LUID
+	wide, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return number, err
+	}
+	if err = windows.LookupPrivilegeValue(nil, wide, &number); err != nil {
+		return number, fmt.Errorf("securedir: look up %s: %w", name, err)
+	}
+	privilegeNumbers.Store(name, number)
+	return number, nil
+}
+
 func enableBackupPrivileges() error {
 	var token windows.Token
 	err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token)
@@ -50,15 +71,12 @@ func enableBackupPrivileges() error {
 	}
 	defer token.Close()
 	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
-		wide, nameErr := windows.UTF16PtrFromString(name)
-		if nameErr != nil {
-			return nameErr
+		number, numberErr := privilegeNumber(name)
+		if numberErr != nil {
+			return numberErr
 		}
 		privileges := windows.Tokenprivileges{PrivilegeCount: 1}
-		privileges.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
-		if err = windows.LookupPrivilegeValue(nil, wide, &privileges.Privileges[0].Luid); err != nil {
-			return fmt.Errorf("securedir: look up %s: %w", name, err)
-		}
+		privileges.Privileges[0] = windows.LUIDAndAttributes{Luid: number, Attributes: windows.SE_PRIVILEGE_ENABLED}
 		if err = windows.AdjustTokenPrivileges(token, false, &privileges, 0, nil, nil); err != nil {
 			return fmt.Errorf("securedir: enable %s: %w", name, err)
 		}
