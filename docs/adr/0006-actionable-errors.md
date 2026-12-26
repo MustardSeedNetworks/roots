@@ -98,6 +98,11 @@ code:
   through `apierr.Write`; a trellis Connect interceptor calls it directly.
 - 4xx failures log at warn and 5xx at error. Each line carries the code, the
   request ID and the cause.
+- A request that its client gave up is no fault (amended 2026-12-26). When the
+  request's own context was cancelled and the cause is `context.Canceled`, the
+  line is a debug one and the answer is status 499 without a body. A deadline,
+  a cancelled context of the handler's own, or a cancellation joined with
+  another error (a rollback that failed) is still a failure.
 - **Scrubbing the cause** (amended 2026-12-08). A cause can quote
   configuration values a product knows to be secret (an SNMP community, a
   token). A product writes through an `apierr.Resolver` whose `Scrub` hook

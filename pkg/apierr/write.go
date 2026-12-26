@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,6 +26,10 @@ const (
 	internalMessage = "The action failed on an internal fault."
 	internalHint    = "Retry once. If it fails again, report it with the request ID; the service log has the cause under request_id="
 )
+
+// statusClientGone answers a request that its client gave up: nobody reads it, but
+// with no status net/http would send 200 and the request log would show a success.
+const statusClientGone = 499
 
 // Body is the JSON a failed request returns. Field names are the fleet wire
 // contract (ADR-0006); the TypeScript side is roots ui's toApiError.
@@ -58,6 +63,9 @@ type Resolver struct {
 // It is the one place a failure is logged, so a handler that returns through
 // [Write] or a Connect interceptor that calls Resolve never needs its own log
 // line, and never loses the cause by forgetting one.
+//
+// A request that its client gave up is no fault: when ctx, the request's own
+// context, was cancelled and err is [context.Canceled], the line is a debug one.
 func Resolve(ctx context.Context, logger *slog.Logger, err error) (*Error, string) {
 	return Resolver{Logger: logger}.Resolve(ctx, err)
 }
@@ -72,7 +80,11 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 		if ok {
 			code = e.Code
 		}
-		logger.ErrorContext(ctx, "action failed",
+		level := slog.LevelError
+		if clientGone(ctx, err) {
+			level = slog.LevelDebug
+		}
+		logger.Log(ctx, level, "action failed",
 			"code", string(Internal),
 			"invalid_code", string(code),
 			"request_id", id,
@@ -83,6 +95,9 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 	level := slog.LevelWarn
 	if e.Code.HTTPStatus() >= http.StatusInternalServerError {
 		level = slog.LevelError
+	}
+	if clientGone(ctx, err) {
+		level = slog.LevelDebug
 	}
 	attrs := []any{
 		"code", string(e.Code),
@@ -103,6 +118,22 @@ func (r Resolver) Resolve(ctx context.Context, err error) (*Error, string) {
 	return e, id
 }
 
+// clientGone reports whether err only says that the client gave up the request
+// whose context is ctx. A deadline, or a context of the handler's own that was
+// cancelled, is a failure like any other. So is a cancellation joined with another
+// error, such as a rollback that failed: [errors.Unwrap] stops at a join.
+func clientGone(ctx context.Context, err error) bool {
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		return false
+	}
+	last := err
+	for next := errors.Unwrap(last); next != nil; next = errors.Unwrap(last) {
+		last = next
+	}
+	// The value itself: errors.Is would look into the join.
+	return any(last) == any(context.Canceled)
+}
+
 // scrubbed is what the log may say about err: its text through r.Scrub, or
 // err itself when there is no scrubber.
 func (r Resolver) scrubbed(err error) any {
@@ -113,7 +144,8 @@ func (r Resolver) scrubbed(err error) any {
 }
 
 // Write logs err's cause and writes the JSON error body with the status its
-// code maps to. It sets Retry-After when the error advises a retry delay.
+// code maps to. It sets Retry-After when the error advises a retry delay. A request
+// that its client gave up gets status 499 and no body.
 func Write(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	Resolver{Logger: logger}.Write(w, r, err)
 }
@@ -121,6 +153,10 @@ func Write(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err erro
 // Write is [Write] with r's scrubber applied to the logged cause.
 func (r Resolver) Write(w http.ResponseWriter, req *http.Request, err error) {
 	e, id := r.Resolve(req.Context(), err)
+	if clientGone(req.Context(), err) {
+		w.WriteHeader(statusClientGone)
+		return
+	}
 	writeBody(w, e, id, e.Code.HTTPStatus())
 }
 
