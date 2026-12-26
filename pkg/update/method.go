@@ -32,7 +32,8 @@ const maxMemberBytes = 1 << 30
 const maxOldBinaries = 8
 
 // darwinStopTimeout bounds how long launchd may take to end the daemon. It
-// kills one that ignores SIGTERM after 20 seconds.
+// kills one that ignores SIGTERM after ExitTimeOut: 5 seconds unless the plist
+// sets it, and 60 at most (measured on macOS 26).
 const (
 	darwinStopTimeout = time.Minute
 	darwinStopPoll    = 250 * time.Millisecond
@@ -304,7 +305,7 @@ func (m darwinMethod) waitWhile(ctx context.Context, wait func(loaded, ending bo
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("launchd still runs %s after %s; once it has ended, load it again with"+
+			return fmt.Errorf("launchd still runs %s after %s; if the service is down later, load it with"+
 				" `launchctl bootstrap system %s`", m.target, darwinStopTimeout, m.plist)
 		}
 		select {
