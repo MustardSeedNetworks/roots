@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//go:build darwin || windows
+//go:build darwin
 
 package truststore
 

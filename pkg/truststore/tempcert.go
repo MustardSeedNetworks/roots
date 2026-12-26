@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//go:build darwin || windows
+//go:build darwin
 
 package truststore
 
@@ -13,9 +13,9 @@ import (
 const tempCertName = "ca.crt"
 
 // withTempCert gives fn the path of a file holding exactly pem, in a private
-// directory that is removed afterwards. The platform utilities that take a
-// path (`security`, `certutil`) therefore install the bytes that were
-// fingerprinted, not whatever the original file holds by then.
+// directory that is removed afterwards. `security` takes a path, and this way it
+// installs the bytes that were fingerprinted, not whatever the original file
+// holds by then.
 func withTempCert(pem []byte, fn func(path string) error) error {
 	dir, err := os.MkdirTemp("", "truststore-")
 	if err != nil {
