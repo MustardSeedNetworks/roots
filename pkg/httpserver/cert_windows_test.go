@@ -7,12 +7,10 @@ package httpserver_test
 import (
 	"bytes"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 	"unsafe"
 
@@ -88,58 +86,6 @@ func grantedACEs(t *testing.T, descriptor *windows.SECURITY_DESCRIPTOR) []string
 	}
 	sort.Strings(aces)
 	return aces
-}
-
-// A key written before the read-control ACE is rewritten once, with the same
-// bytes: the certificate, and so its fingerprint, do not change, and the next
-// start has nothing to do.
-func TestEnsureCertificateAddsReadControlToAnOlderKey(t *testing.T) {
-	dir := t.TempDir()
-	certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
-	first, err := httpserver.EnsureCertificate(nil, certPath, keyPath, httpserver.CertOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	older, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;" + currentUserSID(t) + ")")
-	if err != nil {
-		t.Fatal(err)
-	}
-	acl, _, err := older.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = windows.SetNamedSecurityInfo(keyPath, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	for start, wantLog := range []bool{true, false} {
-		var buf bytes.Buffer
-		got, err := httpserver.EnsureCertificate(slog.New(slog.NewJSONHandler(&buf, nil)), certPath, keyPath, httpserver.CertOptions{})
-		if err != nil {
-			t.Fatalf("start %d: %v", start, err)
-		}
-		if !bytes.Equal(got.Certificate[0], first.Certificate[0]) {
-			t.Fatalf("start %d replaced the certificate", start)
-		}
-		if after, readErr := os.ReadFile(keyPath); readErr != nil || !bytes.Equal(after, before) {
-			t.Fatalf("start %d changed the key bytes (%v)", start, readErr)
-		}
-		if logged := strings.Contains(buf.String(), "private key descriptor updated"); logged != wantLog {
-			t.Fatalf("start %d logged the rewrite: %v; want %v\n%s", start, logged, wantLog, buf.String())
-		}
-	}
-	descriptor, err := windows.GetNamedSecurityInfo(keyPath, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := grantedACEs(t, descriptor); !slices.Contains(got, "S-1-5-32-544 0x20000") {
-		t.Fatalf("rewritten key grants %v; want Administrators read-control", got)
-	}
 }
 
 // grantedTrustees returns the sorted SIDs the descriptor's DACL grants access

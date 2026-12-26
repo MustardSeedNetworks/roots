@@ -190,12 +190,6 @@ func (s trustSet) checkPrivateFile(d descriptor) error {
 	return nil
 }
 
-// hasAdminReadControl reports whether the descriptor carries the
-// Administrators read-control ACE that WriteFile gives a private file.
-func hasAdminReadControl(d descriptor) bool {
-	return slices.Contains(d.aces, adminReadControl)
-}
-
 // checkParent is the check for the directory above the private one. Its owner
 // matters as much as its DACL: an owner can rewrite the ACL, so an untrusted
 // one could grant itself the right to delete the private directory later.

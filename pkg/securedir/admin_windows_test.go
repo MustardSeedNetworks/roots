@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -172,7 +173,7 @@ func TestExcludedKeyIsVerifiableButNotReadableByAnElevatedAdministrator(t *testi
 		t.Fatalf("WriteFile: %v", err)
 	}
 	d, _ := readNamed(t, key)
-	if !hasAdminReadControl(d) {
+	if !slices.Contains(d.aces, adminReadControl) {
 		t.Fatalf("WriteFile left %+v; want the Administrators read-control ACE", d.aces)
 	}
 	serviceOwned(t, key, "D:P(A;;FA;;;SY)(A;;RC;;;BA)")
@@ -191,9 +192,6 @@ func TestExcludedKeyIsVerifiableButNotReadableByAnElevatedAdministrator(t *testi
 	if err = Verify(dir, Options{Files: []string{"server.key"}}); err != nil {
 		t.Fatalf("Verify as an elevated administrator: %v", err)
 	}
-	if stale, staleErr := NeedsAdminReadControl(key, keyOpts); staleErr != nil || stale {
-		t.Fatalf("NeedsAdminReadControl = %v, %v; want false, nil", stale, staleErr)
-	}
 
 	// The key as WriteFile left it before: SYSTEM alone. This is the failure
 	// `trellisd setup link` hit.
@@ -204,8 +202,7 @@ func TestExcludedKeyIsVerifiableButNotReadableByAnElevatedAdministrator(t *testi
 }
 
 // OpenFile with ExcludeAdministrators refuses a key that grants Administrators
-// anything beyond read-control, and NeedsAdminReadControl tells a key written
-// before the ACE from a current one.
+// anything beyond read-control.
 func TestExcludedKeyGrants(t *testing.T) {
 	user := currentUserSID(t)
 	dir := filepath.Join(t.TempDir(), "data")
@@ -220,23 +217,17 @@ func TestExcludedKeyGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name  string
-		dacl  string
-		stale bool
-		want  error
+		name string
+		dacl string
+		want error
 	}{
 		{name: "current", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;RC;;;BA)"},
-		{name: "written before read-control", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")", stale: true},
+		{name: "nothing for Administrators", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")"},
 		{name: "Administrators may read it", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;FR;;;BA)", want: ErrUnsafeAccess},
 		{name: "Administrators hold full control", dacl: "D:P(A;;FA;;;SY)(A;;FA;;;" + user + ")(A;;FA;;;BA)", want: ErrUnsafeAccess},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setDACL(t, key, tc.dacl)
-			stale, err := NeedsAdminReadControl(key, keyOpts)
-			expectErr(t, err, tc.want)
-			if err == nil && stale != tc.stale {
-				t.Fatalf("NeedsAdminReadControl = %v; want %v", stale, tc.stale)
-			}
 			file, err := OpenFile(key, os.O_RDONLY, keyOpts)
 			if err == nil {
 				_ = file.Close()

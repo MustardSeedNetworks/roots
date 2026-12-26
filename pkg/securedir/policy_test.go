@@ -81,7 +81,7 @@ func TestCheckPrivateFile(t *testing.T) {
 	written := "O:SYD:P(A;;FA;;;SY)(A;;RC;;;BA)"
 	runCases(t, trustSet.checkPrivateFile, []policyCase{
 		{name: "as WriteFile leaves it", sddl: written},
-		{name: "as WriteFile left it before read-control", sddl: "O:SYD:P(A;;FA;;;SY)"},
+		{name: "nothing for Administrators", sddl: "O:SYD:P(A;;FA;;;SY)"},
 		{name: "extra account beside it", sddl: "O:SYD:P(A;;FA;;;SY)(A;;FA;;;" + serviceAccount + ")(A;;RC;;;BA)", extras: []string{serviceAccount}},
 		{name: "a deny for Administrators", sddl: written + "(D;;FA;;;BA)"},
 		{name: "FILE_READ_DATA", sddl: "O:SYD:P(A;;FA;;;SY)(A;;0x1;;;BA)", want: ErrUnsafeAccess},
@@ -98,19 +98,6 @@ func TestCheckPrivateFile(t *testing.T) {
 		{name: "still an untrusted owner", sddl: "O:BUD:P(A;;FA;;;SY)(A;;RC;;;BA)", want: ErrUntrustedOwner},
 		{name: "still an untrusted writer", sddl: written + "(A;;FW;;;BU)", want: ErrUnsafeAccess},
 	})
-}
-
-func TestHasAdminReadControl(t *testing.T) {
-	for sddl, want := range map[string]bool{
-		"O:SYD:P(A;;FA;;;SY)(A;;RC;;;BA)":   true,
-		"O:SYD:P(A;;FA;;;SY)":               false,
-		"O:SYD:P(A;;FA;;;SY)(A;OI;RC;;;BA)": false,
-		"O:SYD:P(A;;FA;;;SY)(A;;RC;;;BU)":   false,
-	} {
-		if got := hasAdminReadControl(parseSDDL(t, sddl)); got != want {
-			t.Errorf("hasAdminReadControl(%s) = %v; want %v", sddl, got, want)
-		}
-	}
 }
 
 // ACE types the checker does not understand are an error, never skipped.

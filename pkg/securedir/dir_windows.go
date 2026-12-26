@@ -829,37 +829,6 @@ func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	return file, nil
 }
 
-func needsAdminReadControl(path string, trust trustSet) (bool, error) {
-	dir, base := filepath.Split(path)
-	if err := plainName(base); err != nil {
-		return false, err
-	}
-	c, err := pinDir(filepath.Clean(dir), trust)
-	if err != nil {
-		return false, err
-	}
-	defer c.close()
-	// Inspect access only: the caller may be an elevated console.
-	handle, err := ntInspect(c.leaf.handle, base, shareNoDelete, windows.FILE_NON_DIRECTORY_FILE)
-	if err != nil {
-		return false, notAFile(c.leaf.handle, base, path, err)
-	}
-	defer func() { _ = windows.CloseHandle(handle) }()
-	obj, err := describe(handle)
-	if err == nil {
-		err = checkOne(path, obj, false, trust)
-	}
-	if err == nil {
-		if err = trust.checkPrivateFile(obj.desc); err != nil {
-			err = fmt.Errorf("%s: %w", path, err)
-		}
-	}
-	if err != nil {
-		return false, err
-	}
-	return !hasAdminReadControl(obj.desc), nil
-}
-
 // notAFile explains a failed open of a file name: opening a junction or a
 // directory as a file is refused by the system with a bare access error, so
 // look at what the name is and report it as what it is.

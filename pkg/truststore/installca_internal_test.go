@@ -29,13 +29,14 @@ import (
 
 var fixedNow = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 
-// writeServerCert writes a self-signed certificate as <dir>/server.crt.
+// writeServerCert writes a server certificate and its authority as
+// <dir>/server.crt and returns the authority.
 func writeServerCert(t *testing.T, dir string, notAfter time.Time) *x509.Certificate {
 	t.Helper()
 	return writeCertNaming(t, dir, notAfter, "localhost", "seed.local")
 }
 
-// writeCertNaming is writeServerCert for a certificate that names names.
+// writeCertNaming is writeServerCert for certificates that name names.
 func writeCertNaming(t *testing.T, dir string, notAfter time.Time, names ...string) *x509.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -47,10 +48,7 @@ func writeCertNaming(t *testing.T, dir string, notAfter time.Time, names ...stri
 		Subject:               pkix.Name{CommonName: "The Seed Self-Signed"},
 		NotBefore:             fixedNow.Add(-time.Hour),
 		NotAfter:              notAfter,
-		DNSNames:              names,
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.IPv6loopback},
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		KeyUsage:              x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 		// The shape httpserver generates: install-ca trusts nothing else.
@@ -66,18 +64,28 @@ func writeCertNaming(t *testing.T, dir string, notAfter time.Time, names ...stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err := os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cert, err := x509.ParseCertificate(der)
+	authority, err := x509.ParseCertificate(der)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cert
+	// Nobody serves with it here, so the authority's key does for it too.
+	served, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(43), Subject: pkix.Name{CommonName: names[0]},
+		NotBefore: tmpl.NotBefore, NotAfter: notAfter,
+		DNSNames: names, IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.IPv6loopback},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, authority, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	data := slices.Concat(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: served}), PEM(authority))
+	if err := os.WriteFile(filepath.Join(dir, httpserver.DefaultCertFileName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return authority
 }
 
 // newCertData builds a real, parsed certificate.

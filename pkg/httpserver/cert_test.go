@@ -416,9 +416,9 @@ func chain(t *testing.T, cert tls.Certificate) (server, authority *x509.Certific
 	return server, authority
 }
 
-// A pair generated before name constraints is replaced on the next start:
-// left in place, a trusted copy could vouch for any name.
-func TestEnsureCertificateReplacesAnUnconstrainedCA(t *testing.T) {
+// Firefox refuses a server certificate that is an authority itself, even one
+// limited to its own names, so it is replaced and the log says why.
+func TestEnsureCertificateReplacesAnAuthority(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "server.crt")
 	keyPath := filepath.Join(dir, "server.key")
@@ -433,6 +433,7 @@ func TestEnsureCertificateReplacesAnUnconstrainedCA(t *testing.T) {
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true,
 		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
+		MaxPathLenZero: true, PermittedDNSDomainsCritical: true, PermittedDNSDomains: []string{"localhost"},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -449,11 +450,15 @@ func TestEnsureCertificateReplacesAnUnconstrainedCA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := httpserver.EnsureCertificate(nil, certPath, keyPath, httpserver.CertOptions{DNSNames: []string{"localhost"}})
+	var log bytes.Buffer
+	got, err := httpserver.EnsureCertificate(slog.New(slog.NewTextHandler(&log, nil)), certPath, keyPath, httpserver.CertOptions{DNSNames: []string{"localhost"}})
 	if err != nil {
 		t.Fatalf("EnsureCertificate: %v", err)
 	}
-	if _, authority := chain(t, got); !authority.PermittedDNSDomainsCritical {
-		t.Error("EnsureCertificate made an unconstrained authority")
+	if server, _ := chain(t, got); server.IsCA {
+		t.Error("the certificate served is still an authority")
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "an authority itself") {
+		t.Errorf("log = %q, want a warning with the reason", log.String())
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -79,7 +80,7 @@ func TestCreateKeyIsTheServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = set.checkPrivateFile(desc); err != nil || !hasAdminReadControl(desc) {
+	if err = set.checkPrivateFile(desc); err != nil || !slices.Contains(desc.aces, adminReadControl) {
 		t.Errorf("the service would refuse the key: %v (%+v)", err, desc)
 	}
 	if control&windows.SE_DACL_PROTECTED == 0 {
