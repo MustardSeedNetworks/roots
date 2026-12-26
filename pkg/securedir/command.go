@@ -8,6 +8,8 @@ import (
 	"os/user"
 	"runtime"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/internal/shellquote"
 )
 
 // ReadCommand is the command an administrator runs on this host to print a
@@ -192,33 +194,21 @@ func (c hostCommands) read(path string) string {
 	if c.goos == "windows" {
 		return "Get-Content -LiteralPath " + powershellQuote(path)
 	}
-	return c.sudo() + "cat " + shellQuote(path)
+	return c.sudo() + "cat " + shellquote.Quote(path)
 }
 
 func (c hostCommands) create(path string) string {
 	if c.goos == "windows" {
 		return "New-Item -ItemType File -Path " + powershellQuote(path)
 	}
-	return c.sudo() + "touch " + shellQuote(path)
+	return c.sudo() + "touch " + shellquote.Quote(path)
 }
 
 func (c hostCommands) sudo() string {
 	if c.account == "" {
 		return "sudo "
 	}
-	return "sudo -u " + shellQuote(c.account) + " "
-}
-
-// shellQuote quotes s for a POSIX shell only when it needs it, so an ordinary
-// path reads as an operator would type it.
-func shellQuote(s string) string {
-	plain := s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("/._-+:@", r)
-	}) < 0
-	if plain {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "sudo -u " + shellquote.Quote(c.account) + " "
 }
 
 // powershellQuote quotes s for PowerShell, which takes the typographic single

@@ -118,12 +118,20 @@ func TestClassifyStructured(t *testing.T) {
 			hint:    "`ls -ld /etc/stem/config.yaml`",
 		},
 		{
+			name:    "a path with a space is quoted",
+			err:     &fs.PathError{Op: "open", Path: "/Library/Application Support/stem/config.yaml", Err: fs.ErrPermission},
+			goos:    "darwin",
+			code:    apierr.PermissionDenied,
+			message: "cannot access /Library/Application Support/stem/config.yaml",
+			hint:    "`ls -ld '/Library/Application Support/stem/config.yaml'`",
+		},
+		{
 			name:    "windows file permission uses icacls",
 			err:     &fs.PathError{Op: "open", Path: `C:\ProgramData\stem\x`, Err: fs.ErrPermission},
 			goos:    "windows",
 			code:    apierr.PermissionDenied,
 			message: `C:\ProgramData\stem\x`,
-			hint:    "icacls",
+			hint:    "`icacls \"C:\\ProgramData\\stem\\x\"`",
 		},
 		{
 			name:    "missing path",
