@@ -556,8 +556,11 @@ func (u *Updater) prepareRevert(
 		err = u.keepCurrentState(dir)
 	}
 	if err != nil {
-		err = errors.Join(err, u.giveMarkBack())
-		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startNowOrLater(ctx))
+		err = fmt.Errorf("copy the state directory: %w", err)
+		if markErr := u.giveMarkBack(); markErr != nil {
+			return "", "", errors.Join(err, u.startLater(fmt.Errorf("the service stays stopped, because it would refuse to start: %w", markErr)))
+		}
+		return "", "", errors.Join(err, u.startNowOrLater(ctx))
 	}
 	return previous, next, nil
 }

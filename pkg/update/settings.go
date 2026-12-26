@@ -540,7 +540,10 @@ func saveOutcome(dataDir string, st Status) error {
 	if roomErr := errors.Join(removeData(dataDir, dataHeldName), writeOutDeleted(dataDir)); roomErr != nil {
 		return errors.Join(err, roomErr)
 	}
-	return SaveStatus(dataDir, st)
+	if againErr := SaveStatus(dataDir, st); againErr != nil {
+		return errors.Join(err, againErr)
+	}
+	return nil
 }
 
 func removeStatus(dataDir string) error { return removeFile(dataDir, StatusName) }

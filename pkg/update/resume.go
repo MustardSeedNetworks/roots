@@ -36,6 +36,9 @@ const (
 	// the state copy never replaces the data again: whatever is installed, someone
 	// may have put it there since, and it may have been saving.
 	reinstalledName = "reinstalled.json"
+	// installingName says that the installation of the new release has begun, so that it
+	// may have run on the data.
+	installingName = "installing.json"
 	// serviceName holds the service's environment, which can hold secrets: the
 	// directory it is in is private to administrators.
 	serviceName = keptsettings.FileName
@@ -195,7 +198,10 @@ func (u *Updater) closeAttempt(work string) error {
 // that the way back has yet to be kept ([Updater.keepRollbackPoint]).
 func (u *Updater) closeInstalled(work string) error {
 	return u.endAttemptRecord(work, func(path string) error {
-		return errors.Join(renameDurably(path, filepath.Join(work, keepingName)), syncDirs(work))
+		if err := renameDurably(path, filepath.Join(work, keepingName)); err != nil {
+			return err // the attempt is open, and settling it asks for installingName
+		}
+		return errors.Join(os.RemoveAll(filepath.Join(work, installingName)), syncDirs(work))
 	})
 }
 
@@ -442,6 +448,8 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
+	// A run that was cut short had settled that the data stay, and moved the copy.
+	back = back || !u.mixed() && u.movedBefore(work, a)
 	if err := u.settleMark(running == a.To); err != nil {
 		return "", err
 	}
@@ -478,14 +486,13 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
 			return "", fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
 				"its data is left as it is, and the copy from before the update is in %s",
-				a.To, a.From, err, filepath.Join(work, stateName))
+				a.To, a.From, err, u.beforeIn(work))
 		}
 		u.tellUndone(ctx)
 		if err := u.flushInstalled(); err != nil {
 			return "", err
 		}
-		where, moved := u.keepReplaced(ctx, log, work, a.To)
-		where += u.sinceServed(where)
+		where, moved := u.keepBefore(ctx, log, work, a, a.To, exists(filepath.Join(work, restoredName)))
 		u.stopAgain(ctx, log)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
@@ -505,18 +512,19 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 		return err
 	}
 	state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
+	// Of two versions, keepLater puts it back.
+	restored := u.mixed() || exists(filepath.Join(work, restoredName))
 	if !exists(newer) {
 		newer = "" // undo could not keep it, which AfterRestore is told this way
 	}
 	if err := u.keepLater(ctx, log, running, func() error {
 		return u.restoreState(ctx, state, running, a.From, "", u.adapt(ctx, newer))
 	}); err != nil {
-		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
+		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, u.beforeIn(work))
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
-	where, moved := u.keepReplaced(ctx, log, work, a.To)
-	where += u.sinceServed(where)
+	where, moved := u.keepBefore(ctx, log, work, a, running, restored)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
 		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))

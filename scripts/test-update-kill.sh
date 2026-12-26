@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Kill a host in the middle of a real package update, many times, and check
 # that the next run of the updater leaves one version's release on that
-# version's state, running. Then do it once with a release whose program cannot
-# run at all, and put the host right by hand as docs/update-recovery.md says.
+# version's state, running. Then do it once with a release whose program changes
+# the data and does nothing else, and put the host right by hand as
+# docs/update-recovery.md says.
 #
 #   scripts/test-update-kill.sh deb|rpm [kills]
 #
@@ -62,8 +63,14 @@ for release in 1.0.0: 2.0.0: 3.0.0:never-serves 5.0.0:never-healthy; do
 		-ldflags "-X main.version=$version -X main.broken=${release#*:}" \
 		-o "$work/bin/$version/widget" ./pkg/update/testdata/killtest
 done
-# 4 is no program at all.
-mkdir -p "$work/bin/4.0.0" && echo 'not a program' >"$work/bin/4.0.0/widget" && chmod 755 "$work/bin/4.0.0/widget"
+# 4 changes the data as a service, in a way that 1 does not notice. As an updater it is no use.
+mkdir -p "$work/bin/4.0.0"
+cat >"$work/bin/4.0.0/widget" <<'BROKEN'
+#!/bin/sh
+[ "$1" != serve ] || echo 4 >/var/lib/widget/part1/note
+exit 1
+BROKEN
+chmod 755 "$work/bin/4.0.0/widget"
 cat >"$work/widget.service" <<'UNIT'
 [Unit]
 Description=Widget
@@ -452,12 +459,18 @@ fi
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
 ours || exit 0
 target=4.0.0 delay=6
+note() { run cat "${1:-/var/lib/widget}/part1/note"; }
 start_host
+run bash -c 'echo 1 >/var/lib/widget/part1/note; sync'
 cut_update
+[[ $(note) == 4 ]] || fail "4.0.0 did not change the data"
 run /usr/bin/widget update >/dev/null 2>&1 && fail "the program that cannot run settled the update"
 steps=$(./scripts/recovery-steps.sh "$([[ $kind == deb ]] && echo 'Debian and Ubuntu' || echo 'Fedora and RHEL')" widget 1.0.0)
 # The host's only account is root, and it has no sudo.
 run bash -ec "sudo() { \"\$@\"; }; $steps" >"$work/hand.log" 2>&1 || { cat "$work/hand.log" >&2 && fail "the steps failed"; }
 check_settled
 [[ $version == 1.0.0 ]] || fail "$version is running after the recovery by hand"
+before=/var/lib/.widget-update-replaced-data/before
+[[ $(note) == 4 && $(note $before) == 1 ]] || fail "the data hold '$(note)' and the copy from before the update '$(note $before)', want 4 and 1"
+grep -qF "$before" "$work/hand.log" || { cat "$work/hand.log" >&2 && fail "the updater did not say where the copy is"; }
 echo "ok: a release that cannot run was put right by hand"
