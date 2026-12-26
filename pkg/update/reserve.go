@@ -118,49 +118,41 @@ func (u *Updater) holdRoomAgain(ctx context.Context, log *slog.Logger, work stri
 // letDataRoomGo gives back the room on the disk of the data.
 func (u *Updater) letDataRoomGo() error { return removeData(u.DataDir, dataHeldName) }
 
-// giveRoomBack gives back all that is held for the update in work. Whatever goes wrong
-// here is logged and stops nothing: the old release comes back first, and if that then
-// has no room it says so itself. What is still held goes when the undoing ends.
-func (u *Updater) giveRoomBack(work string) {
-	if err := errors.Join(u.letDataRoomGo(), u.tellNothingHeld(work), letRoomGo(work)); err != nil {
-		u.log().Warn("the room held to undo the update could not all be given back",
-			"event", "update.room_not_given_back", "folder", work, "error", err)
+// giveRoomBack gives back all that is held for the update in work, and first tells a new
+// release that starts after a cut here that nothing is held any more. It would take the
+// room for its own.
+func (u *Updater) giveRoomBack(work string) error {
+	if err := u.letDataRoomGo(); err != nil {
+		return err
 	}
-}
-
-// tellNothingHeld tells a new release that starts after a cut that nothing is held any
-// more. It would take the room for its own.
-func (u *Updater) tellNothingHeld(work string) error {
 	var word undoRoom
 	found, err := readFile(u.DataDir, undoRoomName, &word)
 	if err != nil {
-		// Without the word such a release asks for no room, and may not start before the
-		// undoing has ended.
-		return errors.Join(err, removeData(u.DataDir, undoRoomName))
+		return err
 	}
-	if !found || word.Held == 0 {
-		return nil
-	}
-	word.Held = 0
-	write := func() error { return writeFile(u.DataDir, undoRoomName, word) }
-	if err = write(); diskFull(err) && writeOutDeleted(u.DataDir) == nil {
-		err = write() // what was held beside the data counts as free now
-	}
-	if diskFull(err) {
-		// The word can only be written with what the update holds. After a cut in between
-		// a release that starts could take that for its own, but the undoing gets on.
-		if err = letRoomGo(work); err != nil {
+	if found && word.Held > 0 {
+		word.Held = 0
+		write := func() error { return writeFile(u.DataDir, undoRoomName, word) }
+		if err = write(); diskFull(err) && writeOutDeleted(u.DataDir) == nil {
+			err = write() // what was held beside the data counts as free now
+		}
+		if diskFull(err) {
+			// The word can only be written with what the update holds. After a cut in between
+			// a release that starts could take that for its own, but the undoing gets on.
+			if err = letRoomGo(work); err != nil {
+				return err
+			}
+			counted := writeOutDeleted(work)
+			if err = write(); err != nil {
+				err = errors.Join(err, counted)
+			}
+		}
+		if err != nil {
 			return err
 		}
-		counted := writeOutDeleted(work)
-		if err = write(); err != nil {
-			err = errors.Join(err, counted)
-		}
-	}
-	if err == nil {
 		u.step()
 	}
-	return err
+	return letRoomGo(work)
 }
 
 // dropRoom gives back all that is held for an update that nothing undoes any more. The

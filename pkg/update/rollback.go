@@ -704,8 +704,7 @@ func openPrivateDir(dir string, trust securedir.Options) (*os.Root, error) {
 }
 
 // writePrivate writes v to path, which must not exist, readable only by its
-// owner. The content is on the disk when this returns; the name is once the caller
-// has flushed the directory.
+// owner.
 func writePrivate(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -716,8 +715,5 @@ func writePrivate(path string, v any) error {
 		return err
 	}
 	_, err = file.Write(append(data, '\n'))
-	if err == nil {
-		err = file.Sync()
-	}
 	return errors.Join(err, file.Close())
 }

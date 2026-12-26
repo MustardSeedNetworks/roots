@@ -128,7 +128,9 @@ func (u *Updater) restoreState(
 		}
 	}()
 	// On a full disk not even the next mark can be written without it.
-	u.giveRoomBack(filepath.Dir(copied))
+	if err := u.giveRoomBack(filepath.Dir(copied)); err != nil {
+		return err
+	}
 	u.step()
 	again := exists(copied + begunSuffix)
 	whole := !u.mixed()
