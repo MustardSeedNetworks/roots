@@ -1,0 +1,37 @@
+{
+  "body": {
+    "code": "config_invalid",
+    "message": "The configuration is invalid.",
+    "hint": "Fix the problems listed.",
+    "requestId": "REQ",
+    "details": [
+      {
+        "field": "vlan",
+        "reason": "must be 1 to 4094, not 5000",
+        "text": {
+          "code": "out_of_range",
+          "values": {
+            "max": 4094,
+            "min": 1,
+            "value": 5000
+          }
+        }
+      },
+      {
+        "field": "hostname",
+        "reason": "is required",
+        "text": {
+          "code": "required"
+        }
+      },
+      {
+        "reason": "two devices share 10.0.0.1"
+      },
+      {
+        "field": "mtu",
+        "reason": "cannot be read"
+      }
+    ]
+  },
+  "connect": "%7B%22code%22:%22config_invalid%22%2C%22hint%22:%22Fix%20the%20problems%20listed.%22%2C%22requestId%22:%22REQ%22%2C%22details%22:%5B%7B%22field%22:%22vlan%22%2C%22reason%22:%22must%20be%201%20to%204094%2C%20not%205000%22%2C%22text%22:%7B%22code%22:%22out_of_range%22%2C%22values%22:%7B%22max%22:4094%2C%22min%22:1%2C%22value%22:5000%7D%7D%7D%2C%7B%22field%22:%22hostname%22%2C%22reason%22:%22is%20required%22%2C%22text%22:%7B%22code%22:%22required%22%7D%7D%2C%7B%22reason%22:%22two%20devices%20share%2010.0.0.1%22%7D%2C%7B%22field%22:%22mtu%22%2C%22reason%22:%22cannot%20be%20read%22%7D%5D%7D"
+}

@@ -48,7 +48,7 @@ One wire shape, one closed code set, and one place that logs.
   `message` loses which input to fix. The list is bounded
   (`apierr.MaxDetails` entries, each reason cut at 500 bytes, and a last
   entry "and N more"), travels in the Connect `Msn-Error` metadata too, and
-  `toApiError` reads it, including the legacy `{field, issue}` entries.
+  `toApiError` reads it.
 - `text` (amended 2026-12-25), `{code, values?}`, names what `message` says, so
   a product can word it in the reader's language. The code names the cause, not
   a sentence. Values are strings or finite numbers, never a raw system error, a
@@ -95,12 +95,27 @@ code:
   it was. Busy hashing slots (`lockout.ErrBusy`) stay `rate_limited` with
   `retryAfter`: they are the same for every username.
 
+- A finding in `details` can have a `text` of its own (amended 2026-12-26), under
+  the same rules, so one function of a page words both. `reason` is still always
+  sent, in English. A finding has no hint: the next step belongs to the error.
+  "and N more" is `more_findings` with the number `count`; singular and plural
+  are the page's business. `field` is not translated. It is a path into what the
+  client sent, such as `devices[2].vlan`: a script goes by it, and the reader
+  looks for it in the file, where it has the same name in every language.
+- A text has at most `apierr.MaxValues` values. One with more, or with a value of
+  another kind, is a mistake in the program: it is not sent, the log line says
+  so, and `apierrtest.TextsAreSent` finds it in a product's tests. What sends or
+  stores a `Text` outside an error calls `Text.Wire`.
+
 **Logging at the write site.**
 
 - `apierr.Resolve` is the only place a failure is logged. HTTP calls it
   through `apierr.Write`; a trellis Connect interceptor calls it directly.
 - 4xx failures log at warn and 5xx at error. Each line carries the code, the
-  request ID and the cause.
+  request ID and the cause. For findings it carries how many there are, their text
+  codes, each once, and how many texts could not be sent (amended 2026-12-26).
+  It leaves out their fields, reasons and values, which can hold what somebody
+  typed.
 - A request that its client gave up is no fault (amended 2026-12-26). When the
   request's own context was cancelled and the cause is `context.Canceled`, the
   line is a debug one and the answer is status 499 without a body. A deadline,
@@ -131,7 +146,12 @@ code:
 
 - The code comes from `Code.ConnectCode()` and the message is `message`.
 - The remaining fields travel in one error-metadata header, `Msn-Error`,
-  holding percent-encoded JSON.
+  holding percent-encoded JSON of at most 8 KB (amended 2026-12-26). WebKit cuts
+  a header value at 16 KB without an error, and JSON that was cut would lose the
+  hint and the request ID as well. Findings go first, from the end of the list
+  and each whole, never only its text, with `more_findings` for how many; then
+  the error's own text; then the end of the hint, after a word, or all of it when
+  no whole sentence is left. The code and the request ID always arrive.
 - Foundation keeps no Connect dependency. Trellis wraps the error in three
   lines.
 

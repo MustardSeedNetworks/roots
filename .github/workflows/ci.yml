@@ -138,6 +138,8 @@ jobs:
               - 'pkg/**/*.sh'
             frontend:
               - 'ui/**'
+              # auth-ui's tests read what the Go package writes.
+              - 'pkg/apierr/testdata/**'
               # setup-node reads .nvmrc. A pin bump with no other UI edit
               # must still run the package job.
               - '.nvmrc'

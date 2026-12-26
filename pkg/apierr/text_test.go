@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -20,6 +21,14 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/csrf"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver/route"
 )
+
+func numbered(n int) apierr.Values {
+	values := apierr.Values{}
+	for i := range n {
+		values[fmt.Sprintf("v%d", i)] = i
+	}
+	return values
+}
 
 func lossStep() *apierr.Error {
 	return apierr.Invalid("size", "The step 0.05% is too small.", "Use at least 0.1%.")
@@ -74,6 +83,7 @@ func TestErrorFuncText(t *testing.T) {
 			sent = append(sent, tc.want)
 		})
 	}
+	sent = append(sent, apierr.TextMoreFindings) // from a list of findings, not from ErrorFunc
 	slices.Sort(sent)
 	listed := slices.Sorted(slices.Values(apierr.TextCodes()))
 	if !slices.Equal(sent, listed) {
@@ -110,6 +120,9 @@ func TestWithText(t *testing.T) {
 		{"an error", "loss_step", apierr.Values{"size": 1, "v": errors.New("raw")}, ""},
 		{"not a finite number", "loss_step", apierr.Values{"v": math.NaN()}, ""},
 		{"nothing", "loss_step", apierr.Values{"v": nil}, ""},
+		{"as many values as a text may have", "loss_step", numbered(apierr.MaxValues),
+			`{"code":"loss_step","values":{"v0":0,"v1":1,"v2":2,"v3":3,"v4":4,"v5":5,"v6":6,"v7":7}}`},
+		{"one value too many", "loss_step", numbered(apierr.MaxValues + 1), ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	"github.com/MustardSeedNetworks/roots/pkg/csrf"
@@ -114,7 +113,11 @@ func (r Resolver) resolve(ctx context.Context, id string, err error) *Error {
 	}
 	if e.Text != nil {
 		// The code only: a value can come from another device.
-		attrs = append(attrs, "text_code", e.Text.Code, "text_sent", e.Text.wire() != nil)
+		attrs = append(attrs, "text_code", e.Text.Code, "text_sent", e.Text.Wire() != nil)
+	}
+	if len(e.Details) > 0 {
+		codes, unsent := loggedDetails(e.Details)
+		attrs = append(attrs, "details", len(e.Details), "detail_codes", codes, "detail_texts_unsent", unsent)
 	}
 	if e.cause != nil {
 		attrs = append(attrs, "error", r.scrubbed(e.cause))
@@ -312,41 +315,12 @@ func hintForStatus(status int) string {
 func (e *Error) body(id string) Body {
 	b := Body{
 		Code: e.Code, Message: e.Message, Hint: e.Hint, Field: e.Field, RequestID: id,
-		Details: boundedDetails(e.Details), Text: e.Text.wire(),
+		Details: boundedDetails(e.Details), Text: e.Text.Wire(),
 	}
 	if e.RetryAfter > 0 {
 		b.RetryAfter = int(math.Ceil(e.RetryAfter.Seconds()))
 	}
 	return b
-}
-
-// ConnectMetaKey is the Connect error-metadata header carrying the fields a
-// Connect error has no slot for (code, hint, field, request ID, retry advice,
-// details, text).
-const ConnectMetaKey = "Msn-Error"
-
-// ConnectMeta returns the [ConnectMetaKey] value for e: the JSON [Body]
-// without the message (the Connect error's own message carries it),
-// percent-encoded so any text survives as a header value. A browser decodes
-// it with JSON.parse(decodeURIComponent(value)).
-//
-// Trellis wraps a resolved error as:
-//
-//	e, id := apierr.Resolve(ctx, logger, err)
-//	ce := connect.NewError(connect.Code(e.Code.ConnectCode()), errors.New(e.Message))
-//	ce.Meta().Set(apierr.ConnectMetaKey, e.ConnectMeta(id))
-func (e *Error) ConnectMeta(requestID string) string {
-	b := e.body(requestID)
-	raw, _ := json.Marshal(struct {
-		Code       Code     `json:"code"`
-		Hint       string   `json:"hint,omitempty"`
-		Field      string   `json:"field,omitempty"`
-		RequestID  string   `json:"requestId"`
-		RetryAfter int      `json:"retryAfter,omitempty"`
-		Details    []Detail `json:"details,omitempty"`
-		Text       *Text    `json:"text,omitempty"`
-	}{b.Code, b.Hint, b.Field, b.RequestID, b.RetryAfter, b.Details, b.Text})
-	return url.PathEscape(string(raw))
 }
 
 // requestID is the registrar's ID for the request, or a fresh one when the
