@@ -33,7 +33,7 @@ func updated(t *testing.T) *fixture {
 
 func requestRollback(t *testing.T, dir string) {
 	t.Helper()
-	point, found, err := update.LoadRollbackPoint(dir)
+	point, found, err := update.LoadRollbackPoint(dir, "0.29.0")
 	if err != nil || !found {
 		point.Version = "0.28.0"
 	}
@@ -71,8 +71,8 @@ func TestRollbackRestoresThePreviousRelease(t *testing.T) {
 	if got := f.read(t, "widget.db"); got != "results" {
 		t.Fatalf("widget.db after rollback = %q; want the state from before the update", got)
 	}
-	if _, found, err := update.LoadRollbackPoint(f.dataDir); found || err != nil {
-		t.Fatalf("the rollback is still offered: %v, %v", found, err)
+	if published(f) {
+		t.Fatal("the rollback is still offered")
 	}
 	if _, pending, _ := update.PendingRequest(f.dataDir); pending {
 		t.Fatal("the rollback request was not taken")
@@ -206,7 +206,7 @@ func TestRollbackRefusesBeforeTouchingAnything(t *testing.T) {
 				t.Fatalf("Run = %v; want %v %q", err, tc.wantIs, tc.wantErr)
 			}
 			// The page offers what is published, so nothing that cannot be done.
-			if _, offered, _ := update.LoadRollbackPoint(f.dataDir); offered == errors.Is(err, update.ErrNoRollbackPoint) {
+			if _, offered, _ := update.LoadRollbackPoint(f.dataDir, f.updater.Running); offered == errors.Is(err, update.ErrNoRollbackPoint) {
 				t.Errorf("offered = %v after %v", offered, err)
 			}
 			if len(f.method.calls) != 0 {

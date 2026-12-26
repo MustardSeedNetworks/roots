@@ -139,8 +139,8 @@ func TestAnUndoneUpdateNeverReplacesTheDataAgain(t *testing.T) {
 					default:
 						f.assertOnlyTheRecordIsLeft(t)
 					}
-					if point, found, err := update.LoadRollbackPoint(f.dataDir); healthy && (found || err != nil) {
-						t.Errorf("a rollback to the old copy is offered: %+v, %v", point, err)
+					if healthy && published(f) {
+						t.Error("a rollback to the old copy is offered")
 					}
 				})
 			}

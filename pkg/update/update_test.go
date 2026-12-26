@@ -264,7 +264,7 @@ func TestUpdateInstallsTheNewerRelease(t *testing.T) {
 	if left := f.leftovers(t); !slices.Equal(left, []string{".widget-rollback"}) {
 		t.Fatalf("left behind %v; want only the rollback point", left)
 	}
-	point, found, err := update.LoadRollbackPoint(f.dataDir)
+	point, found, err := update.LoadRollbackPoint(f.dataDir, "0.29.0")
 	if err != nil || !found || point.Version != "0.28.0" || point.ReplacedBy != "0.29.0" || point.At.IsZero() {
 		t.Fatalf("LoadRollbackPoint = %+v, %v, %v", point, found, err)
 	}

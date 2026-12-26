@@ -93,12 +93,16 @@ type RollbackPoint struct {
 	At time.Time `json:"at"`
 }
 
-// LoadRollbackPoint reads what the UI may offer to roll back. found is false
-// when there is nothing.
-func LoadRollbackPoint(dataDir string) (point RollbackPoint, found bool, err error) {
+// LoadRollbackPoint reads what the UI may offer to roll back while running is the
+// installed release. found is false when there is nothing, and when another release was
+// installed since: the update verb removes such a point in its next run.
+func LoadRollbackPoint(dataDir, running string) (point RollbackPoint, found bool, err error) {
 	found, err = readFile(dataDir, RollbackName, &point)
 	if err != nil || !found {
 		return RollbackPoint{}, found, err
+	}
+	if point.ReplacedBy != strings.TrimPrefix(running, "v") {
+		return RollbackPoint{}, false, nil
 	}
 	return point, true, nil
 }

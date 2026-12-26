@@ -250,6 +250,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	default:
 		defer ended()
 		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error { return u.Method.Start(ctx) })
+		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	var tgt target
 	pending, waiting, peekErr := PendingRequest(u.DataDir)
