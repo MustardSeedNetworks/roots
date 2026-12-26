@@ -14,7 +14,31 @@ import (
 	"testing"
 )
 
+// Most tests only note the room. What they note is what an update really takes.
+func TestTheNotedRoomIsWhatIsReallyTaken(t *testing.T) {
+	folder, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	const size, blocks = 8<<20 + 1, 1 << 20
+	noted, err := noteRoomWithoutTakingIt(folder, "noted", size)
+	if err != nil || noted != size {
+		t.Fatalf("noted = %d, %v; want %d", noted, err, size)
+	}
+	taken, err := reserve(folder, "taken", size)
+	if err != nil || taken < noted || taken > noted+blocks {
+		t.Errorf("taken = %d, %v; want the %d that are noted, in whole blocks", taken, err, noted)
+	}
+	for _, name := range []string{"noted", "taken"} {
+		if _, err = folder.Lstat(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestTheRoomToGoBackIsReallyHeld(t *testing.T) {
+	TakeRealRoom(t)
 	place := t.TempDir()
 	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
 	const size = 8 << 20
@@ -107,6 +131,7 @@ func TestADamagedCopyIsNotTheSame(t *testing.T) {
 }
 
 func TestMoreRoomThanThereIsIsNotHeld(t *testing.T) {
+	TakeRealRoom(t)
 	place := t.TempDir()
 	u := &Updater{place: place, Log: slog.New(slog.DiscardHandler)}
 	free, err := u.free(1)

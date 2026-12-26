@@ -23,11 +23,22 @@ func TestMain(m *testing.M) {
 		os.Exit(widget(exe, os.Args[1:]))
 	}
 	// Thousands of small writes, and what they are for shows only after a power cut:
-	// scripts/test-update-kill.sh. The tests on small disks need them.
+	// scripts/test-update-kill.sh. The tests on small disks need them. The room is held
+	// thousands of times as well, over 130 MB each: a test that needs it calls [TakeRealRoom].
 	if os.Getenv("UPDATE_TEST_FLUSH") == "" {
 		flush.Skip()
+		takeRoom = noteRoomWithoutTakingIt
 	}
 	os.Exit(m.Run())
+}
+
+// noteRoomWithoutTakingIt is reserve with an empty file in place of the room.
+func noteRoomWithoutTakingIt(folder *os.Root, name string, size uint64) (uint64, error) {
+	file, err := folder.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	return size, file.Close()
 }
 
 func widget(exe string, args []string) int {

@@ -79,6 +79,7 @@ func TestAFullDiskOfItsOwnDoesNotBarTheWayBack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the updater's folder is beside the data, on the same volume")
 	}
+	update.TakeRealRoom(t)
 	disk := smallDisk(t)
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	if err := os.CopyFS(disk, os.DirFS(f.dataDir)); err != nil {
@@ -442,6 +443,7 @@ func TestAnUpdateThatCannotHoldTheRoomEndsEarly(t *testing.T) {
 // useSmallDisk makes t.TempDir a folder on a small disk. Nothing may have called it before.
 func useSmallDisk(t *testing.T) {
 	t.Helper()
+	update.TakeRealRoom(t)
 	disk := smallDisk(t)
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} { // the last two on Windows
 		t.Setenv(name, disk)

@@ -99,7 +99,7 @@ func (u *Updater) holdDataRoom(ctx context.Context) error {
 }
 
 func (u *Updater) hold(ctx context.Context, folder *os.Root, name string, want uint64) (uint64, error) {
-	got, err := reserve(folder, name, want)
+	got, err := takeRoom(folder, name, want)
 	if err == nil && got >= want {
 		return want, nil
 	}
@@ -120,6 +120,9 @@ func (u *Updater) hold(ctx context.Context, folder *os.Root, name string, want u
 		"going back needs some to be freed first", "event", "update.room_not_held", "folder", folder.Name(), "error", err)
 	return 0, nil
 }
+
+// takeRoom is reserve, except in tests of what does not need the room itself.
+var takeRoom = reserve
 
 // reserve makes a file of size bytes that the file system has allocated, and
 // reports how many it really has.

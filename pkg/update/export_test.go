@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"testing"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -35,6 +36,15 @@ func SetVerifyDir(u *Updater, verify func(dir string) error) { u.verifyDir = ver
 
 // SetNoExchange makes u's file system refuse to swap two directories.
 func SetNoExchange(u *Updater) { u.noExchange = true }
+
+// TakeRealRoom has updates hold their room on the disk until t is over. No other test may
+// run meanwhile.
+func TakeRealRoom(t *testing.T) {
+	t.Helper()
+	was := takeRoom
+	takeRoom = reserve
+	t.Cleanup(func() { takeRoom = was })
+}
 
 // SetFault makes keeping a copy at a path fail where fault says so.
 func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
