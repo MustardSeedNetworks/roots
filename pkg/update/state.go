@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -198,7 +199,7 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	}
 	_, err = io.Copy(out, in)
 	if err == nil && flushEachFile {
-		err = out.Sync()
+		err = flush.File(out)
 	}
 	return errors.Join(err, out.Close())
 }

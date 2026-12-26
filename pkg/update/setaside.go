@@ -78,7 +78,7 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 		if err := makePrivateDir(next, u.DataDirTrust); err != nil {
 			return "", err
 		}
-		if err := errors.Join(writePrivate(filepath.Join(next, aboutName), want), syncDirs(next)); err != nil {
+		if err := writePrivate(filepath.Join(next, aboutName), want); err != nil {
 			return "", err
 		}
 		u.step()

@@ -352,7 +352,7 @@ func (u *Updater) forwardState(ctx context.Context, log *slog.Logger, current st
 		err = u.BeforeForward(ctx, u.DataDir, filepath.Join(filepath.Dir(current), stateName), partial)
 	}
 	if err == nil {
-		err = flushInstalled(u.DataDir, u.place)
+		err = flushInstalled(u.DataDir, u.place, partial)
 	}
 	if err == nil {
 		err = errors.Join(rename(partial, forward), syncDirs(filepath.Dir(forward)))
@@ -703,21 +703,11 @@ func openPrivateDir(dir string, trust securedir.Options) (*os.Root, error) {
 	return root, nil
 }
 
-// writePrivate writes v to path, which must not exist, readable only by its
-// owner. The content is on the disk when this returns; the name is once the caller
-// has flushed the directory.
+// writePrivate writes v to path, readable only by its owner.
 func writePrivate(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(append(data, '\n'))
-	if err == nil {
-		err = file.Sync()
-	}
-	return errors.Join(err, file.Close())
+	return atomicfile.WriteFile(path, append(data, '\n'), 0o600)
 }

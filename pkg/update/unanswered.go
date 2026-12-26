@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
 
@@ -140,7 +141,7 @@ func emptyMark(data *os.Root, name string) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(file.Truncate(0), file.Sync(), file.Close())
+		return errors.Join(file.Truncate(0), flush.File(file), file.Close())
 	})
 }
 
@@ -178,7 +179,7 @@ func flushMark(data *os.Root, name string) error {
 		if err != nil {
 			return err
 		}
-		return errors.Join(file.Sync(), file.Close())
+		return errors.Join(flush.File(file), file.Close())
 	})
 }
 
@@ -226,35 +227,15 @@ func (u *Updater) writeMark(to string) error {
 		return err
 	}
 	defer data.Close()
-	const tmp = unansweredName + ".tmp"
 	// One that an earlier update left must not speak for this one.
-	if err = errors.Join(ignoreMissing(data.Remove(answeredName)), ignoreMissing(data.Remove(tmp))); err != nil {
+	if err = ignoreMissing(data.Remove(answeredName)); err != nil {
 		return err
 	}
-	if err = createMark(data, tmp, append(raw, '\n')); err == nil {
-		err = data.Rename(tmp, unansweredName)
-	}
-	if err == nil {
-		err = syncDir(data, ".")
-	}
-	if err != nil {
-		return errors.Join(fmt.Errorf("write %s: %w", unansweredName, err), ignoreMissing(data.Remove(tmp)))
+	if err = writeIn(data, unansweredName, append(raw, '\n'), unansweredMode); err != nil {
+		return err
 	}
 	u.step()
 	return nil
-}
-
-// createMark writes a mark that belongs to the service's account.
-func createMark(data *os.Root, name string, raw []byte) error {
-	file, err := data.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, unansweredMode)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(raw)
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return shareInDataDir(data, name)
 }
 
 // isMark reports a file of the mark's. No copy of the data takes one.
@@ -418,7 +399,7 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 		err = takeMark(data, unansweredName, undoingName)
 		if u.unmarked = errors.Is(err, fs.ErrNotExist); u.unmarked {
 			u.unmarked = !has(data, answeredName)
-			err = createMark(data, undoingName, nil)
+			err = writeIn(data, undoingName, nil, unansweredMode)
 		}
 		if err == nil {
 			err = flushMark(data, undoingName)
