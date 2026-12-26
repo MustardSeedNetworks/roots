@@ -646,7 +646,8 @@ func openRegular(root *os.Root, name string) (*os.File, error) {
 }
 
 // writeFile replaces name in dataDir atomically and gives it the data
-// directory's owner.
+// directory's owner. It is on the disk when this returns: after a power cut the new
+// name can otherwise be there with nothing in it.
 func writeFile(dataDir, name string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -670,6 +671,9 @@ func writeFile(dataDir, name string, v any) error {
 		return fmt.Errorf("write %s: %w", name, err)
 	}
 	_, err = file.Write(append(data, '\n'))
+	if err == nil {
+		err = file.Sync()
+	}
 	err = errors.Join(err, file.Close())
 	if err == nil {
 		err = shareInDataDir(root, tmp)
@@ -679,6 +683,9 @@ func writeFile(dataDir, name string, v any) error {
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("write %s: %w", name, err), root.Remove(tmp))
+	}
+	if err = syncDir(root, "."); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
 	}
 	return nil
 }
