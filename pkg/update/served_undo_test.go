@@ -98,6 +98,7 @@ func TestTheSameRunKeepsWhatWasSaved(t *testing.T) {
 					t.Error(err)
 				}
 			}
+			update.SetFreeSpace(f.updater, 1<<20)
 			return errors.New(strings.Repeat("what the service manager prints. ", 100))
 		}}
 		_, err := f.updater.Run(t.Context())

@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -831,6 +832,43 @@ func TestTheCopyFromBeforeAnUpdateIsKept(t *testing.T) {
 				t.Errorf("%d kept, %d dropped: the test is not cutting where it thinks", kept, dropped)
 			}
 		})
+	}
+}
+
+// The new release had begun to serve, and its undoing waits for room. When someone puts
+// another release on by hand, what was saved since the update is in the data that stay, so
+// the message must not send anyone to the copy for it.
+func TestTheCopyFromBeforeIsKeptAfterARefusedUndo(t *testing.T) {
+	f := markedAndCut(t, func(f *fixture) {
+		if err := f.answer(); err != nil {
+			t.Error(err)
+		}
+	})
+	want := f.read(t, "widget.db")
+	f.noCopies()
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	_, err := f.updater.Run(t.Context())
+	f.assertWentBack(t, err, false)
+	folder := f.attemptDir(t)
+	if _, err = os.Lstat(filepath.Join(folder, "served.json")); err != nil {
+		t.Fatalf("the undoing did not note that the release had begun to serve: %v", err)
+	}
+	copied, err := os.ReadFile(filepath.Join(folder, "state", "widget.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.installByHand(t, "0.30.0", want)
+	_, err = f.updater.Run(t.Context())
+	if got := f.read(t, "widget.db"); got != want || f.unfinished() {
+		t.Errorf("widget.db = %q, want %q; unfinished = %v", got, want, f.unfinished())
+	}
+	path, before := f.dataBefore()
+	if before != string(copied) || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "not in the data that is live") {
+		t.Errorf("before = %q, want %q; %v", before, copied, err)
+	}
+	if _, err = os.Lstat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder of the update is still there: %v", err)
 	}
 }
 
