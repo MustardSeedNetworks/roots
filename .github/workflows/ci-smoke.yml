@@ -2,9 +2,8 @@ name: CI Smoke
 
 # The full CI workflow does not run on push to main. release-please is gated
 # on a successful workflow_run of *this* workflow on main, so a merged commit
-# still has a success to release from. The pull request already ran the suite.
-# Roots has no merge queue, so this job does not pretend to re-test the
-# squash commit. It only has to complete.
+# still has a success to release from. The merge queue already ran the suite on
+# that commit, so this job tests nothing. It only has to complete.
 #
 # One concurrency group per commit, never cancelled. A shared group would
 # drop a pending run when the next merge lands — zero jobs, no conclusion —

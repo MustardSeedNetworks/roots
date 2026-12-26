@@ -4,24 +4,20 @@ name: CI
 run-name: ${{ inputs.nightly == true && 'Nightly full suite' || '' }}
 
 on:
-  # No push trigger. The pull request already ran this suite, and running it
-  # again on main filled the org's 20-job cap. Roots has no merge queue
-  # (release-please uses --auto --squash, which a queue rejects), so main is
-  # not re-tested here. ci-smoke.yml is the success release-please waits for.
+  # No push trigger. The merge queue already ran this suite on the commit that
+  # lands, and running it again on main filled the org's 20-job cap.
+  # ci-smoke.yml is the success release-please waits for.
   pull_request:
     branches: [main]
   # Required for the merge queue: `CI Complete` is a required status check, so
   # it must report on merge_group events too. Without this the queue accepts a
   # PR and then waits forever for a check that never fires.
   merge_group:
+  # A run started by hand is always full, as the nightly run is.
   workflow_dispatch:
     inputs:
-      full:
-        description: Run every job, as the nightly run does.
-        type: boolean
-        default: false
       nightly:
-        description: Set by nightly-start.yml only. Runs every job, and a failure holds releases.
+        description: Set by nightly-start.yml only. A failure holds releases.
         type: boolean
         default: false
 
@@ -65,16 +61,16 @@ jobs:
       # workflow token is contents:read, which is not enough for that call.
       pull-requests: read
     outputs:
-      full: ${{ inputs.full == true || inputs.nightly == true }}
+      full: ${{ github.event_name == 'workflow_dispatch' }}
       # In the merge queue and the nightly run every filter reports true, so every
       # job runs whatever changed. `update` is the exception: four jobs, two of them
       # virtual machines, that took 13.8 runner hours in one 8-hour window
       # (2026-12-22), so the queue runs them only for their own inputs.
-      backend: ${{ (github.event_name == 'merge_group' || inputs.full == true || inputs.nightly == true) && 'true' || steps.filter.outputs.backend }}
-      frontend: ${{ (github.event_name == 'merge_group' || inputs.full == true || inputs.nightly == true) && 'true' || steps.filter.outputs.frontend }}
+      backend: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.backend }}
+      frontend: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.frontend }}
       update: ${{ steps.update.outputs.run }}
-      docs: ${{ (github.event_name == 'merge_group' || inputs.full == true || inputs.nightly == true) && 'true' || steps.filter.outputs.docs }}
-      ci_infra: ${{ (github.event_name == 'merge_group' || inputs.full == true || inputs.nightly == true) && 'true' || steps.filter.outputs.ci_infra }}
+      docs: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.docs }}
+      ci_infra: ${{ (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') && 'true' || steps.filter.outputs.ci_infra }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +86,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD^1' }}
           EVENT_NAME: ${{ github.event_name }}
-          FULL: ${{ inputs.full == true || inputs.nightly == true }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           run=true
           if [ "$FULL" != true ]; then
@@ -607,7 +603,7 @@ jobs:
           echo "Upstream job results:"
           echo "$RESULTS" | jq '.'
           # A pull request and the queue skip what their paths cannot affect. In the
-          # nightly run and a full dispatch every path filter is true, so a skip
+          # nightly run and any other dispatch every path filter is true, so a skip
           # there means a broken `if`. Two jobs only apply to one event:
           # dependency review diffs a PR, freshness checks a queue entry.
           if [ "$FULL" = "true" ]; then
