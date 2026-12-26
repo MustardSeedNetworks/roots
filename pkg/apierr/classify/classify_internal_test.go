@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -182,6 +184,64 @@ func TestClassifyStructured(t *testing.T) {
 			}
 			if got.Code != tc.code || !strings.Contains(got.Message, tc.message) || !strings.Contains(got.Hint, tc.hint) {
 				t.Errorf("got %s %q / %q", got.Code, got.Message, got.Hint)
+			}
+		})
+	}
+}
+
+// Every cause has a text code of its own, and TextCodes lists them all.
+func TestEveryCauseHasATextCode(t *testing.T) {
+	var codes []string
+	for k := kindNone + 1; int(k) < numKinds; k++ {
+		for _, path := range []string{"", "/etc/stem/config.yaml"} {
+			if describe(errors.New("x"), k, hintsFor("linux", exe), "", path) == nil {
+				continue
+			}
+			code := textCode(k, path != "")
+			if !strings.HasPrefix(code, "os_") {
+				t.Errorf("kind %d has text code %q", k, code)
+			}
+			if !slices.Contains(codes, code) {
+				codes = append(codes, code)
+			}
+		}
+	}
+	slices.Sort(codes)
+	if want := slices.Sorted(slices.Values(TextCodes())); !slices.Equal(codes, want) {
+		t.Errorf("the causes use %v, TextCodes lists %v", codes, want)
+	}
+}
+
+// The values are what a sentence needs: a path only where the message names it.
+func TestClassifyText_Values(t *testing.T) {
+	inUse := errors.New("bind: address already in use")
+	tests := []struct {
+		name string
+		err  error
+		code string
+		want apierr.Values
+	}{
+		{"an address", &net.OpError{Op: "listen", Addr: tcpAddr(), Err: inUse}, TextAddressInUse,
+			apierr.Values{"os": "darwin", "address": "10.0.0.7:8444", "host": "10.0.0.7", "port": "8444"}},
+		{"every address", &net.OpError{Op: "listen", Addr: &net.TCPAddr{Port: 8444}, Err: inUse}, TextAddressInUse,
+			apierr.Values{"os": "darwin", "address": ":8444", "port": "8444"}},
+		{"a Unix socket", &net.OpError{Op: "listen", Addr: &net.UnixAddr{Name: "/run/stem:1", Net: "unix"}, Err: inUse},
+			TextAddressInUse, apierr.Values{"os": "darwin"}},
+		{"a path", &fs.PathError{Op: "open", Path: "/etc/stem/config.yaml", Err: fs.ErrPermission}, TextAccessDenied,
+			apierr.Values{"os": "darwin", "path": "/etc/stem/config.yaml"}},
+		{"a missing path", &fs.PathError{Op: "open", Path: "/srv/x", Err: fs.ErrNotExist}, TextNotFound,
+			apierr.Values{"os": "darwin", "path": "/srv/x"}},
+		{"a read-only path", &fs.PathError{Op: "mkdir", Path: "/srv/x", Err: errors.New("read-only file system")},
+			TextReadOnly, apierr.Values{"os": "darwin", "path": "/srv/x"}},
+		{"a path the message leaves out", &fs.PathError{Op: "open", Path: "/dev/x", Err: errors.New("no such device")},
+			TextInterfaceMissing, apierr.Values{"os": "darwin"}},
+		{"no path", errors.New("socket: operation not permitted"), TextNoCapturePrivilege, apierr.Values{"os": "darwin"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classify(tc.err, "darwin", exe).Text
+			if got.Code != tc.code || !maps.Equal(got.Values, tc.want) {
+				t.Errorf("text = %+v, want %s %v", *got, tc.code, tc.want)
 			}
 		})
 	}

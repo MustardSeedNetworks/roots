@@ -431,3 +431,34 @@ describe('details: one entry per offending input', () => {
     expect(toApiError(err).details).toEqual([{ reason: 'r' }]);
   });
 });
+
+describe('text: the message by code, for wording it in another language', () => {
+  const sent = { code: 'loss_step', values: { size: 0.05, unit: '%' } };
+
+  test('passes it on from a body and from Msn-Error, beside the English message', () => {
+    const body = apiErrorFromBody(400, {
+      code: 'invalid_input',
+      message: 'Too small.',
+      text: sent,
+    });
+    expect(body).toEqual({ code: 'invalid_input', message: 'Too small.', text: sent, status: 400 });
+    const connect = toApiError(connectError(3, 'Too small.', enc({ text: sent })));
+    expect(connect).toEqual({ code: 'invalid_input', message: 'Too small.', text: sent });
+  });
+
+  test('takes a code without values', () => {
+    expect(apiErrorFromBody(400, { message: 'm', text: { code: 'c' } }).text).toEqual({
+      code: 'c',
+    });
+  });
+
+  test.each([
+    ['a string', 'loss_step'],
+    ['no code', { values: {} }],
+    ['values that are no record', { code: 'c', values: [1] }],
+    ['a value that is no string or number', { code: 'c', values: { a: 1, b: { c: 2 } } }],
+  ])('leaves out %s, so the message is shown', (_name, text) => {
+    const err = apiErrorFromBody(400, { message: 'm', text });
+    expect(err).toEqual({ code: 'invalid_input', message: 'm', status: 400 });
+  });
+});

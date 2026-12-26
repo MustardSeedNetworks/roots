@@ -34,7 +34,7 @@ Each product has its own envelope: seed `{error, code, details}`, stem
 
 One wire shape, one closed code set, and one place that logs.
 
-**Shape.** `{code, message, hint, field?, requestId, retryAfter?, details?}`:
+**Shape.** `{code, message, hint, field?, requestId, retryAfter?, details?, text?}`:
 
 - `message` says what happened and why.
 - `hint` gives the next step, with the exact command in backticks when one
@@ -49,6 +49,15 @@ One wire shape, one closed code set, and one place that logs.
   (`apierr.MaxDetails` entries, each reason cut at 500 bytes, and a last
   entry "and N more"), travels in the Connect `Msn-Error` metadata too, and
   `toApiError` reads it, including the legacy `{field, issue}` entries.
+- `text` (amended 2026-12-25), `{code, values?}`, names what `message` says, so
+  a product can word it in the reader's language. The code names the cause, not
+  a sentence. Values are strings or finite numbers, never a raw system error, a
+  secret or a path (only the path that `message` already names), and whoever
+  shows them escapes them. `message` and `hint`
+  are still always sent, in English: a script loses nothing, and a client that
+  does not know the code shows them. `apierr` does not interpret the code. Each
+  product keeps its own, and those of `classify` (`classify.TextCodes()`) start
+  with `os_`. The log line carries the code, not the values.
 
 **Code set** (`pkg/apierr`). Each code maps to one HTTP status and one Connect
 code:
@@ -89,6 +98,11 @@ code:
   through `apierr.Write`; a trellis Connect interceptor calls it directly.
 - 4xx failures log at warn and 5xx at error. Each line carries the code, the
   request ID and the cause.
+- A request that its client gave up is no fault (amended 2026-12-26). When the
+  request's own context was cancelled and the cause is `context.Canceled`, the
+  line is a debug one and the answer is status 499 without a body. A deadline,
+  a cancelled context of the handler's own, or a cancellation joined with
+  another error (a rollback that failed) is still a failure.
 - **Scrubbing the cause** (amended 2026-12-08). A cause can quote
   configuration values a product knows to be secret (an SNMP community, a
   token). A product writes through an `apierr.Resolver` whose `Scrub` hook

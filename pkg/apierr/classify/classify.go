@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +52,90 @@ const (
 	kindRefused
 	kindTimeout
 	kindNotExist
+	numKinds int = iota
 )
+
+// The text codes ([apierr.Text]) of the causes this package knows. They start
+// with "os_", so they cannot clash with a product's own.
+const (
+	TextAddressInUse       = "os_address_in_use"
+	TextAddressNotAssigned = "os_address_not_assigned"
+	TextReadOnly           = "os_read_only"
+	// TextAccessDenied is a file or directory the service may not use.
+	TextAccessDenied = "os_access_denied"
+	// TextNoCapturePrivilege is a network interface the service may not open.
+	TextNoCapturePrivilege = "os_no_capture_privilege"
+	TextInterfaceMissing   = "os_interface_missing"
+	TextNoRoute            = "os_no_route"
+	TextConnectionRefused  = "os_connection_refused"
+	TextTimeout            = "os_timeout"
+	TextNotFound           = "os_not_found"
+)
+
+// TextCodes returns every text code [Cause] sets, so a product's test can hold
+// its texts against them.
+//
+// Each comes with the value "os" (linux, darwin or windows), because the next
+// step differs by platform, and with "address", "host" and "port" when the
+// error names a network address. TextReadOnly, TextAccessDenied and TextNotFound
+// also have "path" when the error carries it: only the path that Message already
+// names. Every value but "os" can be missing, so a text needs a wording without it.
+func TextCodes() []string {
+	return []string{
+		TextAddressInUse, TextAddressNotAssigned, TextReadOnly, TextAccessDenied, TextNoCapturePrivilege,
+		TextInterfaceMissing, TextNoRoute, TextConnectionRefused, TextTimeout, TextNotFound,
+	}
+}
+
+// textCode is the text code of a cause; a permission refused is one of two.
+func textCode(k kind, hasPath bool) string {
+	switch k {
+	case kindAddrInUse:
+		return TextAddressInUse
+	case kindAddrNotAvail:
+		return TextAddressNotAssigned
+	case kindReadOnly:
+		return TextReadOnly
+	case kindPermission:
+		if hasPath {
+			return TextAccessDenied
+		}
+		return TextNoCapturePrivilege
+	case kindNoDevice:
+		return TextInterfaceMissing
+	case kindUnreachable:
+		return TextNoRoute
+	case kindRefused:
+		return TextConnectionRefused
+	case kindTimeout:
+		return TextTimeout
+	case kindNotExist:
+		return TextNotFound
+	case kindNone:
+	}
+	return ""
+}
+
+// textValues are the values of cause k. path counts only where the message names
+// it too, and of the addresses only one with a port: a Unix socket's is a path.
+func textValues(k kind, goos, addr, path string) apierr.Values {
+	values := apierr.Values{"os": goos}
+	if path != "" && (k == kindReadOnly || k == kindPermission || k == kindNotExist) {
+		values["path"] = path
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return values
+	}
+	if _, err = netip.ParseAddr(h); err != nil && h != "" {
+		return values
+	}
+	values["address"], values["port"] = addr, p
+	if h != "" {
+		values["host"] = h
+	}
+	return values
+}
 
 // classify is Cause with the platform and binary as inputs, so every
 // platform's hints are testable on any host.
@@ -65,9 +149,19 @@ func classify(err error, goos, exe string) *apierr.Error {
 	var pathErr *fs.PathError
 	hasPath := errors.As(err, &pathErr) && pathErr.Path != ""
 	addr := opAddr(err)
-	h := hintsFor(goos, exe)
+	path := pathOf(pathErr, hasPath)
+	k := kindOf(err)
+	e := describe(err, k, hintsFor(goos, exe), addr, path)
+	if e == nil {
+		return nil
+	}
+	return e.WithText(textCode(k, hasPath), textValues(k, goos, addr, path))
+}
 
-	switch kindOf(err) {
+// describe words the cause k of err in English, or returns nil for one it
+// cannot: none, or something missing that has no path to name.
+func describe(err error, k kind, h hints, addr, path string) *apierr.Error {
+	switch k {
 	case kindAddrInUse:
 		return apierr.Wrap(err, apierr.AddressConflict,
 			subject("address", addr)+" is already in use by another process.",
@@ -78,13 +172,13 @@ func classify(err error, goos, exe string) *apierr.Error {
 			h.listAddresses)
 	case kindReadOnly:
 		return apierr.Wrap(err, apierr.Precondition,
-			subject("location", pathOf(pathErr, hasPath))+" is on a read-only file system.",
+			subject("location", path)+" is on a read-only file system.",
 			"Choose a writable location, or remount the file system read-write.")
 	case kindPermission:
-		if hasPath {
+		if path != "" {
 			return apierr.Wrap(err, apierr.PermissionDenied,
-				fmt.Sprintf("The service cannot access %s: permission denied.", pathErr.Path),
-				h.pathAccess(pathErr.Path))
+				fmt.Sprintf("The service cannot access %s: permission denied.", path),
+				h.pathAccess(path))
 		}
 		return apierr.Wrap(err, apierr.PermissionDenied,
 			"The service does not have the privilege to open the network interface.",
@@ -106,9 +200,9 @@ func classify(err error, goos, exe string) *apierr.Error {
 			subject("peer", addr)+" did not answer in time.",
 			"Check that the peer is up and that no firewall drops the traffic, then retry.")
 	case kindNotExist:
-		if hasPath {
+		if path != "" {
 			return apierr.Wrap(err, apierr.NotFound,
-				pathErr.Path+" does not exist.",
+				path+" does not exist.",
 				"Check the path, or create the file or directory it names.")
 		}
 	case kindNone:

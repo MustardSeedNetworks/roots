@@ -24,6 +24,10 @@ func errorSchema() map[string]any {
 		enum = append(enum, string(c))
 	}
 	code["enum"] = enum
+	text, _ := props["text"].(map[string]any)
+	text["description"] = "Names the message for a client that words it itself: a code for the cause and the values " +
+		"in the sentence. message and hint are always sent in English; show those for a code you do not know. " +
+		"Values are not escaped."
 	return s
 }
 
@@ -51,7 +55,14 @@ func objectSchema(t reflect.Type) map[string]any {
 }
 
 func fieldSchema(t reflect.Type) map[string]any {
+	if t == reflect.TypeFor[apierr.Values]() {
+		return map[string]any{"type": "object", "additionalProperties": map[string]any{
+			"oneOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "number"}},
+		}}
+	}
 	switch t.Kind() {
+	case reflect.Pointer:
+		return fieldSchema(t.Elem())
 	case reflect.String:
 		return map[string]any{"type": "string"}
 	case reflect.Int, reflect.Int32, reflect.Int64:
