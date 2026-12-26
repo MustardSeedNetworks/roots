@@ -201,3 +201,49 @@ func TestARepeatedRunStartsWhatAnUpdateStoppedWithoutANote(t *testing.T) {
 		t.Errorf("Run = %v, calls = %v", err, f.method.calls)
 	}
 }
+
+// The new release runs, but the update could not be closed. A repeated run closes it: the
+// new release stays and runs, and the run after that has nothing to do.
+func TestARepeatedRunClosesAnUpdateThatCouldNotBeClosed(t *testing.T) {
+	f := beforeUpdate(t)
+	askForInstall(t, f, update.TriggerRequest)
+	c := update.CLI{
+		Product: f.updater.Product, Running: "0.28.0", DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust,
+		LockDir: f.updater.LockDir, Log: slog.New(slog.DiscardHandler), Out: io.Discard,
+		DaemonHealth: f.updater.Health,
+	}
+	update.SetUpdater(&c, f.updater)
+	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil { // the first since the boot
+		t.Fatal(err)
+	}
+	var folder string
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" && folder == "" {
+			folder = f.attemptDir(t)
+			if err := os.MkdirAll(filepath.Join(folder, "keeping.json", "in the way"), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return true
+	}
+	if _, err := f.updater.Run(t.Context()); err == nil || !f.unfinished() {
+		t.Fatalf("Run = %v, unfinished = %v; want an update that could not be closed", err, f.unfinished())
+	}
+	if err := os.RemoveAll(filepath.Join(folder, "keeping.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.method.calls = nil
+	c.Running, f.updater.Running = "0.29.0", "0.29.0"
+	for _, name := range []string{"first", "second"} {
+		if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil || f.unfinished() {
+			t.Errorf("the %s run = %v, unfinished = %v", name, err, f.unfinished())
+		}
+	}
+	// The package goes on again, as after every cut.
+	if want := []string{"stop", "apply v0.29.0", "start"}; !slices.Equal(f.method.calls, want) {
+		t.Errorf("calls = %v, want %v", f.method.calls, want)
+	}
+	if left := updateFolders(t, f); len(left) != 0 {
+		t.Errorf("left %q", left)
+	}
+}
