@@ -297,6 +297,7 @@ func TestConnected(t *testing.T) {
 	t.Parallel()
 	const wrongPassword = 0x48005
 	for name, tc := range map[string]struct {
+		mode   uint32
 		events []event
 		reason uint32 // 0 is a success
 		late   bool
@@ -322,13 +323,23 @@ func TestConnected(t *testing.T) {
 			reason: wrongPassword, late: true,
 		},
 		"nothing": {late: true},
+		"once": {mode: modeTemporaryProfile, events: []event{
+			{code: acmConnectionComplete, mode: modeTemporaryProfile, profile: "lab"},
+		}},
+		"once, refused": {mode: modeTemporaryProfile, events: []event{
+			{code: acmConnectionComplete, mode: modeTemporaryProfile, profile: "lab", reason: wrongPassword},
+		}, reason: wrongPassword},
+		"once, and Windows connects with the saved password": {mode: modeTemporaryProfile, events: []event{
+			{code: acmConnectionComplete, mode: modeAuto, profile: "lab"},
+			{code: acmConnectionComplete, profile: "lab"},
+		}, late: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), maxConnectWait)
 				defer cancel()
-				err := connected(ctx, queued(tc.events...), "lab")
+				err := connected(ctx, queued(tc.events...), tc.mode, "lab")
 				refused, _ := errors.AsType[*ReasonError](err)
 				switch {
 				case tc.late != errors.Is(err, context.DeadlineExceeded),
@@ -555,6 +566,7 @@ func everyCall(t *testing.T, guid windows.GUID) map[string]func(client *Client) 
 		"SaveProfile":   func(client *Client) error { return client.SaveProfile(guid, "<secret/>") },
 		"DeleteProfile": func(client *Client) error { return client.DeleteProfile(guid, "lab") },
 		"Connect":       func(client *Client) error { return client.Connect(t.Context(), guid, "lab") },
+		"ConnectOnce":   func(client *Client) error { return client.ConnectOnce(t.Context(), guid, "lab", "<WLANProfile/>") },
 		"Disconnect":    func(client *Client) error { return client.Disconnect(t.Context(), guid) },
 	}
 }
