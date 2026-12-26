@@ -527,7 +527,7 @@ func checkOne(path string, obj *object, wantDir bool, trust trustSet) error {
 		return fmt.Errorf("securedir: %s has the wrong type for a private directory entry", path)
 	}
 	if !wantDir && obj.links > 1 {
-		return fmt.Errorf("%w: %s has %d hard links", ErrUnsafeAccess, path, obj.links)
+		return fmt.Errorf("%w: %s: %s", ErrUnsafeAccess, path, SecondName)
 	}
 	if err := trust.checkObject(obj.desc); err != nil {
 		return &entryError{path: path, err: err}

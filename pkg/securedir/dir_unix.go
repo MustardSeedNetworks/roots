@@ -52,7 +52,7 @@ func checkEntry(path string, st *unix.Stat_t, trust trustSet) error {
 	// A second name means someone can reach the content from outside the
 	// directory, or has pointed a name inside at a file elsewhere.
 	if !isDir(st) && uint64(st.Nlink) > 1 {
-		return fmt.Errorf("%w: %s has %d hard links", ErrUnsafeAccess, path, uint64(st.Nlink))
+		return fmt.Errorf("%w: %s: %s", ErrUnsafeAccess, path, SecondName)
 	}
 	return nil
 }

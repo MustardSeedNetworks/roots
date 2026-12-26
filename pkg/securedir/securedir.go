@@ -54,6 +54,11 @@ var (
 	ErrUnsafeAccess = errors.New("securedir: access is not restricted to trusted principals")
 )
 
+// SecondName explains a refused file with more than one hard link. A backup made
+// with hard links gives every file one, in the original too.
+const SecondName = "this file has a second name, usually because a backup or copy was made with hard links. " +
+	"Remove that copy, or make a real one"
+
 // Options tunes what counts as trusted and what Verify checks.
 type Options struct {
 	// ExtraTrustedSIDs are additional principals, as SID strings such as
