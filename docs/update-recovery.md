@@ -10,7 +10,7 @@ undone, state included. Until then the product's log says
 sudo <product> update
 ```
 
-On Windows, run `<product> update` in an elevated PowerShell.
+On Windows, run `<product> update` in an elevated PowerShell or Command Prompt.
 
 If the service refuses to start and says that an update was cut off while it was
 replacing the data, that is the same case. Run the command, then start the
@@ -113,7 +113,39 @@ if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
 }
 ```
 
-If the web interface was open to the network, use `FIREWALL=1`.
+**Windows without PowerShell**, in an elevated Command Prompt. These are the same
+steps, but here you compare what each one prints, and stop yourself if it is not
+what is described. First find the package and the installed product:
+
+```bat
+dir /s /b /a-d "%ProgramData%\<product>-<version>-windows-*.msi" | findstr /l /i ".<product>-update-"
+reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall /s /d /e /f "<Product name in Settings > Apps>"
+```
+
+The first has to print one path, the `<package>` below. The second has to print
+one key, whose last part, with its braces, is the `<code>` below. If either
+prints none or more than one, stop. Then take the new release off, without
+leaving out `UPGRADINGPRODUCTCODE`:
+
+```bat
+start /wait "" msiexec /x <code> /qn /norestart UPGRADINGPRODUCTCODE=<code>
+echo %errorlevel%
+```
+
+Go on only if that prints 0 or 3010. Put the old release on:
+
+```bat
+start /wait "" msiexec /i "<package>" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0
+echo %errorlevel%
+```
+
+Again, go on only after 0 or 3010:
+
+```bat
+"%ProgramFiles%\<Product>\<product>.exe" update
+```
+
+For both ways: if the web interface was open to the network, use `FIREWALL=1`.
 
 The last command also gives the service back the environment you set on it,
 which putting a package on by hand drops. The update saved it, readable only by
