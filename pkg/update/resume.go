@@ -331,8 +331,8 @@ func (u *Updater) unfinished() bool {
 
 // unfinishedFolder is the folder an update or a rollback that was cut short is
 // finished from, or empty. An update that is on, and of which only the way back is
-// still to be kept, has none: the data does not wait for that. Only the verb's own folders count, never what the
-// service account can write.
+// still to be kept, has none: the data does not wait for that. Only the verb's own
+// folders count, never what the service account can write.
 func (u *Updater) unfinishedFolder() (string, error) {
 	if _, err := os.ReadDir(u.place); err != nil {
 		return "", err
