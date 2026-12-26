@@ -86,7 +86,7 @@ func (f requestsFixture) wantLogged(t *testing.T, event string) {
 func (f requestsFixture) blockRequest(t *testing.T) {
 	t.Helper()
 	path := filepath.Join(f.dir, update.RequestName)
-	if err := errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "in-the-way"), 0o700)); err != nil {
+	if err := errors.Join(os.RemoveAll(path), os.MkdirAll(filepath.Join(path, "in-the-way"), 0o700)); err != nil {
 		t.Error(err)
 	}
 }
@@ -221,6 +221,66 @@ func TestAskOutlivesItsCaller(t *testing.T) {
 	if err := f.Ask(ctx, update.Request{Action: update.ActionInstall}); err != nil || starter.calls != 2 {
 		t.Errorf("Ask() = %v after %d calls, want none after 2", err, starter.calls)
 	}
+	if f.Raise(ctx); starter.calls != 4 {
+		t.Errorf("%d calls after Raise, want 4", starter.calls)
+	}
+}
+
+// Without a saved request the updater would run for nothing, and the caller would
+// take the update to be under way.
+func TestStartNeedsASavedRequest(t *testing.T) {
+	f := newRequests(t)
+	if err := f.Start(t.Context()); err == nil || f.starter.started.Load() != 0 {
+		t.Errorf("Start() = %v, started %d times; want an error and none", err, f.starter.started.Load())
+	}
+	if err := f.Save(t.Context(), update.Request{Action: update.ActionInstall}); err != nil {
+		t.Fatal(err)
+	}
+	// A file watch takes it before the service gets to Start.
+	if _, taken, err := update.TakeRequest(f.dir); err != nil || !taken {
+		t.Fatalf("taken = %v (%v)", taken, err)
+	}
+	if err := f.Start(t.Context()); err != nil {
+		t.Errorf("Start() = %v on a request the updater has, want none", err)
+	}
+	if err := f.Start(t.Context()); err == nil {
+		t.Error("the same request was started twice")
+	}
+}
+
+func TestAskSaysThatTheFileFails(t *testing.T) {
+	f := newRequests(t)
+	f.blockRequest(t)
+	if err := f.Ask(t.Context(), update.Request{Action: update.ActionInstall}); !errors.Is(err, update.ErrRequestFile) {
+		t.Errorf("Ask() = %v, want ErrRequestFile", err)
+	}
+}
+
+// A run ends while an administrator asks. Whichever comes first, one install is left
+// waiting, and nothing is recorded as failed.
+func TestAskWhileRaising(t *testing.T) {
+	for range 20 {
+		f := newRequests(t)
+		f.saveWaiting(t, update.Request{Action: update.ActionInstall, By: "earlier"})
+		raised := make(chan struct{})
+		go func() {
+			defer close(raised)
+			f.Raise(context.WithoutCancel(t.Context()))
+		}()
+		if err := f.Ask(t.Context(), update.Request{Action: update.ActionInstall}); !errors.Is(err, update.ErrRequestWaiting) {
+			t.Errorf("Ask() = %v, want ErrRequestWaiting", err)
+		}
+		<-raised
+		if req, waiting, err := update.PendingRequest(f.dir); err != nil || !waiting || req.By != "earlier" {
+			t.Errorf("waiting %v: %+v (%v), want the earlier one", waiting, req, err)
+		}
+		if n := f.starter.started.Load(); n != 1 {
+			t.Errorf("started %d times, want once", n)
+		}
+		if _, attempted, err := update.LoadStatus(f.dir); err != nil || attempted {
+			t.Errorf("an attempt is recorded (%v)", err)
+		}
+	}
 }
 
 type contextStarter struct {
@@ -264,6 +324,34 @@ func TestDownHoldsNoRequestUp(t *testing.T) {
 	if !asked {
 		t.Error("the system was not asked")
 	}
+}
+
+// Windows can take half a minute to start the updater. The page does not wait for that.
+func TestAStartHoldsNoPageUp(t *testing.T) {
+	f := newRequests(t)
+	f.starter.start = func() error {
+		done := make(chan error, 1)
+		go func() {
+			err := f.DropExpiredRollback(context.WithoutCancel(t.Context()))
+			if down := f.Down(context.WithoutCancel(t.Context()), update.Status{}); down != nil {
+				err = errors.Join(err, down)
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the start holds the page up")
+		}
+		return nil
+	}
+	if err := f.Ask(t.Context(), update.Request{Action: update.ActionInstall}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantWaiting(t, true)
 }
 
 // Only one of many that ask at once is saved and started.

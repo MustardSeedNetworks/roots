@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/logsafe"
@@ -20,6 +21,10 @@ var (
 	// ErrRequestKept reports a request that the updater did not start on and that
 	// could not be withdrawn: its daily run may still take it.
 	ErrRequestKept = errors.New("the update request could not be withdrawn")
+	// ErrRequestFile reports a request file that could not be read or written.
+	ErrRequestFile = errors.New("the update request file could not be read or written")
+
+	errNothingSaved = errors.New("no update request was saved to start the updater on")
 )
 
 // Requests is a service's half of the update request: it asks for an update or a
@@ -32,15 +37,24 @@ type Requests struct {
 	log              *slog.Logger
 
 	// mu is held from the look for a waiting request until it is started or
-	// withdrawn.
+	// withdrawn. Windows can take over half a minute for that, so what a page waits
+	// for never waits for mu.
 	mu sync.Mutex
-	// failure is why the updater did not start on the last request, and failed when.
-	failure *StarterError
-	failed  time.Time
+	// saved is a request of save that start has not had yet. The file does not say
+	// that: a file watch can take the request as soon as it is there.
+	saved bool
+	// failed is the last request that the updater did not start on, nil after a new one.
+	failed atomic.Pointer[failedStart]
+}
+
+type failedStart struct {
+	down *StarterError
+	at   time.Time
 }
 
 // requestStarter is a [*Starter], or a stand-in for one in a product's tests. Its
-// errors are a [*StarterError].
+// errors are a [*StarterError], and it must end by itself, as Starter does: nothing
+// here limits its time.
 type requestStarter interface {
 	Check(ctx context.Context) error
 	Start(ctx context.Context) error
@@ -65,18 +79,19 @@ func (r *Requests) Ask(ctx context.Context, req Request) error {
 
 // Save is the first half of [Requests.Ask], for a service that starts the updater
 // only later. It returns [ErrRequestWaiting], or a [*StarterError] if the updater
-// would not take the request; nothing is saved then. Any other error is that of a
-// file.
+// would not take the request; nothing is saved then. A file that fails is
+// [ErrRequestFile].
 func (r *Requests) Save(ctx context.Context, req Request) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.save(ctx, req)
 }
 
-// Start is the second half of [Requests.Ask]: it has the updater take the saved
-// request. If that fails the request is withdrawn and the cause returned, a
-// [*StarterError]. A request that could not be withdrawn is [ErrRequestKept]. If the
-// updater has it after all, the update is under way and Start returns nil.
+// Start is the second half of [Requests.Ask], and follows a Save that succeeded:
+// it has the updater take the saved request. If that fails the request is
+// withdrawn and the cause returned, a [*StarterError]. A request that could not be
+// withdrawn is [ErrRequestKept]. If the updater has it after all, the update is
+// under way and Start returns nil.
 func (r *Requests) Start(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -86,33 +101,41 @@ func (r *Requests) Start(ctx context.Context) error {
 func (r *Requests) save(ctx context.Context, req Request) error {
 	switch _, waiting, err := PendingRequest(r.dataDir); {
 	case err != nil:
-		return err
+		return fmt.Errorf("%w: %w", ErrRequestFile, err)
 	case waiting:
 		return ErrRequestWaiting
 	}
-	r.failure = nil
+	r.failed.Store(nil)
 	// A browser that goes away must not make the answer look like a good one.
 	if err := r.starter.Check(context.WithoutCancel(ctx)); err != nil {
 		r.logFailure(ctx, req, err)
 		return err
 	}
 	req.Trigger, req.RequestedAt = TriggerRequest, time.Now().UTC()
-	return SaveRequest(r.dataDir, req)
+	if err := SaveRequest(r.dataDir, req); err != nil {
+		return fmt.Errorf("%w: %w", ErrRequestFile, err)
+	}
+	r.saved = true
+	return nil
 }
 
 func (r *Requests) start(ctx context.Context) error {
+	if !r.saved {
+		return errNothingSaved
+	}
+	r.saved = false
 	// Nor must it stop the start halfway.
 	cause := r.starter.Start(context.WithoutCancel(ctx))
 	if cause == nil {
 		return nil
 	}
-	failed := time.Now()
+	at := time.Now()
 	withdrawn, err := r.withdraw(ctx, cause)
 	if err != nil || !withdrawn {
 		return err
 	}
 	if down, ok := errors.AsType[*StarterError](cause); ok {
-		r.failure, r.failed = down, failed
+		r.failed.Store(&failedStart{down: down, at: at})
 	}
 	return cause
 }
@@ -147,6 +170,8 @@ func (r *Requests) logFailure(ctx context.Context, req Request, err error) {
 func (r *Requests) Raise(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.saved = false
+	ctx = context.WithoutCancel(ctx)
 	req, raised, err := RaiseRequest(r.dataDir, r.running)
 	switch {
 	case errors.Is(err, ErrRollbackRefused):
@@ -192,23 +217,24 @@ func (r *Requests) recordFailure(ctx context.Context, cause error, withdrawn boo
 // Down is why the updater would not take a request now, or did not start on the
 // last one; nil if it is ready. last is the last attempt ([LoadStatus]): one made
 // since such a failure ends it. The system can take seconds to answer, and holds no
-// request up meanwhile.
+// request up meanwhile, nor does a request hold this up.
 func (r *Requests) Down(ctx context.Context, last Status) *StarterError {
 	if down, ok := errors.AsType[*StarterError](r.starter.Check(ctx)); ok {
 		return down
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if last.At.After(r.failed) {
-		return nil
+	if failed := r.failed.Load(); failed != nil && !last.At.After(failed.at) {
+		return failed.down
 	}
-	return r.failure
+	return nil
 }
 
 // DropExpiredRollback is [DropExpiredRollback] for a service that reports on
-// updates. That one was dropped is logged and no error.
+// updates. That one was dropped is logged and no error. While a request is being
+// started it does nothing: that one has not expired, and the next report looks again.
 func (r *Requests) DropExpiredRollback(ctx context.Context) error {
-	r.mu.Lock()
+	if !r.mu.TryLock() {
+		return nil
+	}
 	defer r.mu.Unlock()
 	err := DropExpiredRollback(r.dataDir, r.running)
 	if errors.Is(err, ErrRollbackRefused) {
