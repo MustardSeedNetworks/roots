@@ -241,6 +241,10 @@ func TestReplacedDataIsSetAsideOnce(t *testing.T) {
 		if !slices.Contains(f.method.calls, "apply v0.29.0") {
 			want = "from an earlier update"
 		}
+		// Once an installation has begun, the copy from before it takes the older one's place.
+		if _, before := f.dataBefore(); before != "" && !slices.Contains(f.method.calls, "apply v0.29.0") {
+			want = ""
+		}
 		if got := f.keptData("widget.db"); got != want {
 			t.Errorf("cut after step %d: %q was set aside, want %q; calls %v", steps, got, want, f.method.calls)
 		}

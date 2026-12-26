@@ -56,11 +56,7 @@ func (u *Updater) replacedDir() string {
 func (u *Updater) setAside(dir string, want aboutReplaced, copies map[string]string) (string, error) {
 	kept, next := u.replacedDir(), u.replacedDir()+".new"
 	// Only what this very attempt left there is gone on with.
-	ours := func(place string) bool {
-		var about aboutReplaced
-		return readPrivate(place, aboutName, u.DataDirTrust, &about) == nil &&
-			about.Release == want.Release && about.At.Equal(want.At)
-	}
+	ours := func(place string) bool { return u.isAbout(place, want) }
 	if err := u.failing(next); err != nil {
 		return "", err
 	}
@@ -88,7 +84,7 @@ func (u *Updater) setAside(dir string, want aboutReplaced, copies map[string]str
 		}
 		u.step()
 	}
-	if err := errors.Join(syncDirs(next, u.place), os.RemoveAll(kept)); err != nil {
+	if err := errors.Join(syncDirs(next, dir, u.place), os.RemoveAll(kept)); err != nil {
 		return "", err
 	}
 	u.step()
@@ -97,6 +93,13 @@ func (u *Updater) setAside(dir string, want aboutReplaced, copies map[string]str
 	}
 	u.step()
 	return kept, nil
+}
+
+// isAbout reports that what is set aside in place is what want says.
+func (u *Updater) isAbout(place string, want aboutReplaced) bool {
+	var about aboutReplaced
+	return readPrivate(place, aboutName, u.DataDirTrust, &about) == nil &&
+		about.Release == want.Release && about.At.Equal(want.At)
 }
 
 // copiesIn has the copies of replaced data that are in dir, and their names once set aside.
@@ -171,8 +174,7 @@ func (u *Updater) keepBefore(
 	if exists(filepath.Join(work, stateName)) {
 		copies[stateName] = beforeName
 	}
-	about := aboutReplaced{At: writtenAt(filepath.Join(work, installingName)), Release: a.To}
-	path, err := u.setAside(work, about, copies)
+	path, err := u.setAside(work, aboutBefore(work, a), copies)
 	switch {
 	case err != nil:
 		log.ErrorContext(ctx, "the copy of the data from before the update could not be moved",
@@ -185,6 +187,17 @@ func (u *Updater) keepBefore(
 	}
 	return fmt.Sprintf(" (the data stay as they are, and %s may have changed them last; the copy from before the update is kept in %s)",
 		release, u.beforeIn(work)), err == nil
+}
+
+func aboutBefore(work string, a attempt) aboutReplaced {
+	return aboutReplaced{At: writtenAt(filepath.Join(work, installingName)), Release: a.To}
+}
+
+// movedBefore reports that a run which was cut short has moved the copy of the data from
+// before the update in work.
+func (u *Updater) movedBefore(work string, a attempt) bool {
+	place := filepath.Dir(u.beforeIn(work))
+	return place != work && u.isAbout(place, aboutBefore(work, a))
 }
 
 // beforeIn is where the copy of the data from before the update in work is. A run that
