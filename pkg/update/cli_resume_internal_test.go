@@ -47,6 +47,7 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{err: errors.New("no network")},
 			Method: plainInstall{fail: fail}, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: running,
 			Health: c.DaemonHealth, HealthTimeout: 20 * time.Millisecond,
+			askInstalled: func() (string, error) { return running, nil },
 		}, nil
 	}
 	u, err := lookAt(c.Product, dataDir, "", c.DataDirTrust)

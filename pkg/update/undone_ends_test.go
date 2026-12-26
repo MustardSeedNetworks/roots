@@ -108,6 +108,60 @@ func TestTheSecondCutInARowHolds(t *testing.T) {
 	}
 }
 
+// Windows undoes an installation that was cut off instead of installing the new release,
+// and the release from before that works with the data meanwhile. That is not the new
+// release's fault, unless it goes on.
+func TestAnEarlierInstallationInTheWayHoldsOnlyTheSecondTime(t *testing.T) {
+	f := beforeUpdate(t)
+	fails := func() string {
+		t.Helper()
+		f.method.applyErr = fmt.Errorf("%w: exit status 1603", update.ErrEarlierUndone)
+		_, err := f.updater.Run(t.Context())
+		if !errors.Is(err, update.ErrRolledBack) || f.unfinished() {
+			t.Fatalf("Run = %v, unfinished = %v; want it undone", err, f.unfinished())
+		}
+		for name, want := range map[string]string{"installed": "v0.28.0", "widget.db": "results"} {
+			if got, err := os.ReadFile(filepath.Join(f.dataDir, name)); err != nil || string(got) != want {
+				t.Errorf("%s has %q (%v), want %q from before the update", name, got, err, want)
+			}
+		}
+		st := update.StatusFor(time.Now(), "0.28.0", "", err)
+		if st.Outcome != update.OutcomeRolledBack || st.Cause != update.CauseCutShort || !strings.Contains(st.Error, "undid an earlier installation") {
+			t.Errorf("status %+v", st)
+		}
+		return st.Error
+	}
+	const again = "the next update tries it again"
+	if said := fails(); !strings.Contains(said, again) {
+		t.Errorf("the first time it says %q", said)
+	}
+	wantUndone(t, f, "0.28.0", "")
+
+	if said := fails(); strings.Contains(said, again) {
+		t.Errorf("the second time it says %q", said)
+	}
+	wantUndone(t, f, "0.28.0", "0.29.0")
+	f.method.applyErr = nil
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Errorf("the run after two = %v, want ErrHeld", err)
+	}
+	install(t, f, "0.29.0")
+	f.assertNothingOnRecord(t)
+}
+
+func TestTheNextUpdateInstallsWhatAnEarlierInstallationWasInTheWayOf(t *testing.T) {
+	f := beforeUpdate(t)
+	f.method.applyErr = update.ErrEarlierUndone
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+		t.Fatalf("Run = %v", err)
+	}
+	f.method.applyErr = nil
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("the next Run = %q, %v; want 0.29.0", got, err)
+	}
+	f.assertNothingOnRecord(t)
+}
+
 // Trying a held release again on request changes nothing about why it is held, even
 // if that is cut off twice.
 func TestCutsOfAHeldReleaseKeepItsReason(t *testing.T) {
@@ -341,4 +395,131 @@ func TestARollbackFindsNoOldRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.assertNothingOnRecord(t)
+}
+
+// cutWithoutService is an update to 0.29.0 that is cut off before that is on, and after
+// which 0.28.0 is still there and does not come up until its package has gone on again.
+func cutWithoutService(t *testing.T, f *fixture) {
+	t.Helper()
+	cutBefore(t, f, beforeItIsOn["once the data is copied"])
+	f.healthy = func(string) bool { return slices.Contains(f.method.calls, "reapply v0.28.0") }
+	f.method.calls = nil
+}
+
+func TestACutBeforeTheReleaseIsOnHoldsOnlyTheSecondTime(t *testing.T) {
+	f := beforeUpdate(t)
+	cutWithoutService(t, f)
+	settle(t, f)
+	if got := f.read(t, "installed") + " " + f.read(t, "widget.db"); got != "v0.28.0 results" {
+		t.Errorf("there is %q", got)
+	}
+	wantUndone(t, f, "0.28.0", "")
+
+	cutWithoutService(t, f) // it is tried again
+	settle(t, f)
+	if got := wantUndone(t, f, "0.28.0", "0.29.0"); got.Cause != update.CauseCutShort || !strings.Contains(got.Reason, "twice in a row") {
+		t.Errorf("shown %+v", got)
+	}
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) {
+		t.Errorf("the run after two cuts = %v, want ErrHeld", err)
+	}
+	install(t, f, "0.29.0")
+	f.assertNothingOnRecord(t)
+}
+
+func TestTheNextRunInstallsAfterACutBeforeTheReleaseIsOn(t *testing.T) {
+	f := beforeUpdate(t)
+	cutWithoutService(t, f)
+	settle(t, f)
+	f.healthy = func(string) bool { return true }
+	if got, err := f.updater.Run(t.Context()); err != nil || got != "0.29.0" {
+		t.Fatalf("the next Run = %q, %v; want 0.29.0", got, err)
+	}
+	f.assertNothingOnRecord(t)
+}
+
+// Where the release may have been on, or that cannot be told, one failure holds it.
+func TestACutHoldsAReleaseThatMayHaveBeenOn(t *testing.T) {
+	for name, prepare := range map[string]func(*testing.T, *fixture){
+		"it is installed and does not come up": func(t *testing.T, f *fixture) {
+			cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "apply v0.29.0") })
+			f.updater.Running = "0.29.0"
+			f.healthy = func(version string) bool { return version != "0.29.0" }
+		},
+		"it had begun to serve": func(t *testing.T, f *fixture) {
+			cutWithoutService(t, f)
+			writeFile(t, filepath.Join(f.workFolder(t), "served.json"), "{}")
+		},
+		"the installed program does not answer": func(t *testing.T, f *fixture) {
+			cutWithoutService(t, f)
+			update.SetInstalled(f.updater, func() (string, error) { return "", errors.New("it does not run") })
+		},
+		"another program is installed than the one that runs": func(t *testing.T, f *fixture) {
+			cutWithoutService(t, f)
+			update.SetInstalled(f.updater, func() (string, error) { return "0.29.0", nil })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := beforeUpdate(t)
+			prepare(t, f)
+			_, err := f.updater.Run(t.Context())
+			if st := update.StatusFor(time.Now(), "0.28.0", "", err); st.Outcome != update.OutcomeRolledBack || st.Cause != update.CauseFailed {
+				t.Errorf("status %+v", st)
+			}
+			f.updater.Running = "0.28.0"
+			if got := wantHeld(t, f, true); got.Cause != update.CauseFailed {
+				t.Errorf("held for %q", got.Cause)
+			}
+		})
+	}
+}
+
+// The release was on and failed, and the undoing is cut off too, with the data and 0.28.0
+// back already. That 0.28.0 is there again does not make the failure a cut, even if a full
+// disk kept the failure from being recorded.
+func TestAnUndoingThatIsCutOffKeepsTheFailure(t *testing.T) {
+	for name, recorded := range map[string]bool{"on record": true, "not on record": false} {
+		t.Run(name, func(t *testing.T) {
+			f := failingUpdate(t)
+			cutWhen(t, f, func() bool { return slices.Contains(f.method.calls, "reapply v0.28.0") })
+			if !recorded {
+				if err := os.Remove(filepath.Join(rollbackDir(f), "undone.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.method.calls = nil
+			f.healthy = func(string) bool { return slices.Contains(f.method.calls, "reapply v0.28.0") }
+			_, err := f.updater.Run(t.Context())
+			if st := update.StatusFor(time.Now(), "0.28.0", "", err); st.Outcome != update.OutcomeRolledBack || st.Cause != update.CauseFailed {
+				t.Errorf("status %+v", st)
+			}
+			if got := wantHeld(t, f, true); got.Cause != update.CauseFailed {
+				t.Errorf("held for %q", got.Cause)
+			}
+		})
+	}
+}
+
+// The release from before is back and does not come up: that is no success, and it stays
+// unfinished. It does not hold a release that was never on.
+func TestACutUpdateIsNotUndoneUntilTheOldReleaseComesUp(t *testing.T) {
+	f := beforeUpdate(t)
+	cutWithoutService(t, f)
+	f.healthy = func(string) bool { return false }
+	for run := range 2 {
+		got, err := f.updater.Run(t.Context())
+		st := update.StatusFor(time.Now(), "0.28.0", got, err)
+		if st.Outcome != update.OutcomeFailed || !strings.Contains(st.Error, "0.28.0") || !f.unfinished() {
+			t.Errorf("run %d: status %+v, unfinished = %v", run, st, f.unfinished())
+		}
+		if run == 0 && (st.Cause != update.CauseCutShort || !strings.Contains(st.Error, "could not be confirmed to run")) {
+			t.Errorf("status %+v", st)
+		}
+		if _, held := f.onRecord(t); held {
+			t.Errorf("run %d: 0.29.0 is held", run)
+		}
+	}
+	f.healthy = func(string) bool { return true }
+	settle(t, f)
+	wantUndone(t, f, "0.28.0", "")
 }

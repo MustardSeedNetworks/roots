@@ -167,11 +167,19 @@ func (u *Updater) dropUnusable(ctx context.Context, name string, err error) {
 		"record", name, "error", err)
 }
 
+// notItsFault reports an update that ended before its release was on.
+func notItsFault(cause error) bool {
+	return errors.Is(cause, errEarlierUndone) || errors.Is(cause, errUpdateCutShort) && causeOf(cause) == CauseCutShort
+}
+
 // holdUndone records that the update to version failed with cause. It comes before
 // the update is undone, so that a power cut meanwhile does not lose the cause: the
 // run that then finishes the undoing no longer knows it. That the update began is
 // of no use from then on.
 func (u *Updater) holdUndone(ctx context.Context, version string, cause error) error {
+	if notItsFault(cause) {
+		return nil // the record that it began stays, so begin holds it if this happens again
+	}
 	defer u.forget(ctx, begunFile)
 	if before, found := u.undone(); found && before.Version == version && errors.Is(cause, errUpdateCutShort) {
 		return nil

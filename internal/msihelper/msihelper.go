@@ -3,11 +3,12 @@
 // Package msihelper is the small program inside a product's Windows installer
 // package that does what the package cannot say in tables. It runs as SYSTEM.
 //
-// The package starts it for one step at a time and passes the name of the step,
-// nothing else: what the product is called and where its things are was fixed
-// when the program was built. After an install that was cut off, Windows runs the
-// steps again from the beginning, and those that clean up more than once. So
-// every step can be repeated, and can find the work of an earlier try half done.
+// The package starts it for one step at a time and passes the name of the step, and to
+// two of them the product codes that Windows found. It passes nothing else: what the
+// product is called and where its things are was fixed when the program was built.
+// After an install that was cut off, Windows runs the steps again from the beginning,
+// and those that clean up more than once. So every step can be repeated, and can find
+// the work of an earlier try half done.
 package msihelper
 
 import (
@@ -28,6 +29,8 @@ import (
 type Product struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// UpgradeCode is what all versions of the package have in common, without braces.
+	UpgradeCode string `json:"upgradeCode"`
 	// Service is the name of the Windows service, and of its event log source.
 	Service string `json:"service"`
 	// Program is the file name of the product's program.
@@ -43,6 +46,8 @@ type Product struct {
 
 // plainName fits into a path or a registry key without changing where it leads.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9 ._+-]*[A-Za-z0-9])?$`)
+
+var guid = regexp.MustCompile(`^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$`)
 
 // Decode reads a product from the base64 of its JSON, the form in which it goes
 // through the linker's -X flag.
@@ -66,6 +71,10 @@ func Decode(encoded string) (Product, error) {
 		if !plainName.MatchString(value) {
 			return p, fmt.Errorf("the product this was built for: its %s %q is not a plain name", field, value)
 		}
+	}
+	if !guid.MatchString(p.UpgradeCode) {
+		return p, fmt.Errorf("the product this was built for: its upgrade code %q is not a GUID without braces. "+
+			"The windows-msi action of MustardSeedNetworks/.github passes it on from 3.0.0", p.UpgradeCode)
 	}
 	return p, nil
 }
@@ -106,6 +115,12 @@ var steps = map[string]step{
 	"WaitForFiles": inSetup(waitForFiles),
 	"PurgeUpdater": inSetup(purgeUpdater),
 	"PurgeData":    inSetup(purgeData),
+}
+
+// stepsWithFound also take the product codes of the versions that Windows found.
+var stepsWithFound = map[string]func(p Product, s system, found string) error{
+	"CheckVersions": checkVersions,
+	"CheckUndone":   checkUndone,
 }
 
 func onService(do func(h host, out io.Writer) error) step {
@@ -157,6 +172,11 @@ func Main(encoded string, args []string, out io.Writer) int {
 }
 
 func run(p Product, args []string, out io.Writer) error {
+	if len(args) == 2 {
+		if do, ok := stepsWithFound[args[0]]; ok {
+			return do(p, systemOf(p), args[1])
+		}
+	}
 	if len(args) != 1 {
 		return errors.New("this program belongs to the installer, which names one step")
 	}

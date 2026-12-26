@@ -12,6 +12,13 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+func TestNoVersionIsInstalled(t *testing.T) {
+	versions, err := systemOf(widget).versions(widget.UpgradeCode)
+	if err != nil || len(versions) != 0 {
+		t.Errorf("versions = %q, %v", versions, err)
+	}
+}
+
 // The tasks as Windows' own scheduler has them.
 func TestTheScheduledTasks(t *testing.T) {
 	name, _ := serviceTest(t, "runs", startAuto)

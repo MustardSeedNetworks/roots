@@ -22,6 +22,12 @@ func TestMain(m *testing.M) {
 	if err == nil && strings.Contains(filepath.Base(exe), "widget.exe") {
 		os.Exit(widget(exe, os.Args[1:]))
 	}
+	// The installed program is this one where a test names none. Any other program would answer,
+	// and this one would run all tests, each of which could ask again.
+	if strings.Join(os.Args[1:], " ") == "version --json" {
+		fmt.Fprintln(os.Stderr, "this is a test, which has no version")
+		os.Exit(1)
+	}
 	// Thousands of small writes, and what they are for shows only after a power cut:
 	// scripts/test-update-kill.sh. The tests on small disks need them.
 	if os.Getenv("UPDATE_TEST_FLUSH") == "" {
@@ -125,6 +131,29 @@ func TestPutBack(t *testing.T) {
 			}
 			if !exists(exe + ".old") {
 				t.Error("the recorded program is gone; another cut would find none")
+			}
+		})
+	}
+}
+
+func TestTheInstalledProgramSaysWhetherTheReleaseWasOn(t *testing.T) {
+	a := attempt{From: "1.2.0", To: "1.3.0"}
+	for name, tt := range map[string]struct {
+		installed []byte
+		running   string
+		want      bool
+	}{
+		"the one from before":            {program(t, "v1.2.0"), "v1.2.0", true},
+		"the new one":                    {program(t, "1.3.0"), "1.2.0", false},
+		"one that does not run":          {[]byte{}, "1.2.0", false},
+		"none":                           {nil, "1.2.0", false},
+		"another than this run, the new": {program(t, "1.2.0"), "v1.3.0", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, exe, _ := cutProgram(t, tt.installed)
+			u := &Updater{Method: windowsMethod{exe: exe}, DataDir: c.DataDir, Running: tt.running}
+			if got := u.neverOn(t.Context(), c.Log, t.TempDir(), a); got != tt.want {
+				t.Errorf("neverOn = %v, want %v", got, tt.want)
 			}
 		})
 	}
