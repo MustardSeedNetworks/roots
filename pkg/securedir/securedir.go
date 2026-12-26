@@ -329,6 +329,23 @@ func CreateFile(path string, serviceDirs []string) (*os.File, error) {
 	return createFile(path, serviceDirs)
 }
 
+// CreateNextFile is [CreateFile] for a name the product makes up itself, such as
+// one with the time in it: the file is stem+ext, or the first of stem-2+ext,
+// stem-3+ext and so on that nothing has. It returns the path it created.
+func CreateNextFile(stem, ext string, serviceDirs []string) (*os.File, string, error) {
+	path := stem + ext
+	for number := 2; ; number++ {
+		file, err := CreateFile(path, serviceDirs)
+		if err == nil {
+			return file, path, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, "", err
+		}
+		path = fmt.Sprintf("%s-%d%s", stem, number, ext)
+	}
+}
+
 // ReplaceFile is [CreateFile] for a file that may already exist: write fills a
 // new file beside path, which takes path's name once it is complete. Nothing
 // of the old file survives, its access control included, and if write or
