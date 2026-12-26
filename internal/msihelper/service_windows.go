@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"time"
@@ -111,13 +112,20 @@ func (h windowsHost) service() (*serviceState, error) {
 		return nil, err
 	}
 	state := serviceState{Settings: settings{}, Start: startType(config.StartType)}
+	held, err := servicestop.Held(h.svc)
+	if err != nil {
+		return nil, fmt.Errorf("read whether an upgrade has disabled it: %w", err)
+	}
+	if held != nil {
+		state.Start = startType(held.Type)
+	}
 	status, statusErr := h.svc.Query()
 	updating, updatingErr := isUpdating(config.BinaryPathName)
 	leftStopped, err := keptsettings.LeftStopped(h.name)
 	if err != nil {
 		return nil, fmt.Errorf("read whether an upgrade left it stopped: %w", err)
 	}
-	state.Running = shouldRun(statusErr == nil && updatingErr == nil, status.State == svc.Stopped, updating,
+	state.Running = shouldRun(statusErr == nil && updatingErr == nil, status.State == svc.Stopped, updating || held != nil,
 		leftStopped, status.Win32ExitCode, state.Start)
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+h.name, registry.QUERY_VALUE)
 	if err != nil {
@@ -139,6 +147,9 @@ func (h windowsHost) service() (*serviceState, error) {
 			}
 		}
 		state.Settings[name] = value{Kind: kind, Data: data[:size]}
+	}
+	if held != nil && held.Delayed {
+		state.Settings[delayedStart] = value{Kind: registry.DWORD, Data: []byte{1, 0, 0, 0}} // disabling it can drop that
 	}
 	if state.Settings[delayedStart].number() == 0 {
 		delete(state.Settings, delayedStart) // Windows writes a 0 where there was none
@@ -310,7 +321,10 @@ func (h windowsHost) setStart(s startType) error {
 	if err != nil {
 		return err
 	}
-	return keptsettings.FlushService(h.name)
+	if err = keptsettings.FlushService(h.name); err != nil {
+		return err
+	}
+	return keptsettings.DropHeldOff(h.name)
 }
 
 // start returns when the service runs: one that Windows has started can still refuse.
@@ -329,12 +343,36 @@ func (h windowsHost) start() error {
 // stop lets a service that is starting finish that first: it takes no request until
 // then, and could be in the middle of work on its data.
 func (h windowsHost) stop() error {
+	return h.stopWith(func() error { return servicestop.ForGood(context.Background(), h.svc, stopTimeout) })
+}
+
+func (h windowsHost) stopForUpgrade(out io.Writer) error {
+	return h.stopWith(func() error {
+		return servicestop.ForUpgrade(context.Background(), h.svc, servicestop.Upgrade{
+			Timeout: stopTimeout,
+			Disable: func() (bool, error) { return servicestop.Disable(h.svc) },
+			Say:     func(line string) { _, _ = fmt.Fprintln(out, line) },
+		})
+	})
+}
+
+func (h windowsHost) heldOff() (bool, error) {
+	if h.svc == nil {
+		return false, nil
+	}
+	held, err := servicestop.Held(h.svc)
+	return held != nil, err
+}
+
+func (h windowsHost) dropHeldOff() error { return keptsettings.DropHeldOff(h.name) }
+
+func (h windowsHost) stopWith(ask func() error) error {
 	if h.svc == nil {
 		return nil
 	}
 	err := h.wait(startTimeout, func(now svc.State) (bool, error) { return now != svc.StartPending, nil })
 	if err == nil {
-		err = h.askToStop()
+		err = ask()
 	}
 	if err == nil {
 		return nil
@@ -343,10 +381,6 @@ func (h windowsHost) stop() error {
 		return errors.Join(err, endErr)
 	}
 	return nil
-}
-
-func (h windowsHost) askToStop() error {
-	return servicestop.ForGood(context.Background(), h.svc, stopTimeout)
 }
 
 func (h windowsHost) waitStopped() error {
@@ -372,7 +406,7 @@ func (h windowsHost) wait(timeout time.Duration, done func(now svc.State) (bool,
 // end ends the service's process. Windows would start the service again by its
 // recovery actions, but not one that is disabled.
 func (h windowsHost) end() error {
-	if err := h.setStart(startDisabled); err != nil {
+	if _, err := servicestop.Disable(h.svc); err != nil {
 		return err
 	}
 	status, err := h.svc.Query()

@@ -198,6 +198,69 @@ func TestForGood(t *testing.T) {
 	})
 }
 
+// A restart that comes soon is waited for. Before a later one the service is disabled.
+func TestForUpgrade(t *testing.T) {
+	t.Parallel()
+	errRefused := errors.New("refused")
+	for name, tc := range map[string]struct {
+		after    [][]svc.Status
+		delay    time.Duration
+		from, to time.Duration
+		refused  error
+		disabled int
+		said     string
+	}{
+		"no restart planned": {after: [][]svc.Status{{stopped}}, delay: time.Minute, to: time.Second},
+		"soon":               {after: [][]svc.Status{{refusing}}, delay: 10 * time.Second, from: 10 * time.Second, to: 11 * time.Second, said: "Waiting 10 seconds"},
+		"soon, and it stops": {after: [][]svc.Status{{refusing, refusing, running(2)}, {stopped}}, delay: 5 * time.Second, from: 5 * time.Second, to: 6 * time.Second, said: "Waiting 5 seconds"},
+		"late":               {after: [][]svc.Status{{refusing}}, delay: time.Minute, to: time.Second, disabled: 1, said: "in 60 seconds, so it is disabled"},
+		"late, but it ran":   {after: [][]svc.Status{{refusing, running(2)}, {stopped}}, delay: time.Minute, to: time.Second, disabled: 1, said: "disabled"},
+		"cannot be disabled": {after: [][]svc.Status{{refusing}}, delay: time.Minute, to: time.Second, refused: errRefused, disabled: 1},
+		"fails time and again": {
+			after: [][]svc.Status{{refusing, running(2), refusing, running(3), refusing}}, delay: 10 * time.Second,
+			to: 16 * time.Second, disabled: 1, said: "disabled",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var (
+					began    = time.Now()
+					disabled int
+					said     []string
+					service  Service = &scripted{t: t, after: tc.after}
+				)
+				if name == "fails time and again" {
+					// Each failure plans another restart 10 seconds later.
+					looked := uint32(0)
+					service = looking(func() svc.Status {
+						if looked++; looked%20 == 0 && disabled == 0 {
+							return svc.Status{State: svc.StartPending, ProcessId: looked}
+						}
+						return refusing
+					})
+				}
+				err := stopper{
+					service: service,
+					started: func(uint32) (time.Time, error) { return time.Now(), nil },
+					upgrade: &Upgrade{
+						Disable: func() (bool, error) { disabled++; return true, tc.refused },
+						Say:     func(line string) { said = append(said, line) },
+					},
+				}.stop(t.Context(), 30*time.Second, tc.delay)
+				if took := time.Since(began); !errors.Is(err, tc.refused) || took < tc.from || took > tc.to {
+					t.Errorf("%v after %s, want %v within %s to %s", err, took, tc.refused, tc.from, tc.to)
+				}
+				if disabled != tc.disabled {
+					t.Errorf("disabled %d times, want %d", disabled, tc.disabled)
+				}
+				if all := strings.Join(said, "\n"); !strings.Contains(all, tc.said) || tc.said == "" && all != "" {
+					t.Errorf("said %q, want %q", all, tc.said)
+				}
+			})
+		})
+	}
+}
+
 // looking is a service that takes no stop.
 type looking func() svc.Status
 

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 )
 
 // modeEnv is in the environment of the services that these tests register, which run
@@ -293,12 +294,118 @@ func TestAServiceThatDoesNotStopIsEndedForGood(t *testing.T) {
 		}
 		return err
 	})
-	if now := stateOf(t, name); now.Start != startDisabled {
+	if now := stateOf(t, name); !same(before, now) || !isDisabled(t, name) {
 		t.Errorf("after keep: %+v", now)
 	}
 	runStep(t, name, undo)
 	if after := stateOf(t, name); !same(before, after) {
 		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+}
+
+func isDisabled(t *testing.T, name string) (disabled bool) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) error {
+		config, err := h.svc.Config()
+		disabled = config.StartType == mgr.StartDisabled
+		return err
+	})
+	return disabled
+}
+
+// Windows starts a failed service again after its delay. Ten seconds are waited for, and
+// for longer ones the service is disabled until it is made again.
+func TestAnUpgradeWhileWindowsPlansARestart(t *testing.T) {
+	for title, test := range map[string]struct {
+		delay time.Duration
+		start startType
+		waits bool
+		again func(t *testing.T, name string) // what comes after keep
+	}{
+		"soon":           {10 * time.Second, startAuto, true, finishUpgrade},
+		"late":           {10 * time.Minute, startAuto, false, finishUpgrade},
+		"late, manual":   {10 * time.Minute, 3, false, finishUpgrade},
+		"late, undone":   {10 * time.Minute, 3, false, func(t *testing.T, name string) { runStep(t, name, undo) }},
+		"late, cut off":  {10 * time.Minute, 3, false, func(t *testing.T, name string) { runStep(t, name, keep); finishUpgrade(t, name) }},
+		"late, disabled": {10 * time.Minute, startDisabled, false, finishUpgrade},
+	} {
+		t.Run(title, func(t *testing.T) {
+			name, _ := serviceTest(t, "runs", startAuto)
+			onHost(t, name, func(h windowsHost) error {
+				return h.svc.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: test.delay}}, 77)
+			})
+			onHost(t, name, func(h windowsHost) error { return h.setStart(test.start) })
+			before := stateOf(t, name)
+			crash(t, name)
+			began := time.Now()
+			runStep(t, name, keep)
+			if took := time.Since(began); test.waits != (took > 9*time.Second) || took > 15*time.Second {
+				t.Errorf("keep took %s", took)
+			}
+			if got, want := isDisabled(t, name), !test.waits; got != want {
+				t.Errorf("disabled: %t, want %t", got, want)
+			}
+			if now := stateOf(t, name); now.Start != test.start {
+				t.Errorf("after keep its start type counts as %d, want %d", now.Start, test.start)
+			}
+			test.again(t, name)
+			if after := stateOf(t, name); !same(before, after) {
+				t.Errorf("before %+v\nafter %+v", before, after)
+			}
+			if held, err := keptsettings.HeldOff(name); held != nil || err != nil {
+				t.Errorf("the record of the disabling stayed: %+v, %v", held, err)
+			}
+		})
+	}
+}
+
+// crash ends the service's process, and Windows plans a restart after that.
+func crash(t *testing.T, name string) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) error {
+		status, err := h.svc.Query()
+		if err != nil {
+			return err
+		}
+		process, err := os.FindProcess(int(status.ProcessId))
+		if err != nil {
+			return err
+		}
+		return errors.Join(process.Kill(), process.Release(), h.waitStopped())
+	})
+}
+
+// finishUpgrade is the rest of a good one.
+func finishUpgrade(t *testing.T, name string) {
+	t.Helper()
+	remove(t, name)
+	register(t, name, startAuto)
+	runStep(t, name, write)
+	onHost(t, name, windowsHost.start)
+	runStep(t, name, settle)
+	runStep(t, name, forget)
+	noNotes(t, name)
+}
+
+// Somebody who sets the start type after a cut decides it, also when they disable the
+// service later.
+func TestTheRecordOfADisablingGoesWithTheNextChange(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startAuto)
+	onHost(t, name, func(h windowsHost) error {
+		_, err := servicestop.Disable(h.svc)
+		return err
+	})
+	if now := stateOf(t, name); now.Start != startAuto {
+		t.Errorf("disabled by an upgrade: %+v", now)
+	}
+	for _, start := range []uint32{mgr.StartManual, mgr.StartDisabled} {
+		onHost(t, name, func(h windowsHost) error {
+			return windows.ChangeServiceConfig(h.svc.Handle, windows.SERVICE_NO_CHANGE, start, windows.SERVICE_NO_CHANGE,
+				nil, nil, nil, nil, nil, nil, nil)
+		})
+		if now := stateOf(t, name); now.Start != startType(start) {
+			t.Errorf("set to %d by somebody: %+v", start, now)
+		}
 	}
 }
 

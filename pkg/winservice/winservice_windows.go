@@ -140,13 +140,21 @@ func (s Service) Status() (State, error) {
 // local time of that, for the command that shows the service's status. It is
 // empty while the service is not stopped, after a stop that was asked for, and
 // when the service ended without a word, as in a crash. Advice for the reason is in
-// lines below it.
+// lines below it. Of a service that an upgrade has disabled it says that.
 func (s Service) StopReason() (string, error) {
 	var text string
 	err := s.withService(func(h *mgr.Service) error {
 		st, err := h.Query()
 		if err != nil {
 			return fmt.Errorf("winservice: query service %s: %w", s.Name, err)
+		}
+		held, err := servicestop.Held(h)
+		if err != nil {
+			return fmt.Errorf("winservice: read why service %s is disabled: %w", s.Name, err)
+		}
+		if held != nil && State(st.State) == Stopped {
+			text = heldOff
+			return nil
 		}
 		code, own := ownExitCode(st)
 		if State(st.State) != Stopped || !own {
@@ -164,6 +172,9 @@ func (s Service) StopReason() (string, error) {
 	})
 	return text, err
 }
+
+const heldOff = "An upgrade has disabled the service until it is done. " +
+	"If no upgrade is running any more, it was cut off: run the installer again to finish it"
 
 // ownExitCode is the code the service itself ended with, unless Windows has one of
 // its own for it, as after a crash or before the first start.
@@ -192,7 +203,7 @@ func (s Service) Uninstall() error {
 			return fmt.Errorf("winservice: removed service %s: %w", s.Name, err)
 		}
 		_ = eventlog.Remove(s.Name)
-		return keptsettings.Drop(s.Name)
+		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name))
 	})
 	if errors.Is(err, ErrNotInstalled) {
 		// An update that was cut off can have left the record alone. Callers take

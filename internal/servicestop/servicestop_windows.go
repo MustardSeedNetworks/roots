@@ -23,6 +23,8 @@ const (
 	pollInterval = 250 * time.Millisecond
 	// lateRestart is how much later than its delay a planned restart may come.
 	lateRestart = 500 * time.Millisecond
+	// longestWait is what an upgrade waits for a planned restart.
+	longestWait = 15 * time.Second
 )
 
 // Service is the part of [*mgr.Service] that stopping it needs.
@@ -51,6 +53,27 @@ func ForGood(ctx context.Context, s Service, timeout time.Duration) error {
 	return stopper{service: s, started: processStart}.stop(ctx, timeout, delay)
 }
 
+// Upgrade is what [ForUpgrade] needs besides the service.
+type Upgrade struct {
+	Timeout time.Duration
+	// Disable keeps Windows from starting the service, and is false for one that was
+	// disabled already.
+	Disable func() (bool, error)
+	// Say gets one line about a wait or about the disabling.
+	Say func(string)
+}
+
+// ForUpgrade is [Now], and Windows does not start the service again afterwards. For a
+// restart that is planned it waits up to 15 seconds in all. If that is not enough the
+// service is disabled, and whoever ends the upgrade has to put its start type back.
+func ForUpgrade(ctx context.Context, s Service, u Upgrade) error {
+	delay, err := restartDelay(s)
+	if err != nil {
+		return err
+	}
+	return stopper{service: s, started: processStart, upgrade: &u}.stop(ctx, u.Timeout, delay)
+}
+
 // restartDelay is the longest one, or 0 if Windows never restarts the service.
 func restartDelay(s Service) (time.Duration, error) {
 	actions, err := s.RecoveryActions()
@@ -69,6 +92,7 @@ func restartDelay(s Service) (time.Duration, error) {
 type stopper struct {
 	service Service
 	started func(process uint32) (time.Time, error)
+	upgrade *Upgrade // nil waits for as long as it takes
 }
 
 // stop returns nil when the service is stopped and delay is over since the last failure
@@ -85,6 +109,7 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		last    svc.Status
 		asked   svc.Status // the service as it was when it took the stop
 		planned time.Time  // until then a restart can come
+		waits   time.Time  // since when an upgrade waits for that
 	)
 	for {
 		now, err := s.service.Query()
@@ -97,8 +122,29 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		last = now
 		overdue := time.Now().After(deadline)
 		if now.State == svc.Stopped {
-			if overdue || !time.Now().Before(planned) {
+			left := time.Until(planned)
+			if left <= 0 || overdue && s.upgrade == nil {
 				return nil
+			}
+			if s.upgrade != nil {
+				if waits.IsZero() {
+					waits = time.Now()
+					if left <= longestWait {
+						s.upgrade.Say(fmt.Sprintf("Windows may restart the service after a failure. Waiting %d seconds for that", seconds(left)))
+					}
+				}
+				if overdue || planned.Sub(waits) > longestWait {
+					disabled, err := s.upgrade.Disable()
+					if err != nil {
+						return fmt.Errorf("disable the service, which Windows may restart in %d seconds: %w", seconds(left), err)
+					}
+					if disabled {
+						s.upgrade.Say(fmt.Sprintf("Windows may restart the service in %d seconds, so it is disabled until the upgrade is done", seconds(left)))
+					}
+					// It can have started just before that.
+					delay, planned = 0, time.Time{}
+					continue
+				}
 			}
 			refused = errors.New("it was started again")
 		} else {
@@ -128,6 +174,8 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		}
 	}
 }
+
+func seconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
 
 // notReady is whether Windows refused a stop only for now. While a service starts it says
 // that the control is not valid, which was measured on Windows Server 2025.

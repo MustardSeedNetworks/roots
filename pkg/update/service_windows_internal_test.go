@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -32,6 +33,10 @@ type fakeHandle struct {
 	// ended is the exit code of a service that is stopped.
 	ended     uint32
 	startType uint32
+	// restarts is after how long Windows starts it again once it has failed.
+	restarts time.Duration
+	// was is the start type of a service that an upgrade has disabled.
+	was *uint32
 }
 
 func (f *fakeHandle) Config() (mgr.Config, error) { return mgr.Config{StartType: f.startType}, nil }
@@ -48,7 +53,12 @@ func (f *fakeHandle) Control(c svc.Cmd) (svc.Status, error) {
 	return svc.Status{State: f.state}, nil
 }
 
-func (f *fakeHandle) RecoveryActions() ([]mgr.RecoveryAction, error) { return nil, nil }
+func (f *fakeHandle) RecoveryActions() ([]mgr.RecoveryAction, error) {
+	if f.restarts == 0 {
+		return nil, nil
+	}
+	return []mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: f.restarts}}, nil
+}
 
 func (f *fakeHandle) Start(...string) error {
 	if f.startType == mgr.StartDisabled {
@@ -69,6 +79,19 @@ func controllerFor(h *fakeHandle) *scmService {
 	},
 		readEnvironment:  func() ([]string, error) { return h.env, nil },
 		writeEnvironment: func(env []string) error { h.env = env; return nil },
+		disable: func(serviceHandle) (bool, error) {
+			was := h.startType
+			h.was, h.startType = &was, mgr.StartDisabled
+			return true, nil
+		},
+		release: func(serviceHandle) error {
+			if h.was != nil {
+				h.startType, h.was = *h.was, nil
+			}
+			return nil
+		},
+		held: func(serviceHandle) (bool, error) { return h.was != nil, nil },
+		say:  func(string) {},
 	}
 }
 
@@ -118,6 +141,33 @@ func TestWindowsServiceThatIsDisabled(t *testing.T) {
 	for _, err := range []error{err, c.Start(t.Context())} {
 		if !errors.Is(err, ErrServiceDisabled) || !strings.Contains(err.Error(), "`sc.exe config Product start= auto`") {
 			t.Errorf("a disabled service: %v", err)
+		}
+	}
+}
+
+// Windows would start this one in the middle of the update. The next run, after a cut,
+// is another process and has only what the computer kept.
+func TestWindowsServiceIsDisabledBeforeALateRestart(t *testing.T) {
+	for _, start := range []uint32{mgr.StartAutomatic, mgr.StartManual} {
+		h := &fakeHandle{state: svc.Stopped, ended: uint32(windows.ERROR_PROCESS_ABORTED), startType: start, restarts: 10 * time.Minute}
+		c := controllerFor(h)
+		var said string
+		c.Say(func(line string) { said += line })
+		if err := c.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if h.startType != mgr.StartDisabled || !strings.Contains(said, "600 seconds") && !strings.Contains(said, "601 seconds") {
+			t.Errorf("start type %d, said %q", h.startType, said)
+		}
+		next := controllerFor(h)
+		if held, err := next.HeldOff(); !held || err != nil {
+			t.Errorf("HeldOff = %t, %v", held, err)
+		}
+		if down, err := next.Down(); down || err != nil {
+			t.Errorf("Down = %t, %v; want a service that should run", down, err)
+		}
+		if err := next.Start(t.Context()); err != nil || h.startType != start || h.state != svc.Running {
+			t.Errorf("Start = %v, start type %d, state %d", err, h.startType, h.state)
 		}
 	}
 }
