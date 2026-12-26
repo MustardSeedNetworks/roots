@@ -59,7 +59,8 @@ func Decode(encoded string) (Product, error) {
 	}
 	names := map[string]string{"name": p.Name, "version": p.Version, "service": p.Service, "program": p.Program, "data": p.Data}
 	for _, t := range p.tasks() {
-		names["task"], names["arguments of "+t.name] = t.name, t.args
+		// Arguments may begin with dashes, which a name may not.
+		names["task"], names["arguments of "+t.name] = t.name, strings.TrimLeft(t.args, "-")
 	}
 	for field, value := range names {
 		if !plainName.MatchString(value) {

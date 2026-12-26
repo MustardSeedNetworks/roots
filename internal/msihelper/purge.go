@@ -88,6 +88,9 @@ func (s setup) refused(path string, err error) string {
 		s.say("Left alone, not the product's: %s: %v", path, err)
 		return ""
 	}
+	if target, linkErr := os.Readlink(path); linkErr == nil {
+		err = fmt.Errorf("it leads to %s: %w", target, err)
+	}
 	return leftAlone(path, err)
 }
 
@@ -130,8 +133,9 @@ func purgeData(s setup) error {
 // remove tries until end. It follows no link: it goes by the folder that root holds
 // open, and removes links as such.
 func (s setup) remove(root *os.Root, name string, end time.Time) error {
-	if _, err := root.Lstat(name); err != nil {
-		return unlessMissing(err)
+	// A file that a program holds cannot even be looked at, and is tried like the rest.
+	if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
 	for ; ; time.Sleep(200 * time.Millisecond) {
 		err := root.RemoveAll(name)

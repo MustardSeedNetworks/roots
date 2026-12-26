@@ -41,6 +41,9 @@ func TestDecode(t *testing.T) {
 		change(&p)
 		return encode(encoded(t, p))
 	}
+	if _, err := Decode(changed(func(p *Product) { p.BootTaskArgs = "--version" })); err != nil {
+		t.Errorf("arguments that begin with dashes: %v", err)
+	}
 	for name, encoded := range map[string]string{
 		"not set by the build": "",
 		"not base64":           "{}",
