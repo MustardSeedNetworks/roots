@@ -234,7 +234,10 @@ An update that was refused is not one that was undone, and is tried again. So is
 that was cut off before the new release was on: a power cut is no fault of the
 release. But whatever cuts off two updates to a release in a row, within 7 days, may
 do so every night, so the second one holds it (`cut_short`), on record before the
-service is stopped. The wait for another copy of the product before an update does not count. Whoever runs the updater must give it time for three copies of the
+service is stopped. The same goes for a Windows package that was not installed because
+Windows Installer first undid an earlier installation that had been cut off: the
+updater tells by the versions on record, which are then not what they were. It puts
+back what ran before, says why, and the next run tries the release again. The wait for another copy of the product before an update does not count. Whoever runs the updater must give it time for three copies of the
 data and twice `StartLimit`, or no limit at all.
 
 The record goes when the release it names, or a later one, is installed, also by hand.
