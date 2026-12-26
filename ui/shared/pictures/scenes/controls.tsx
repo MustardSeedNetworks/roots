@@ -5,6 +5,7 @@ import { CopyButton } from '../../src/CopyButton.js';
 import { FormField } from '../../src/FormField.js';
 import { FormSection } from '../../src/FormSection.js';
 import { HelpIcon } from '../../src/HelpIcon.js';
+import { HostCommand } from '../../src/HostCommand.js';
 import { Input } from '../../src/Input.js';
 import { RadioGroup } from '../../src/RadioGroup.js';
 import { SearchInput } from '../../src/SearchInput.js';
@@ -72,6 +73,14 @@ export const scenes: Scenes = {
       </Button>
     ),
     focus: 'main button',
+  },
+  'host-command': {
+    view: (
+      <Stack>
+        <HostCommand command="sudo widget setup" where="En un terminal" labels={copy} />
+        <HostCommand command={`widget restore --from ${LONG_WORD}`} where={LONG} labels={copy} />
+      </Stack>
+    ),
   },
   'copy-button': {
     view: <CopyButton text="10.0.0.1" labels={copy} />,
