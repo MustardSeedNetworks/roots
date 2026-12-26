@@ -162,7 +162,9 @@ func merge(n *notes, now serviceState) *notes {
 		_, had = n.Settings[environment]
 	}
 	_, has := now.Settings[environment]
-	// A service that was made once more has no environment.
+	// A service that was made once more has no environment. If none was noted either, the
+	// two look the same: when a second undoing is cut off before it puts the settings
+	// back, the package's own start type is then taken for the operator's.
 	restored := n != nil && n.Stage == stageRestored && (has || !had)
 	if n == nil || n.Stage == stageSettled || restored {
 		return &notes{serviceState: now, Stage: stageNoted}
