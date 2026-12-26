@@ -13,8 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        race: ['-race', '-race=false']
+        os: [ubuntu-latest, windows-latest]
+        race: ['-race=false']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -33,14 +33,14 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
-      - name: Run the package's tests
-        shell: bash
-        env:
-          RACE: ${{ matrix.race }}
-        run: |
-          if [ "$RACE" = -race ]; then go run ./scripts/times; else go run ./scripts/times plain; fi
-      - name: Run them in several processes at a time
-        if: matrix.race == '-race'
+      - name: Show what the tests wait for
         shell: bash
         run: |
-          for parts in 3; do echo "PARTS $parts"; time go run ./scripts/testparts -race -parts $parts ./pkg/update || echo FAILED; done
+          go test -c -o u.exe ./pkg/update
+          cd pkg/update
+          for t in TestRollbackCutShortAnywhereCanBeRunAgain TestAnUndoingThatTookTheMarkSurvivesACut TestALaterReleaseEndsWhatWasCutShort; do
+            echo "WAITS $t"
+            ../../u.exe -test.run "^$t\$" -test.trace t.out -test.cpuprofile c.out | tail -2
+            go tool trace -pprof=syscall t.out > s.prof && go tool pprof -top -cum -nodecount=45 ../../u.exe s.prof 2>/dev/null | cut -c1-150
+            echo "CPU $t"; go tool pprof -top -nodecount=14 ../../u.exe c.out 2>/dev/null | cut -c1-150
+          done
