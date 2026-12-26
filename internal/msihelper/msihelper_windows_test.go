@@ -246,6 +246,16 @@ func TestThePurgeGoesByTheOwner(t *testing.T) {
 	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "it leads to "+elsewhere) || strings.Contains(left, "rmdir") || !isThere(s.data) {
 		t.Errorf("an administrator's link: left %q, there %t", left, isThere(s.data))
 	}
+	// One that nobody else can change passes every check but the comparison of the paths.
+	if out, err := exec.CommandContext(t.Context(), "icacls", s.data, "/inheritance:r", "/grant", "*"+administrators+":F", "/L").CombinedOutput(); err != nil {
+		t.Fatalf("icacls: %v: %s", err, out)
+	}
+	if err := purgeData(s); err != nil {
+		t.Fatal(err)
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "because it leads to "+elsewhere) || !isThere(s.data) {
+		t.Errorf("a link that only administrators change: left %q, there %t", left, isThere(s.data))
+	}
 	// A folder above that is somebody else's says nothing about who made the data.
 	parent := makeDir(t, filepath.Dir(filepath.Dir(s.own)), "programdata")
 	s.data = makeDir(t, parent, "data")
