@@ -132,16 +132,6 @@ func TestPurgeData(t *testing.T) {
 	}
 }
 
-func TestOnlyWhatAnAdministratorOwnsIsReported(t *testing.T) {
-	s, _, out, _ := purgeTest(t)
-	if text := s.refused("a", fmt.Errorf("%w: owned by somebody", securedir.ErrUntrustedOwner)); text != "" || !strings.Contains(out.String(), "a: ") {
-		t.Errorf("somebody else's: %q, says %s", text, out)
-	}
-	if text := s.refused("b", securedir.ErrUnsafeAccess); !strings.HasPrefix(text, "b was not removed") || strings.Contains(out.String(), "b: ") {
-		t.Errorf("one that others can change: %q, says %s", text, out)
-	}
-}
-
 func TestPurgeDataNamesWhatStayed(t *testing.T) {
 	s, _, out, _ := purgeTest(t)
 	makeDir(t, s.data)

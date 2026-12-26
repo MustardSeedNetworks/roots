@@ -25,8 +25,8 @@ const maxSaid = 20
 // purgeUpdater removes the updater's copies of the data, which are beside the data
 // folder. Only a folder that nobody but the system and administrators can change is
 // the updater's. A file or a link goes
-// without a question, because it holds no copy of the data. For the same reason it is
-// only in the log if it stays.
+// without a question, because it holds no copy of the data. What stays is reported,
+// whoever owns it.
 func purgeUpdater(s setup) error {
 	const step = "PurgeUpdater"
 	parent := filepath.Dir(s.data)
@@ -52,16 +52,13 @@ func purgeUpdater(s setup) error {
 		if !theirs.MatchString(entry.Name()) {
 			continue
 		}
-		folder := entry.IsDir() // a junction is none
-		if folder {
+		if entry.IsDir() { // a junction is none
 			if err = onlyAdministratorsChange(path); err != nil {
-				if text := s.refused(path, err); text != "" {
-					left = append(left, text)
-				}
+				left = append(left, leftAlone(path, err))
 				continue
 			}
 		}
-		if err = s.remove(root, entry.Name(), end); err != nil && folder {
+		if err = s.remove(root, entry.Name(), end); err != nil {
 			left = append(left, notRemoved(path, err))
 		}
 	}
@@ -79,21 +76,6 @@ func onlyAdministratorsChange(dir string) error {
 	return err
 }
 
-// refused returns what to say about something that was not touched because of err,
-// when the folder that it is in is in order.
-// What the system and administrators do not own is only for the log: neither the
-// service nor the updater made it.
-func (s setup) refused(path string, err error) string {
-	if errors.Is(err, securedir.ErrUntrustedOwner) {
-		s.say("Left alone, not the product's: %s: %v", path, err)
-		return ""
-	}
-	if target, linkErr := os.Readlink(path); linkErr == nil {
-		err = fmt.Errorf("it leads to %s: %w", target, err)
-	}
-	return leftAlone(path, err)
-}
-
 // updater is the product's name in what the updater makes.
 func (p Product) updater() string { return strings.TrimSuffix(p.Program, filepath.Ext(p.Program)) }
 
@@ -106,7 +88,7 @@ func purgeData(s setup) error {
 	}
 	real, err := securedir.Canonical(s.data, securedir.Options{})
 	if err != nil {
-		return s.leave("PurgeData", s.refused(s.data, err))
+		return s.leave("PurgeData", leftAlone(s.data, err))
 	}
 	if !strings.EqualFold(real, s.data) {
 		return s.leave("PurgeData", fmt.Sprintf("%s was not removed, because it leads to %s. "+
@@ -174,12 +156,18 @@ func unlessMissing(err error) error {
 
 // leftAlone names no command, because somebody has to look at the folder first.
 func leftAlone(path string, why error) string {
+	if target, err := os.Readlink(path); err == nil {
+		why = fmt.Errorf("it leads to %s: %w", target, why)
+	}
 	return fmt.Sprintf("%s was not removed (%v). It can hold data of the product. "+
 		"An administrator should look at what is in it before deleting it", path, why)
 }
 
-func notRemoved(dir string, why error) string {
-	return fmt.Sprintf(`%s could not be removed (%v). Remove it with: rmdir /s /q "%s"`, dir, why, dir)
+func notRemoved(path string, why error) string {
+	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
+		return fmt.Sprintf("%s could not be removed (%v). Delete it by hand", path, why)
+	}
+	return fmt.Sprintf(`%s could not be removed (%v). Remove it with: rmdir /s /q "%s"`, path, why, path)
 }
 
 // end ends the running programs that want and also accept, and says so.

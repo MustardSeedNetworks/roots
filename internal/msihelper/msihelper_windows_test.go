@@ -223,7 +223,7 @@ func setOwner(t *testing.T, path, sid string) {
 
 func TestThePurgeGoesByTheOwner(t *testing.T) {
 	const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
-	s, _, out, elsewhere := purgeTest(t)
+	s, _, _, elsewhere := purgeTest(t)
 	foreign := makeDir(t, filepath.Dir(s.data), "."+s.updater()+"-rollback")
 	setOwner(t, foreign, users)
 	link(t, elsewhere, s.data)
@@ -231,13 +231,13 @@ func TestThePurgeGoesByTheOwner(t *testing.T) {
 	if err := errors.Join(purgeUpdater(s), purgeData(s)); err != nil {
 		t.Fatal(err)
 	}
-	if left := mustFind(t, s).Left; len(left) != 0 || !isThere(foreign) || !isThere(s.data) {
-		t.Errorf("foreign: left %v, there %t %t", left, isThere(foreign), isThere(s.data))
-	}
-	for _, path := range []string{foreign, s.data} {
-		if !strings.Contains(out.String(), "not the product's: "+path) || !strings.Contains(out.String(), users) {
-			t.Errorf("no word of %s and its owner: %s", path, out)
+	for step, path := range map[string]string{"PurgeUpdater": foreign, "PurgeData": s.data} {
+		if left := mustFind(t, s).Left[step]; !strings.HasPrefix(left, path+" was not removed") || !strings.Contains(left, users) || !isThere(path) {
+			t.Errorf("somebody else's: left %q, there %t", left, isThere(path))
 		}
+	}
+	if left := mustFind(t, s).Left["PurgeData"]; !strings.Contains(left, "it leads to "+elsewhere) {
+		t.Errorf("somebody else's link: left %q", left)
 	}
 	setOwner(t, s.data, administrators)
 	if err := purgeData(s); err != nil {
@@ -281,9 +281,8 @@ func TestThePurgeGoesByTheOwner(t *testing.T) {
 	}
 }
 
-// Somebody can keep a file of such a name open, and it is no copy of the data.
-func TestAForeignFileThatIsHeldIsNotReported(t *testing.T) {
-	s, _, out, _ := purgeTest(t)
+func TestAFileOfTheUpdatersThatIsHeldIsReported(t *testing.T) {
+	s, _, _, _ := purgeTest(t)
 	foreign := filepath.Join(filepath.Dir(s.data), "."+s.updater()+"-update-1")
 	if err := os.WriteFile(foreign, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -292,7 +291,7 @@ func TestAForeignFileThatIsHeldIsNotReported(t *testing.T) {
 	if err := purgeUpdater(s); err != nil {
 		t.Fatal(err)
 	}
-	if left := mustFind(t, s).Left; len(left) != 0 || !strings.Contains(out.String(), "Not removed: "+foreign) {
-		t.Errorf("left %v, says %s", left, out)
+	if left := mustFind(t, s).Left; !strings.HasPrefix(left["PurgeUpdater"], foreign+" could not be removed") || strings.Contains(left["PurgeUpdater"], "rmdir") {
+		t.Errorf("left %v", left)
 	}
 }

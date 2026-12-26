@@ -49,8 +49,10 @@ type computer struct {
 	cutAt  string
 	// suspended is what undoes the upgrades that were cut off, the last step first.
 	suspended []undoing
-	bare      bool // the older version ran without the operator's environment
-	failed    []error
+	// resumed has Windows say that it goes on with an install, though none was cut off.
+	resumed bool
+	bare    bool // the older version ran without the operator's environment
+	failed  []error
 }
 
 var errBroken = errors.New("broken")
@@ -174,7 +176,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 	}
 	nothing := func() error { return nil }
 	undoes := undo
-	if len(c.suspended) > 0 {
+	if c.resumed || len(c.suspended) > 0 {
 		undoes = undoResumed
 	}
 	var removed *serviceState
@@ -266,6 +268,8 @@ type try struct {
 	broken        []string
 	// before is what happens to the computer first.
 	before func(c *computer)
+	// resumed is a computer that says it goes on with an install, without one.
+	resumed bool
 }
 
 func restart(c *computer) {
@@ -349,6 +353,15 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 		{row: "C5 failed", before: auto, tries: []try{{cutAt: "end"}, {failAt: "end"}}, older: true, after: auto},
 		{row: "C5 failed off", before: off, tries: []try{{cutAt: "end"}, {failAt: "end"}}, older: true, after: off},
 		{row: "cut off before anything was noted, then failed", before: auto, tries: []try{{cutAt: "keep"}, {failAt: "end"}}, older: true, after: auto},
+		{row: "cut off, failed, failed", before: auto, tries: []try{{cutAt: "end"}, {failAt: "end"}, {failAt: "end"}}, older: true, after: auto},
+		{row: "cut off, failed, failed, good", before: off, tries: []try{{cutAt: "end"}, {failAt: "end"}, {failAt: "start"}, good}, after: off},
+		{row: "cut off twice, then failed", before: auto, tries: []try{{cutAt: "end"}, {cutAt: "start"}, {failAt: "end"}}, older: true, after: auto},
+		{row: "cut off twice, failed, good", before: auto, tries: []try{{cutAt: "create"}, {cutAt: "end"}, {failAt: "end"}, good}, after: auto},
+		{row: "resumes nothing, good", before: auto, tries: []try{{resumed: true}}, after: auto},
+		{row: "resumes nothing, failed", before: auto, tries: []try{{resumed: true, failAt: "end"}}, older: true, after: auto},
+		{row: "resumes nothing after F5, failed", before: auto, tries: []try{undoFails, {resumed: true, failAt: "end"}}, older: true, kept: stageNoted, after: auto},
+		{row: "resumes nothing after F5, failed, good", before: auto, tries: []try{undoFails, {resumed: true, failAt: "end"}, good}, after: auto},
+		{row: "resumes nothing after F5, failed twice", before: auto, tries: []try{undoFails, {resumed: true, failAt: "end"}, {failAt: "end"}}, older: true, after: auto},
 		{row: "C5 turned on since", before: off, tries: []try{{cutAt: "end"},
 			{before: func(c *computer) { c.svc.Start, c.svc.Running = startAuto, true }}}, after: auto},
 		{row: "C6", before: off, tries: []try{{cutAt: "settle"}, {before: restart}}, after: off},
@@ -381,7 +394,7 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 				if one.before != nil {
 					one.before(c)
 				}
-				c.broken, c.cutAt = one.broken, one.cutAt
+				c.broken, c.cutAt, c.resumed = one.broken, one.cutAt, one.resumed
 				c.upgrade(one.failAt)
 				if c.cutAt != "" {
 					t.Fatalf("never came to %q", c.cutAt)

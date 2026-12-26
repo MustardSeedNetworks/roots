@@ -259,7 +259,15 @@ func unwrite(h host, _ io.Writer) error {
 
 // undo puts the settings on the older service, which Windows has just made again
 // without them, and starts it if it ran.
-func undo(h host, out io.Writer) error {
+func undo(h host, out io.Writer) error { return putBack(h, out, false) }
+
+// undoResumed is undo for an install that went on after one that was cut off. Windows
+// undoes that one next, which makes the earlier version's service once more, so the
+// notes that it left stay for it. Should Windows have nothing more to undo, the
+// service is right all the same, and the next upgrade or removal drops the notes.
+func undoResumed(h host, out io.Writer) error { return putBack(h, out, true) }
+
+func putBack(h host, out io.Writer, resumed bool) error {
 	now, err := h.service()
 	if err != nil {
 		return leaveOff(h, err)
@@ -301,21 +309,14 @@ func undo(h host, out io.Writer) error {
 	}
 	// Whatever came of the start: the next upgrade would put them over what somebody
 	// has changed since, to repair the service for example.
+	if resumed && n.Again {
+		_, _ = fmt.Fprintln(out, "The noted settings stay until the install that was cut off is undone too")
+		return errors.Join(err, stageErr)
+	}
 	if dropErr := h.dropNotes(); dropErr != nil {
 		err = errors.Join(err, fmt.Errorf("remove the noted settings: %w", dropErr), stageErr)
 	}
 	return err
-}
-
-// undoResumed is undo for an install that went on after one that was cut off. Windows
-// undoes that one next, which makes the earlier version's service once more, and only
-// then may the notes go.
-func undoResumed(h host, out io.Writer) error {
-	if n, err := h.readNotes(); err == nil && n != nil && n.Again {
-		_, _ = fmt.Fprintln(out, "The noted settings stay until the install that was cut off is undone too")
-		return nil
-	}
-	return undo(h, out)
 }
 
 // startLikeBefore starts the earlier version's service and then sets how it starts.
