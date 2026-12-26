@@ -1,0 +1,122 @@
+--- a/cmd/trellisd/backup.go
++++ b/cmd/trellisd/backup.go
+@@ -173,7 +173,7 @@ func writeBackup(ctx context.Context, output string) (dataDir string, err error)
+ 		held := &instance.HeldError{Dir: dataDir, PID: holder.PID, Port: holder.Port}
+ 		return "", fmt.Errorf("%w; stop the trellisd service first", held)
+ 	}
+-	file, err := securedir.CreateFile(output)
++	file, err := securedir.CreateFile(output, nil)
+ 	if err != nil {
+ 		return "", fmt.Errorf("create the archive: %w", err)
+ 	}
+--- a/cmd/trellisd/listen.go
++++ b/cmd/trellisd/listen.go
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/MustardSeedNetworks/roots/pkg/apierr/classify"
+ 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
+ 	"github.com/MustardSeedNetworks/roots/pkg/runas"
++	"github.com/MustardSeedNetworks/trellis/internal/updatepolicy"
+ )
+
+ // An operator with a real certificate names it; otherwise the daemon generates
+@@ -76,8 +77,9 @@ func listen(ctx context.Context, cfg listenConfig) (*httpserver.Listener, error)
+ 	}
+
+ 	ln, err := httpserver.Listen(ctx, httpserver.Config{
+-		Addr:     cfg.addr,
+-		Explicit: cfg.explicit,
++		Addr:          cfg.addr,
++		Explicit:      cfg.explicit,
++		BeforeServing: updatepolicy.Product().Answering(cfg.dataDir),
+ 		// MinVersion is left at roots' default of TLS 1.3, which is what
+ 		// seed, stem and niac already serve. trellis asked for 1.2 alone, and
+ 		// keeping the fleet's floor in one place is the point of the shared
+--- a/cmd/trellisd/main.go
++++ b/cmd/trellisd/main.go
+@@ -323,7 +323,7 @@ func run(parent context.Context) error {
+ 	// Published now rather than at Acquire: the port is not known until the
+ 	// fallback has settled, and a second daemon can only name it once it is.
+ 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
+-		if err := lock.SetAddr(tcp.AddrPort()); err != nil {
++		if err := lock.Publish(tcp.AddrPort(), ""); err != nil {
+ 			slog.Warn("could not record the listen address in the instance lock", "error", err)
+ 		}
+ 	}
+@@ -339,7 +339,10 @@ func run(parent context.Context) error {
+ 	}
+
+ 	slog.Info("trellisd listening", "addr", boundAddr, "scheme", "https", "claimed", claimed)
+-	serving := httpserver.Start(srv, ln)
++	serving, err := httpserver.Start(srv, ln)
++	if err != nil {
++		return err
++	}
+
+ 	// After Serve has the listener, so the page the browser asks for is served.
+ 	// Not after a restart: the operator's page is open and waiting for it.
+--- a/cmd/trellisd/setup_link.go
++++ b/cmd/trellisd/setup_link.go
+@@ -8,7 +8,6 @@ import (
+ 	"io"
+
+ 	"github.com/MustardSeedNetworks/roots/pkg/credstore"
+-	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+ 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
+ 	"github.com/MustardSeedNetworks/trellis/internal/auth"
+ )
+@@ -36,14 +35,6 @@ func installerSetupCLI(dataDir string) setupcode.CLI {
+ 			}
+ 			return credstore.ClaimedAt(paths.Store, credstore.Options{Trust: trust})
+ 		},
+-		// `trellisd setup` of an earlier release left the store open to the
+-		// administrator who ran it, and the service refuses that.
+-		RestoreAccess: func() ([]string, error) {
+-			if ours, err := isServiceDataDir(dataDir); err != nil || !ours {
+-				return nil, err // a user's own directory keeps the user's access
+-			}
+-			return securedir.RestoreAccess(paths.Store, credstore.Files(), securedir.Options{})
+-		},
+ 	}
+ }
+
+--- a/cmd/trellisd/supportbundle.go
++++ b/cmd/trellisd/supportbundle.go
+@@ -172,7 +172,7 @@ type bundleManifest struct {
+ // meant to keep or a link planted to redirect the write. A failed write
+ // removes what it created.
+ func writeSupportBundle(ctx context.Context, path string, src bundleSources) (err error) {
+-	f, err := securedir.CreateFile(path)
++	f, err := securedir.CreateFile(path, nil)
+ 	if err != nil {
+ 		return err
+ 	}
+--- a/cmd/trellisd/update.go
++++ b/cmd/trellisd/update.go
+@@ -162,6 +162,7 @@ func newUpdateCLI(stdout io.Writer) (update.CLI, error) {
+ 		Running:      version.Build().Version,
+ 		DataDir:      dataDir,
+ 		DataDirTrust: trust,
++		LockDir:      dataDir,
+ 		ServiceDirs:  []string{dataDir}, // what verifyDataDir is given on Windows
+ 		// Read on every call and never created: root asks the service's store
+ 		// whether it is claimed, and a claim the service makes after the verb
+--- a/internal/api/handlers_update.go
++++ b/internal/api/handlers_update.go
+@@ -261,7 +261,7 @@ func (h *DaemonServiceHandler) RequestUpdateRollback(
+ 	if !u.cfg.InstallSupported {
+ 		return nil, errDownloadInstead
+ 	}
+-	point, found, err := update.LoadRollbackPoint(u.cfg.DataDir)
++	point, found, err := update.LoadRollbackPoint(u.cfg.DataDir, "")
+ 	switch {
+ 	case err != nil:
+ 		return nil, updateFileUnreadable(err)
+@@ -347,7 +347,7 @@ func (u *Updates) status(ctx context.Context) (*daemonv1.UpdateStatus, error) {
+ 	if avail, ok := u.cfg.Checker.Last(); ok && mode != "" && settings.CallsOut() {
+ 		status.Availability = u.availability(ctx, avail)
+ 	}
+-	point, found, err := update.LoadRollbackPoint(u.cfg.DataDir)
++	point, found, err := update.LoadRollbackPoint(u.cfg.DataDir, "")
+ 	if err != nil {
+ 		return nil, updateFileUnreadable(err)
+ 	}

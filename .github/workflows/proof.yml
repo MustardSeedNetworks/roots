@@ -1,0 +1,124 @@
+name: Proof
+on:
+  push:
+    branches: [proof/data-aside]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: ${{ !contains(github.event.head_commit.message, 'Windows alone') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+      - name: Put the temp folder on the fast disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $admins, $system, $users = '*S-1-5-32-544', '*S-1-5-18', '*S-1-5-32-545'
+          function Set-Rights { icacls @args; if ($LASTEXITCODE) { throw "icacls $args failed" } }
+          Set-Rights D:\ /setowner $admins
+          Set-Rights D:\ /inheritance:r /grant:r "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F" "${users}:(OI)(CI)RX" /remove '*S-1-1-0' '*S-1-3-0' '*S-1-5-11'
+          New-Item -ItemType Directory D:\temp | Out-Null
+          Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
+          'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
+      - run: go test -timeout 20m ./pkg/update
+  update-kill:
+    if: ${{ !contains(github.event.head_commit.message, 'Windows alone') }}
+    name: Update Cut Off (${{ matrix.kind }}, ${{ matrix.host }}, ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [deb, rpm]
+        host: [vm]
+        # Each scenario boots a machine of its own, about 50 seconds.
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+        include:
+          - { kind: deb, host: container, part: 1/1 }
+          - { kind: rpm, host: container, part: 1/1 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+      - name: Install QEMU
+        if: matrix.host == 'vm'
+        timeout-minutes: 22
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+        with:
+          packages: qemu-system-x86 qemu-utils cloud-image-utils
+          no-install-recommends: 'true'
+      - name: Let the test use KVM
+        if: matrix.host == 'vm'
+        run: sudo chmod 666 /dev/kvm
+      - env:
+          ENGINE: sudo podman
+          HOST: ${{ matrix.host }}
+          KIND: ${{ matrix.kind }}
+          PART: ${{ matrix.part }}
+        run: ./scripts/test-update-kill.sh "$KIND" 6
+      - name: Every damage to the updater's records
+        if: matrix.host == 'container' && matrix.kind == 'deb'
+        env:
+          UPDATE_TEST_ALL_DAMAGES: '1'
+        run: go test -timeout 25m -run TestDamagedRecords ./pkg/update
+  update-recovery-darwin:
+    if: ${{ !contains(github.event.head_commit.message, 'Windows alone') }}
+    name: Update Recovery (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+      - run: ./scripts/test-update-recovery-macos.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MustardSeedNetworks/trellis
+          ref: v0.33.1
+          path: trellis
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
+      - name: Build the earlier release with this branch's updater, and put it into its package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: '0'
+        run: |
+          for tag in v0.33.1 v0.33.2; do
+            gh release download "$tag" -R MustardSeedNetworks/trellis -D "releases/$tag"
+          done
+          cd trellis
+          git apply --ignore-whitespace -p1 ../proof/trellis.patch
+          go mod edit -replace github.com/MustardSeedNetworks/roots=../
+          go build -mod=mod -trimpath -ldflags "-X github.com/MustardSeedNetworks/trellis/internal/version.Version=v0.33.1 -X github.com/MustardSeedNetworks/trellis/internal/version.UIBuildHash=proof" -o ../built.exe ./cmd/trellisd
+      - shell: pwsh
+        run: |
+          $image = 'C:\image'
+          $run = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/a', "`"$PWD\releases\v0.33.1\trellisd-0.33.1-windows-amd64.msi`"", '/qn', "TARGETDIR=$image"
+          if ($run.ExitCode) { throw "msiexec /a ended with $($run.ExitCode)" }
+          $program = @(Get-ChildItem $image -Recurse -Filter trellisd.exe)
+          if ($program.Count -ne 1) { throw "the package holds $($program.Count) programs" }
+          Copy-Item built.exe $program[0].FullName
+          Get-ChildItem $image -Recurse -File | ForEach-Object FullName
+      - env:
+          PYTHONIOENCODING: utf-8
+        run: python proof/recovery_prompt.py releases C:\image\trellisd-0.33.1-windows-amd64.msi
