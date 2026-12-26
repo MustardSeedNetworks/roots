@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -166,7 +167,8 @@ func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, relea
 func (u *Updater) keepBefore(
 	ctx context.Context, log *slog.Logger, work string, a attempt, release string, restored bool,
 ) (where string, moved bool) {
-	if restored || !exists(filepath.Join(work, installingName)) {
+	_, err := os.Lstat(filepath.Join(work, installingName))
+	if restored || errors.Is(err, fs.ErrNotExist) { // one that cannot be read is there
 		where, moved = u.keepReplaced(ctx, log, work, a.To)
 		return where + u.sinceServed(where), moved
 	}
@@ -201,7 +203,8 @@ func (u *Updater) movedBefore(work string, a attempt) bool {
 }
 
 // beforeIn is where the copy of the data from before the update in work is. A run that
-// was cut short may have set it aside already.
+// was cut short may have set it aside already, first under the name that ends in .new:
+// a copy without that ending can still be an earlier one.
 func (u *Updater) beforeIn(work string) string {
 	state := filepath.Join(work, stateName)
 	for _, moved := range []string{filepath.Join(u.replacedDir()+".new", beforeName), filepath.Join(u.replacedDir(), beforeName)} {

@@ -198,8 +198,10 @@ func (u *Updater) closeAttempt(work string) error {
 // that the way back has yet to be kept ([Updater.keepRollbackPoint]).
 func (u *Updater) closeInstalled(work string) error {
 	return u.endAttemptRecord(work, func(path string) error {
-		return errors.Join(renameDurably(path, filepath.Join(work, keepingName)),
-			os.RemoveAll(filepath.Join(work, installingName)), syncDirs(work))
+		if err := renameDurably(path, filepath.Join(work, keepingName)); err != nil {
+			return err // the attempt is open, and settling it asks for installingName
+		}
+		return errors.Join(os.RemoveAll(filepath.Join(work, installingName)), syncDirs(work))
 	})
 }
 
