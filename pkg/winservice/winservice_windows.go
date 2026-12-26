@@ -451,21 +451,43 @@ func (s Service) withService(fn func(*mgr.Service) error) error {
 }
 
 func stopAndWait(h *mgr.Service) error {
-	st, err := h.Query()
-	if err != nil {
-		return fmt.Errorf("winservice: query service: %w", err)
+	return stopUntilStopped(h.Query, func() error {
+		_, err := h.Control(svc.Stop)
+		return err
+	}, StateTimeout)
+}
+
+// stopUntilStopped asks the service to stop and waits until it has. Windows
+// refuses a stop while the service is not ready for one, such as right after a
+// start, and forgets it, so it is sent again until Windows takes it.
+func stopUntilStopped(query func() (svc.Status, error), stop func() error, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	refused := errors.New("no stop sent")
+	for {
+		st, err := query()
+		if err != nil {
+			return fmt.Errorf("winservice: query service: %w", err)
+		}
+		if State(st.State) == Stopped {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if refused != nil {
+				return fmt.Errorf("winservice: Windows did not take the stop within %s, the service is in state %s: %w",
+					timeout, State(st.State), refused)
+			}
+			return fmt.Errorf("winservice: timed out after %s in state %s, wanted %s", timeout, State(st.State), Stopped)
+		}
+		if refused != nil && st.State != svc.StopPending {
+			refused = stop()
+			if refused != nil &&
+				!errors.Is(refused, windows.ERROR_SERVICE_NOT_ACTIVE) &&
+				!errors.Is(refused, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
+				return fmt.Errorf("winservice: stop service: %w", refused)
+			}
+		}
+		time.Sleep(pollInterval)
 	}
-	if State(st.State) == Stopped {
-		return nil
-	}
-	// A service still starting cannot accept Stop yet; waiting covers both
-	// that and one that stopped between the query and the control.
-	if _, err = h.Control(svc.Stop); err != nil &&
-		!errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) &&
-		!errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
-		return fmt.Errorf("winservice: stop service: %w", err)
-	}
-	return waitForState(h.Query, Stopped, StateTimeout)
 }
 
 // waitForState polls query until the service reports want, or fails once
