@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -25,7 +26,8 @@ var (
 // place, and the change would be gone. While one is running it is
 // [ErrDataInUse]. It writes nothing, and it needs the rights the updater has:
 // a command run as root calls it before it gives root up (pkg/runas), and
-// [HoldData] after.
+// [HoldData] after. The service's own account cannot see the updater's records, and is
+// refused for as long as the data directory says that an update is under way.
 func CheckFinished(p Product, dataDir string, trust securedir.Options) error {
 	if u, err := lookAt(p, dataDir, "", trust); err == nil {
 		switch running, err := u.updateRunning(); {
@@ -38,9 +40,30 @@ func CheckFinished(p Product, dataDir string, trust securedir.Options) error {
 		}
 	}
 	if !Unfinished(p, dataDir, trust) {
+		if !Privileged() && serviceSeesUpdate(dataDir) {
+			return fmt.Errorf("%w, or is still running: wait for it to end, or %s to finish it, then run this command again",
+				ErrUnfinished, p.runUpdate())
+		}
 		return nil
 	}
 	return fmt.Errorf("%w: %s to finish it, then run this command again", ErrUnfinished, p.runUpdate())
+}
+
+// serviceSeesUpdate reports what an update leaves in the data directory while it is not
+// over. The status alone would not do: it says "failed" once finishing an update has.
+func serviceSeesUpdate(dataDir string) bool {
+	last, _, err := LoadStatus(dataDir)
+	return updateFiles(dataDir) || err == nil && last.Outcome == OutcomeUnsettled
+}
+
+// updateFiles reports a file that is in the data directory only during an update.
+func updateFiles(dataDir string) bool {
+	for _, name := range []string{undoRoomName, unansweredName, undoingName} {
+		if exists(filepath.Join(dataDir, name)) {
+			return true
+		}
+	}
+	return false
 }
 
 // HoldData keeps updates away from dataDir while a command an administrator runs

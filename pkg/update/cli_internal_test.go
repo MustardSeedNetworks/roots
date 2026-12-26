@@ -32,6 +32,7 @@ func testCLI(t *testing.T, dataDir string) (CLI, *bytes.Buffer, *bytes.Buffer) {
 		Product:       cliProduct,
 		Running:       "1.2.0",
 		DataDir:       dataDir,
+		LockDir:       dataDir,
 		DataDirTrust:  testDataDirTrust(t),
 		SetupComplete: func() (bool, error) { return true, nil },
 		DaemonHealth:  func(context.Context, string) error { return nil },
@@ -225,7 +226,7 @@ func (latestSource) Open(context.Context, string, string) (io.ReadCloser, error)
 func (c *CLI) offers(latest string) {
 	c.updater = func(context.Context, string) (*Updater, error) {
 		return &Updater{
-			Product: c.Product, Source: latestSource{tag: latest}, Method: plainInstall{}, DataDir: c.DataDir, DataDirTrust: c.DataDirTrust,
+			Product: c.Product, Source: latestSource{tag: latest}, Method: plainInstall{}, DataDir: c.DataDir, LockDir: c.DataDir, DataDirTrust: c.DataDirTrust,
 			Running: c.Running, Log: c.Log,
 		}, nil
 	}
@@ -416,7 +417,7 @@ func TestCLIScheduledRefusesARollbackDuringARun(t *testing.T) {
 			}
 		}
 		c.updater = func(context.Context, string) (*Updater, error) {
-			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, LockDir: dataDir, Running: c.Running, Log: c.Log}, nil
 		}
 		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 			t.Fatalf("meanwhile %v: Run: %v", meanwhile, err)
@@ -445,7 +446,7 @@ func TestCLIScheduledFailsWhenARollbackCannotBeDone(t *testing.T) {
 		}
 		c, _, _ := testCLI(t, dataDir)
 		c.updater = func(context.Context, string) (*Updater, error) {
-			return &Updater{Product: c.Product, DataDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Log: c.Log}, nil
+			return &Updater{Product: c.Product, DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Log: c.Log}, nil
 		}
 		if err := c.Run(t.Context(), Args{Scheduled: true}); err == nil {
 			t.Errorf("%s: Run = nil; want an error", name)
@@ -470,7 +471,7 @@ func TestCLIScheduledLeavesARequestMadeMeanwhile(t *testing.T) {
 		admin := Request{Action: ActionInstall, Trigger: TriggerRequest, By: "admin"}
 		c.updater = func(context.Context, string) (*Updater, error) {
 			src := meanwhileSource{latestSource{tag: latest}, func() error { return SaveRequest(dataDir, admin) }}
-			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, Running: c.Running, Log: c.Log}, nil
+			return &Updater{Product: c.Product, Source: src, Method: plainInstall{}, DataDir: dataDir, LockDir: dataDir, Running: c.Running, Log: c.Log}, nil
 		}
 		if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 			t.Fatalf("%s: Run: %v", latest, err)

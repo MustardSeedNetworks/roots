@@ -115,7 +115,7 @@ func TestAStalledDownloadIsAFailedRunThatTheNextOneRepeats(t *testing.T) {
 					src, err := release.ParseSource(spec, c.Product.Repository, &http.Client{Transport: gate.Transport(tr)})
 					return &Updater{
 						Product: c.Product, Verifier: downloading{}, Source: src, Method: plainInstall{},
-						DataDir: c.DataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth, Log: c.Log,
+						DataDir: c.DataDir, LockDir: c.DataDir, DataDirTrust: c.DataDirTrust, Running: c.Running, Health: c.DaemonHealth, Log: c.Log,
 					}, err
 				}
 

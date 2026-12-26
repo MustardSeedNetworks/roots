@@ -3,6 +3,7 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +60,16 @@ var ErrStateMixed = errors.New("an update was cut off while it was replacing the
 // anything in dataDir. On an error it must not start: it would work on the data
 // of two versions, or take a directory with entries missing for a new install.
 // The error names the command that finishes the update.
+//
+// The service takes its instance lock first. An updater that is about to replace the data
+// looks for a holder after it has made CheckState refuse, so a process that has passed
+// here without the lock could still open them.
 func CheckState(p Product, dataDir string) error {
+	noteMark(dataDir)
 	_, err := os.Lstat(filepath.Join(dataDir, MixedName))
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = os.Lstat(filepath.Join(dataDir, undoingName))
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -111,8 +120,16 @@ func leftAlone(name string) bool {
 // cut short is run again from the start. It must not pick up where it stopped:
 // the service may have changed what was already back.
 func (u *Updater) restoreState(
-	copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
-) error {
+	ctx context.Context, copied, from, to, mark string, adapt func(prepared string, again, whole bool) error,
+) (err error) {
+	defer func() {
+		if err != nil && !u.mixed() {
+			err = errors.Join(err, u.giveMarkBack())
+		}
+	}()
+	// On a full disk not even the next mark can be written without it.
+	u.giveRoomBack(filepath.Dir(copied))
+	u.step()
 	again := exists(copied + begunSuffix)
 	whole := !u.mixed()
 	if !again {
@@ -131,15 +148,28 @@ func (u *Updater) restoreState(
 		return err
 	}
 	// A copy an older version took may still hold a kept entry.
-	if err := copyTree(copied, prepared, u.stays, u.step); err != nil {
+	skip := func(name string) bool {
+		return u.stays(name) || name == undoRoomName || name == noRoomName || name == roomAskedName
+	}
+	if err := copyTree(copied, prepared, skip, u.step); err != nil {
 		return err
+	}
+	if u.unkept || !whole { // nothing to fall back on
+		log := u.log().With("folder", prepared)
+		log.Info("comparing the older data with its copy before they go back; this can take a while",
+			"event", "update.compare_started")
+		err := sameFiles(copied, prepared, skip)
+		log.Info("the older data were compared", "event", "update.compare_ended", "error", err)
+		if err != nil {
+			return fmt.Errorf("the data is not replaced, because what goes back is not whole: %w", err)
+		}
 	}
 	if adapt != nil {
 		if err := adapt(prepared, again, whole); err != nil {
 			return err
 		}
 		u.step()
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
+		if err := u.flushInstalled(prepared); err != nil {
 			return err
 		}
 	}
@@ -148,14 +178,25 @@ func (u *Updater) restoreState(
 			return err
 		}
 	}
-	if err := u.swapWhole(prepared); err != nil {
-		u.log().Info("the data directory cannot be swapped in one step; moving its entries",
-			"event", "update.state_moved_by_entry", "reason", err)
-		if err = u.swapEntries(prepared, replaced); err != nil {
+	if whole {
+		if err := u.takeData(ctx, filepath.Dir(copied)); err != nil {
 			return err
 		}
 	}
+	if err := u.swap(prepared, replaced); err != nil {
+		return err
+	}
 	return errors.Join(os.RemoveAll(prepared), os.RemoveAll(replaced))
+}
+
+// swap puts the state in prepared in the place of the live one.
+func (u *Updater) swap(prepared, replaced string) error {
+	if err := u.swapWhole(prepared); err != nil {
+		u.log().Info("the data directory cannot be swapped in one step; moving its entries",
+			"event", "update.state_moved_by_entry", "reason", err)
+		return u.swapEntries(prepared, replaced)
+	}
+	return nil
 }
 
 // liveState is the state LiveName names, or nothing while the entries are of
@@ -178,6 +219,11 @@ func (u *Updater) liveState() string {
 	return mark.State
 }
 
+// liveUnread reports a LiveName that is there and does not say which state is live.
+func (u *Updater) liveUnread() bool {
+	return !u.mixed() && u.liveState() == "" && exists(filepath.Join(u.DataDir, LiveName))
+}
+
 // markLive adds LiveName to a state that is about to go live.
 func markLive(prepared, state string) error {
 	raw, err := json.Marshal(liveMark{State: state})
@@ -187,16 +233,20 @@ func markLive(prepared, state string) error {
 	return atomicfile.WriteFile(filepath.Join(prepared, LiveName), append(raw, '\n'), 0o600)
 }
 
-// unmarkLive removes LiveName. One that is left over does no harm: the next
-// rollback removes it before it starts.
+// unmarkLive removes what an attempt leaves in the live data for a release that
+// starts: LiveName, and the word about the room to undo it, which would hold for a
+// release that is installed by hand later.
 func (u *Updater) unmarkLive() error {
 	data, err := OpenDataDir(u.DataDir)
 	if err != nil {
 		return err
 	}
 	defer data.Close()
-	if err = data.Remove(LiveName); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	err = handMarkOver(data)
+	for _, name := range []string{LiveName, undoRoomName, noRoomName, roomAskedName, dataHeldName} {
+		if gone := data.Remove(name); !errors.Is(gone, fs.ErrNotExist) {
+			err = errors.Join(err, gone)
+		}
 	}
 	return err
 }
@@ -266,7 +316,8 @@ func (u *Updater) swapWhole(prepared string) error {
 		return top == RunLockName || top == MixedName || !u.stays(top)
 	}, func() {})
 	if err != nil {
-		return err
+		// Moving the entries one by one leaves these in place. On a full disk it needs their room.
+		return errors.Join(err, u.dropStaying(ready))
 	}
 	if u.noExchange {
 		return errors.ErrUnsupported
@@ -276,6 +327,17 @@ func (u *Updater) swapWhole(prepared string) error {
 	}
 	u.step()
 	return nil
+}
+
+// dropStaying removes from ready the copies of what stays in the data directory.
+func (u *Updater) dropStaying(ready *os.Root) error {
+	entries, err := fs.ReadDir(ready.FS(), ".")
+	for _, entry := range entries {
+		if u.stays(entry.Name()) {
+			err = errors.Join(err, ready.RemoveAll(entry.Name()))
+		}
+	}
+	return err
 }
 
 // swapEntries makes the entries of prepared those of the data directory by

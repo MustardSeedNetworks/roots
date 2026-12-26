@@ -4,9 +4,11 @@ package update
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -14,6 +16,15 @@ import (
 // TestDataDirTrust lets the black-box tests trust their own temporary
 // directory.
 var TestDataDirTrust = testDataDirTrust
+
+// WorkPlace is the directory the updater keeps its folders in.
+func WorkPlace(dataDir string) (string, error) { return workPlace(dataDir) }
+
+// NextStart makes what follows another start of the program.
+func NextStart() { thisStart = rand.Text() }
+
+// DiskFull reports whether err is a disk without room.
+func DiskFull(err error) bool { return diskFull(err) }
 
 // SetOneByOne makes u move entries where it could swap directories.
 func SetOneByOne(u *Updater) { u.oneByOne = true }
@@ -31,10 +42,24 @@ func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 // SetCopied calls fn after each entry that an update by u copies.
 func SetCopied(u *Updater, fn func()) { u.copied = fn }
 
+// FreeSpace is what the system says is free at place.
+func SaveOutcome(dataDir string, st Status) error { return saveOutcome(dataDir, st) }
+
+func FreeSpace(place string) (uint64, error) { return freeSpace(place) }
+
+// WriteOutDeleted has the file system of dir count what was written and deleted.
+func WriteOutDeleted(dir string) error { return writeOutDeleted(dir) }
+
 // SetFreeSpace is what u believes is free.
 func SetFreeSpace(u *Updater, free uint64) {
 	u.freeSpace = func(string) (uint64, error) { return free, nil }
 }
+
+// SetHolderWait bounds how long u waits for a process that has the data.
+func SetHolderWait(u *Updater, wait time.Duration) { u.holderWait = wait }
+
+// HolderDeadline is until when a run waits for such a process.
+func HolderDeadline(began, now time.Time) time.Time { return holderDeadline(began, now, holderWait) }
 
 // SetAfterStep calls fn after each change a rollback by u makes.
 func SetAfterStep(u *Updater, fn func()) { u.AfterStep = fn }

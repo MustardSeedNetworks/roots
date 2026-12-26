@@ -36,6 +36,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 var (
@@ -374,7 +376,7 @@ func ReplaceFile(path string, serviceDirs []string, write func(io.Writer) error)
 		return err
 	}
 	if err = write(file); err == nil {
-		err = file.Sync()
+		err = flush.File(file)
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr

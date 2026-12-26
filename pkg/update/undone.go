@@ -59,12 +59,18 @@ type UndoneUpdate struct {
 	// Cause is the same as a value to go by.
 	Cause Cause `json:"cause"`
 	// Until is when automatic runs may try the release once more. It is zero for one
-	// that did not get done with its start: that waits for a newer release.
+	// that did not get done with its start: that waits for a newer release. It is
+	// also zero while Room says what the release waits for.
 	Until time.Time `json:"until,omitzero"`
+	// Room is how many bytes had to be free for the update, for [CauseNoRoom]. An
+	// automatic run tries the release again once there are, and more if the data has
+	// grown.
+	Room uint64 `json:"room,omitzero"`
 }
 
 // Held reports whether automatic runs leave the release alone at now. Once they do
-// not, the next one tries it.
+// not, the next one tries it. One that waits for room is held until a run finds
+// enough.
 func (u UndoneUpdate) Held(now time.Time) bool { return u.Until.IsZero() || now.Before(u.Until) }
 
 // undoneRecord is an [UndoneUpdate] as it is kept.
@@ -76,7 +82,13 @@ type undoneRecord struct {
 	// has none of its own and has just started. Until counts again once it is within
 	// reach.
 	Capped time.Time `json:"capped,omitzero"`
+	// State is how large the data was when Room was found.
+	State uint64 `json:"state,omitzero"`
 }
+
+// waitsForRoom reports a hold that ends when there is room. An attempt that starts
+// after that is held for a time, like any other that is tried again.
+func (r undoneRecord) waitsForRoom() bool { return r.Cause == CauseNoRoom && r.Until.IsZero() }
 
 // seen is the record as it has to be kept once it was read at now.
 func (r undoneRecord) seen(now time.Time) undoneRecord {
@@ -168,7 +180,11 @@ func (u *Updater) holdUndone(ctx context.Context, version string, cause error) e
 	undone := undoneRecord{UndoneUpdate: UndoneUpdate{
 		Version: version, At: now, Reason: strings.ToValidUTF8(reason[:min(len(reason), maxReason)], ""), Cause: why,
 	}}
-	if why != CauseStartLimit && why != CauseStartSilent {
+	refused, forRoom := errors.AsType[*NoRoomError](cause)
+	switch {
+	case forRoom:
+		undone.Room, undone.State = refused.Need, refused.state
+	case why != CauseStartLimit && why != CauseStartSilent:
 		undone.Until = now.Add(holdTime)
 	}
 	if err := u.record(undoneFile, undone); err != nil {
@@ -194,7 +210,7 @@ func (u *Updater) begin(ctx context.Context, version string) (takeBack func()) {
 	u.dropUnusable(ctx, undoneFile, err)
 	wasHeld := err == nil
 	again := wasHeld && held.Version == version
-	if again && held.shown(now).Held(now) {
+	if again && !held.waitsForRoom() && held.shown(now).Held(now) {
 		return func() {}
 	}
 	var before begunUpdate
@@ -351,6 +367,14 @@ func (u *Updater) checkHold(ctx context.Context, to string) error {
 	undone := record.shown(now)
 	if !found || undone.Version != to || !undone.Held(now) {
 		return nil
+	}
+	if record.waitsForRoom() {
+		err := u.checkUndoneRoom(to)
+		if err != nil {
+			u.tellUndone(ctx)
+			err = &waitsForRoomError{fmt.Errorf("%s was undone on %s and waits for room: %w", to, undone.At.Format(time.DateOnly), err)}
+		}
+		return err
 	}
 	if seen := record.seen(now); seen != record {
 		if err := u.record(undoneFile, seen); err != nil {

@@ -41,15 +41,28 @@ func moveWriteThrough(from, to string) error {
 	return nil
 }
 
+// dirsFlush: Windows cannot flush a directory.
+const dirsFlush = false
+
 func retryRename(from, to string, move func(from, to string) error) error {
+	err := patiently(func() error { return move(from, to) })
+	if inUse(err) {
+		return fmt.Errorf("%s stayed in use, or closed to this account, for %s: %w", from, renamePatience, err)
+	}
+	return err
+}
+
+func inUse(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+}
+
+// patiently repeats change while something else has the file open.
+func patiently(change func() error) error {
 	deadline := time.Now().Add(renamePatience)
 	for {
-		err := move(from, to)
-		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		err := change()
+		if !inUse(err) || time.Now().After(deadline) {
 			return err
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%s stayed in use, or closed to this account, for %s: %w", from, renamePatience, err)
 		}
 		time.Sleep(renamePause)
 	}

@@ -38,6 +38,7 @@ type Listener struct {
 	net.Listener
 
 	certs   *certSource
+	before  func() error
 	stop    chan struct{}
 	stopped chan struct{}
 	once    sync.Once

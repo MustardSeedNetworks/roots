@@ -41,7 +41,7 @@ func (r *reporting) Accept() (net.Conn, error) {
 }
 
 func serveTLS(ln net.Listener, cert tls.Certificate) *httpserver.Serving {
-	return httpserver.Start(&http.Server{
+	return httpserver.Serve(&http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, "served")
 		}),

@@ -3,13 +3,16 @@
 package update
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"slices"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -50,7 +53,8 @@ func copyState(src, dst string, leaveOut []string, step func()) error {
 	}
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
-		return name == RunLockName || name == MixedName || name == LiveName || slices.Contains(leaveOut, name)
+		return name == RunLockName || name == MixedName || name == LiveName || name == dataHeldName ||
+			isMark(name) || slices.Contains(leaveOut, name)
 	}, step)
 }
 
@@ -106,6 +110,80 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 	return flushTree(dst, dirs)
 }
 
+// sameFiles compares the regular files of the directory want with those in got, which
+// copyTree made of it with the same skip, and wants nothing else in got. It does not
+// compare where links lead, nor the rights of anything.
+func sameFiles(want, got string, skip func(name string) bool) error {
+	from, err := os.OpenRoot(want)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := os.OpenRoot(got)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	err = fs.WalkDir(to.FS(), ".", func(name string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		_, statErr := from.Lstat(name)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("%s is not in the copy", name)
+		}
+		return statErr
+	})
+	if err != nil {
+		return err
+	}
+	return fs.WalkDir(from.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+		switch {
+		case walkErr != nil:
+			return walkErr
+		case name == instance.LockFileName || skip(name):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case !d.Type().IsRegular():
+			return nil
+		}
+		return sameFile(from, to, name)
+	})
+}
+
+func sameFile(want, got *os.Root, name string) error {
+	a, err := securedir.OpenForBackup(want, name)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	b, err := securedir.OpenForBackup(got, name)
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	const chunk = 1 << 20
+	left, right := make([]byte, chunk), make([]byte, chunk)
+	for {
+		n, leftErr := io.ReadFull(a, left)
+		m, rightErr := io.ReadFull(b, right)
+		if !bytes.Equal(left[:n], right[:m]) {
+			return fmt.Errorf("%s differs from its copy", name)
+		}
+		if leftErr != nil || rightErr != nil {
+			if errors.Is(leftErr, io.EOF) || errors.Is(leftErr, io.ErrUnexpectedEOF) {
+				leftErr = nil
+			}
+			if errors.Is(rightErr, io.EOF) || errors.Is(rightErr, io.ErrUnexpectedEOF) {
+				rightErr = nil
+			}
+			return errors.Join(leftErr, rightErr)
+		}
+	}
+}
+
 func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	in, err := securedir.OpenForBackup(src, name)
 	if err != nil {
@@ -121,7 +199,7 @@ func copyFile(src, dst *os.Root, name string, perm fs.FileMode) error {
 	}
 	_, err = io.Copy(out, in)
 	if err == nil && flushEachFile {
-		err = out.Sync()
+		err = flush.File(out)
 	}
 	return errors.Join(err, out.Close())
 }

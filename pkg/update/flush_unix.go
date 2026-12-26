@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 // syncDir makes the names in a directory durable.
@@ -21,7 +23,7 @@ func syncDir(root *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	err = dir.Sync()
+	err = flush.File(dir)
 	if closeErr := dir.Close(); err == nil {
 		err = closeErr
 	}

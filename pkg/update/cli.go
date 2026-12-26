@@ -89,6 +89,8 @@ type CLI struct {
 	// when it starts. Every product with one sets it; see [Updater.ServiceDirs]
 	// for what has to match.
 	ServiceDirs []string
+	// LockDir is [Updater.LockDir].
+	LockDir string
 	// Blocked, when it is set, is why the product cannot tell where its service
 	// keeps its data, such as settings that cannot be read. Nothing runs then: the
 	// reason is the answer, and also the saved outcome of an install, in DataDir as
@@ -292,7 +294,7 @@ func (c CLI) configure(args Args) error {
 // act: a failed install, a rollback refused for more than an active run, or an earlier
 // update that was cut off and cannot be read.
 func (c CLI) scheduled(ctx context.Context) error {
-	if c.unfinished() {
+	if c.unfinished() || c.downWithoutRecord(ctx) {
 		return c.settle(ctx)
 	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
@@ -359,6 +361,16 @@ func (c CLI) unfinished() bool {
 	return err == nil && u.unfinished()
 }
 
+// downWithoutRecord reports a service that has to be started for want of a record.
+func (c CLI) downWithoutRecord(ctx context.Context) bool {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return false
+	}
+	u.Health = c.DaemonHealth
+	return len(u.downWithoutRecord(ctx)) > 0
+}
+
 func (c CLI) sayUnfinished() error {
 	_, err := fmt.Fprintln(c.Out, "An earlier update was cut short. Finishing it first.")
 	return err
@@ -369,7 +381,7 @@ func (c CLI) sayUnfinished() error {
 // failure only when someone has to act. An update that had to be undone is in the
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
-	if !c.unfinished() {
+	if !c.unfinished() && !c.downWithoutRecord(ctx) {
 		if err := c.sayWhatIsLeft(); err != nil {
 			return err
 		}
@@ -381,7 +393,7 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		return err
 	}
 	err := c.settle(ctx)
-	if err == nil || c.unfinished() {
+	if err == nil || c.unfinished() || errors.Is(err, errRecordLost) {
 		return err
 	}
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
@@ -435,7 +447,8 @@ func (c CLI) reportDamaged(ctx context.Context) error {
 		return err
 	}
 	u.Log = c.Log
-	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil && !strings.Contains(last.Error, leftoverNote) {
+	if last, _, loadErr := LoadStatus(c.DataDir); loadErr == nil &&
+		!strings.Contains(last.Error, leftoverNote) && !strings.HasPrefix(last.Error, errRecordLost.Error()) {
 		if _, cause := u.damaged(); cause == nil {
 			return nil
 		}
@@ -538,6 +551,9 @@ func (c CLI) keepAutomatic(blocked error) error {
 // it here with the way to fix it.
 func (c CLI) manual(ctx context.Context, args Args) error {
 	settings, err := c.settings()
+	if err != nil && c.unfinished() {
+		return errors.Join(c.settle(ctx), err) // that needs no settings, and the service may be stopped
+	}
 	if err != nil {
 		return err
 	}
@@ -558,7 +574,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	installed, err := c.install(ctx, source, &req)
 	switch {
 	case errors.Is(err, ErrNotNewer):
-		return c.upToDate(err)
+		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
 	case errors.Is(err, ErrUpdateRunning):
 		return ErrUpdateRunning
 	case errors.Is(err, ErrRunActive):
@@ -626,7 +642,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 			status.Error = err.Error() + "\n" + extensionErr.Error()
 		}
 	}
-	if saveErr := SaveStatus(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
+	if saveErr := saveOutcome(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
 	}
 	switch {
@@ -701,6 +717,7 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		DataDir:      c.DataDir,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,
+		LockDir:      c.LockDir,
 		Running:      c.Running,
 		GOARCH:       runtime.GOARCH,
 		Health:       health,

@@ -93,7 +93,7 @@ jobs:
             release=()
             [ "$EVENT_NAME" != merge_group ] || release=(.github/.release-please-manifest.json)
             changed=$(git diff --name-only --no-renames "$BASE" HEAD -- \
-              pkg/update pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
+              pkg/update internal/flush pkg/instance pkg/atomicfile pkg/securedir pkg/callout pkg/release \
               go.mod go.sum scripts/test-update-kill.sh docs/update-recovery.md \
               scripts/test-update-recovery-macos.sh scripts/recovery-steps.sh \
               .github/workflows/ci.yml "${release[@]}")
@@ -232,14 +232,15 @@ jobs:
       # would be reported as a test failure rather than a coverage problem.
       - run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
-      # Only root can hand a directory to another account, so these skip above. Whole packages,
-      # so that no test is left out by its name. Only pkg/update goes by name: it takes too long
-      # to run twice.
-      - name: Ownership tests, as root
+      # Only root can hand a directory to another account, or mount a small disk, so these skip above.
+      # Whole packages, so that no test is left out by its name. Only pkg/update goes by name: it
+      # takes too long to run twice.
+      - name: Ownership and full-disk tests, as root
         run: |
           as_root() { sudo env "CI=$CI" "PATH=$PATH" "GOCACHE=$RUNNER_TEMP/root-cache" "GOMODCACHE=$(go env GOMODCACHE)" "$@"; }
           as_root go test ./pkg/securedir ./pkg/truststore ./pkg/runas ./pkg/setupcode ./pkg/instance ./pkg/supportbundle ./pkg/httpserver ./pkg/ifpolicy
-          as_root go test -v -run 'ServiceAccount|UntrustedOwner' ./pkg/update
+          command -v mkfs.btrfs >/dev/null || sudo apt-get install -y --no-install-recommends btrfs-progs
+          as_root env UPDATE_TEST_FLUSH=1 go test -v -run 'ServiceAccount|UntrustedOwner|FullDisk|WithoutACopy|CannotHoldTheRoom' ./pkg/update
 
       # A rollback leaves the credential store to the previous release, so that
       # release's own code reads one written here.
@@ -361,8 +362,9 @@ jobs:
       matrix:
         kind: [deb, rpm]
         host: [vm]
-        # Each scenario boots a machine of its own, about 50 seconds.
-        part: [1/3, 2/3, 3/3]
+        # Each scenario boots a machine of its own, about 50 seconds, and each of the six
+        # that cut at every change to the records takes 16 minutes.
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
         include:
           - { kind: deb, host: container, part: 1/1 }
           - { kind: rpm, host: container, part: 1/1 }
@@ -391,6 +393,12 @@ jobs:
           KIND: ${{ matrix.kind }}
           PART: ${{ matrix.part }}
         run: ./scripts/test-update-kill.sh "$KIND" 6
+      # Build & Test runs a part of it.
+      - name: Every damage to the updater's records
+        if: matrix.host == 'container' && matrix.kind == 'deb'
+        env:
+          UPDATE_TEST_ALL_DAMAGES: '1'
+        run: go test -run TestDamagedRecords ./pkg/update
 
   # The same recovery by hand on macOS, with a real package and launchd.
   update-recovery-darwin:

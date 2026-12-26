@@ -5,7 +5,6 @@ package update
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
@@ -122,6 +120,8 @@ type Updater struct {
 	// service verifies with the zero [securedir.Options] as LocalSystem: one
 	// that trusts more accounts would be refused updates for their files.
 	ServiceDirs []string
+	// LockDir holds the service's instance lock.
+	LockDir string
 	// Running is the running version, with or without the leading v.
 	Running string
 	GOARCH  string
@@ -143,7 +143,9 @@ type Updater struct {
 	// prepared is the older state, in a directory only the verb can write:
 	// nothing uses it until the hook has returned. newer is a data directory to
 	// read and not to change, a database's write-ahead log included. It is
-	// empty when the newer state could not be kept.
+	// the live one when the newer state could not be kept, and empty when that is
+	// of two versions as well. What the hook writes to prepared, a database's
+	// journal included, has to fit in the 128 MB the updater holds for going back.
 	//
 	// After an attempt that was cut short the hook runs again on a fresh
 	// prepared. If the live state is of one version it then runs twice: with
@@ -202,6 +204,22 @@ type Updater struct {
 	noWayBack error
 	// answered records that a release answered in this run.
 	answered bool
+	// unkept says that no copy of the data that is replaced could be made.
+	unkept bool
+	// settles says that this run ends an update that was cut off. Only the mark
+	// ([unansweredName]) then tells whether the new release has answered.
+	settles bool
+	// served says that the release of this run had begun to serve before it was undone.
+	served bool
+	// unmarked says that there was no mark when the updater shut everybody out.
+	unmarked bool
+	// began is when this run did. It waits for a process started by hand no longer than
+	// holderUntil, which is set when it first looks for one.
+	began, holderUntil time.Time
+	// onWait is called when such a wait begins.
+	onWait func()
+	// holderWait replaces the longest such wait, for tests.
+	holderWait time.Duration
 	// AfterStep is called after each change that putting a state back makes. It
 	// is for tests, a product's too, which stop there as a power cut would.
 	AfterStep func()
@@ -240,6 +258,11 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
+	u.answered, u.settles, u.unkept, u.unmarked, u.served = false, false, false, false, false
+	u.began, u.holderUntil = time.Now(), time.Time{}
+	if u.LockDir == "" {
+		return "", errors.New("update: Updater.LockDir is missing")
+	}
 	if err := u.findPlace(); err != nil {
 		return "", err
 	}
@@ -263,10 +286,12 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	// An update or a rollback that was cut short can leave the state of two
 	// versions mixed, or a release that does not start. Whatever was asked
 	// for, it is finished first.
-	unfinished := u.unfinished()
+	unfinished, lost := u.unfinished(), u.downWithoutRecord(ctx)
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
-	resolved := !unfinished && !u.mixed() && peekErr == nil && (!waiting || pending.Action != ActionRollback)
+	// What an update left in the data directory without its folder is cleared away under
+	// the lock too, also if there is nothing newer.
+	resolved := !unfinished && len(lost) == 0 && !u.mixed() && !updateFiles(u.DataDir) && peekErr == nil && (!waiting || pending.Action != ActionRollback)
 	if resolved {
 		var err error
 		tgt, err = u.resolve(ctx)
@@ -312,12 +337,24 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	keeping, on, keepCut := u.keepCutShort()
 	u.stopped = updateCut || u.revertCutShort()
 	unfinished = u.stopped || keepCut
+	if !unfinished && len(lost) > 0 {
+		// Another run may have dealt with it before this one had the lock.
+		if lost = u.downWithoutRecord(ctx); len(lost) > 0 {
+			return "", u.startWithoutRecord(context.WithoutCancel(ctx), base, lost)
+		}
+	}
 	if !unfinished && u.mixed() {
 		// Its folder was not taken, or is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()
 	}
 	if !updateCut {
 		u.forgetPassed(ctx, strings.TrimPrefix(u.Running, "v"))
+	}
+	if !unfinished {
+		// What an update left whose folder is gone. The service and commands go by it.
+		if err = u.unmarkLive(); err != nil {
+			return "", err
+		}
 	}
 	defer u.loadAgain(ctx, base)
 	// Under the run lock, the request is taken: this attempt answers it,
@@ -326,6 +363,13 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	if u.request != nil {
 		// This install answers whatever else was waiting too.
 		req, requested, err = *u.request, true, nil
+	}
+	if err != nil && unfinished {
+		// What was cut off does not wait for that. The request is gone, or the next run
+		// that has nothing to finish reports it.
+		base.WarnContext(ctx, "the waiting request cannot be read; what was cut off is finished all the same",
+			"event", "update.request_unreadable", "error", err)
+		requested, err = false, nil
 	}
 	if err != nil {
 		return "", err
@@ -363,7 +407,10 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
-	if err = u.checkRoom(updateCopies); err != nil {
+	if err = u.checkUndoneRoom(to); err == nil {
+		err = u.checkRoom(updateCopies, undoReserve+wayBackRoom)
+	}
+	if err != nil {
 		return "", err
 	}
 	// One that an earlier undoing left would be taken for this attempt's.
@@ -387,17 +434,31 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 	}
 	next, previous := artifacts[0], artifacts[1]
 	log.InfoContext(ctx, "update verified", "event", "update.verified")
+	// While the service still runs: without the room, nothing has changed.
+	size, err := stateSize(u.DataDir, u.Product.KeepOnRollback)
+	var held uint64
+	if err == nil {
+		held, err = u.holdRoom(ctx, work, size)
+	}
+	if err != nil {
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
+	}
+	u.step()
 
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
-	// deadline.
+	// deadline. Only the wait for another copy of the product can still be interrupted.
+	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 
 	if u.down, err = u.Method.Down(ctx); err != nil {
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
-	if err = markDisposable(work, a); err != nil {
+	if err = markDisposable(work, a); err == nil && u.down {
+		err = writeAsked(work, true)
+	}
+	if err != nil {
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust))
 	}
 	u.step()
@@ -406,18 +467,32 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		takeBack()
 		return "", errors.Join(fmt.Errorf("stop the service: %w", err), u.abandon(ctx, work))
 	}
+	waited := false
+	// Nothing has begun during the wait, so a cut there must not count against the release.
+	u.onWait = func() { takeBack(); waited = true }
 	state := filepath.Join(work, stateName)
-	copied := u.copied
-	if copied == nil {
-		copied = func() {}
-	}
-	if err = copyState(u.DataDir, state, u.Product.KeepOnRollback, copied); err != nil {
+	err = u.copyAtRest(interruptible, state, func() {
+		if waited {
+			takeBack, waited = u.begin(ctx, to), false
+		}
+	})
+	u.onWait = nil
+	if err != nil {
 		takeBack()
-		return "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.abandon(ctx, work))
+		return "", errors.Join(err, u.abandon(ctx, work))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
 	if err = u.markAttempt(work, a); err == nil {
 		err = u.saveService(work)
+	}
+	if err == nil {
+		err = u.offerUndoRoom(work, to, held)
+	}
+	if err == nil {
+		err = u.holdDataRoom(ctx)
+	}
+	if err == nil {
+		err = u.writeMark(to)
 	}
 	if err != nil {
 		takeBack()
@@ -441,10 +516,23 @@ func (u *Updater) refuseWaiting(cause error, why string) error {
 
 // installed ends an update that came up healthy.
 func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, a attempt) error {
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.dropRoom(work); err != nil {
+		return fmt.Errorf("%s is installed, but the room held to undo that could not be given back: %w", a.To, err)
+	}
+	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s is installed, but could not be written out: %w", a.To, err)
 	}
-	if err := u.closeInstalled(work); err != nil {
+	// While the attempt is open: the next run comes here again after a cut.
+	if err := u.unmarkLive(); err != nil {
+		log.WarnContext(ctx, "a later start may ask for the room to undo this update", "event", "update.room_not_dropped", "error", err)
+	}
+	u.step()
+	// The folder becomes the rollback point, and there these would be about a rollback.
+	err := errors.Join(os.RemoveAll(filepath.Join(work, askedName)), os.RemoveAll(filepath.Join(work, servedName)))
+	if err != nil {
+		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
+	}
+	if err = u.closeInstalled(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
 	log.InfoContext(ctx, "update installed", "event", "update.installed")
@@ -458,28 +546,39 @@ func (u *Updater) undoFailed(
 	ctx context.Context, log *slog.Logger, work, previous string, a attempt, cause error, written readLog,
 ) error {
 	began := time.Now()
-	if err := u.holdUndone(ctx, a.To, cause); err != nil {
-		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", err)
-	}
+	cause = u.roomCause(work, a.To, cause)
+	failed := cause
+	notHeld := u.holdUndone(ctx, a.To, failed)
 	cause = u.undoing(a.To, cause)
 	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
 		"event", "update.failed", "cause", causeOf(cause), "error", cause)
-	if restored, err := u.undo(ctx, log, work, previous, a.From, cause); err != nil {
+	if restored, err := u.undo(ctx, log, work, previous, a); err != nil {
 		failure := restoreFailure(log, "the update to "+a.To, a.From, cause, err, restored, filepath.Join(work, stateName))
-		if restored {
+		switch {
+		case !restored:
+			return failure
+		case u.unkept || len(copiesIn(work)) == 0:
+			return fmt.Errorf("%w; no copy could be made of the data that was replaced", failure)
+		default:
 			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
 		}
-		return failure
+	}
+	if notHeld != nil { // the disk can have been full until now
+		notHeld = u.holdUndone(ctx, a.To, failed)
+	}
+	if notHeld != nil {
+		log.WarnContext(ctx, "an automatic run may try this release again", "event", "update.undone_not_held", "error", notHeld)
 	}
 	u.tellUndone(ctx)
 	u.step()
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
 	if err := u.wentBackTo(a.From); err != nil {
 		return errors.Join(fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause), err)
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	where += u.sinceServed(where)
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
@@ -519,10 +618,11 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 // abandon ends an update that has changed nothing. Its folder stays until the service
 // runs again, so that otherwise the next run starts it.
 func (u *Updater) abandon(ctx context.Context, work string) error {
+	unmarked := u.unmarkLive()
 	if err := u.startAgain(ctx); err != nil {
-		return fmt.Errorf("start the service: %w", err)
+		return errors.Join(fmt.Errorf("start the service: %w", err), unmarked)
 	}
-	return removeDisposable(work, u.DataDirTrust)
+	return errors.Join(unmarked, removeDisposable(work, u.DataDirTrust))
 }
 
 // startAgain starts the service of a run that has changed nothing, unless it was
@@ -535,8 +635,11 @@ func (u *Updater) startAgain(ctx context.Context) error {
 }
 
 // startNowOrLater is startAgain for a rollback, which has no folder of its own that
-// makes the next run start the service.
+// makes the next run start the service. Nothing is started on mixed data.
 func (u *Updater) startNowOrLater(ctx context.Context) error {
+	if u.mixed() {
+		return nil
+	}
 	err := u.startAgain(ctx)
 	if err == nil {
 		return nil
@@ -571,67 +674,6 @@ func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	if err := method.load(context.WithoutCancel(ctx)); err != nil {
 		log.ErrorContext(ctx, "the service could not be loaded again", "event", "update.load_failed", "error", err)
 	}
-}
-
-// undo puts back the state copy in work and the release from, after a failed
-// update.
-func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous, from string, cause error) (bool, error) {
-	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
-	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
-		return false, err
-	}
-	if err := u.stop(ctx); err != nil {
-		return false, fmt.Errorf("stop the service: %w", err)
-	}
-	if err := u.keepNewer(ctx, log, work, cause); err != nil {
-		return false, err
-	}
-	current := filepath.Join(work, currentName)
-	if !exists(current) {
-		current = ""
-	}
-	return u.restore(ctx, func(ctx context.Context, artifact string) error {
-		// The state went live just now. The mark must not reach the disk before it.
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
-			return err
-		}
-		encoded, err := json.Marshal(restoredMark{Next: reinstalledName})
-		if err != nil {
-			return err
-		}
-		if err = atomicfile.WriteFile(restored, encoded, 0o600); err != nil {
-			return err
-		}
-		u.step()
-		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
-	}, previous, filepath.Join(work, stateName), from, u.adapt(ctx, current))
-}
-
-// keepNewer copies the live data into work before undo replaces it. No copy, no
-// undoing, with one exception: the update run itself, while the new release has
-// never answered. Such a release can have saved something, and that is then lost,
-// but nobody has worked with it, and a service that runs again matters more. A
-// later run cannot know whether it ever answered.
-func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work string, cause error) error {
-	if u.replacedIn(work) {
-		if u.mixed() {
-			return nil // nothing has run on it, and what was whole is kept
-		}
-		return u.keepSince(work)
-	}
-	// A copy left by an attempt that replaced nothing is out of date.
-	if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
-		return err
-	}
-	err := u.keepCurrentState(work)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(cause, errUpdateCutShort) || u.answered {
-		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
-	}
-	log.ErrorContext(ctx, "the newer state could not be kept", "event", "update.current_copy_failed", "error", err)
-	return nil
 }
 
 // fetch downloads and verifies the target release and the running one, and
@@ -708,6 +750,9 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		// the service. What it said before that does.
 		if answer == nil || !cutOff {
 			answer = asked
+		}
+		if _, refused := u.refusal(version); refused {
+			return fmt.Errorf("health check: %s does not change the data: %w", version, answer)
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)
 		if isStarting && starting.Starting != last {

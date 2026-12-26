@@ -55,8 +55,8 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-# --- three releases: 1 works, 2 works, 3 never comes up -----------------------
-for release in 1.0.0: 2.0.0: 3.0.0:yes; do
+# --- the releases: 1 and 2 work, 3 never serves, 5 serves and is never healthy --
+for release in 1.0.0: 2.0.0: 3.0.0:never-serves 5.0.0:never-healthy; do
 	version=${release%%:*}
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false \
 		-ldflags "-X main.version=$version -X main.broken=${release#*:}" \
@@ -80,7 +80,7 @@ UNIT
 head -c 25000000 /dev/urandom >"$work/payload"
 cat >"$work/build.sh" <<'BUILD'
 set -eu
-for version in 1.0.0 2.0.0 3.0.0 4.0.0; do
+for version in 1.0.0 2.0.0 3.0.0 4.0.0 5.0.0; do
 	out=/work/releases/v$version && mkdir -p "$out"
 	root=/tmp/pkg-$version && mkdir -p "$root/usr/bin" "$root/usr/lib/systemd/system" "$root/usr/share/widget"
 	cp "/work/bin/$version/widget" "$root/usr/bin/widget"
@@ -153,8 +153,9 @@ else
 	latest() { echo "$1" >"$work/releases/latest"; }
 fi
 
+target=none delay=0 change=
 fail() {
-	echo "FAIL ($kind, target $target, killed after ${delay}s): $*" >&2
+	echo "FAIL ($kind, target $target, killed after ${change:-${delay}s}): $*" >&2
 	run journalctl --no-pager -n 40 >&2 || true
 	run bash -c 'ls -la /var/lib/ /var/lib/.widget* 2>/dev/null' >&2 || true
 	exit 1
@@ -191,7 +192,14 @@ cut_update() {
 	latest v1.0.0
 }
 
-serving() { run curl -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:9123/; }
+# serving says which release answers, once one does.
+serving() {
+	run bash -c 'for _ in $(seq 40); do
+		curl -fsS -m 5 --cacert /var/lib/widget-certs/server.crt https://localhost:9123/ 2>/tmp/curl.err && exit 0
+		sleep 0.5
+	done
+	cat /tmp/curl.err >&2 && exit 1'
+}
 
 # check_settled sets version to the release that is up, on state and in a
 # package database that agree with it.
@@ -270,6 +278,176 @@ for delay in 0.40 1.20 1.80 2.60 4.00 6.50; do
 	[[ $rules == "strict " ]] || fail "a release came up on the access rules: $rules"
 	echo "ok: rollback killed after ${delay}s, settled on $version, only on the rules in force"
 done
+
+# --- whether the new release has answered --------------------------------------
+# 3.0.0 is cut off before it has answered anyone, and 5.0.0 after. Neither comes up
+# when the update is settled. With room for a copy of the data both are undone, and
+# what 5.0.0 saved is in that copy. Without it only the first is: 5.0.0 stays until
+# there is room, since its data would be lost.
+
+# reached waits, for $2 tries, until the update that runs has got as far as $1 looks for.
+reached() {
+	for _ in $(seq "${2:-100}"); do
+		run bash -c "$1" >/dev/null 2>&1 && return 0
+		sleep 0.2
+	done
+	return 1
+}
+
+# fill_disk takes all the room there is, root's too.
+fill_disk='mkdir -p /var/full; n=$(ls /var/full | wc -l)
+for size in 1G 64M 1M 64K 4K; do while fallocate -l $size /var/full/$((n += 1)) 2>/dev/null; do :; done; done
+sync; ! head -c 4M /dev/zero >/var/full/more 2>/dev/null'
+
+# A full disk makes dpkg fail, and the update is then undone at once.
+fill_after_dpkg() {
+	reached '! pgrep -x dpkg' || fail "dpkg does not end"
+	run bash -c "$fill_disk" || fail "the disk could not be filled"
+}
+
+settle() { run /usr/bin/widget update >"$work/settle.log" 2>&1; }
+said() { grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater did not say: $1"; }; }
+said_not() { ! grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater said: $1"; }; }
+
+# make_the_room_named leaves free what the updater saw and what it asked for on top, and no
+# more. The disk is filled first: the program that ran the update takes room until it ends,
+# and what a cut or a stopped program gives back would hide a number that is too small.
+make_the_room_named() {
+	local named mb
+	named=$(grep -oE '[^ ]+ has [0-9]+ MB free and this needs [0-9]+ MB there.*free at least [0-9]+ MB more' "$work/settle.log" | head -1)
+	mb=$(sed -nE 's/.* this needs ([0-9]+) MB there.*/\1/p' <<<"$named")
+	[[ -n $mb ]] || { cat "$work/settle.log" >&2 && fail "the updater did not say how much room it needs"; }
+	run bash -c "$fill_disk" || fail "the disk could not be filled again"
+	run bash -c "file=\$(ls -S /var/full/* | head -1); [ \$(stat -c %s \$file) -ge \$(($mb << 20)) ] && truncate -s -${mb}M \$file && sync" ||
+		fail "$mb MB could not be freed"
+	echo "$named; now $mb MB are free"
+}
+
+saved_somewhere() {
+	run bash -c "grep -rqx --include=saved $target /var/lib/widget /var/lib/.widget-*" ||
+		{ cat "$work/settle.log" >&2 && fail "DATA LOST: what $target saved is nowhere, $1"; }
+}
+
+# undone checks that the update to $target was undone, and what became of what it saved.
+undone() {
+	# First of all: nothing that is checked later may hide this.
+	[[ $1 != answered ]] || saved_somewhere "after the update was undone"
+	check_settled
+	[[ $version == 1.0.0 ]] || fail "$version is running, and $target was to be undone"
+	# An undoing that was cut off can have got as far as 1.0.0.
+	[[ -n ${2:-} ]] || said "update to $target failed and 1.0.0 was restored"
+	if [[ $1 == answered ]]; then
+		said "it had begun to serve: what was saved since the update began is in that copy"
+	else
+		said_not "it had begun to serve"
+	fi
+}
+
+cut_when_answered() {
+	local answered=$1 disk=$2 undoing=${3:-} mark=/var/lib/widget/update-unanswered.json
+	target=3.0.0 delay=0
+	[[ $answered != answered ]] || target=5.0.0
+	start_host
+	run bash -c 'head -c 30000000 /dev/urandom >/var/lib/widget/ballast; sync'
+	latest "v$target"
+	[[ -n $undoing ]] || run touch /run/widget-patient
+	run systemd-run -q --unit widget-update /usr/bin/widget update
+	if [[ $answered == answered ]]; then
+		reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e $mark ]" || fail "$target did not answer"
+		[[ -z $undoing ]] || reached "[ -e /var/lib/.widget-update-*/state.restoring ]" || fail "the update to $target is not being undone"
+	else
+		reached "journalctl -b --no-pager -u widget | grep -q 'this release never comes up' && [ -e $mark ]" || fail "$target has no mark"
+	fi
+	latest v1.0.0
+	[[ $disk != full ]] || fill_after_dpkg
+	run sync
+	[[ $(run systemctl is-active widget-update) == active ]] || fail "the update ended before it was cut off"
+	host_cut
+	host_start
+	wait_up || fail "the host did not boot again"
+	: >"$work/settle.log"
+	[[ $answered != answered ]] || saved_somewhere "after the cut"
+	if [[ $disk == full && $answered == answered ]]; then
+		! settle || { cat "$work/settle.log" >&2 && fail "the data of a release that had answered were given up"; }
+		said "the data is not replaced, because no copy of it could be made"
+		[[ $(serving) == 5.0.0 ]] || fail "5.0.0 does not serve any more"
+		[[ $(run cat /var/lib/widget/saved) == 5.0.0 ]] || fail "what 5.0.0 saved is gone"
+		make_the_room_named
+	fi
+	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+	undone "$answered" "$undoing"
+	echo "ok: $target had $answered when it was killed${undoing:+ while it was undone}, on a disk with $disk, and was undone"
+}
+
+# Without a cut the run that installed 5.0.0 keeps its data too: it leaves 5.0.0 on until
+# there is room.
+undone_when_there_is_room() {
+	local log=/run/widget-update.log # the journal may have no room
+	target=5.0.0 delay=0
+	start_host
+	run bash -c 'head -c 30000000 /dev/urandom >/var/lib/widget/ballast; sync'
+	latest "v$target"
+	run systemd-run -q --unit widget-update -p "StandardOutput=append:$log" -p "StandardError=append:$log" /usr/bin/widget update
+	reached "[ \"\$(cat /var/lib/widget/saved)\" = $target ] && ! [ -e /var/lib/widget/update-unanswered.json ]" || fail "$target did not answer"
+	fill_after_dpkg
+	reached '! systemctl is-active -q widget-update' 600 || fail "the update does not end"
+	run cat "$log" >"$work/settle.log"
+	saved_somewhere "after the update"
+	said "the data is not replaced, because no copy of it could be made"
+	said "The undoing waits for that room"
+	[[ $(serving) == "$target" ]] || fail "$target does not serve any more"
+	make_the_room_named
+	latest v1.0.0
+	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+	undone answered
+	echo "ok: $target had answered, was kept while the disk was full, and was undone with room"
+}
+if ours; then cut_when_answered "not answered" room; fi
+if ours; then cut_when_answered answered room; fi
+if ours; then cut_when_answered answered room undoing; fi
+# btrfs, on the other machine, shares the blocks of a copy, which then always fits.
+if [[ $kind == deb && ${HOST:-container} == vm ]]; then
+	if ours; then cut_when_answered "not answered" full; fi
+	if ours; then cut_when_answered answered full; fi
+	if ours; then undone_when_there_is_room; fi
+fi
+
+# --- after each change to the updater's records ---------------------------------
+# 3.0.0 is installed and undone, and the host is cut off once at each change. "named"
+# puts the names on the disk first, so what the updater did not flush is an empty file.
+# Only a virtual machine loses anything. The rounds share a host.
+cut_at_each_record() {
+	local at=$1 step=$2 how=$3 cuts=0
+	target=3.0.0
+	start_host
+	for (( ; ; at += step)); do
+		change="change $at, $how"
+		run bash -c "rm -rf /var/lib/.widget-*; find /var/lib/widget -maxdepth 1 -name 'update-*' -delete; echo '$at $how' >/run/widget-cut-at; sync"
+		latest "v$target"
+		run systemctl reset-failed widget-update 2>/dev/null || true
+		run systemd-run -q --unit widget-update /usr/bin/widget update
+		reached '[ -e /run/widget-cut-now ] || ! systemctl is-active -q widget-update' 600 || fail "the update neither stopped nor ended"
+		run test -e /run/widget-cut-now || break
+		host_cut
+		host_start
+		wait_up || fail "the host did not boot again"
+		latest v1.0.0
+		settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+		check_settled
+		[[ $version == 1.0.0 ]] || fail "$version is running"
+		cuts=$((cuts + 1))
+	done
+	((cuts > 0)) || fail "there was nothing to cut at"
+	change=
+	echo "ok: cut off at $cuts changes to the records from change $1 on, every ${step}th, $how"
+}
+if [[ ${HOST:-container} == vm ]]; then
+	for how in named plain; do
+		for first in 1 2 3; do
+			if ours; then cut_at_each_record "$first" 3 "$how"; fi
+		done
+	done
+fi
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
 ours || exit 0

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
@@ -449,6 +450,8 @@ type Status struct {
 	// Cause is set for OutcomeRolledBack and OutcomeFailed. For why automatic runs
 	// leave a release alone ask [LoadUndoneUpdate]: the next run replaces this.
 	Cause Cause `json:"cause,omitempty"`
+	// Process is the other copy's process for CauseInUse, or zero if it is not known.
+	Process int `json:"process,omitempty"`
 }
 
 // hasCause reports an outcome that has a cause.
@@ -482,6 +485,9 @@ func (st Status) PuttingBack() (version string, ok bool) {
 func (st Status) withLeftover(reason error) Status {
 	own, _, noted := strings.Cut(st.Error, leftoverNote)
 	own = strings.TrimSpace(own)
+	if reason == nil && strings.HasPrefix(own, errRecordLost.Error()) {
+		own, noted = "", true
+	}
 	switch {
 	case reason == nil && !noted:
 		return st
@@ -522,6 +528,19 @@ func SaveStatus(dataDir string, st Status) error {
 	}
 	st.Error = clip(st.Error, maxStatusError)
 	return writeFile(dataDir, StatusName, st)
+}
+
+// saveOutcome is SaveStatus at the end of a run. On a full disk it uses the room that is
+// held for the updater's records. The next undoing holds that again.
+func saveOutcome(dataDir string, st Status) error {
+	err := SaveStatus(dataDir, st)
+	if err == nil || !diskFull(err) {
+		return err
+	}
+	if roomErr := errors.Join(removeData(dataDir, dataHeldName), writeOutDeleted(dataDir)); roomErr != nil {
+		return errors.Join(err, roomErr)
+	}
+	return SaveStatus(dataDir, st)
 }
 
 func removeStatus(dataDir string) error { return removeFile(dataDir, StatusName) }
@@ -643,8 +662,7 @@ func openRegular(root *os.Root, name string) (*os.File, error) {
 	return file, nil
 }
 
-// writeFile replaces name in dataDir atomically and gives it the data
-// directory's owner.
+// writeFile replaces name in dataDir and gives it the data directory's owner.
 func writeFile(dataDir, name string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -655,28 +673,17 @@ func writeFile(dataDir, name string, v any) error {
 		return err
 	}
 	defer root.Close()
-	// Root writes here into a directory the service account owns. A leftover
-	// temp file could be a link the account planted, so it is removed and the
-	// temp file created afresh: root never writes through, or chowns, a file
-	// it did not just create.
+	return writeIn(root, name, append(data, '\n'), fileMode)
+}
+
+// writeIn is writeFile in the opened data directory. Root writes there into a directory
+// that the service account owns: root never writes through, or gives away, a file that it
+// did not just create.
+func writeIn(root *os.Root, name string, data []byte, mode fs.FileMode) error {
 	tmp := name + ".tmp"
-	if err = root.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("write %s: %w", name, err)
-	}
-	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	err := atomicfile.ReplaceIn(root, name, tmp, data, mode, func() error { return shareInDataDir(root, tmp) })
 	if err != nil {
 		return fmt.Errorf("write %s: %w", name, err)
-	}
-	_, err = file.Write(append(data, '\n'))
-	err = errors.Join(err, file.Close())
-	if err == nil {
-		err = shareInDataDir(root, tmp)
-	}
-	if err == nil {
-		err = root.Rename(tmp, name)
-	}
-	if err != nil {
-		return errors.Join(fmt.Errorf("write %s: %w", name, err), root.Remove(tmp))
 	}
 	return nil
 }

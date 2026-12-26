@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -276,7 +277,7 @@ func copyProgram(from, to string) error {
 	}
 	_, err = io.Copy(out, in)
 	if err == nil {
-		err = out.Sync()
+		err = flush.File(out)
 	}
 	return errors.Join(err, out.Close())
 }

@@ -244,11 +244,11 @@ func TestLeftoverKeepsTheCommand(t *testing.T) {
 	}
 }
 
-// What a rollback leaves after it dropped its point is a finished one: nothing about it
+// What a rollback leaves after it used its point up is a finished one: nothing about it
 // is damaged, and it may go.
 func TestRollbackWithoutItsPointIsFinished(t *testing.T) {
 	c, u := asked(t)
-	dir := rollbackWith(t, u, "", askedName, stateName+begunSuffix, holdName)
+	dir := rollbackWith(t, u, "", askedName, stateName+begunSuffix, holdName, usedName)
 	if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
 		t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
 	}
@@ -326,7 +326,7 @@ func TestCLIUnfinishedPassesOver(t *testing.T) {
 		"a download that stopped":     func(t *testing.T, u *Updater) { staging(t, u) },
 		"a point nobody asked for":    func(t *testing.T, u *Updater) { rollbackWith(t, u, wholePoint) },
 		"a damaged one":               func(t *testing.T, u *Updater) { rollbackWith(t, u, `{"version":`) },
-		"what a rollback left behind": func(t *testing.T, u *Updater) { rollbackWith(t, u, "", stateName+begunSuffix) },
+		"what a rollback left behind": func(t *testing.T, u *Updater) { rollbackWith(t, u, "", stateName+begunSuffix, usedName) },
 		"a similar name": func(t *testing.T, u *Updater) {
 			dir := filepath.Join(u.place, "."+u.Product.Name+"-updates")
 			if err := makePrivateDir(dir, u.DataDirTrust); err != nil {

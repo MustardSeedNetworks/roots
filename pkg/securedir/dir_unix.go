@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 const (
@@ -441,7 +443,7 @@ func writeFile(path string, data []byte, trust trustSet) error {
 	}
 	file := os.NewFile(uintptr(tmpFD), tmp)
 	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
+		err = flush.File(file)
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr

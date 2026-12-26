@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,7 +42,13 @@ func serve(t *testing.T, cfg httpserver.Config) (string, *http.Client) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	pemBytes, readErr := os.ReadFile(filepath.Join(cfg.CertDir, httpserver.DefaultCertFileName))
+	return ln.Addr().String(), clientTrusting(t, cfg.CertDir)
+}
+
+// clientTrusting is a client for the certificate that Listen generated in certDir.
+func clientTrusting(t *testing.T, certDir string) *http.Client {
+	t.Helper()
+	pemBytes, readErr := os.ReadFile(filepath.Join(certDir, httpserver.DefaultCertFileName))
 	if readErr != nil {
 		t.Fatalf("read generated certificate: %v", readErr)
 	}
@@ -48,13 +56,12 @@ func serve(t *testing.T, cfg httpserver.Config) (string, *http.Client) {
 	if !roots.AppendCertsFromPEM(pemBytes) {
 		t.Fatal("generated certificate is not a usable trust anchor")
 	}
-	client := &http.Client{
+	return &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13},
 		},
 	}
-	return ln.Addr().String(), client
 }
 
 // One Listen call gives a product everything the four copies did: a bound
@@ -63,9 +70,10 @@ func serve(t *testing.T, cfg httpserver.Config) (string, *http.Client) {
 func TestListenServesVerifiableTLSAndRedirectsPlaintext(t *testing.T) {
 	dir := t.TempDir()
 	addr, client := serve(t, httpserver.Config{
-		Addr:    "127.0.0.1:0",
-		CertDir: dir,
-		Cert:    httpserver.CertOptions{DNSNames: []string{"localhost"}},
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		CertDir:       dir,
+		Cert:          httpserver.CertOptions{DNSNames: []string{"localhost"}},
 	})
 
 	resp := get(t, client, "https://localhost:"+portOf(t, addr)+"/status")
@@ -90,9 +98,10 @@ func TestListenServesVerifiableTLSAndRedirectsPlaintext(t *testing.T) {
 func TestListenNegotiatesHTTP2AndStillServesHTTP1(t *testing.T) {
 	dir := t.TempDir()
 	addr, client := serve(t, httpserver.Config{
-		Addr:    "127.0.0.1:0",
-		CertDir: dir,
-		Cert:    httpserver.CertOptions{DNSNames: []string{"localhost"}},
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		CertDir:       dir,
+		Cert:          httpserver.CertOptions{DNSNames: []string{"localhost"}},
 	})
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
@@ -133,9 +142,10 @@ func TestListenExplicitAddressDoesNotWalk(t *testing.T) {
 	t.Cleanup(func() { _ = held.Close() })
 
 	cfg := httpserver.Config{
-		Addr:     held.Addr().String(),
-		Explicit: true,
-		CertDir:  t.TempDir(),
+		BeforeServing: noUpdate,
+		Addr:          held.Addr().String(),
+		Explicit:      true,
+		CertDir:       t.TempDir(),
 	}
 	ln, err := httpserver.Listen(context.Background(), cfg)
 	if err == nil {
@@ -166,8 +176,9 @@ func TestListenResolvesARelativeCertDirAgainstTheWorkingDirectory(t *testing.T) 
 			work := t.TempDir()
 			t.Chdir(work)
 			ln, err := httpserver.Listen(context.Background(), httpserver.Config{
-				Addr:    "127.0.0.1:0",
-				CertDir: tc.certDir,
+				BeforeServing: noUpdate,
+				Addr:          "127.0.0.1:0",
+				CertDir:       tc.certDir,
 			})
 			if err != nil {
 				t.Fatalf("Listen: %v", err)
@@ -186,9 +197,10 @@ func TestListenResolvesARelativeCertDirAgainstTheWorkingDirectory(t *testing.T) 
 // less is refused at start rather than quietly serving a downgrade.
 func TestListenRefusesATLSVersionBelowTheFleetFloor(t *testing.T) {
 	ln, err := httpserver.Listen(context.Background(), httpserver.Config{
-		Addr:       "127.0.0.1:0",
-		MinVersion: tls.VersionTLS10,
-		CertDir:    t.TempDir(),
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		MinVersion:    tls.VersionTLS10,
+		CertDir:       t.TempDir(),
 	})
 	if err == nil {
 		_ = ln.Close()
@@ -211,7 +223,8 @@ func TestListenUsesTheOperatorCertificateAndFailsLoudlyWhenItIsMissing(t *testin
 	}
 
 	ln, err := httpserver.Listen(context.Background(), httpserver.Config{
-		Addr: "127.0.0.1:0", CertFile: certPath, KeyFile: keyPath,
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0", CertFile: certPath, KeyFile: keyPath,
 	})
 	if err != nil {
 		t.Fatalf("Listen with an operator certificate: %v", err)
@@ -220,7 +233,8 @@ func TestListenUsesTheOperatorCertificateAndFailsLoudlyWhenItIsMissing(t *testin
 
 	missing := filepath.Join(dir, "absent.crt")
 	_, missingErr := httpserver.Listen(context.Background(), httpserver.Config{
-		Addr: "127.0.0.1:0", CertFile: missing, KeyFile: keyPath,
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0", CertFile: missing, KeyFile: keyPath,
 	})
 	if missingErr == nil {
 		t.Fatal("Listen accepted a missing operator certificate")
@@ -236,12 +250,80 @@ func TestListenUsesTheOperatorCertificateAndFailsLoudlyWhenItIsMissing(t *testin
 func TestListenLogsTheCertificateItGenerates(t *testing.T) {
 	var buf bytes.Buffer
 	serve(t, httpserver.Config{
-		Addr:    "127.0.0.1:0",
-		CertDir: t.TempDir(),
-		Logger:  slog.New(slog.NewJSONHandler(&buf, nil)),
+		BeforeServing: noUpdate,
+		Addr:          "127.0.0.1:0",
+		CertDir:       t.TempDir(),
+		Logger:        slog.New(slog.NewJSONHandler(&buf, nil)),
 	})
 
 	if !strings.Contains(buf.String(), `"msg":"generated self-signed TLS certificate"`) {
 		t.Errorf("Listen did not log the generated certificate; log: %s", buf.String())
+	}
+}
+
+func noUpdate() error { return nil }
+
+func TestListenWantsToKnowWhatComesBeforeServing(t *testing.T) {
+	ln, err := httpserver.Listen(t.Context(), httpserver.Config{Addr: "127.0.0.1:0", CertDir: t.TempDir()})
+	if err == nil {
+		_ = ln.Close()
+		t.Fatal("Listen took a configuration without BeforeServing")
+	}
+}
+
+// Nobody is answered before BeforeServing has returned, and nobody at all if it fails.
+func TestStartServesOnlyAfterBeforeServing(t *testing.T) {
+	refusal := errors.New("not yet")
+	for name, before := range map[string]error{"it returns": nil, "it fails": refusal} {
+		t.Run(name, func(t *testing.T) {
+			var ready, served atomic.Bool
+			certDir := t.TempDir()
+			ln, err := httpserver.Listen(t.Context(), httpserver.Config{
+				Addr: "127.0.0.1:0", CertDir: certDir,
+				BeforeServing: func() error {
+					ready.Store(true)
+					return before
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ready.Load() {
+				t.Error("Listen called BeforeServing")
+			}
+			addr := ln.Addr().String()
+			serving, err := httpserver.Start(&http.Server{
+				ReadHeaderTimeout: time.Second,
+				Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					served.Store(true)
+				}),
+			}, ln)
+			if !errors.Is(err, before) || (serving == nil) != (before != nil) {
+				t.Fatalf("Start = %v, %v; want the error %v", serving, err, before)
+			}
+			conn, dialErr := new(net.Dialer).DialContext(t.Context(), "tcp", addr)
+			if dialErr == nil {
+				_ = conn.Close()
+			}
+			if before != nil {
+				if dialErr == nil {
+					t.Error("the port still takes connections")
+				}
+				return
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+addr+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := clientTrusting(t, certDir).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if !served.Load() {
+				t.Error("nothing was served")
+			}
+		})
 	}
 }

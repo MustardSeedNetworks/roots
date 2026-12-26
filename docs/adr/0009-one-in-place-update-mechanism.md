@@ -93,27 +93,157 @@ How long it holds depends on whose fault it can be:
   nor has it tried at every start. If the new end cannot be saved, a full disk say, each
   run starts the 7 days again and logs a warning, and Install still works.
 
+**Room to undo an update (2026-12-24).** Undoing takes two copies of the data beside the
+one to go back to: the live data is kept, and the old data is made ready beside it. Three
+times the data as it is, 256 MB for the packages and the logs, and 128 MB for going back,
+are asked for before anything is downloaded or stopped. How much bigger the new release makes the data, only
+that knows. So the updater leaves word in the data directory of what it holds
+(`update-undo-room.json`), and a release calls `Product.CheckUndoRoom` before it changes
+the format of its data. If the undoing would not fit, the release says so
+(`RefuseForRoom`), changes nothing and ends,
+the updater puts the old one back at once, and the cause is `no_room`. The error and
+`UndoneUpdate.Room` say how much has to be free. That release is held until a run finds
+that much, and more if the data has grown, and not for 7 days: a date says nothing about
+the disk. An install on request is refused before it stops anything too, and the error
+names the package installed by hand as the way past a wrong figure. A rollback asks for
+its copies only, without the 384 MB: a full disk must not bar the way back. Once there is
+room and it is tried again, any other failure holds it by the rules above.
+
+Only the first start of the new release can refuse. A package or the updater may start one
+that has failed again, and that start can find the disk full because of the first. So the
+first that asks leaves a mark with its version (`update-room-asked.json`), which is on the
+disk before it gets an answer, and the refusal of another start is not recorded. A power cut in between errs towards a hold of 7 days. Like the
+updater's other files there, the mark belongs in no backup.
+
+**A release says when it first answers (F-186, 2026-12-25).** After a power cut the updater
+cannot know by itself whether anybody has worked with the new release's data, and leaves
+them alone if it has no room for a copy. So it writes a mark into the data directory before
+it installs the release (`update-unanswered.json`), and the release takes it back before it
+serves (`Product.Answering`, which `httpserver.Start` calls). While the mark is there, the
+older data may go back without a copy, once what goes back has been compared with what was
+kept. Only a full disk excuses the copy, no other error. An absent, empty or damaged mark
+says that people may have worked with the data, and it counts only while the new release is
+the one installed. It is written first, not later, because a full disk would refuse a later
+one, and its absence would then say the wrong thing.
+
+Nothing keeps a service from starting while an updater works on its data, so the mark is the
+lock as well. Both sides take it by renaming it, and only one rename succeeds:
+
+- The release renames it to `update-answered.json`, flushes the directory and only then
+  empties and removes it, which may fail on Linux and macOS. Windows cannot flush a
+  directory, so there the file has to be emptied, which reaches the disk with the file. If a
+  full disk refuses the new name, as APFS can, the release removes the mark instead, which
+  only one side can do either. A full btrfs can refuse that as well. The release then does
+  not serve, and the update is undone.
+- The updater renames it to `update-undoing.json` before it copies the data that it will
+  replace, and `CheckState` refuses from then on. Otherwise somebody could start the product
+  by hand, save something and end it again while the data are copied, and that would be in no
+  copy. If there is no mark, because the release has served or in a rollback, it writes an
+  empty one, which says nothing about a release. Then it looks for a holder of the instance
+  lock (`Updater.LockDir`), stops the service again if there is one, and only then copies and
+  replaces the data. If a run ends before it has replaced them, it takes the file away again;
+  after a cut the next run does. A full disk can refuse the file, on APFS
+  even its new name, until the room for the undoing is given back. Then the updater writes it
+  after that, still before it replaces anything, and replaces nothing if that fails too.
+- A release that was let through before that and arrives when all is over finds no file at
+  all. It remembers that there was a mark when it started, and does not serve. An updater
+  that drops the mark while the data stay renames it to `update-answered.json` instead, so
+  that such a release does serve. That file goes with the next start or the next update, and
+  before any replacing of the data.
+- After another cut, the mark goes back to the release if nothing was replaced yet. If
+  something was, the undoing is finished. A cut while the data are copied leaves the service
+  down until the next run, two minutes after the host starts, in a rollback too.
+- The copy that an update makes first, to go back to, shuts nobody out, so that a cut there
+  keeps no service down. Instead the updater looks at the instance lock's file before and
+  after. Whoever takes the lock writes its record, so a process that started meanwhile shows
+  even if it has ended. The copy is then made once more, and if that happens again the update
+  does not begin (`in_use`).
+
+A process that somebody started by hand does not end with the service. The updater waits up
+to 10 minutes for it, once in a run: before an update copies the data, and before an undoing
+or a rollback does, so that the copy has what the process saves until it ends. It holds no
+mark meanwhile, and the log names the process at the start and at the end of the wait. The
+wait ends 30 minutes after the run began at the latest: a host that ends the job after 65
+minutes then leaves the 30 that a release may take to start. If the process still runs, the
+updater replaces nothing and names it (`in_use`). The wait takes nothing down: the service
+cannot run while another process has its instance lock. An update or a rollback that has not begun starts the
+service again. An undoing leaves it stopped, and the next run finishes it, also after a cut
+in the wait: the one two minutes after the host starts, the one at night, or one by hand.
+
+The older data goes back even if the new release had begun to serve, as before. The outcome
+then says that what was saved since the update began is in the copy, and in which folder. If
+there was no room for a copy, the outcome and the log say from when on changes are lost.
+
+This holds only if everything in the service that saves something starts after `Start` has
+returned, listeners for data from outside included. A product takes its instance lock
+before it calls `CheckState`. A command that runs as the service's account cannot see the
+updater's folder, so `CheckFinished` goes by the data directory for it.
+
+Before v1.0.0, an update from an earlier release may need a new installation or free disk
+space. What stays open is data files that somebody copies in by hand.
+
+**The room to go back is held (2026-12-25).** A figure can be wrong, and a release that
+fills the disk took the room its undoing needed: the service stayed down until somebody
+had freed some. So the updater holds that room in its own folder while the service still
+runs: a file (`held-room`) that the file system allocates in full, as large as the data to
+go back to and 128 MB. That folder is where the old data is made ready, on whichever disk
+the data is. The 128 MB are for the old package, unpacked beside the new one, for what
+`AfterRestore` writes (a database's log, say) and for the records. The new release can
+fill the rest only, and fails earlier. The file goes when the old data is made ready, when
+the update is on, and with the folder in every other case. An undoing that was cut short
+holds the room again, if it can. The data can be on a disk of its own, and going back writes
+its records there. So 4 MB are held in the data directory too (`update-held-room`), which no
+copy of the data takes. `update-undo-room.json` says how much is held, and where that is
+less, the release asks for that share too. The updater writes there that nothing is held
+before it gives the room back, so that a release that starts after a cut in between does not
+take the room for its own.
+
+- If the room cannot be held because the disk is full, the update ends before it has
+  touched the service. Some file systems promise none: ZFS, Btrfs or NTFS where they
+  compress, and others that copy on write. If less is allocated than was asked for, that is
+  logged (`update.room_not_held`), and it is as it was before.
+- If the live data could not be kept, `AfterRestore` is given the live data itself, before
+  anything replaces it. The hook only reads it, a database's write-ahead log included: it is
+  the one copy of that data. Deleting it instead was turned down: a release that was never
+  healthy may still have been used, and an account that was closed there must stay closed.
+- On macOS, a snapshot that Time Machine takes on the same disk while the room is held may
+  keep it from coming back when the file goes.
+- An undoing that was cut short on a full disk may still need room to be freed, if the older
+  data is live already: a later run does not know whether anybody has worked with it.
+- If the disk is too full for the word that nothing is held any more, the room goes first and
+  the word after it. That does not help data on a full disk of its own whose 4 MB are gone:
+  the undoing then waits until somebody frees some there, and replaces nothing.
+
+A figure below what is needed is asked for once more after `syncfs` on Linux, since btrfs
+counts a deleted file as free only with its next transaction, up to half a minute later. If
+that fails, the first figure counts and the log says so (`update.free_space_unsure`).
+
+Something else can still fill the disk during an update.
+
 A disk too slow, or a step that waits for something on the machine, can end as
 `start_limit` or `start_silent` too. The updater cannot tell, and Install still works.
 
 The UI reads a copy in the data directory (`LoadUndoneUpdate`): which release, when and
 why, whether it is held now (`UndoneUpdate.Held`) and until when (`Until`, empty if it
-waits for a newer release). A product goes by those two and does not work them out from
-the cause. An automatic run that skips a held release writes that copy again and logs a
+waits for a newer release, or for room: then the cause is `no_room` and `Room` says how
+much). Apart from that, a product goes by those two and does not work them out from the
+cause. An automatic run that skips a held release writes that copy again and logs a
 warning.
 
 An update that was refused is not one that was undone, and is tried again. So is one
 that was cut off before the new release was on: a power cut is no fault of the
 release. But whatever cuts off two updates to a release in a row, within 7 days, may
 do so every night, so the second one holds it (`cut_short`), on record before the
-service is stopped. Whoever runs the updater must give it time for three copies of the
+service is stopped. The wait for another copy of the product before an update does not count. Whoever runs the updater must give it time for three copies of the
 data and twice `StartLimit`, or no limit at all.
 
 The record goes when the release it names, or a later one, is installed, also by hand.
 
 `Status.Cause` and `UndoneUpdate.Cause` say why from a closed list: `start_limit`,
-`start_silent`, `cut_short`, and `failed` for the rest and for a value that only
-another release knows. A status can say `cut_short` after one cut, which holds nothing. A
+`start_silent`, `cut_short`, `no_room`, `in_use`, and `failed` for the rest and for a value
+that only another release knows. Only a status says `in_use`: another copy of the product,
+started by hand, had the data, and `Status.Process` is its process. That holds no release
+back, so the next automatic run tries the same one. A status can say `cut_short` after one cut, which holds nothing. A
 product goes by these and never by the text of the error.
 
 A status that is `held`, `rolled_back` or `failed` names in `To` the release that is
@@ -192,8 +322,8 @@ finds data of two versions, or data the hook has not seen.
 Where that is not possible, the entries are renamed one by one: on Windows, for a
 data directory that is a file system of its own, and for one with access rules
 of its own that a new directory would not have. `update-mixed.json` is in the
-data directory while that happens, and each product calls `CheckState` before it
-opens anything there. It refuses to start and names the command that finishes
+data directory while that happens, and each product calls `CheckState` under its instance
+lock, before it opens anything there. It refuses to start and names the command that finishes
 the update.
 
 A release from before `CheckState` does not know that mark. If the host comes

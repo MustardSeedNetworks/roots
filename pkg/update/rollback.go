@@ -55,9 +55,11 @@ const (
 	askedName    = "asked.json"
 	previousName = "previous"
 	nextName     = "next"
-	stateName    = "state"
-	currentName  = "current"
-	forwardName  = "forward.json"
+	// usedName is the point once it is used up, while the rest is removed.
+	usedName    = "used.json"
+	stateName   = "state"
+	currentName = "current"
+	forwardName = "forward.json"
 	// previousOnName and nextOnName say that the release a rollback restores, or
 	// the one it goes forward to again, is on and on its own state. The other one
 	// is then there only if someone installed it since.
@@ -67,10 +69,19 @@ const (
 	forwardStateName = "forward"
 )
 
-// askedMark is what askedName holds.
+// askedMark is what askedName holds. An update writes one too if it found the service
+// stopped, for a run that finds its own record damaged.
 type askedMark struct {
-	// Down is a service that was stopped before the rollback.
+	// Down is a service that was stopped before the run.
 	Down bool `json:"down,omitempty"`
+}
+
+func writeAsked(dir string, down bool) error {
+	raw, err := json.Marshal(askedMark{Down: down})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(filepath.Join(dir, askedName), raw, 0o600)
 }
 
 // ErrNoRollbackPoint reports a rollback asked for when no update this verb
@@ -177,6 +188,12 @@ func (u *Updater) revertCutShortIn(dir string) bool {
 	})
 }
 
+// revertMarks are what says that a rollback had begun.
+func (u *Updater) revertMarks() []string {
+	dir := u.rollbackDir()
+	return []string{filepath.Join(dir, askedName), filepath.Join(dir, stateName+begunSuffix), filepath.Join(dir, forwardName)}
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
@@ -215,6 +232,12 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		u.down = asked.Down
 		u.resumeService(ctx, log, dir)
 	}
+	if u.revertCutShort() && !u.mixed() {
+		// It was cut off before it replaced anything, or after.
+		if err := u.giveMarkBack(); err != nil {
+			return "", err
+		}
+	}
 	if u.revertCutShort() && u.installedSince(point, running) {
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
@@ -225,11 +248,16 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		}
 		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
 	}
-	if running == point.Version && exists(filepath.Join(dir, stateName+begunSuffix)) {
+	// Without the mark that the data was being replaced, the release itself says it.
+	if running == point.Version && (exists(filepath.Join(dir, stateName+begunSuffix)) || u.liveState() == liveOlder) {
 		return u.repairRevert(context.WithoutCancel(ctx), log, point)
 	}
+	cut := u.revertCutShort()
 	previous, next, err := u.prepareRevert(ctx, log, point, running)
 	if err != nil {
+		if cut {
+			err = errors.Join(err, u.startNowOrLater(context.WithoutCancel(ctx)))
+		}
 		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, askedName)))
 		// Once a run has begun to replace things, only the copy may have it.
 		if !exists(filepath.Join(dir, stateName+begunSuffix)) {
@@ -240,10 +268,11 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	ctx = context.WithoutCancel(ctx)
 	if u.replacedIn(dir) && !u.mixed() {
 		if err = u.keepSince(dir); err != nil {
+			err = u.startUnreplaced(ctx, u.liveState(), err)
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
-	err = u.restoreState(filepath.Join(dir, stateName), running, point.Version, liveOlder,
+	err = u.restoreState(ctx, filepath.Join(dir, stateName), running, point.Version, liveOlder,
 		u.adapt(ctx, filepath.Join(dir, currentName)))
 	if err == nil {
 		err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.Method.Reapply), previous, point.Version)
@@ -283,7 +312,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	}
 	err := u.keepLater(ctx, log, running, func() error {
 		state := u.forwardState(ctx, log, filepath.Join(dir, currentName))
-		return u.restoreState(state, point.Version, running, liveNewer, nil)
+		return u.restoreState(ctx, state, point.Version, running, liveNewer, nil)
 	})
 	if err != nil {
 		return fmt.Errorf("the rollback to %s was cut short: %w; the copies of the data are in %s", point.Version, err, dir)
@@ -302,7 +331,7 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 	}
 	return superseded(
 		fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), dir,
-		u.dropPoint(ctx, log, dir, "", running), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, "", running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // adapt is AfterRestore for restoreState. An attempt after one that was cut
@@ -313,7 +342,7 @@ func (u *Updater) adapt(ctx context.Context, newer string) func(prepared string,
 		return nil
 	}
 	return func(prepared string, again, whole bool) error {
-		if err := u.AfterRestore(ctx, newer, prepared); err != nil || !again || !whole {
+		if err := u.AfterRestore(ctx, newer, prepared); err != nil || !again || !whole || newer == u.DataDir {
 			return err
 		}
 		return u.AfterRestore(ctx, u.DataDir, prepared)
@@ -345,7 +374,7 @@ func (u *Updater) forwardState(ctx context.Context, log *slog.Logger, current st
 		err = u.BeforeForward(ctx, u.DataDir, filepath.Join(filepath.Dir(current), stateName), partial)
 	}
 	if err == nil {
-		err = flushInstalled(u.DataDir, u.place)
+		err = u.flushInstalled(partial)
 	}
 	if err == nil {
 		err = errors.Join(rename(partial, forward), syncDirs(filepath.Dir(forward)))
@@ -395,33 +424,49 @@ func (u *Updater) goForward(
 ) error {
 	dir, running := u.rollbackDir(), point.ReplacedBy
 	attempt, current := "the rollback to "+point.Version, filepath.Join(dir, currentName)
+	live := u.liveState()
+	refused := func(err error, state string) error {
+		// The older release cannot work with the newer data.
+		if strings.TrimPrefix(u.Running, "v") == running || live != liveNewer && !u.liveUnread() {
+			err = u.startUnreplaced(ctx, live, err)
+		}
+		return restoreFailure(log, attempt, running, cause, err, false, state)
+	}
 	if marker := filepath.Join(dir, forwardName); !exists(marker) {
 		if err := atomicfile.WriteFile(marker, []byte("{}\n"), 0o600); err != nil {
-			return restoreFailure(log, attempt, running, cause, err, false, current)
+			return refused(err, current)
 		}
 		u.step()
 	}
 	if err := u.stop(ctx); err != nil {
-		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
+		return refused(fmt.Errorf("stop the service: %w", err), current)
+	}
+	if err := u.waitForHolder(ctx, dataStays); err != nil {
+		return refused(err, current)
 	}
 	// Once the newer release runs on its state again, that state is ahead of
 	// every copy, and only the package may need repair.
 	nextOn := filepath.Join(dir, nextOnName)
 	if !exists(nextOn) && (u.liveState() != liveNewer || strings.TrimPrefix(u.Running, "v") != running) {
 		if !u.mixed() {
-			if err := u.keepSince(dir); err != nil {
-				return restoreFailure(log, attempt, running, cause, err, false, current)
+			err := u.shutOut(ctx, false)
+			if err == nil {
+				err = u.keepSince(dir)
+			}
+			if err != nil {
+				err = errors.Join(err, u.giveMarkBack())
+				return refused(err, current)
 			}
 		}
 		state := u.forwardState(ctx, log, current)
-		if err := u.restoreState(state, point.Version, running, liveNewer, nil); err != nil {
-			return restoreFailure(log, attempt, running, cause, fmt.Errorf("restore the state copy: %w", err), false, state)
+		if err := u.restoreState(ctx, state, point.Version, running, liveNewer, nil); err != nil {
+			return refused(fmt.Errorf("restore the state copy: %w", err), state)
 		}
 	}
 	if err := u.install(ctx, u.marked(log, nextOn, u.Method.Apply), next, running); err != nil {
 		return restoreFailure(log, attempt, running, cause, err, true, current)
 	}
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.flushInstalled(); err != nil {
 		return errors.Join(cause, err)
 	}
 	u.forgetRollbackPoint(ctx)
@@ -436,7 +481,7 @@ func (u *Updater) goForward(
 		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
 	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
-		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running), os.RemoveAll(dir), u.unmarkLive())
+		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
 // prepareRevert does what comes before the state is replaced, and returns the
@@ -462,19 +507,19 @@ func (u *Updater) prepareRevert(
 	if err = checkKeptState(dir); err != nil {
 		return "", "", err
 	}
-	// The operator's update choice survives the rollback, so it must be one
-	// the restored release can read.
-	if _, err = LoadSettings(u.DataDir); err != nil {
-		return "", "", err
-	}
 	// One that was cut short has the service stopped already and its copies made,
 	// and only finishing it starts the service again.
 	if !u.revertCutShort() {
+		// The operator's update choice survives the rollback, so it must be one
+		// the restored release can read.
+		if _, err = LoadSettings(u.DataDir); err != nil {
+			return "", "", err
+		}
 		copies := uint64(rollbackCopies)
 		if u.BeforeForward != nil {
 			copies++
 		}
-		if err = u.checkRoom(copies); err != nil {
+		if err = u.checkRoom(copies, 0); err != nil {
 			return "", "", err
 		}
 		if err = u.checkServiceDirs(ctx); err != nil {
@@ -486,28 +531,32 @@ func (u *Updater) prepareRevert(
 		if u.down, err = u.Method.Down(ctx); err != nil {
 			return "", "", err
 		}
-		asked, encodeErr := json.Marshal(askedMark{Down: u.down})
-		if encodeErr != nil {
-			return "", "", encodeErr
-		}
-		if err = atomicfile.WriteFile(filepath.Join(dir, askedName), asked, 0o600); err != nil {
+		if err = writeAsked(dir, u.down); err != nil {
 			return "", "", err
 		}
 		u.step()
 	}
 
+	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 	if err = u.stop(ctx); err != nil {
 		return "", "", errors.Join(fmt.Errorf("stop the service: %w", err), u.startNowOrLater(ctx))
+	}
+	if err = u.waitForHolder(interruptible, notRolledBack); err != nil {
+		return "", "", errors.Join(err, u.startNowOrLater(ctx))
 	}
 	if !exists(filepath.Join(dir, stateName+begunSuffix)) {
 		// A copy left by an attempt that replaced nothing is out of date.
 		err = errors.Join(u.saveService(dir), os.RemoveAll(filepath.Join(dir, currentName)), u.unmarkLive())
 	}
 	if err == nil {
+		err = u.shutOut(ctx, false)
+	}
+	if err == nil {
 		err = u.keepCurrentState(dir)
 	}
 	if err != nil {
+		err = errors.Join(err, u.giveMarkBack())
 		return "", "", errors.Join(fmt.Errorf("copy the state directory: %w", err), u.startNowOrLater(ctx))
 	}
 	return previous, next, nil
@@ -552,7 +601,7 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 // finishRevert ends a rollback that worked: the release it replaced is held
 // from automatic runs, and the point is used up.
 func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) error {
-	if err := flushInstalled(u.DataDir, u.place); err != nil {
+	if err := u.flushInstalled(); err != nil {
 		return err
 	}
 	dir := u.rollbackDir()
@@ -592,7 +641,8 @@ func (u *Updater) dropPoint(ctx context.Context, log *slog.Logger, dir, kept, ru
 	if err := errors.Join(u.dropService(dir), u.forgetProgram()); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(dir, pointName)); err != nil {
+	used := filepath.Join(dir, usedName)
+	if err := renameDurably(filepath.Join(dir, pointName), used); err != nil {
 		return err
 	}
 	u.step()
@@ -602,7 +652,10 @@ func (u *Updater) dropPoint(ctx context.Context, log *slog.Logger, dir, kept, ru
 		problems = append(problems, os.RemoveAll(path))
 		u.step()
 	}
-	return errors.Join(problems...)
+	if err := errors.Join(problems...); err != nil {
+		return err
+	}
+	return os.RemoveAll(used)
 }
 
 // verifyKept verifies the kept artifact of version in dir again, offline, and
@@ -626,7 +679,7 @@ func (u *Updater) restore(
 	artifact, state, version string,
 	adapt func(prepared string, again, whole bool) error,
 ) (stateRestored bool, err error) {
-	if err = u.restoreState(state, strings.TrimPrefix(u.Running, "v"), version, liveOlder, adapt); err != nil {
+	if err = u.restoreState(ctx, state, strings.TrimPrefix(u.Running, "v"), version, liveOlder, adapt); err != nil {
 		return false, fmt.Errorf("restore the state copy: %w", err)
 	}
 	return true, u.install(ctx, apply, artifact, version)
@@ -643,8 +696,9 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 	}
 	log.ErrorContext(context.Background(), "restore failed",
 		"event", "update.rollback_failed", "error", restoreErr, "state_copy", state)
-	return fmt.Errorf("%s failed (%w) and so did restoring %s (%w); the state copy is kept at %s",
-		attempt, err, back, restoreErr, state)
+	// What to do now comes first: the installer's output in err can be longer than a status.
+	return fmt.Errorf("%s failed and so did restoring %s (%w); the state copy is kept at %s; %s failed with: %w",
+		attempt, back, restoreErr, state, attempt, err)
 }
 
 // readPrivate decodes name in dir, strictly, once dir is shown to be
@@ -680,17 +734,11 @@ func openPrivateDir(dir string, trust securedir.Options) (*os.Root, error) {
 	return root, nil
 }
 
-// writePrivate writes v to path, which must not exist, readable only by its
-// owner.
+// writePrivate writes v to path, readable only by its owner.
 func writePrivate(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(append(data, '\n'))
-	return errors.Join(err, file.Close())
+	return atomicfile.WriteFile(path, append(data, '\n'), 0o600)
 }

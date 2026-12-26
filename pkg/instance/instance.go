@@ -253,7 +253,7 @@ const notAFile = "it is a link or not a regular file; remove it and try again"
 // to be trusted. root keeps the open inside the directory; the rest is judged on
 // the file that was opened.
 func openLockFile(root *os.Root, flag int) (*os.File, error) {
-	file, err := root.OpenFile(LockFileName, flag, 0o600)
+	file, err := root.OpenFile(LockFileName, flag|openNonblock, 0o600)
 	if err != nil {
 		// A link that leads out of the directory ends here.
 		if info, statErr := root.Lstat(LockFileName); statErr == nil && !info.Mode().IsRegular() {

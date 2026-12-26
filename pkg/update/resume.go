@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -53,23 +52,10 @@ type attempt struct {
 	Restart bool `json:"restart,omitempty"`
 }
 
-// restoredMark is what restoredName holds.
-type restoredMark struct {
-	// Next is the mark that follows once the previous release is back on. 0.76.1
-	// wrote none, and nobody can tell how far it got.
-	Next string `json:"next,omitempty"`
-}
-
 // wentBack reports that undoing the attempt in work put back the state and the
-// previous release, or may have. A mark that cannot be read says that as well:
-// the other answer would replace the data.
+// previous release. What is in the marks does not matter, only that they are there.
 func (u *Updater) wentBack(work string) bool {
-	var mark restoredMark
-	err := readPrivate(work, restoredName, u.DataDirTrust, &mark)
-	if errors.Is(err, fs.ErrNotExist) || u.mixed() {
-		return false
-	}
-	return err != nil || mark.Next == "" || exists(filepath.Join(work, reinstalledName))
+	return !u.mixed() && exists(filepath.Join(work, restoredName)) && exists(filepath.Join(work, reinstalledName))
 }
 
 // marked is apply, and then the mark that its package is on. Both the package and
@@ -82,7 +68,7 @@ func (u *Updater) marked(
 		if err := apply(ctx, artifact); err != nil {
 			return err
 		}
-		err := flushInstalled(u.DataDir, u.place)
+		err := u.flushInstalled()
 		if err == nil {
 			err = atomicfile.WriteFile(mark, []byte("{}\n"), 0o600)
 		}
@@ -227,7 +213,7 @@ func (u *Updater) endAttemptRecord(work string, end func(path string) error) err
 // endWork closes the attempt in work and discards the folder, but for the package of
 // running if that is needed for a repair.
 func (u *Updater) endWork(ctx context.Context, log *slog.Logger, work, running string, moved bool) error {
-	closed := u.closeAttempt(work)
+	closed := errors.Join(letRoomGo(work), u.closeAttempt(work))
 	if closed == nil {
 		u.keepForRepair(ctx, log, filepath.Join(work, running), running)
 	}
@@ -431,7 +417,7 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	if !u.comesUp(ctx, log, running) {
 		return fmt.Errorf("%s was installed since and does not come up; check its log, or install a release that does", running)
 	}
-	return flushInstalled(u.DataDir, u.place)
+	return u.flushInstalled()
 }
 
 // superseded is the outcome of an attempt that ended under a release installed since. If
@@ -451,10 +437,14 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	log.WarnContext(ctx, "an update was cut short; settling it", "event", "update.resumed")
 	ctx = context.WithoutCancel(ctx)
 
-	u.down = a.Down
+	u.down, u.settles = a.Down, true
+	u.served = exists(filepath.Join(work, servedName))
 	u.resumeService(ctx, log, work)
 
 	running, back := strings.TrimPrefix(u.Running, "v"), u.wentBack(work)
+	if err := u.settleMark(running == a.To); err != nil {
+		return "", err
+	}
 	// Someone put any of these on by hand. A release that is neither of the two is
 	// left on data of two versions only if it is the later one: undoing the
 	// attempt gives that data back whole.
@@ -471,6 +461,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		where += u.sinceServed(where)
 		if !moved {
 			return "", errAsideFailed(a.To+" is installed", work)
 		}
@@ -490,10 +481,11 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 				a.To, a.From, err, filepath.Join(work, stateName))
 		}
 		u.tellUndone(ctx)
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
+		if err := u.flushInstalled(); err != nil {
 			return "", err
 		}
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
+		where += u.sinceServed(where)
 		u.stopAgain(ctx, log)
 		return "", errors.Join(
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
@@ -508,18 +500,23 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 
 // endAttempt ends an attempt under running, which someone installed since.
 func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, running string, a attempt) error {
+	// First: if that release does not come up, the attempt stays open for as long as it takes.
+	if err := u.dropRoom(work); err != nil {
+		return err
+	}
 	state, newer := filepath.Join(work, stateName), filepath.Join(work, currentName)
 	if !exists(newer) {
 		newer = "" // undo could not keep it, which AfterRestore is told this way
 	}
 	if err := u.keepLater(ctx, log, running, func() error {
-		return u.restoreState(state, running, a.From, "", u.adapt(ctx, newer))
+		return u.restoreState(ctx, state, running, a.From, "", u.adapt(ctx, newer))
 	}); err != nil {
 		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, state)
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
+	where += u.sinceServed(where)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
 		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))

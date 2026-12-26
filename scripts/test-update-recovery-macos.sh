@@ -18,7 +18,7 @@ work=$(mktemp -d)
 clean_host() {
 	sudo launchctl bootout system/com.widget 2>/dev/null || true
 	sudo rm -rf "$install_dir" /usr/local/.widget-* /var/db/.widget-* /usr/local/bin/widget \
-		/Library/LaunchDaemons/com.widget.plist /opt/releases /var/log/widget-served
+		/Library/LaunchDaemons/com.widget.plist /opt/releases /var/log/widget-served /var/db/widget-certs
 	sudo pkgutil --forget com.widget.pkg >/dev/null 2>&1 || true
 }
 trap 'clean_host; rm -rf "$work"' EXIT
@@ -40,7 +40,7 @@ build_package() {
 	if [[ $version == 4.0.0 ]]; then
 		echo 'not a program' >"$root$install_dir/widget"
 	else
-		CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=$version -X main.dataDir=$data" \
+		CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=$version -X main.dataDir=$data -X main.certDir=/var/db/widget-certs" \
 			-o "$root$install_dir/widget" ./pkg/update/testdata/killtest
 	fi
 	chmod 755 "$root$install_dir/widget"
@@ -83,7 +83,13 @@ SCRIPT
 }
 
 as_root() { sudo "$@"; }
-serving() { curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:9123/; }
+serving() {
+	for _ in $(seq 60); do
+		sudo curl -fsS -m 5 --cacert /var/db/widget-certs/server.crt https://localhost:9123/ 2>"$work/curl.log" && return 0
+		sleep 0.5
+	done
+	return 1
+}
 receipt() { pkgutil --pkg-info com.widget.pkg | sed -n 's/^version: //p'; }
 latest() { echo "$1" | sudo tee /opt/releases/latest >/dev/null; }
 

@@ -18,9 +18,18 @@ type Serving struct {
 	done chan error
 }
 
-// Start serves srv on ln in its own goroutine and returns at once. ln already
-// speaks TLS when it comes from [Listen], so this is Serve, not ServeTLS.
-func Start(srv *http.Server, ln net.Listener) *Serving {
+// Start calls [Config.BeforeServing], serves srv on ln in its own goroutine and returns.
+// If that fails nothing has been served, ln is closed, and the service has to end. What
+// saves something in the service starts after Start has returned. ln already speaks TLS,
+// so this is Serve, not ServeTLS.
+func Start(srv *http.Server, ln *Listener) (*Serving, error) {
+	if err := ln.before(); err != nil {
+		return nil, errors.Join(err, ln.Close())
+	}
+	return serve(srv, ln), nil
+}
+
+func serve(srv *http.Server, ln net.Listener) *Serving {
 	s := &Serving{srv: srv, done: make(chan error, 1)}
 	go func() {
 		err := srv.Serve(ln)

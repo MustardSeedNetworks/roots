@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 // The install table: how the running binary was installed decides how a
@@ -109,7 +111,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 		}
 		return darwinMethod{
 			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
-			plist: "/Library/LaunchDaemons/" + p.LaunchdLabel + ".plist", log: p.ServiceLog,
+			plist: daemonFile(p.LaunchdLabel), log: p.ServiceLog,
 		}, nil
 	case "windows":
 		zipped := windowsMethod{name: p.Name, exe: exe, service: newServiceController(p.WindowsService)}
@@ -502,7 +504,7 @@ func replaceBinary(exe string, write func(io.Writer) error) error {
 		return err
 	}
 	if err = write(f); err == nil {
-		err = f.Sync()
+		err = flush.File(f)
 	}
 	if err != nil {
 		return errors.Join(err, f.Close(), os.Remove(next))
@@ -625,7 +627,10 @@ func extractMember(root *os.Root, member *zip.File) error {
 	if err != nil {
 		return err
 	}
-	if err = errors.Join(copyMember(file, member, maxMemberBytes), file.Close()); err == nil {
+	if err = copyMember(file, member, maxMemberBytes); err == nil {
+		err = flush.File(file)
+	}
+	if err = errors.Join(err, file.Close()); err == nil {
 		err = root.Rename(next, name)
 	}
 	if err != nil {
@@ -633,3 +638,6 @@ func extractMember(root *os.Root, member *zip.File) error {
 	}
 	return nil
 }
+
+// daemonFile is where launchd finds the daemon with that label.
+func daemonFile(label string) string { return "/Library/LaunchDaemons/" + label + ".plist" }

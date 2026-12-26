@@ -58,11 +58,7 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 		return readPrivate(place, aboutName, u.DataDirTrust, &about) == nil &&
 			about.Release == want.Release && about.At.Equal(want.At)
 	}
-	copies := map[string]string{currentName: dataName}
-	for n := range maxSince {
-		copies[since(n)] = since(n)
-	}
-	maps.DeleteFunc(copies, func(from, _ string) bool { return !exists(filepath.Join(dir, from)) })
+	copies := copiesIn(dir)
 	if !u.replacedIn(dir) {
 		return "", nil
 	}
@@ -82,7 +78,7 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 		if err := makePrivateDir(next, u.DataDirTrust); err != nil {
 			return "", err
 		}
-		if err := errors.Join(writePrivate(filepath.Join(next, aboutName), want), syncDirs(next)); err != nil {
+		if err := writePrivate(filepath.Join(next, aboutName), want); err != nil {
 			return "", err
 		}
 		u.step()
@@ -102,6 +98,16 @@ func (u *Updater) setAside(dir, release string) (string, error) {
 	}
 	u.step()
 	return kept, nil
+}
+
+// copiesIn has the copies of replaced data that are in dir, and their names once set aside.
+func copiesIn(dir string) map[string]string {
+	copies := map[string]string{currentName: dataName}
+	for n := range maxSince {
+		copies[since(n)] = since(n)
+	}
+	maps.DeleteFunc(copies, func(from, _ string) bool { return !exists(filepath.Join(dir, from)) })
+	return copies
 }
 
 func (u *Updater) failing(path string) error {
@@ -162,6 +168,8 @@ func errAsideFailed(outcome, dir string) error {
 		"free some space or check that folder, and run the update again", outcome, dir)
 }
 
+var errCutTooOften = errors.New("it was cut short")
+
 // keepSince copies the live data to dir before an undoing that was cut short
 // replaces it once more. Without that copy the data must not be replaced. After
 // maxSince copies an administrator has to look: the product stays stopped until
@@ -173,11 +181,11 @@ func (u *Updater) keepSince(dir string) error {
 			continue
 		}
 		if err := u.keepLive(name); err != nil {
-			return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+			return u.notKept(dir, err)
 		}
 		return nil
 	}
-	return fmt.Errorf("it was cut short %d times, and the data is not replaced again. %s holds a copy from each time, "+
+	return fmt.Errorf("%w %d times, and the data is not replaced again. %s holds a copy from each time, "+
 		"%s to %s: save what you need from them, remove one, which deletes that copy for good, and %s. "+
-		"The service stays stopped until then", maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
+		"The service stays stopped until then", errCutTooOften, maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
 }

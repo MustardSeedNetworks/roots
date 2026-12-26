@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/internal/winpath"
 )
 
@@ -677,7 +678,7 @@ func writeFile(path string, data []byte, trust trustSet) error {
 	}
 	file := os.NewFile(uintptr(handle), tmp)
 	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
+		err = flush.File(file)
 	}
 	if err == nil {
 		err = renameInto(handle, dirHandle, base)

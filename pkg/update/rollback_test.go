@@ -444,7 +444,8 @@ func TestRollbackFailureNamesOnlyAStateCopyThatExists(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "the state copy is kept at ") {
 			t.Fatalf("Run = %v; want the state copy named", err)
 		}
-		path := err.Error()[strings.LastIndex(err.Error(), "kept at ")+len("kept at "):]
+		_, path, _ := strings.Cut(err.Error(), "kept at ")
+		path, _, _ = strings.Cut(path, "; ")
 		if _, statErr := os.Stat(filepath.Join(path, "widget.db")); statErr != nil {
 			t.Fatalf("the named state copy %s does not exist: %v", path, statErr)
 		}

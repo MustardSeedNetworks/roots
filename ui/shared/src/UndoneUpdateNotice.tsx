@@ -16,7 +16,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Alert } from './Alert.js';
 
-const causes = ['start_limit', 'start_silent', 'cut_short', 'failed'] as const;
+const causes = ['start_limit', 'start_silent', 'cut_short', 'no_room', 'failed'] as const;
 
 export type UndoneUpdateCause = (typeof causes)[number];
 
@@ -28,7 +28,7 @@ export interface UndoneUpdate {
   /** One that this page does not know is shown as `failed`. */
   cause: string;
   held: boolean;
-  /** When automatic updates try it again; absent while it waits for a newer release. */
+  /** When automatic updates try it again; absent while it waits for a newer release or for room. */
   until?: string | undefined;
 }
 
@@ -38,6 +38,8 @@ export interface UndoneUpdateNoticeLabels {
   causes: Record<UndoneUpdateCause, string>;
   /** Held without a date: what ends the hold. */
   waitsForNewer: string;
+  /** Held for want of room on the disk: how much has to be free (`room`). */
+  waitsForRoom: string;
   /** Held until a date: what ends the hold. */
   waitsUntil: string;
   /** No longer held: the next automatic update tries it. */
@@ -62,14 +64,15 @@ export interface UndoneUpdateNoticeProps {
 }
 
 function nextStep(
-  { held, until }: UndoneUpdate,
+  { cause, held, until }: UndoneUpdate,
   mode: UndoneUpdateMode,
   labels: UndoneUpdateNoticeLabels,
 ) {
   if (mode === 'off') return null;
   if (mode === 'check') return labels.onRequestOnly;
   if (!held) return labels.triedAgain;
-  return until ? labels.waitsUntil : labels.waitsForNewer;
+  if (until) return labels.waitsUntil;
+  return cause === 'no_room' ? labels.waitsForRoom : labels.waitsForNewer;
 }
 
 interface ServiceLogProps extends Pick<UndoneUpdateNoticeProps, 'renderLogError'> {

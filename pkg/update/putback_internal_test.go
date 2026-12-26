@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 // A copy of this test binary with a version at its end is a program that says so.
@@ -19,6 +21,11 @@ func TestMain(m *testing.M) {
 	exe, err := os.Executable()
 	if err == nil && strings.Contains(filepath.Base(exe), "widget.exe") {
 		os.Exit(widget(exe, os.Args[1:]))
+	}
+	// Thousands of small writes, and what they are for shows only after a power cut:
+	// scripts/test-update-kill.sh. The tests on small disks need them.
+	if os.Getenv("UPDATE_TEST_FLUSH") == "" {
+		flush.Skip()
 	}
 	os.Exit(m.Run())
 }
