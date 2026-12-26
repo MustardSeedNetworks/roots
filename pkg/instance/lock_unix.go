@@ -10,6 +10,9 @@ import (
 	"syscall"
 )
 
+// openNonblock makes opening a pipe in the lock file's place return at once.
+const openNonblock = syscall.O_NONBLOCK
+
 // flock, not fcntl(F_SETLK): POSIX record locks are owned by the process, so a
 // second Acquire from within one process would succeed and the whole guard
 // would be untestable in-process. flock is owned by the open file description,

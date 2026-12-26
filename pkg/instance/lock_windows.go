@@ -9,6 +9,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// openNonblock is nothing on Windows, which has no pipes in directories.
+const openNonblock = 0
+
 // The locked byte range sits past any record the file will ever hold. A
 // Windows byte-range lock blocks other handles from *reading* the locked
 // bytes, so locking offset 0 would make Probe unable to read the PID and port
