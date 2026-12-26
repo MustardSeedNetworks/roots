@@ -163,6 +163,8 @@ describe('DataTable row detail', () => {
     );
     const detail = screen.getByText('detail of core').closest('td');
     expect(detail?.getAttribute('colspan')).toBe('3');
+    // As wide as the frame, which jsdom cannot measure; the pictures show it.
+    expect(detail?.firstElementChild?.className).toContain('100cqw');
     expect(detail?.parentElement?.id).toBe(
       screen.getByRole('button', { name: 'Hide core' }).getAttribute('aria-controls'),
     );

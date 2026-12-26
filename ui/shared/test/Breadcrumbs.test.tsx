@@ -26,6 +26,13 @@ describe('Breadcrumbs', () => {
     expect(screen.getByText('Router').getAttribute('aria-current')).toBe('page');
   });
 
+  it('is no flex box where it cuts a long link, which would drop the ellipsis', () => {
+    render(<Breadcrumbs items={items} label="Breadcrumb" />);
+    const { classList } = screen.getByRole('link', { name: 'Devices' });
+    expect(classList.contains('truncate')).toBe(true);
+    expect(classList.contains('inline-flex')).toBe(false);
+  });
+
   it('treats a last item with an href as the current page too', () => {
     render(
       <Breadcrumbs

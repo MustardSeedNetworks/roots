@@ -39,7 +39,8 @@
  *   `aria-busy` and a status line, never a bare "Loading...".
  *
  * At 390px the table scrolls sideways inside its own frame, never the page,
- * and says so with `data-phone-width-exempt`, which the fleet's phone-width
+ * with a shade on each side that hides columns, because a phone shows no scrollbar.
+ * It carries `data-phone-width-exempt`, which the fleet's phone-width
  * gate needs to tell a deliberate scroller from content leaving the viewport.
  * The frame is `relative`, so the screen-reader-only caption and header text,
  * which are absolutely positioned, are contained by it and clipped by its
@@ -53,14 +54,22 @@
  * that is paged by the server is not this component; do not fake it by passing
  * one page of rows and a `pageSize` that hides the pager.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  type UIEventHandler,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { cx } from './cx.js';
 import { TableHead } from './DataTableHead.js';
 import { useTableModel } from './DataTableModel.js';
 import { Pager, SkeletonRows, Spacer, Toolbar } from './DataTableParts.js';
 import { TableRow } from './DataTableRow.js';
 import type { DataTableProps } from './DataTableTypes.js';
-import { useScrollable } from './useScrollable.js';
+import { type ScrollState, useScrollable } from './useScrollable.js';
 
 export type {
   DataTableColumn,
@@ -83,6 +92,62 @@ function toggled(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
     next.add(key);
   }
   return next;
+}
+
+function MoreShades({ moreLeft, moreRight }: Pick<ScrollState, 'moreLeft' | 'moreRight'>) {
+  const shade =
+    'pointer-events-none absolute inset-y-0 z-10 w-6 from-text-primary/20 to-transparent';
+  return (
+    <>
+      {moreLeft ? (
+        <div
+          aria-hidden="true"
+          data-testid="data-table-more-left"
+          className={cx(shade, 'left-0 bg-gradient-to-r')}
+        />
+      ) : null}
+      {moreRight ? (
+        <div
+          aria-hidden="true"
+          data-testid="data-table-more-right"
+          className={cx(shade, 'right-0 bg-gradient-to-l')}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface TableFrameProps {
+  caption: string;
+  maxHeight: CSSProperties['maxHeight'];
+  onScroll: UIEventHandler<HTMLDivElement> | undefined;
+  children: ReactNode;
+}
+
+/** Its own component, because it comes and goes with the rows and must be measured each time. */
+function TableFrame({ caption, maxHeight, onScroll, children }: TableFrameProps) {
+  const [ref, { scrolls, moreLeft, moreRight }] = useScrollable<HTMLDivElement>();
+  const attributes = scrolls ? { tabIndex: 0, role: 'group', 'aria-label': caption } : {};
+  return (
+    <div className="relative">
+      <div
+        ref={ref}
+        {...attributes}
+        className={cx(
+          '@container relative overflow-x-auto',
+          maxHeight !== undefined && 'overflow-y-auto',
+          scrolls &&
+            'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary',
+        )}
+        style={maxHeight === undefined ? undefined : { maxHeight }}
+        onScroll={onScroll}
+        data-phone-width-exempt="table-scroll"
+      >
+        {children}
+      </div>
+      <MoreShades moreLeft={moreLeft} moreRight={moreRight} />
+    </div>
+  );
 }
 
 export function DataTable<T>({
@@ -114,7 +179,6 @@ export function DataTable<T>({
     expandable?.defaultExpandedKeys ?? new Set(),
   );
   const selectAllRef = useRef<HTMLInputElement>(null);
-  const [frameRef, frame] = useScrollable<HTMLDivElement>();
   const model = useTableModel({
     rows,
     columns,
@@ -172,10 +236,6 @@ export function DataTable<T>({
   const columnCount = cellKeys.length;
   const filteredOut = search !== undefined && model.sortedRows.length === 0 && !loading;
   const selectedCount = selection?.selectedKeys.size ?? 0;
-  const frameAttributes = frame.scrolls
-    ? { tabIndex: 0, role: 'group', 'aria-label': caption }
-    : {};
-
   return (
     <div className="panel min-w-0 overflow-hidden" data-testid={testId}>
       {search || toolbar ? (
@@ -189,18 +249,10 @@ export function DataTable<T>({
       {filteredOut ? (
         search.noResults
       ) : (
-        <div
-          ref={frameRef}
-          {...frameAttributes}
-          className={cx(
-            'relative overflow-x-auto',
-            bounded && 'overflow-y-auto',
-            frame.scrolls &&
-              'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-primary',
-          )}
-          style={bounded ? { maxHeight: model.viewportHeight } : undefined}
+        <TableFrame
+          caption={caption}
+          maxHeight={bounded ? model.viewportHeight : undefined}
           onScroll={virtual ? rowWindow.onScroll : undefined}
-          data-phone-width-exempt="table-scroll"
         >
           <table
             className="w-full min-w-max text-sm"
@@ -271,7 +323,7 @@ export function DataTable<T>({
               )}
             </tbody>
           </table>
-        </div>
+        </TableFrame>
       )}
       {loading ? (
         <p role="status" className="sr-only">

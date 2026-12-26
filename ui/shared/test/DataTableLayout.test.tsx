@@ -102,6 +102,29 @@ describe('DataTable containment and keyboard access', () => {
       expect(frameOf().getAttribute('tabindex')).toBe('0');
       vi.restoreAllMocks();
     });
+
+    it('notices so for a table that had no rows at first', () => {
+      stubOverflow();
+      const { rerender } = render(table({ rows: [] }));
+      rerender(table());
+      expect(frameOf().getAttribute('tabindex')).toBe('0');
+      vi.restoreAllMocks();
+    });
+
+    it('shades each side that hides columns', () => {
+      stubOverflow();
+      render(table());
+      const shades = () =>
+        ['left', 'right'].filter((side) => screen.queryByTestId(`data-table-more-${side}`));
+      expect(shades()).toEqual(['right']);
+      frameOf().scrollLeft = 200;
+      fireEvent.scroll(frameOf());
+      expect(shades()).toEqual(['left', 'right']);
+      frameOf().scrollLeft = 542;
+      fireEvent.scroll(frameOf());
+      expect(shades()).toEqual(['left']);
+      vi.restoreAllMocks();
+    });
   });
 
   it('leaves the frame out of the tab order and unlabelled while nothing overflows', () => {

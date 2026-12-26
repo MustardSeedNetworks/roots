@@ -1,7 +1,8 @@
 /**
  * Skeleton: a placeholder for content that is on its way. Decorative: the
  * region that holds it announces the loading state (DataTable and Card do, with
- * `aria-busy` and a status line). Pulse only when the user allows motion.
+ * `aria-busy` and a status line). Pulse only when the user allows motion. The
+ * colour is see-through, so that it shows on the page, a card and a dialog alike.
  *
  * - `variant`: `text` (a line, rounded; default), `rectangular` (a block with
  *   the card radius) or `circular` (an avatar or icon).
@@ -41,7 +42,7 @@ export function Skeleton({ variant = 'text', width, height, lines = 1, className
       key={key}
       aria-hidden="true"
       className={cx(
-        'block bg-surface-sunken motion-safe:animate-pulse',
+        'block bg-hairline-strong motion-safe:animate-pulse',
         variant === 'text' ? 'h-4' : '',
         variant === 'text' ? 'rounded' : variants[variant],
         width === undefined && variant === 'text' ? 'w-full' : '',

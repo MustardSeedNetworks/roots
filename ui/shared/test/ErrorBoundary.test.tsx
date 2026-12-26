@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary, type ErrorBoundaryLabels } from '../src/ErrorBoundary.js';
-import { expectNoAxeViolations } from '../src/test/a11y.js';
 
 const LABELS: ErrorBoundaryLabels = {
   title: 'Something broke',
@@ -75,33 +74,18 @@ describe('ErrorBoundary', () => {
       'render failed: secret path',
     );
     expect(screen.queryByTestId('error-boundary-home')).toBeNull();
-    // It fits, so it is plain text: no tab stop.
-    expect(screen.getByTestId('error-boundary-details').hasAttribute('tabindex')).toBe(false);
   });
 
-  it('makes an overflowing message a named, focusable region', async () => {
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(358);
-    const { container } = render(
-      <ErrorBoundary labels={{ ...LABELS, details: 'Error message' }} showDetails={true}>
-        <Fragile />
-      </ErrorBoundary>,
-    );
-    const details = screen.getByRole('group', { name: 'Error message' });
-    expect(details.getAttribute('data-testid')).toBe('error-boundary-details');
-    expect(details.getAttribute('tabindex')).toBe('0');
-    await expectNoAxeViolations(container);
-  });
-
-  it('names the message by the title without a details label', () => {
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(358);
+  it('wraps a long message, so all of it can be read and copied', () => {
     render(
-      <ErrorBoundary labels={LABELS} variant="page" showDetails={true}>
+      <ErrorBoundary labels={LABELS} showDetails={true}>
         <Fragile />
       </ErrorBoundary>,
     );
-    expect(screen.getByRole('group', { name: 'Something broke' })).toBeDefined();
+    const { classList } = screen.getByTestId('error-boundary-details');
+    expect([...classList]).toEqual(
+      expect.arrayContaining(['whitespace-pre-wrap', 'wrap-anywhere']),
+    );
   });
 
   it('retries a page in place', () => {

@@ -121,23 +121,108 @@ describe('AppSwitcher', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('shows a change at the next page load, not under the pointer', async () => {
-    const load = vi.fn(() => Promise.resolve({ siblings: [stem] }));
-    const page = () => render(<AppSwitcher collapsed={false} label="apps" load={load} />);
-    const first = page();
-    await act(async () => {});
-    expect(screen.queryByTestId('app-switcher')).toBeNull();
-    first.unmount();
+  describe('a late answer', () => {
+    const page = (load: () => Promise<unknown>) =>
+      render(
+        <>
+          <aside data-testid="rail">
+            <button type="button">Help</button>
+            <button type="button">Sign out</button>
+            <AppSwitcher collapsed={false} label="apps" load={load} />
+          </aside>
+          <button type="button">Elsewhere</button>
+        </>,
+      );
+    const button = () => screen.queryByTestId('app-switcher');
+    const named = (name: string) => screen.getByRole('button', { name });
 
-    load.mockResolvedValue({ siblings: [] });
-    const second = page();
-    expect(screen.getByTestId('app-switcher')).toBeTruthy();
-    await act(async () => {});
-    expect(screen.getByTestId('app-switcher')).toBeTruthy();
-    second.unmount();
+    it('shows on the same page load with the pointer outside the rail', async () => {
+      page(() => Promise.resolve({ siblings: [stem] }));
+      expect(button()).toBeNull();
+      await act(async () => {});
+      expect(button()).toBeTruthy();
+    });
 
-    page();
-    expect(screen.queryByTestId('app-switcher')).toBeNull();
+    it('moves nothing while the pointer or a touch is in the rail', async () => {
+      page(() => Promise.resolve({ siblings: [stem] }));
+      fireEvent.pointerEnter(screen.getByTestId('rail'));
+      await act(async () => {});
+      expect(button()).toBeNull();
+      fireEvent.pointerLeave(screen.getByTestId('rail'));
+      expect(button()).toBeTruthy();
+    });
+
+    it('moves nothing while the focus is in the rail', async () => {
+      page(() => Promise.resolve({ siblings: [stem] }));
+      act(() => named('Help').focus());
+      await act(async () => {});
+      expect(button()).toBeNull();
+      act(() => named('Sign out').focus());
+      expect(button()).toBeNull();
+      act(() => named('Elsewhere').focus());
+      expect(button()).toBeTruthy();
+    });
+
+    it('moves nothing under a pointer that rested in the rail as the page loaded', async () => {
+      page(() => Promise.resolve({ siblings: [stem] }));
+      const rail = screen.getByTestId('rail');
+      const hover = vi.spyOn(rail, 'matches').mockImplementation((query) => query === ':hover');
+      await act(async () => {});
+      expect(button()).toBeNull();
+      // Its first movement ends outside the rail, which it never entered.
+      fireEvent.pointerOver(named('Elsewhere'));
+      expect(button()).toBeTruthy();
+      hover.mockRestore();
+    });
+
+    it.each([
+      ['is gone', []],
+      ['is another', [niac]],
+    ])('keeps an open menu as it is when a product %s, until it closes', async (_, siblings) => {
+      localStorage.setItem('msn-fleet-siblings', JSON.stringify({ siblings: [stem] }));
+      let answer = (_body: unknown) => {};
+      page(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      fireEvent.click(named('apps'));
+      // Safari leaves the focus where it was, and the pointer has moved away.
+      act(() => named('Elsewhere').focus());
+      await act(async () => answer({ siblings }));
+      expect(screen.getByRole('menuitem', { name: 'Stem' })).toBeTruthy();
+
+      fireEvent.mouseDown(named('Elsewhere'));
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(button() === null).toBe(siblings.length === 0);
+      expect(localStorage.getItem('msn-fleet-siblings')).toBe(JSON.stringify({ siblings }));
+    });
+
+    it('takes the button away by the same rule', async () => {
+      localStorage.setItem('msn-fleet-siblings', JSON.stringify({ siblings: [stem] }));
+      page(() => Promise.resolve({ siblings: [] }));
+      fireEvent.pointerEnter(screen.getByTestId('rail'));
+      await act(async () => {});
+      expect(button()).toBeTruthy();
+      fireEvent.pointerLeave(screen.getByTestId('rail'));
+      expect(button()).toBeNull();
+    });
+
+    it('finds a product started later when the person comes back to the page', async () => {
+      const load = vi.fn(() => Promise.resolve({ siblings: [] as FleetSibling[] }));
+      page(load);
+      await act(async () => {});
+      expect(button()).toBeNull();
+      load.mockResolvedValue({ siblings: [stem] });
+      const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      fireEvent(document, new Event('visibilitychange'));
+      expect(load).toHaveBeenCalledTimes(1);
+      state.mockRestore();
+      fireEvent(document, new Event('visibilitychange'));
+      await act(async () => {});
+      expect(button()).toBeTruthy();
+    });
   });
 
   it('keeps the last answer when a lookup fails', async () => {

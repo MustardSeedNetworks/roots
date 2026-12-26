@@ -216,3 +216,16 @@ describe('CommandPalette', () => {
     expect(isOpen()).toBe('false');
   });
 });
+
+it('prints the headings in capitals and leaves the entries as they are written', () => {
+  render(<Host onOpenHelp={() => undefined} />);
+  expect(screen.getByText('Pages').className).toContain('uppercase');
+  for (const entry of ['Home', 'Open help']) {
+    expect(screen.getByText(entry).closest('.uppercase')).toBeNull();
+  }
+});
+
+it('has no actions heading without an action', () => {
+  render(<Host />);
+  expect(screen.queryByText('Actions')).toBeNull();
+});

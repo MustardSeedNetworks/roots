@@ -13,8 +13,9 @@
  *
  * The answer comes after the first paint, and a button that appears then would
  * push the ones beside it from under the pointer, Sign out among them. So the
- * menu shows what this browser heard last time, and an answer changes only what
- * the next page load, or the next opening of the phone menu, starts with.
+ * menu starts with what this browser heard last time, and takes in an answer
+ * only while the menu is closed and neither the pointer, a touch nor the focus is
+ * in the rail. It asks again when the person comes back to the page, for a product started meanwhile.
  *
  * `load` is the product's own authenticated GET of {@link SIBLINGS_PATH}: the
  * route needs a session, and only the product knows how it sends one.
@@ -109,6 +110,9 @@ export function parseSiblings(body: unknown): FleetSibling[] {
   return Array.isArray(list) ? list.filter(isSibling) : [];
 }
 
+/** The desktop rail and the phone drawer, in ui-shared's shell and in a product's own. */
+const RAIL = 'aside, [role="dialog"]';
+
 const HEARD_KEY = 'msn-fleet-siblings';
 const storage = createSafeStorage(() => {});
 
@@ -132,28 +136,89 @@ export function AppSwitcher({
   'data-testid': testId = 'app-switcher',
 }: AppSwitcherProps & { collapsed: boolean }) {
   const menuId = useId();
-  const [siblings] = useState(lastHeard);
+  const [siblings, setSiblings] = useState(lastHeard);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const items = useRef<(HTMLAnchorElement | null)[]>([]);
+  const menuOpen = useRef(false);
+  const settleNow = useRef(() => {});
 
   // An effect event, so a product passing an inline arrow does not refetch on
-  // every render: the siblings are looked up once per mount.
+  // every render.
   const lookUp = useEffectEvent(load);
 
   useEffect(() => {
-    lookUp().then(
-      (body) => {
-        storage.setItem(HEARD_KEY, JSON.stringify({ siblings: parseSiblings(body) }));
-      },
-      // A failed lookup says nothing about what runs, so the last answer stays.
-      () => {},
-    );
+    // Outside a rail the whole page counts as one, so nothing moves there.
+    const rail = placeRef.current?.closest<HTMLElement>(RAIL) ?? document.body;
+    let mounted = true;
+    // Unknown until the pointer does something: it may rest in the rail since
+    // before the page loaded, and only `:hover` tells.
+    let pointerInside: boolean | undefined;
+    let heard: FleetSibling[] | undefined;
+    const settle = () => {
+      const inUse =
+        menuOpen.current ||
+        (pointerInside ?? rail.matches(':hover')) ||
+        rail.contains(document.activeElement);
+      if (mounted && heard && !inUse) {
+        setSiblings(heard);
+        heard = undefined;
+      }
+    };
+    settleNow.current = settle;
+    const ask = () => {
+      lookUp().then(
+        (body) => {
+          heard = parseSiblings(body);
+          storage.setItem(HEARD_KEY, JSON.stringify({ siblings: heard }));
+          settle();
+        },
+        // A failed lookup says nothing about what runs, so the last answer stays.
+        () => {},
+      );
+    };
+    // On the document, because a pointer that rested in the rail may turn up outside
+    // it without having left it.
+    const over = (event: PointerEvent) => {
+      pointerInside = event.target instanceof Node && rail.contains(event.target);
+      settle();
+    };
+    // A touch leaves when it ends.
+    const leave = () => {
+      pointerInside = false;
+      settle();
+    };
+    const blur = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      if (!(next instanceof Node && rail.contains(next))) {
+        settle();
+      }
+    };
+    const back = () => {
+      if (document.visibilityState === 'visible') {
+        ask();
+      }
+    };
+    document.addEventListener('pointerover', over);
+    rail.addEventListener('pointerleave', leave);
+    rail.addEventListener('focusout', blur);
+    document.addEventListener('visibilitychange', back);
+    ask();
+    return () => {
+      mounted = false;
+      document.removeEventListener('pointerover', over);
+      rail.removeEventListener('pointerleave', leave);
+      rail.removeEventListener('focusout', blur);
+      document.removeEventListener('visibilitychange', back);
+    };
   }, []);
 
   useEffect(() => {
+    menuOpen.current = open;
     if (!open) {
+      settleNow.current();
       return;
     }
     items.current[0]?.focus();
@@ -166,8 +231,10 @@ export function AppSwitcher({
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
 
+  // Marks the place, so that the effect finds the rail while no menu is drawn.
+  const place = <span ref={placeRef} hidden />;
   if (siblings.length === 0) {
-    return null;
+    return place;
   }
 
   const close = (restoreFocus: boolean) => {
@@ -205,6 +272,7 @@ export function AppSwitcher({
     // item's starting size, and the rail footer's other actions would lose their
     // share of the spare width to it.
     <div ref={rootRef} className="relative flex min-w-10 shrink-0 grow">
+      {place}
       <Tooltip text={open ? undefined : label}>
         <button
           ref={triggerRef}

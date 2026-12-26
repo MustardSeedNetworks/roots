@@ -65,7 +65,8 @@ export interface CommandPaletteProps {
 
 const ITEM =
   'flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-text-primary aria-selected:bg-surface-hover';
-const GROUP = 'px-1 py-2 text-xs uppercase tracking-wider text-text-muted';
+const GROUP = 'px-1 py-2';
+const HEADING = 'text-xs uppercase tracking-wider text-text-muted';
 const ICON = 'h-4 w-4 text-text-muted';
 
 export function CommandPalette({
@@ -103,6 +104,10 @@ export function CommandPalette({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [bindShortcut, open, onOpenChange]);
+
+  const hasActions = Boolean(
+    onOpenSettings || onOpenHelp || onToggleTheme || extraActions.length > 0,
+  );
 
   const select = (perform: () => void): void => {
     perform();
@@ -150,7 +155,11 @@ export function CommandPalette({
           </Command.Empty>
 
           {groups.map((group) => (
-            <Command.Group key={group.id} heading={group.label} className={GROUP}>
+            <Command.Group
+              key={group.id}
+              heading={<span className={HEADING}>{group.label}</span>}
+              className={GROUP}
+            >
               {group.items.map((item) => {
                 const ItemIcon = item.icon;
                 return (
@@ -169,64 +178,69 @@ export function CommandPalette({
             </Command.Group>
           ))}
 
-          <Command.Group heading={labels.actions} className={GROUP}>
-            {onOpenSettings ? (
-              <Command.Item
-                value={labels.openSettings}
-                onSelect={() => select(onOpenSettings)}
-                className={ITEM}
-              >
-                <Settings className={ICON} aria-hidden="true" />
-                <span>{labels.openSettings}</span>
-              </Command.Item>
-            ) : null}
-            {onOpenHelp ? (
-              <Command.Item
-                value={labels.openHelp}
-                onSelect={() => select(onOpenHelp)}
-                className={ITEM}
-              >
-                <CircleHelp className={ICON} aria-hidden="true" />
-                <span>{labels.openHelp}</span>
-              </Command.Item>
-            ) : null}
-            {onToggleTheme ? (
-              <Command.Item
-                value={themeLabel}
-                keywords={[labels.switchToLight, labels.switchToDark]}
-                onSelect={() => select(onToggleTheme)}
-                className={ITEM}
-              >
-                {isDark ? (
-                  <Sun className={ICON} aria-hidden="true" />
-                ) : (
-                  <Moon className={ICON} aria-hidden="true" />
-                )}
-                <span>{themeLabel}</span>
-              </Command.Item>
-            ) : null}
-            {extraActions.map((action) => {
-              const ActionIcon = action.icon;
-              return (
+          {hasActions ? (
+            <Command.Group
+              heading={<span className={HEADING}>{labels.actions}</span>}
+              className={GROUP}
+            >
+              {onOpenSettings ? (
                 <Command.Item
-                  key={action.id}
-                  value={`${action.label} ${action.hint ?? ''}`}
-                  onSelect={() => select(action.perform)}
+                  value={labels.openSettings}
+                  onSelect={() => select(onOpenSettings)}
                   className={ITEM}
                 >
-                  {ActionIcon ? (
-                    <ActionIcon className={ICON} aria-hidden="true" />
-                  ) : (
-                    <span className="h-4 w-4" />
-                  )}
-                  <span className="flex-1">{action.label}</span>
-                  {action.hint ? (
-                    <span className="text-xs text-text-muted">{action.hint}</span>
-                  ) : null}
+                  <Settings className={ICON} aria-hidden="true" />
+                  <span>{labels.openSettings}</span>
                 </Command.Item>
-              );
-            })}
-          </Command.Group>
+              ) : null}
+              {onOpenHelp ? (
+                <Command.Item
+                  value={labels.openHelp}
+                  onSelect={() => select(onOpenHelp)}
+                  className={ITEM}
+                >
+                  <CircleHelp className={ICON} aria-hidden="true" />
+                  <span>{labels.openHelp}</span>
+                </Command.Item>
+              ) : null}
+              {onToggleTheme ? (
+                <Command.Item
+                  value={themeLabel}
+                  keywords={[labels.switchToLight, labels.switchToDark]}
+                  onSelect={() => select(onToggleTheme)}
+                  className={ITEM}
+                >
+                  {isDark ? (
+                    <Sun className={ICON} aria-hidden="true" />
+                  ) : (
+                    <Moon className={ICON} aria-hidden="true" />
+                  )}
+                  <span>{themeLabel}</span>
+                </Command.Item>
+              ) : null}
+              {extraActions.map((action) => {
+                const ActionIcon = action.icon;
+                return (
+                  <Command.Item
+                    key={action.id}
+                    value={`${action.label} ${action.hint ?? ''}`}
+                    onSelect={() => select(action.perform)}
+                    className={ITEM}
+                  >
+                    {ActionIcon ? (
+                      <ActionIcon className={ICON} aria-hidden="true" />
+                    ) : (
+                      <span className="h-4 w-4" />
+                    )}
+                    <span className="flex-1">{action.label}</span>
+                    {action.hint ? (
+                      <span className="text-xs text-text-muted">{action.hint}</span>
+                    ) : null}
+                  </Command.Item>
+                );
+              })}
+            </Command.Group>
+          ) : null}
         </Command.List>
       </div>
     </Command.Dialog>
