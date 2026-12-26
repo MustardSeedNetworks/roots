@@ -401,16 +401,20 @@ func TestALostRecordOfADownloadStartsNothing(t *testing.T) {
 		folders, err = filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "disposable.json"))
 		return err == nil && len(folders) == 1
 	})
+	folder, err := filepath.EvalSymlinks(filepath.Dir(folders[0])) // macOS: /var is a link
+	if err != nil {
+		t.Fatal(err)
+	}
 	damage(t, folders[0], "empty")
 	f.healthy = func(string) bool { return false }
 	f.method.down, f.method.calls = true, nil
 	f.updater.Source = fakeSource{latest: "v0.28.0"}
 	var logged strings.Builder
 	f.updater.Log = slog.New(slog.NewTextHandler(&logged, nil))
-	if err := f.again(t); !errors.Is(err, update.ErrNotNewer) || slices.Contains(f.method.calls, "start") {
+	if err = f.again(t); !errors.Is(err, update.ErrNotNewer) || slices.Contains(f.method.calls, "start") {
 		t.Errorf("Run = %v with %v, want nothing to do and nothing started", err, f.method.calls)
 	}
-	if !strings.Contains(logged.String(), "folder="+filepath.Dir(folders[0])) {
+	if !strings.Contains(logged.String(), "folder="+folder) {
 		t.Errorf("the folder is not named:\n%s", &logged)
 	}
 }
