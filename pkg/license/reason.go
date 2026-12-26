@@ -77,7 +77,7 @@ func (r Reason) Hint() string {
 	case ReasonMalformed:
 		return "Paste the whole key exactly as issued: it starts with MSN1. and contains two dots, with no spaces or line breaks."
 	case ReasonBadSignature:
-		return "Copy the key again from your license email. If it still fails, contact support and name your order. Do not send the key."
+		return "Enter a new license key. If this is already your newest one, copy it again from your license email. If it still fails, contact support and name your order. Do not send the key."
 	case ReasonUnsupportedVersion, ReasonUnknownTier:
 		return "Upgrade to the current release, then activate the key again."
 	case ReasonWrongProduct:
@@ -143,7 +143,7 @@ func rejectMalformed(cause error) *RejectError {
 
 func rejectBadSignature() *RejectError {
 	return reject(ReasonBadSignature,
-		"The license key's signature does not verify: the key was altered, or it was not issued for this fleet.",
+		"This license key is not valid. It was altered, or a new key has replaced it.",
 		errBadSignature)
 }
 
