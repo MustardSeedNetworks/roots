@@ -115,9 +115,7 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 					asked.State = svc.StopPending
 				}
 			case refused != nil:
-				if _, refused = s.service.Control(svc.Stop); refused != nil &&
-					!errors.Is(refused, windows.ERROR_SERVICE_NOT_ACTIVE) &&
-					!errors.Is(refused, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
+				if _, refused = s.service.Control(svc.Stop); refused != nil && !notReady(refused) {
 					return fmt.Errorf("stop service: %w", refused)
 				}
 				asked = now
@@ -129,6 +127,14 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// notReady is whether Windows refused a stop only for now. While a service starts it says
+// that the control is not valid, which was measured on Windows Server 2025.
+func notReady(refused error) bool {
+	return errors.Is(refused, windows.ERROR_INVALID_SERVICE_CONTROL) ||
+		errors.Is(refused, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) ||
+		errors.Is(refused, windows.ERROR_SERVICE_NOT_ACTIVE)
 }
 
 // plannedUntil is when the restart can come at the latest that a failure before now

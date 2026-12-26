@@ -19,10 +19,13 @@ import (
 // purgeTimeout is for files that a program which has just ended still holds.
 var purgeTimeout = 15 * time.Second
 
-// A command line that runs the program several times starts the next copy a moment
-// after one has ended. So stopPrograms looks again, for no longer than startersTimeout.
+// One look is not enough for stopPrograms. A command line that runs the program several
+// times starts the next copy a moment after one has ended, and the first start of a new
+// file takes Windows a moment before there is a process. So it looks again until none
+// has come for quietTime, and for no longer than startersTimeout.
 const (
-	lookAgain       = 250 * time.Millisecond
+	lookAgain       = 100 * time.Millisecond
+	quietTime       = 2 * time.Second
 	startersTimeout = 10 * time.Second
 )
 
@@ -180,45 +183,79 @@ func notRemoved(path string, why error) string {
 	return fmt.Sprintf(`%s could not be removed (%v). Remove it with: rmdir /s /q "%s"`, path, why, path)
 }
 
-// end ends the running programs that want and also accept, and says so. It returns
-// whether it ended any.
-func (s setup) end(want func(path string) bool, also func(p process) bool) (ended bool) {
+// end ends the running programs that want and also accept, and says so.
+func (s setup) end(want func(path string) bool, also func(p process) bool) {
 	running, err := s.running(want)
 	if err != nil {
 		s.say("Which programs are running could not be read: %v", err)
 	}
 	for _, p := range running {
-		if !also(p) {
-			continue
+		if also(p) {
+			s.endOne(p)
 		}
-		s.say("Ending %s (pid %d)", p.path, p.id)
-		if err = s.kill(p); err != nil {
-			s.say("It could not be ended: %v", err)
-			continue
-		}
-		ended = true
 	}
-	return ended
+}
+
+func (s setup) endOne(p process) (ended bool) {
+	s.say("Ending %s (pid %d)", p.path, p.id)
+	err := s.kill(p)
+	if err != nil {
+		s.say("It could not be ended: %v", err)
+	}
+	return err == nil
 }
 
 // stopPrograms ends the copies of the product's program that are no service: they
 // hold the program's file and the data. The product's own update is left alone,
-// which runs this installer. It ends when a look finds none to end.
+// which runs this installer. Where none runs or is about to, one look is all.
 func stopPrograms(s setup) error {
 	program, err := s.program()
 	if err != nil {
 		s.say("No program was ended: %v", err)
 		return nil
 	}
-	ours := func(path string) bool { return strings.EqualFold(path, program) }
-	for until := time.Now().Add(startersTimeout); s.end(ours, func(p process) bool { return !s.isUpdate(p) }); {
-		if time.Now().After(until) {
-			s.say("%s is started again each time it is ended, so a copy can still be running", program)
+	began := time.Now()
+	quiet := began.Add(quietTime)
+	var endedAny bool
+	stays := map[process]bool{} // those that could not be ended
+	for {
+		running, err := s.running(func(path string) bool { return strings.EqualFold(path, program) })
+		if err != nil {
+			s.say("Which programs are running could not be read: %v", err)
+			return nil
+		}
+		starting := len(running) == 0 && s.isStarted(program)
+		var unclear []process
+		for _, p := range running {
+			update, err := s.isUpdate(p)
+			switch {
+			case err != nil:
+				unclear = append(unclear, p)
+			case update || stays[p]:
+			case s.endOne(p):
+				endedAny, quiet = true, time.Now().Add(quietTime)
+			default:
+				stays[p] = true
+			}
+		}
+		now := time.Now()
+		if len(unclear) == 0 && (now.After(quiet) || !endedAny && !starting) {
+			if starting {
+				s.say("Something else has %s open", program)
+			}
+			return nil
+		}
+		if now.Sub(began) > startersTimeout {
+			for _, p := range unclear {
+				s.say("%s (pid %d) was left running: its arguments cannot be read, so it could be the product's update", p.path, p.id)
+			}
+			if endedAny && now.Before(quiet) {
+				s.say("%s is started again each time it is ended, so a copy can still be running", program)
+			}
 			return nil
 		}
 		time.Sleep(lookAgain)
 	}
-	return nil
 }
 
 // waitForFiles waits until the programs in the product's folder can be replaced.

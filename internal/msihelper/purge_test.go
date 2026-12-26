@@ -182,37 +182,81 @@ func TestStopProgramsLeavesTheUpdateAlone(t *testing.T) {
 
 // A command line that runs the program twice starts the second when the first is ended.
 func TestStopProgramsLooksAgain(t *testing.T) {
+	const always = 1000
 	for _, tt := range []struct {
 		name     string
+		none     bool // no program runs at first
+		held     bool
 		starters uint32
+		late     int
+		updating uint32
+		unread   int
 		broken   string
 		left     int
 		says     string
-		within   time.Duration
+		took     time.Duration // at least, and less than a second more; 0 is no wait at all
 	}{
-		{name: "a second one starts", starters: 1, within: time.Second},
-		{name: "there is always another", starters: 1000, left: 1, says: "is started again each time", within: startersTimeout + time.Second},
-		{name: "one cannot be ended", broken: "kill", says: "It could not be ended", within: time.Millisecond},
+		{name: "nothing runs", none: true},
+		{name: "only the update runs", held: true, updating: 1, left: 1},
+		{name: "one runs", took: quietTime},
+		{name: "a second one starts at once", starters: 1, took: quietTime},
+		{name: "a second one comes at the third look", starters: 1, late: 3, took: quietTime},
+		{name: "one is just starting", none: true, held: true, starters: 1, late: 3, took: quietTime},
+		{name: "somebody else has the file", none: true, held: true, took: quietTime, says: "Something else has"},
+		{name: "arguments that can be read later", unread: 3, took: quietTime},
+		{name: "the update's can be read later", unread: 3, updating: 1, left: 1, took: 3 * lookAgain},
+		{name: "arguments that can never be read", unread: always, left: 1, took: startersTimeout, says: "it could be the product's update"},
+		{name: "there is always another", starters: always, left: 1, took: startersTimeout, says: "is started again each time"},
+		{name: "one cannot be ended", broken: "kill", left: 1, says: "It could not be ended"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, f, out := setupTest(t)
 			if err := find(s); err != nil {
 				t.Fatal(err)
 			}
-			f.programs, f.broken = []process{{1, f.service}}, tt.broken
+			out.Reset()
+			if !tt.none {
+				f.programs = []process{{1, f.service}}
+			}
+			f.broken, f.updating, f.late, f.held, f.unread = tt.broken, tt.updating, tt.late, tt.held, tt.unread
 			for id := range tt.starters {
 				f.starters = append(f.starters, process{id + 2, f.service})
 			}
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
-				if err := stopPrograms(s); err != nil || len(f.programs) != tt.left || time.Since(began) > tt.within {
-					t.Errorf("err %v, still running %v, took %s", err, f.programs, time.Since(began))
+				err := stopPrograms(s)
+				took := time.Since(began)
+				if err != nil || len(f.programs) != tt.left || took < tt.took || took > tt.took+time.Second || tt.took == 0 && took > 0 {
+					t.Errorf("err %v, still running %v, took %s", err, f.programs, took)
 				}
 			})
-			if !strings.Contains(out.String(), tt.says) || tt.says == "" && strings.Contains(out.String(), "again") {
-				t.Errorf("says %s, want %q", out, tt.says)
+			said := out.String()
+			for line := range strings.Lines(said) {
+				if tt.says == "" && !strings.HasPrefix(line, "Ending ") {
+					t.Errorf("says %s", line)
+				}
+			}
+			if !strings.Contains(said, tt.says) {
+				t.Errorf("says %s, want %q", said, tt.says)
 			}
 		})
+	}
+}
+
+// One that stays is named once, however often another is ended.
+func TestStopProgramsNamesOnceWhatStays(t *testing.T) {
+	s, f, out := setupTest(t)
+	if err := find(s); err != nil {
+		t.Fatal(err)
+	}
+	f.programs, f.stays = []process{{1, f.service}, {2, f.service}}, 1
+	synctest.Test(t, func(t *testing.T) {
+		if err := stopPrograms(s); err != nil {
+			t.Error(err)
+		}
+	})
+	if said := out.String(); strings.Count(said, "(pid 1)") != 1 || strings.Count(said, "(pid 2)") != 1 || len(f.programs) != 1 {
+		t.Errorf("still running %v, says %s", f.programs, said)
 	}
 }
 

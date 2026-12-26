@@ -30,8 +30,12 @@ type system interface {
 	trusted(fingerprint string) (string, error)
 	// running are the programs whose path want accepts.
 	running(want func(path string) bool) ([]process, error)
-	// isUpdate is whether p is the product's own update.
-	isUpdate(p process) bool
+	// isUpdate is whether p is the product's own update. It is an error while the
+	// arguments of p cannot be read, as those of one that is just starting.
+	isUpdate(p process) (bool, error)
+	// isStarted is whether file runs or is about to, which can be before running
+	// has it. Somebody who changes the file looks the same, one who reads it does not.
+	isStarted(file string) bool
 	kill(p process) error
 	inUse(file string) bool
 	report(source, text string) error

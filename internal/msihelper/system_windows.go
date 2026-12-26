@@ -59,8 +59,9 @@ func (thisComputer) trusted(fingerprint string) (string, error) {
 }
 
 func (thisComputer) running(want func(path string) bool) ([]process, error) { return processes(want) }
-func (thisComputer) isUpdate(p process) bool                                { return isUpdate(p) }
+func (thisComputer) isUpdate(p process) (bool, error)                       { return isUpdate(p) }
 func (thisComputer) kill(p process) error                                   { return kill(p) }
+func (thisComputer) isStarted(file string) bool                             { return isStarted(file) }
 func (thisComputer) inUse(file string) bool                                 { return inUse(file) }
 
 func (thisComputer) report(source, text string) error { return reportEvent(source, text) }
