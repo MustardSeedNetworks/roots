@@ -3,6 +3,7 @@
 package msihelper
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 )
 
 // settingNames are the values of a service's registry key that are kept.
@@ -344,18 +346,7 @@ func (h windowsHost) stop() error {
 }
 
 func (h windowsHost) askToStop() error {
-	asked := false
-	return h.wait(stopTimeout, func(now svc.State) (bool, error) {
-		if asked || now == svc.Stopped || now == svc.StopPending {
-			return now == svc.Stopped, nil
-		}
-		_, err := h.svc.Control(svc.Stop)
-		if errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) || errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
-			return false, nil // it is changing its state
-		}
-		asked = err == nil
-		return false, err
-	})
+	return servicestop.ForGood(context.Background(), h.svc, stopTimeout)
 }
 
 func (h windowsHost) waitStopped() error {

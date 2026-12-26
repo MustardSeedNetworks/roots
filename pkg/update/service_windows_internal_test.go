@@ -48,6 +48,8 @@ func (f *fakeHandle) Control(c svc.Cmd) (svc.Status, error) {
 	return svc.Status{State: f.state}, nil
 }
 
+func (f *fakeHandle) RecoveryActions() ([]mgr.RecoveryAction, error) { return nil, nil }
+
 func (f *fakeHandle) Start(...string) error {
 	if f.startType == mgr.StartDisabled {
 		return windows.ERROR_SERVICE_DISABLED
