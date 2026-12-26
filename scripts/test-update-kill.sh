@@ -456,6 +456,69 @@ if [[ ${HOST:-container} == vm ]]; then
 	done
 fi
 
+# --- only the updater is ended --------------------------------------------------
+# The host keeps running, and nobody does anything. The run that comes again every few
+# minutes, here seconds, has to bring the service back. With nothing to do it leaves no
+# line in the journal, and otherwise the program's own words are there.
+repeat_settle() {
+	run bash -c 'cat >/etc/systemd/system/widget-settle.service <<UNIT
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/widget settle
+LogLevelMax=notice
+SyslogLevel=notice
+UNIT
+cat >/etc/systemd/system/widget-settle.timer <<UNIT
+[Timer]
+OnBootSec=1s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+UNIT
+systemctl daemon-reload && systemctl start widget-settle.timer'
+	for _ in $(seq 40); do
+		run test -e /var/lib/.widget-updating/settling.json && return 0
+		sleep 0.5
+	done
+	fail "the repeated run did not come"
+}
+settle_lines() { run journalctl -q --no-pager -o cat -u widget-settle; }
+settle_runs() { run systemctl show widget-settle -p ExecMainStartTimestampMonotonic --value; }
+updater_ended() {
+	local verb=$1 down=0 quiet=0 lines first
+	start_host
+	if [[ $verb == rollback ]]; then
+		latest v2.0.0
+		run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "2.0.0 was not installed"; }
+	fi
+	repeat_settle
+	latest "v$target"
+	run systemd-run -q --unit widget-update /usr/bin/widget "$verb"
+	sleep "$delay"
+	run systemctl kill -s KILL widget-update 2>/dev/null || true
+	latest v1.0.0
+	run systemctl is-active -q widget || down=1
+	# It is finished when a whole run has come and gone with the service up and no new line.
+	for _ in $(seq 20); do
+		first=$(settle_runs) lines=$(settle_lines | wc -l)
+		sleep 12
+		if run systemctl is-active -q widget && [[ $(settle_runs) != "$first" ]] && (($(settle_lines | wc -l) == lines)); then
+			quiet=1 && break
+		fi
+	done
+	((quiet == 1)) || { settle_lines >&2 && fail "the repeated run does not come to an end"; }
+	check_settled
+	((down == 0 || lines > 0)) || fail "the repeated run started the service without a word"
+	was_down=$((was_down + down))
+	echo "ok: only the updater ended, $verb after ${delay}s, down: $down, and $version runs without a person"
+}
+if [[ ${HOST:-container} != vm ]]; then
+	was_down=0
+	for delay in 0.30 1.50 5.00 14.00; do target=3.0.0 && updater_ended update; done
+	for delay in 1.20 3.00 5.00; do target=2.0.0 && updater_ended rollback; done
+	((was_down > 0)) || fail "the service was never down when the updater was ended"
+	echo "$kind: the service was down after $was_down of 7"
+fi
+
 # --- the release that cannot run: the steps in docs/update-recovery.md --------
 ours || exit 0
 target=4.0.0 delay=6
