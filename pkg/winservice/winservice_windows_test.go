@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
@@ -799,6 +800,45 @@ func TestAPlannedRestartDoesNotOutlastAStop(t *testing.T) {
 
 // Settings that are there and cannot be read are an error that says where they
 // are, since the service may work on another directory than the default one.
+func TestTheStatusOfAServiceThatAnUpgradeHasDisabled(t *testing.T) {
+	requireElevated(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("RootsWinserviceHeld%d", os.Getpid())
+	s := Service{Name: name, DisplayName: name, Args: []string{"-test.run=^TestServiceHelper$"},
+		InstallDir: filepath.Dir(exe), StartType: StartManual, Environment: []string{helperNameEnv + "=" + name}}
+	t.Cleanup(func() { _ = s.Uninstall() })
+	if _, err = s.Install(); err != nil {
+		t.Fatal(err)
+	}
+	do := func(what func(*mgr.Service) error) {
+		t.Helper()
+		if err := s.withService(what); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(func(h *mgr.Service) error { _, err := servicestop.Disable(h); return err })
+	if got, err := s.StopReason(); err != nil || got != heldOff {
+		t.Errorf("disabled by an upgrade: %q, %v", got, err)
+	}
+	do(servicestop.Release)
+	if got, err := s.StopReason(); err != nil || got != "" {
+		t.Errorf("released: %q, %v", got, err)
+	}
+	do(func(h *mgr.Service) error {
+		config, err := h.Config()
+		if err == nil && config.StartType != mgr.StartManual {
+			err = fmt.Errorf("start type %d", config.StartType)
+		}
+		return err
+	})
+}
+
 func TestInstalledEnvironmentThatCannotBeRead(t *testing.T) {
 	requireElevated(t)
 	name := fmt.Sprintf("RootsWinserviceSettings%d", os.Getpid())

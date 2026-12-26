@@ -373,6 +373,16 @@ that a restart removes. A later run with nothing to finish only reads and says n
   `systemctl mask`, `launchctl disable`, or the start type "disabled" on Windows. No
   run starts such a service. `systemctl disable` only says that it does not start with
   the host, and an updater does not go by it.
+- **A restart that Windows has planned.** Windows starts a failed service again after the
+  delay in its recovery actions, also when somebody has stopped it meanwhile. An upgrade,
+  by the updater or the installer, waits up to 15 seconds for that. For a later one it
+  disables the service. Before that it writes the start type to
+  `HKLM\SOFTWARE\MustardSeedNetworks\ServiceHeldOff`, and on the disk. Starting the service,
+  undoing the upgrade or finishing it puts the start type back. After a cut the service
+  stays off until the next run of the updater or the installer. Until then the product's
+  `status` says that an upgrade has disabled it. The record counts only while the service is
+  disabled. Once somebody has set the start type it is dropped by whichever of these looks
+  next. If somebody enables the service and disables it again before that, it still counts.
 
 - **Another program changes packages.** With dpkg or rpm locked, what was cut short
   cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that

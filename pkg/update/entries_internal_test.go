@@ -97,6 +97,9 @@ func (s *entriesService) Start(context.Context) error {
 	return nil
 }
 func (s *entriesService) Down() (bool, error)         { return s.host.down, nil }
+func (*entriesService) HeldOff() (bool, error)        { return false, nil }
+func (*entriesService) Release() error                { return nil }
+func (*entriesService) Say(func(string))              {}
 func (s *entriesService) Environment() []string       { return s.saved }
 func (s *entriesService) Resume(environment []string) { s.saved = environment }
 
