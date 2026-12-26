@@ -195,6 +195,29 @@ func TestAHoldThatCannotBeReadHoldsEveryRelease(t *testing.T) {
 	}
 }
 
+// A place that others can write to says nothing about what was taken back.
+func TestAPlaceOthersCanWriteToHoldsEveryRelease(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the access control of the folder is tested with securedir")
+	}
+	f := updated(t)
+	requestRollback(t, f.dataDir)
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.updater.Running, f.method.calls = "0.28.0", nil
+	if err := chmod(rollbackDir(f), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrHeld) || !strings.Contains(err.Error(), rollbackDir(f)) || f.replacedSomething() {
+		t.Fatalf("Run = %v with calls %v, want ErrHeld and the folder named", err, f.method.calls)
+	}
+	askForInstall(t, f, update.TriggerRequest)
+	if _, err := f.updater.Run(t.Context()); err != nil {
+		t.Errorf("an install on request = %v", err)
+	}
+}
+
 // The record of an undone update that cannot be read is set aside, also once the update
 // that found it has made another rollback point.
 func TestTheRecordOfAnUndoneUpdateIsSetAside(t *testing.T) {

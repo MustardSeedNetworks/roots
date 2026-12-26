@@ -153,7 +153,8 @@ func (u *Updater) forgetRollbackPoint(ctx context.Context) {
 }
 
 // held is the release an administrator rolled back, if any. An error is a record of one
-// that cannot be read. It holds every release until somebody asks for an update.
+// that cannot be read, or a place for it that this process cannot trust. It holds every
+// release until somebody asks for an update.
 func (u *Updater) held() (string, error) {
 	var h hold
 	folder, err := openPrivateDir(u.rollbackDir(), u.DataDirTrust)
@@ -163,11 +164,8 @@ func (u *Updater) held() (string, error) {
 		if err == nil && h.Version == "" {
 			err = fmt.Errorf("%s names no release", filepath.Join(folder.Name(), holdName))
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return h.Version, err
-		}
 	}
-	return "", nil // a folder that others can write to holds nothing
+	return h.Version, ignoreMissing(err)
 }
 
 // step reports a change made by a rollback.

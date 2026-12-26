@@ -237,13 +237,33 @@ func SetAside(root *os.Root, name string) (string, error) {
 
 // KeepBeside gives the file name in root a second, free name beside it, which it
 // returns. It is for a file whose absence means something, a default for example: the
-// caller then replaces the first name in one step, and there always is a file.
-func KeepBeside(root *os.Root, name string) (string, error) {
+// caller then replaces the first name in one step, and there always is a file. Where the
+// file cannot have a second name, because it belongs to another account or the disk knows
+// no links, there is a copy with perm instead, which belongs to the account that made it.
+func KeepBeside(root *os.Root, name string, perm os.FileMode) (string, error) {
 	aside, err := freeName(root, name)
 	if err != nil {
 		return "", err
 	}
-	return aside, root.Link(name, aside)
+	linkErr := root.Link(name, aside)
+	if linkErr == nil {
+		return aside, nil
+	}
+	info, err := root.Lstat(name)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", name)
+	}
+	var data []byte
+	if err == nil {
+		data, err = root.ReadFile(name)
+	}
+	if err == nil {
+		err = atomicfile.WriteFileIn(root, aside, data, perm)
+	}
+	if err != nil {
+		return "", errors.Join(linkErr, err)
+	}
+	return aside, nil
 }
 
 func freeName(root *os.Root, name string) (string, error) {

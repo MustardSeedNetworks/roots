@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,29 +144,28 @@ func LoadSettings(dataDir string) (Settings, error) {
 }
 
 // SaveSettings replaces the update choice in dataDir atomically. One that cannot be read
-// stays beside it, as update.json.unread-<time>.
+// stays beside it, as update.json.unread-<time>. If that is not possible the log says so,
+// and the choice is saved all the same.
 func SaveSettings(dataDir string, settings Settings) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
-	if _, unread := LoadSettings(dataDir); unread != nil {
-		if err := keepUnreadSettings(dataDir); err != nil {
-			return errors.Join(unread, err)
-		}
+	if _, err := LoadSettings(dataDir); err != nil {
+		keepUnreadSettings(dataDir)
 	}
 	return writeFile(dataDir, SettingsName, settings)
 }
 
-func keepUnreadSettings(dataDir string) error {
+func keepUnreadSettings(dataDir string) {
 	root, err := OpenDataDir(dataDir)
+	if err == nil {
+		defer root.Close()
+		_, err = fileformat.KeepBeside(root, SettingsName, fileMode)
+	}
 	if err != nil {
-		return err
+		slog.Default().Warn("the update settings could not be read, and are replaced without a copy",
+			"event", "update.settings_not_kept", "error", err)
 	}
-	defer root.Close()
-	if _, err = fileformat.KeepBeside(root, SettingsName); err != nil {
-		return fmt.Errorf("keep it before it is replaced: %w", err)
-	}
-	return nil
 }
 
 // SaveSetupChoice persists the operator's first-run update choice: on is

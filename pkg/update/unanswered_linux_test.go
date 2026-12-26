@@ -34,6 +34,50 @@ func asService(t *testing.T, do func() error) error {
 	return <-ended
 }
 
+// root wrote the settings, and somebody then saves them in the browser. The service's
+// account may not give that file another name, and here perhaps not even read it.
+func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can be another account")
+	}
+	for name, tc := range map[string]struct {
+		mode fs.FileMode
+		kept int
+	}{
+		"readable":   {0o644, 1},
+		"unreadable": {0o600, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			for dir := dataDir; dir != filepath.Clean(os.TempDir()); dir = filepath.Dir(dir) {
+				if err := chmod(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(dataDir, update.SettingsName)
+			writeFile(t, path, "damaged")
+			if err := errors.Join(os.Chown(dataDir, serviceAccount, serviceAccount), chmod(path, tc.mode)); err != nil {
+				t.Fatal(err)
+			}
+			if err := asService(t, func() error { return update.SaveSettings(dataDir, update.Settings{Mode: update.ModeOff}) }); err != nil {
+				t.Fatalf("SaveSettings = %v", err)
+			}
+			if settings, err := update.LoadSettings(dataDir); err != nil || settings.Mode != update.ModeOff {
+				t.Errorf("LoadSettings = %+v, %v", settings, err)
+			}
+			left := unread(t, dataDir)
+			if len(left) != tc.kept {
+				t.Errorf("kept %q, want %d", left, tc.kept)
+			}
+			for aside, content := range left {
+				if content != "damaged" {
+					t.Errorf("%s = %q", aside, content)
+				}
+			}
+		})
+	}
+}
+
 // root writes the mark, and the service has to be able to take it.
 func TestServiceAccountTakesTheMark(t *testing.T) {
 	if os.Geteuid() != 0 {

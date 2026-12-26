@@ -275,8 +275,8 @@ func (c CLI) unusable(err error) error {
 func (c CLI) configure(args Args) error {
 	settings, err := LoadSettings(c.DataDir)
 	if err != nil {
-		c.Log.Warn("replacing update settings that could not be read; the old file stays beside the new one",
-			"event", "update.settings_replaced", "kept_as", SettingsName+".unread-*", "error", err)
+		c.Log.Warn("replacing update settings that could not be read",
+			"event", "update.settings_replaced", "error", err)
 		settings = DefaultSettings()
 	}
 	previous := settings.Mode
