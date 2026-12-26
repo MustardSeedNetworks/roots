@@ -16,24 +16,32 @@ import (
 
 // undo puts back the state copy in work and the release a began from, after a failed
 // update.
-func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous string, a attempt) (bool, error) {
+func (u *Updater) undo(
+	ctx context.Context, log *slog.Logger, work, previous string, a attempt,
+) (done bool, err error) {
+	live := u.liveState()
+	defer func() {
+		if !done {
+			err = u.startUnreplaced(ctx, live, err)
+		}
+	}()
 	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
-	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
+	if err = errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
 		return false, err
 	}
-	if err := u.stop(ctx); err != nil {
+	if err = u.stop(ctx); err != nil {
 		return false, fmt.Errorf("stop the service: %w", err)
 	}
-	if err := u.waitForHolder(ctx, dataStays); err != nil {
+	if err = u.waitForHolder(ctx, dataStays); err != nil {
 		return false, err
 	}
-	if err := u.holdRoomAgain(ctx, log, work); err != nil {
+	if err = u.holdRoomAgain(ctx, log, work); err != nil {
 		return false, err
 	}
-	if err := u.shutOut(ctx, false); err != nil {
+	if err = u.shutOut(ctx, false); err != nil {
 		return false, err
 	}
-	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
+	if err = u.keepNewer(ctx, log, work, a.To); err != nil {
 		return false, errors.Join(err, u.giveMarkBack())
 	}
 	current := filepath.Join(work, currentName)
@@ -57,6 +65,20 @@ func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous str
 		u.step()
 		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
 	}, previous, filepath.Join(work, stateName), a.From, u.adapt(ctx, current))
+}
+
+// startUnreplaced starts the service after an undoing that ended with err before it had
+// replaced the data. The installed release runs on them as it did before, and as it would
+// at the next boot. Who has to make room or save something may need it for that. live is
+// what [Updater.liveState] was at the beginning.
+func (u *Updater) startUnreplaced(ctx context.Context, live string, err error) error {
+	if u.down || u.mixed() || u.liveState() != live || errors.Is(err, errCutTooOften) {
+		return err
+	}
+	if startErr := u.Method.Start(ctx); startErr != nil {
+		return errors.Join(err, fmt.Errorf("start the service again: %w", startErr))
+	}
+	return err
 }
 
 // keepNewer copies the live data into work before undo replaces it. No copy, no

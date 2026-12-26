@@ -136,8 +136,9 @@ product's own MSI, without looking for the package or settling.
 If the message names a process, the product was started by hand and still works with the
 data. Stop that process and run the command again.
 
-The service stays stopped. The copy of your data that the message names is
-whole, so nothing is lost, and running the command again does no harm. A newer
+If the data could not be replaced, for example because the disk is full, the service
+is started again with the release and the data that are there. Otherwise it stays
+stopped. The copy of your data that the message names is whole, so nothing is lost, and running the command again does no harm. A newer
 release can carry the fix. Install its package over the one you have, which
 does not touch the data, and run the command again. It puts your data back if
 that is needed, keeps the release you have just installed, and says so.

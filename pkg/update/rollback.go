@@ -259,7 +259,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	ctx = context.WithoutCancel(ctx)
 	if u.replacedIn(dir) && !u.mixed() {
 		if err = u.keepSince(dir); err != nil {
-			err = errors.Join(err, u.giveMarkBack())
+			err = u.startUnreplaced(ctx, u.liveState(), errors.Join(err, u.giveMarkBack()))
 			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
 		}
 	}
@@ -415,17 +415,25 @@ func (u *Updater) goForward(
 ) error {
 	dir, running := u.rollbackDir(), point.ReplacedBy
 	attempt, current := "the rollback to "+point.Version, filepath.Join(dir, currentName)
+	live := u.liveState()
+	refused := func(err error, state string) error {
+		// The older release cannot work with the newer data.
+		if live != liveNewer || strings.TrimPrefix(u.Running, "v") == running {
+			err = u.startUnreplaced(ctx, live, err)
+		}
+		return restoreFailure(log, attempt, running, cause, err, false, state)
+	}
 	if marker := filepath.Join(dir, forwardName); !exists(marker) {
 		if err := atomicfile.WriteFile(marker, []byte("{}\n"), 0o600); err != nil {
-			return restoreFailure(log, attempt, running, cause, err, false, current)
+			return refused(err, current)
 		}
 		u.step()
 	}
 	if err := u.stop(ctx); err != nil {
-		return restoreFailure(log, attempt, running, cause, fmt.Errorf("stop the service: %w", err), false, current)
+		return refused(fmt.Errorf("stop the service: %w", err), current)
 	}
 	if err := u.waitForHolder(ctx, dataStays); err != nil {
-		return restoreFailure(log, attempt, running, cause, err, false, current)
+		return refused(err, current)
 	}
 	// Once the newer release runs on its state again, that state is ahead of
 	// every copy, and only the package may need repair.
@@ -438,12 +446,12 @@ func (u *Updater) goForward(
 			}
 			if err != nil {
 				err = errors.Join(err, u.giveMarkBack())
-				return restoreFailure(log, attempt, running, cause, err, false, current)
+				return refused(err, current)
 			}
 		}
 		state := u.forwardState(ctx, log, current)
 		if err := u.restoreState(ctx, state, point.Version, running, liveNewer, nil); err != nil {
-			return restoreFailure(log, attempt, running, cause, fmt.Errorf("restore the state copy: %w", err), false, state)
+			return refused(fmt.Errorf("restore the state copy: %w", err), state)
 		}
 	}
 	if err := u.install(ctx, u.marked(log, nextOn, u.Method.Apply), next, running); err != nil {

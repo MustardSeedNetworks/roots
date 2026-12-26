@@ -168,6 +168,8 @@ func errAsideFailed(outcome, dir string) error {
 		"free some space or check that folder, and run the update again", outcome, dir)
 }
 
+var errCutTooOften = errors.New("it was cut short")
+
 // keepSince copies the live data to dir before an undoing that was cut short
 // replaces it once more. Without that copy the data must not be replaced. After
 // maxSince copies an administrator has to look: the product stays stopped until
@@ -183,7 +185,7 @@ func (u *Updater) keepSince(dir string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("it was cut short %d times, and the data is not replaced again. %s holds a copy from each time, "+
+	return fmt.Errorf("%w %d times, and the data is not replaced again. %s holds a copy from each time, "+
 		"%s to %s: save what you need from them, remove one, which deletes that copy for good, and %s. "+
-		"The service stays stopped until then", maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
+		"The service stays stopped until then", errCutTooOften, maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
 }
