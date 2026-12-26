@@ -43,6 +43,14 @@ type scmService struct {
 	// environment is what the service had at the first Stop. A package that
 	// registers the service again drops it, so Start puts it back.
 	environment []string
+	// disable keeps Windows from starting the service, release undoes that, and held is
+	// whether it was done.
+	disable func(serviceHandle) (bool, error)
+	release func(serviceHandle) error
+	held    func(serviceHandle) (bool, error)
+	tidy    func(serviceHandle) error
+	// say gets a line about what the stop waits for.
+	say func(string)
 	// known records that there was a service before anything was installed.
 	known bool
 }
@@ -56,6 +64,14 @@ func newServiceController(name string) serviceController {
 		open:             func() (serviceHandle, func(), error) { return openService(name) },
 		readEnvironment:  func() ([]string, error) { return readEnvironment(name) },
 		writeEnvironment: func(env []string) error { return writeEnvironment(name, env) },
+		disable:          func(h serviceHandle) (bool, error) { return servicestop.Disable(h.(*mgr.Service), false) },
+		release:          func(h serviceHandle) error { return servicestop.Release(h.(*mgr.Service)) },
+		held: func(h serviceHandle) (bool, error) {
+			start, err := servicestop.Held(h.(*mgr.Service))
+			return start != nil, err
+		},
+		tidy: func(h serviceHandle) error { return servicestop.Tidy(h.(*mgr.Service)) },
+		say:  func(string) {},
 	}
 }
 
@@ -113,14 +129,18 @@ func (c *scmService) Resume(environment []string) {
 }
 
 func (c *scmService) stop(ctx context.Context, handle serviceHandle) error {
-	if err := servicestop.ForGood(ctx, handle, serviceStateTimeout); err != nil {
+	err := servicestop.ForUpgrade(ctx, handle, servicestop.Upgrade{
+		Timeout: serviceStateTimeout, Disable: func() (bool, error) { return c.disable(handle) }, Say: c.say,
+	})
+	if err != nil {
 		return fmt.Errorf("service %s: %w", c.name, err)
 	}
 	return nil
 }
 
 // Down takes a service that ended with an error for one that has failed, and one
-// that Windows is still to start after a boot for one that runs.
+// that Windows is still to start after a boot for one that runs. So it does one that an
+// upgrade has disabled, which only happens to a service that should run.
 func (c *scmService) Down() (bool, error) {
 	handle, closeFn, err := c.open()
 	if err != nil || handle == nil {
@@ -132,6 +152,9 @@ func (c *scmService) Down() (bool, error) {
 		return false, fmt.Errorf("read the settings of service %s: %w", c.name, err)
 	}
 	if config.StartType == mgr.StartDisabled {
+		if held, heldErr := c.held(handle); held || heldErr != nil {
+			return false, heldErr
+		}
 		return false, c.disabled()
 	}
 	st, err := handle.Query()
@@ -142,6 +165,33 @@ func (c *scmService) Down() (bool, error) {
 	return st.State == svc.Stopped && (ended == windows.ERROR_SUCCESS ||
 		ended == windows.ERROR_SERVICE_NEVER_STARTED && config.StartType != mgr.StartAutomatic), nil
 }
+
+// HeldOff is whether an upgrade has disabled the service.
+func (c *scmService) HeldOff() (bool, error) {
+	handle, closeFn, err := c.open()
+	if err != nil || handle == nil {
+		return false, err
+	}
+	defer closeFn()
+	return c.held(handle)
+}
+
+// Release lets the service start as before the upgrade.
+func (c *scmService) Release() error { return c.with(c.release) }
+
+// Tidy forgets an upgrade's disabling if somebody has set the start type since.
+func (c *scmService) Tidy() error { return c.with(c.tidy) }
+
+func (c *scmService) with(do func(serviceHandle) error) error {
+	handle, closeFn, err := c.open()
+	if err != nil || handle == nil {
+		return err
+	}
+	defer closeFn()
+	return do(handle)
+}
+
+func (c *scmService) Say(say func(string)) { c.say = say }
 
 func (c *scmService) disabled() error {
 	return disabledError(c.name, "sc.exe config "+c.name+" start= auto")
@@ -157,6 +207,9 @@ func (c *scmService) Start(ctx context.Context) error {
 	}
 	defer closeFn()
 	if err = c.restoreEnvironment(ctx, handle); err != nil {
+		return err
+	}
+	if err = c.release(handle); err != nil {
 		return err
 	}
 	if err = handle.Start(); errors.Is(err, windows.ERROR_SERVICE_DISABLED) {
