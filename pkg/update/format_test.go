@@ -22,7 +22,12 @@ import (
 // does not know. It reports false for a file that holds no record.
 func ofFormat2(t *testing.T, path, numbers string) bool {
 	t.Helper()
-	whole, err := os.ReadFile(path)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	whole, err := dir.ReadFile(filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +39,9 @@ func ofFormat2(t *testing.T, path, numbers string) bool {
 	if body != "}" {
 		head += ","
 	}
-	writeFile(t, path, head+body)
+	if err = dir.WriteFile(filepath.Base(path), []byte(head+body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return true
 }
 
