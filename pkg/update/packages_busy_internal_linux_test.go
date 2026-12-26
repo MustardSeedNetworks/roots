@@ -28,14 +28,10 @@ func TestAProgramSeesThatItWasReplaced(t *testing.T) {
 		}
 		return
 	}
-	program, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
 	copied := filepath.Join(t.TempDir(), "widget")
 	for _, name := range []string{copied, copied + ".new"} {
-		if err = os.WriteFile(name, program, 0o700); err != nil {
-			t.Fatal(err)
+		if out, copyErr := exec.CommandContext(t.Context(), "cp", exe, name).CombinedOutput(); copyErr != nil {
+			t.Fatalf("%v\n%s", copyErr, out)
 		}
 	}
 	cmd := exec.CommandContext(t.Context(), copied, "-test.run=^"+t.Name()+"$")
