@@ -159,6 +159,33 @@ func TestCheckUndoRoomAsksForWhatIsNotHeld(t *testing.T) {
 	}
 }
 
+// What is held for the way back need not be freed.
+func TestTheRoomToUndoCountsWhatIsNotHeld(t *testing.T) {
+	dataDir, dir := t.TempDir(), t.TempDir()
+	live, state := filepath.Join(dataDir, "db"), filepath.Join(dir, stateName)
+	held, dataHeld := filepath.Join(dir, heldName), filepath.Join(dataDir, dataHeldName)
+	if err := errors.Join(os.WriteFile(live, make([]byte, 5000), 0o600), os.Mkdir(state, 0o700),
+		os.WriteFile(filepath.Join(state, "db"), make([]byte, 3000), 0o600),
+		os.WriteFile(held, nil, 0o600), os.WriteFile(dataHeld, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	u := &Updater{Product: Product{Name: "widget"}, DataDir: dataDir}
+	const all = 5000 + undoSlack + 3*entryRoom
+	for _, step := range []struct {
+		gone string
+		want uint64
+	}{{"", all}, {held, all + 3000 + wayBackRoom}, {dataHeld, all - entryRoom + 3000 + wayBackRoom + dataRoom}} {
+		if step.gone != "" {
+			if err := os.Remove(step.gone); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := u.roomToUndo(dir); err != nil || got != step.want {
+			t.Errorf("without %q: roomToUndo = %d, %v; want %d", step.gone, got, err, step.want)
+		}
+	}
+}
+
 // A release that starts after a cut goes by the word. While that says the room is held, the
 // room has to be there.
 func TestTheHeldRoomGoesOnlyAfterTheWord(t *testing.T) {

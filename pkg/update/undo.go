@@ -123,19 +123,22 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to stri
 		return nil
 	}
 	if !unused || u.answered || u.settles && !diskFull(err) {
-		return u.notKept(err)
+		// Neither the held room nor the download is given up for the copy: the data would then
+		// be safe and the way back gone, or the package that is needed if the release comes up.
+		return u.notKept(work, err)
 	}
 	u.goBackWithoutCopy(ctx, log, err)
 	return nil
 }
 
-// notKept is why an undoing is put off: err kept the live data from being copied.
-func (u *Updater) notKept(err error) error {
+// notKept is why the undoing that dir is for is put off: err kept the live data from being
+// copied. The room it names is enough for the next run.
+func (u *Updater) notKept(dir string, err error) error {
 	err = fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
 	if !diskFull(err) {
 		return err
 	}
-	need, sizeErr := stateSize(u.DataDir, u.Product.KeepOnRollback)
+	need, sizeErr := u.roomToUndo(dir)
 	free, freeErr := u.free(need)
 	if sizeErr != nil || freeErr != nil {
 		return err

@@ -295,7 +295,7 @@ reached() {
 }
 
 # fill_disk takes all the room there is, root's too.
-fill_disk='mkdir /var/full; n=0
+fill_disk='mkdir -p /var/full; n=$(ls /var/full | wc -l)
 for size in 1G 64M 1M 64K 4K; do while fallocate -l $size /var/full/$((n += 1)) 2>/dev/null; do :; done; done
 sync; ! head -c 4M /dev/zero >/var/full/more 2>/dev/null'
 
@@ -308,6 +308,18 @@ fill_after_dpkg() {
 settle() { run /usr/bin/widget update >"$work/settle.log" 2>&1; }
 said() { grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater did not say: $1"; }; }
 said_not() { ! grep -qF "$1" "$work/settle.log" || { cat "$work/settle.log" >&2 && fail "the updater said: $1"; }; }
+
+# free_what_is_asked frees the megabytes that the updater named and no more. The program
+# that ran the update takes room until it ends, so the disk is filled again first.
+free_what_is_asked() {
+	local mb
+	mb=$(grep -oE 'free at least [0-9]+ MB more' "$work/settle.log" | grep -oE '[0-9]+' | head -1)
+	[[ -n $mb ]] || { cat "$work/settle.log" >&2 && fail "the updater did not say how much room it needs"; }
+	run bash -c "$fill_disk" || fail "the disk could not be filled again"
+	run bash -c "file=\$(ls -S /var/full/* | head -1); [ \$(stat -c %s \$file) -ge \$(($mb << 20)) ] && truncate -s -${mb}M \$file && sync" ||
+		fail "$mb MB could not be freed"
+	echo "freed the $mb MB that it asked for"
+}
 
 saved_somewhere() {
 	run bash -c "grep -rqx --include=saved $target /var/lib/widget /var/lib/.widget-*" ||
@@ -358,7 +370,7 @@ cut_when_answered() {
 		said "the data is not replaced, because no copy of it could be made"
 		[[ $(serving) == 5.0.0 ]] || fail "5.0.0 does not serve any more"
 		[[ $(run cat /var/lib/widget/saved) == 5.0.0 ]] || fail "what 5.0.0 saved is gone"
-		run rm -rf /var/full
+		free_what_is_asked
 	fi
 	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
 	undone "$answered" "$undoing"
@@ -382,7 +394,7 @@ undone_when_there_is_room() {
 	said "the data is not replaced, because no copy of it could be made"
 	said "The undoing waits for that room"
 	[[ $(serving) == "$target" ]] || fail "$target does not serve any more"
-	run rm -rf /var/full
+	free_what_is_asked
 	latest v1.0.0
 	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
 	undone answered

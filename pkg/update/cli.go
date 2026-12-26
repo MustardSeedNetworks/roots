@@ -642,7 +642,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 			status.Error = err.Error() + "\n" + extensionErr.Error()
 		}
 	}
-	if saveErr := SaveStatus(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
+	if saveErr := saveOutcome(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)
 	}
 	switch {

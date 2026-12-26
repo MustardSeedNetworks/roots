@@ -30,6 +30,51 @@ const (
 // What AfterRestore writes has no bound known here. It is said to the product there.
 const wayBackRoom = 128 << 20
 
+// undoSlack is for what is written before the next run copies the live data: the updater's
+// records, and what the release that stays on saves until then.
+const undoSlack = 16 << 20
+
+// entryRoom is what a copied file takes at most beyond its bytes: the rest of its last
+// block, and its place in the directory.
+const entryRoom = 8 << 10
+
+// roomToUndo is the room that has to be free for the undoing that dir is for: a copy of the
+// live data, and what is not held of the room to go back with.
+func (u *Updater) roomToUndo(dir string) (uint64, error) {
+	live, err := stateSize(u.DataDir, u.Product.KeepOnRollback)
+	if err != nil {
+		return 0, err
+	}
+	need := live + undoSlack
+	if err = filepath.WalkDir(u.DataDir, func(_ string, _ os.DirEntry, walkErr error) error {
+		need += entryRoom
+		return walkErr
+	}); err != nil {
+		return 0, err
+	}
+	if !exists(filepath.Join(u.DataDir, dataHeldName)) {
+		need += dataRoom
+	}
+	if exists(filepath.Join(dir, heldName)) {
+		return need, nil
+	}
+	if dir == u.rollbackDir() && u.BeforeForward != nil {
+		need += live
+	}
+	var back uint64
+	for _, name := range []string{stateName, currentName} {
+		if !exists(filepath.Join(dir, name)) {
+			continue
+		}
+		size, sizeErr := stateSize(filepath.Join(dir, name), nil)
+		if sizeErr != nil {
+			return 0, sizeErr
+		}
+		back = max(back, size)
+	}
+	return need + back + wayBackRoom, nil
+}
+
 // holdRoom holds the room to make size bytes of old data ready in work, and
 // reports how much it holds. A full disk is a [NoRoomError]. A file system
 // that promises no room is no reason against an update: nothing is held then.

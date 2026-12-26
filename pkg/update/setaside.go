@@ -181,7 +181,7 @@ func (u *Updater) keepSince(dir string) error {
 			continue
 		}
 		if err := u.keepLive(name); err != nil {
-			return u.notKept(err)
+			return u.notKept(dir, err)
 		}
 		return nil
 	}

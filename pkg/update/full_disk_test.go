@@ -10,11 +10,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -244,6 +248,89 @@ func TestDamagedDataDoesNotGoBackWithoutACopy(t *testing.T) {
 	}
 }
 
+// A release serves, saves something and fills the disk. Its undoing waits for room, the
+// status says for how much, and no more than that has to be freed.
+func TestTheRoomNamedOnAFullDiskIsEnough(t *testing.T) {
+	useSmallDisk(t)
+	f := marking(t)
+	const saved = "of the new release"
+	filler := filepath.Join(filepath.Dir(f.dataDir), "filler")
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" {
+			writeFile(t, filepath.Join(f.dataDir, "widget.db"), saved)
+			if err := f.answer(); err != nil {
+				t.Error(err)
+			}
+			fill(t, filler)
+		}
+		return version != "0.29.0"
+	}
+	f.noCopies() // one that shares its blocks would fit
+	_, err := f.updater.Run(t.Context())
+	f.assertWentBack(t, err, false)
+	f.updater.Running = "0.29.0"
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+
+	free := func(megabytes int64) {
+		info, statErr := os.Stat(filler)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if err = errors.Join(os.Truncate(filler, info.Size()-megabytes<<20), update.WriteOutDeleted(filepath.Dir(filler))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The release that stays on saves more than was reckoned with, so that is refused again.
+	const grown = 32
+	_, more := namedRoom(t, f, err)
+	free(more + grown)
+	writeFile(t, filepath.Join(f.dataDir, "more"), strings.Repeat("x", grown<<20))
+	_, err = f.updater.Run(t.Context())
+	f.assertWentBack(t, err, false)
+
+	had, more := namedRoom(t, f, err)
+	free(more)
+	update.SetFault(f.updater, nil)
+	if left, freeErr := update.FreeSpace(filepath.Dir(filler)); freeErr != nil || left>>20 > uint64(max(had+more+roundedUp, 0)) {
+		t.Errorf("%d bytes are free, %v: too many to prove that %d MB are enough", left, freeErr, had+more)
+	}
+	_, err = f.updater.Run(t.Context())
+	f.assertWentBack(t, err, true)
+	if !savedSomewhere(t, filepath.Dir(f.dataDir), saved) {
+		t.Error("what the release had saved is gone")
+	}
+}
+
+// namedRoom is what the status says about the room after a run that ended with reason.
+func namedRoom(t *testing.T, f *fixture, reason error) (had, more int64) {
+	t.Helper()
+	if err := update.SaveOutcome(f.dataDir, update.StatusFor(time.Now(), "0.28.0", "", reason)); err != nil {
+		t.Fatalf("the outcome cannot be recorded: %v", err)
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`has (\d+) MB free.*free at least (\d+) MB more`).FindStringSubmatch(st.Error)
+	if named == nil {
+		t.Fatalf("the status names no room: %q", st.Error)
+	}
+	return number(t, named[1]), number(t, named[2])
+}
+
+// roundedUp is what may be free beyond the megabytes that were freed: the 4 MB that were held
+// for the updater's records, and what the file system counts otherwise.
+const roundedUp = 8
+
+func number(t *testing.T, digits string) int64 {
+	t.Helper()
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // btrfs counts a deleted file as free only with its next transaction, the file systems of
 // macOS and Windows at once. Neither the update nor the new release may refuse somebody
 // who has just made the room they asked for.
@@ -255,6 +342,9 @@ func TestRoomJustFreedOnAFullDiskCounts(t *testing.T) {
 		t.Setenv("SMALL_DISK", "btrfs-mixed")
 	}
 	useSmallDisk(t)
+	if runtime.GOOS == "linux" && flush.Off() {
+		t.Skip("btrfs counts right only when the tests flush: set UPDATE_TEST_FLUSH=1")
+	}
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	filler := filepath.Join(filepath.Dir(f.dataDir), "filler")
 	noRoom := func(err error) bool {

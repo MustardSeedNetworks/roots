@@ -530,6 +530,19 @@ func SaveStatus(dataDir string, st Status) error {
 	return writeFile(dataDir, StatusName, st)
 }
 
+// saveOutcome is SaveStatus at the end of a run. On a full disk it uses the room that is
+// held for the updater's records. The next undoing holds that again.
+func saveOutcome(dataDir string, st Status) error {
+	err := SaveStatus(dataDir, st)
+	if err == nil || !diskFull(err) {
+		return err
+	}
+	if roomErr := errors.Join(removeData(dataDir, dataHeldName), writeOutDeleted(dataDir)); roomErr != nil {
+		return errors.Join(err, roomErr)
+	}
+	return SaveStatus(dataDir, st)
+}
+
 func removeStatus(dataDir string) error { return removeFile(dataDir, StatusName) }
 
 // removeFile removes name in dataDir if it is there.

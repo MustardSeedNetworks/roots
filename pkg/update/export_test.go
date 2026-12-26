@@ -43,6 +43,8 @@ func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 func SetCopied(u *Updater, fn func()) { u.copied = fn }
 
 // FreeSpace is what the system says is free at place.
+func SaveOutcome(dataDir string, st Status) error { return saveOutcome(dataDir, st) }
+
 func FreeSpace(place string) (uint64, error) { return freeSpace(place) }
 
 // WriteOutDeleted has the file system of dir count what was written and deleted.
