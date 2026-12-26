@@ -3,6 +3,7 @@
 # updater off before it can undo that, and put the Mac right by hand with the
 # steps in docs/update-recovery.md. Do it for both places the products keep
 # their data: the install directory (stem) and a directory in it (seed, niac).
+# Then end only the updater, and see the repeated job bring the service back.
 #
 # It installs a package and a launchd service, so run it on a throwaway Mac: a
 # GitHub runner. It needs Go, and sudo without a password.
@@ -13,12 +14,14 @@ cd "$(dirname "$0")/.."
 [[ ${CI:-} == true ]] || { echo "this installs a package and a service; set CI=true on a Mac you can throw away" >&2 && exit 2; }
 
 install_dir=/usr/local/widget
+settle_plist=/Library/LaunchDaemons/com.widget.settle.plist
 arch=$(go env GOARCH)
 work=$(mktemp -d)
 clean_host() {
+	sudo launchctl bootout system/com.widget.settle 2>/dev/null || true
 	sudo launchctl bootout system/com.widget 2>/dev/null || true
 	sudo rm -rf "$install_dir" /usr/local/.widget-* /var/db/.widget-* /usr/local/bin/widget \
-		/Library/LaunchDaemons/com.widget.plist /opt/releases /var/log/widget-served /var/db/widget-certs
+		/Library/LaunchDaemons/com.widget.plist "$settle_plist" /opt/releases /var/log/widget-served /var/db/widget-certs
 	sudo pkgutil --forget com.widget.pkg >/dev/null 2>&1 || true
 }
 trap 'clean_host; rm -rf "$work"' EXIT
@@ -151,3 +154,70 @@ for data in "$install_dir" "$install_dir/data"; do
 	[[ -z $left ]] || fail "the attempt was left behind: $left"
 	echo "ok: with the data in $data, a release that cannot run was put right by hand"
 done
+
+# --- only the updater is ended --------------------------------------------------
+# The Mac keeps running, and nobody does anything. The job that comes again every few
+# minutes, here every ten seconds, brings the service back. It leaves its log alone while
+# there is nothing to do.
+clean_host
+rm -rf "$work/releases"
+build_package 1.0.0
+build_package 2.0.0
+sudo mkdir -p /opt && sudo cp -R "$work/releases" /opt/releases
+sudo bash -c 'for i in $(seq 40); do mkdir -p "$0/part$i"; echo 1 >"$0/part$i/schema"; echo loose >"$0/part$i/access"; done' "$data"
+as_root installer -target / -pkg "/opt/releases/v1.0.0/widget-1.0.0-darwin-$arch.pkg" >"$work/install.log" 2>&1 || fail "1.0.0 was not installed"
+[[ $(serving) == 1.0.0 ]] || fail "1.0.0 did not come up"
+settle_log=/var/log/widget-settle.log
+sudo rm -f "$settle_log"
+sudo tee "$settle_plist" >/dev/null <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.widget.settle</string>
+	<key>ProgramArguments</key><array><string>$install_dir/widget</string><string>settle</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>10</integer>
+	<key>StandardOutPath</key><string>$settle_log</string>
+	<key>StandardErrorPath</key><string>$settle_log</string>
+</dict>
+</plist>
+PLIST
+sudo launchctl bootstrap system "$settle_plist"
+runs() { sudo launchctl print system/com.widget.settle | sed -n 's/^[[:space:]]*runs = //p'; }
+written() { sudo cat "$settle_log" 2>/dev/null | wc -l | tr -d ' '; }
+# quiet waits until the job has come three more times without a word, and the service is up.
+quiet() {
+	local first lines
+	for _ in $(seq 12); do
+		first=$(runs) lines=$(written)
+		for _ in $(seq 60); do
+			(($(runs) < first + 3)) || break
+			sleep 1
+		done
+		(($(runs) >= first + 3)) || fail "the job does not come again"
+		if (($(written) == lines)) && serving >/dev/null; then return 0; fi
+	done
+	return 1
+}
+quiet || fail "the job is not quiet with nothing to do"
+(($(written) == 0)) || fail "the job wrote to its log with nothing to do"
+
+latest v2.0.0
+as_root /usr/local/bin/widget update >"$work/update.log" 2>&1 &
+for _ in $(seq 1200); do
+	sudo launchctl print system/com.widget >/dev/null 2>&1 || break
+	sleep 0.05
+done
+sudo pkill -KILL -xf '/usr/local/bin/widget update' || fail "the update ended before it was cut off"
+wait || true
+latest v1.0.0
+quiet || fail "the service did not come back by itself"
+sudo cp "$settle_log" "$work/settle.log" && sudo chmod a+r "$work/settle.log"
+version=$(serving) || fail "the service is down"
+[[ $version == [12].0.0 && $(receipt) == "$version" ]] || fail "$version is running, and macOS has $(receipt) on record"
+schemas=$(sudo bash -c 'cat "$0"/part*/schema | sort -u | tr -d "\n"' "$data")
+[[ $schemas == "${version%%.*}" ]] || fail "$version runs on state of schema $schemas"
+[[ -s $work/settle.log ]] || fail "the job brought the service back without a word"
+cat "$work/settle.log"
+echo "ok: only the updater was ended, and $version runs without a person"

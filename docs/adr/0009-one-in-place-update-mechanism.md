@@ -342,6 +342,71 @@ update holds the lock. It exits 0 when the host ends up on one whole release, th
 older one included, and 1 when it could not be settled, so that systemd, launchd
 and the Windows task show a failure only when someone has to act.
 
+**That run comes again every five minutes (2026-12-26).** If only the updater is ended
+and the host keeps running, the service could stay down until the next night. The
+same command is run again, and it knows the first run after a boot from a later one:
+Linux and macOS give every boot a name, and on Windows it keeps one in a registry key
+that a restart removes. A later run with nothing to finish only reads and says nothing.
+
+- **Slower after three tries.** Then it tries once an hour, and the status says when
+  (`nextTry`). A service that was stopped since starts the count anew. The nightly run
+  always tries. The count is in the updater's private directory, because the service
+  account can write the status.
+- **The service is not taken from anybody.** An undoing that was put off leaves the
+  service running, and the repeated run leaves it alone while a process has the data.
+- **Stopped by the updater.** Before the updater stops the service it notes that on the
+  disk. Such a note left behind means that it was ended meanwhile. If the service is
+  still stopped, not disabled, and nobody has used the data since, the run starts it.
+  Anything else is somebody's wish, and the note goes. The note is written anew once the
+  service is down, because until then the service itself uses the data. If the updater is
+  ended while it waits for that, the service can stay down. A service that an administrator
+  stops in the few minutes between the cut and the next run cannot be told apart, unless
+  it had been started since.
+  To keep a service down, disable it in a way that also stops others from starting it:
+  `systemctl mask`, `launchctl disable`, or the start type "disabled" on Windows. No
+  run starts such a service. `systemctl disable` only says that it does not start with
+  the host, and an updater does not go by it.
+
+- **Another program changes packages.** With dpkg or rpm locked, what was cut short
+  cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that
+  alone could make somebody's `apt install` fail. While the lock is held nothing is
+  stopped or changed. Only the release that ran before is started, on its own data. The
+  other one may be there without its package's script having run, and nobody could undo
+  the update if it does not work, so the service stays stopped then. An administrator
+  can start it, and nothing stops it. Both packages must put the program in place before
+  the service's unit file and whatever else the service reads as it starts. dpkg 1.22
+  and rpm 4.14, 4.16 and 6.0 replace the files in the package's order, measured with
+  small packages, so the earlier program never starts with later files. The packages of
+  the four products were only read: before the program they have empty folders in `/etc`
+  at most. Cut off in the middle was a test package with a program, a unit and one large
+  file. A release that this run has seen healthy, and has stopped for its package, is
+  started again. Nothing is started once the program on the disk is another file than
+  the one this run is made of: whoever holds the lock may be replacing just this
+  package. A replacement between that comparison and the start is not noticed. Two
+  starts do not look at the lock: that of an update whose record is damaged as well,
+  which nothing could undo later either, and that after an undoing which could not
+  begin, if the lock was taken since the look. The status, the log and `<product>
+  update` say who holds the lock, and that a stopped service stays so until then
+  ([Status.Waiting]). No try is counted, also if the lock is taken between the look and
+  the updater's own command. The runs are quiet, and one line an hour names the process
+  that holds the lock. rpm waits for its lock itself once it was called, with the
+  service stopped. That can be long, for instance while `apt` waits for an answer. A
+  package command that fails counts as kept out by the lock whenever the lock is held
+  right after it. If something else was wrong, that shows at the first run after the
+  lock is free. An undoing or a rollback keeps another copy of the data each time it
+  loses that race, and after four times it is left to an administrator, as one that was
+  cut short four times is. A rollback that has not begun is refused while the lock is
+  held, with nothing changed.
+
+What an earlier run has left over and nothing finishes is reported by the first run after a
+boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key
+can survive, and then the first full run is the nightly one.
+
+The timer uses `OnUnitInactiveSec=`: `OnActiveSec=` begins again with every
+`systemctl daemon-reload`, and every package install does one. The unit sets
+`LogLevelMax=notice`, or systemd logs three lines per run, and also
+`SyslogLevel=notice`, or the program's own lines are lost with them.
+
 **An older release's folders are taken over again after going back to it
 (2026-12-23).** Releases up to roots 0.76.1 keep their folders beside the data.
 The first run of a later release takes them over and notes which release made

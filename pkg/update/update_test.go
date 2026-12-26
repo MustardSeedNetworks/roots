@@ -80,6 +80,8 @@ type fakeMethod struct {
 	// down is a service that the operator stopped, downErr one that cannot start.
 	down    bool
 	downErr error
+	// onStart is what the release does as it starts.
+	onStart func()
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
 }
@@ -120,6 +122,9 @@ func (m *fakeMethod) Stop(context.Context) error {
 
 func (m *fakeMethod) Start(context.Context) error {
 	m.calls = append(m.calls, "start")
+	if m.onStart != nil {
+		m.onStart()
+	}
 	return nil
 }
 

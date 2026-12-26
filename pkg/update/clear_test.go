@@ -194,12 +194,15 @@ func TestOnlyADisposableFolderIsRemoved(t *testing.T) {
 		"marked, for the version that runs": {
 			map[string]string{disposable: `{"from":"0.27.0","to":"0.28.0"}`, copied: "results"}, false,
 		},
-		"a mark without versions":        {map[string]string{disposable: `{"from":"","to":""}`, copied: "results"}, true},
-		"cut before the mark":            {nil, true},
-		"cut while the mark was written": {map[string]string{scratch: `{"fr`}, true},
-		"no mark":                        {map[string]string{copied: "results"}, false},
-		"a damaged mark":                 {map[string]string{disposable: `{"from":"0.2`, copied: "results"}, false},
-		"the mark of an attempt's end":   {map[string]string{"reinstalled.json": "{}", copied: "results"}, false},
+		"a mark without versions":                   {map[string]string{disposable: `{"from":"","to":""}`, copied: "results"}, true},
+		"cut before the mark":                       {nil, true},
+		"cut while the mark was written":            {map[string]string{scratch: `{"fr`}, true},
+		"cut between what was stopped and the mark": {map[string]string{"asked.json": `{"down":true}`}, true},
+		"cut while that was written":                {map[string]string{scratchName(t, "asked.json"): `{"do`}, true},
+		"no mark, stopped before":                   {map[string]string{"asked.json": `{"down":true}`, copied: "results"}, false},
+		"no mark":                                   {map[string]string{copied: "results"}, false},
+		"a damaged mark":                            {map[string]string{disposable: `{"from":"0.2`, copied: "results"}, false},
+		"the mark of an attempt's end":              {map[string]string{"reinstalled.json": "{}", copied: "results"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.28.0")
@@ -209,6 +212,9 @@ func TestOnlyADisposableFolderIsRemoved(t *testing.T) {
 			_, _ = f.updater.Run(t.Context())
 			if left := updateFolders(t, f); (len(left) == 0) != tc.gone {
 				t.Errorf("left %q, want it gone %v", left, tc.gone)
+			}
+			if tc.gone && slices.Contains(f.method.calls, "start") {
+				t.Errorf("the service was started: %v", f.method.calls)
 			}
 			said := strings.Count(logged.String(), "event=update.leftover_kept")
 			if want := map[bool]int{true: 0, false: 1}[tc.gone]; said != want || !strings.Contains(logged.String(), filepath.Base(dir)) {

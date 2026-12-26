@@ -340,7 +340,8 @@ func cutAt(t *testing.T, u *update.Updater, step func()) (cut bool) {
 			panic(r)
 		}
 	}()
-	_, _ = u.Run(t.Context())
+	_, err := u.Run(t.Context())
+	t.Logf("not cut off, Run = %v", err)
 	return false
 }
 

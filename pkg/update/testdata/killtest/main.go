@@ -84,8 +84,10 @@ func main() {
 		if err == nil {
 			err = selfUpdate()
 		}
+	case len(os.Args) == 2 && os.Args[1] == "settle":
+		err = settle()
 	default:
-		err = errors.New("usage: widget serve|update|rollback")
+		err = errors.New("usage: widget serve|update|rollback|settle")
 	}
 	if err != nil {
 		slog.Error("widget", "version", version, "error", err)
@@ -242,9 +244,7 @@ func selfUpdate() error {
 	installed, err := (&update.Updater{
 		Product: product(), Verifier: local{}, Source: local{}, Method: method, DataDir: dataDir, LockDir: dataDir,
 		Running: version, GOARCH: runtime.GOARCH, HealthTimeout: patience,
-		Health: update.ServiceHealth(dataDir, func() (string, error) {
-			return "", errors.New("the service does not say which certificate it serves")
-		}),
+		Health:       health(),
 		AfterRestore: keepAccess, AfterStep: stopToBeCut(),
 	}).Run(context.Background())
 	slog.Info("update ended", "installed", installed, "error", err)
@@ -252,6 +252,25 @@ func selfUpdate() error {
 		return nil
 	}
 	return err
+}
+
+// settle is `update --settle` as the products have it.
+func settle() error {
+	return update.CLI{
+		Product: product(), Running: version, DataDir: dataDir, LockDir: dataDir, Out: os.Stdout,
+		SetupComplete: func() (bool, error) { return true, nil },
+		DaemonHealth:  health(),
+		Extend: func(_ context.Context, u *update.Updater) func() error {
+			u.Verifier, u.Source, u.HealthTimeout, u.AfterRestore = local{}, local{}, 8*time.Second, keepAccess
+			return func() error { return nil }
+		},
+	}.Run(context.Background(), update.Args{Settle: true})
+}
+
+func health() func(context.Context, string) error {
+	return update.ServiceHealth(dataDir, func() (string, error) {
+		return "", errors.New("the service does not say which certificate it serves")
+	})
 }
 
 // stopToBeCut returns what stops the update as cutAt says, or nil.

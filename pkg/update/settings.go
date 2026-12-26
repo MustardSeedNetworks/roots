@@ -452,6 +452,9 @@ type Status struct {
 	Cause Cause `json:"cause,omitempty"`
 	// Process is the other copy's process for CauseInUse, or zero if it is not known.
 	Process int `json:"process,omitempty"`
+	// NextTry is set while an update that was cut off could not be finished several times.
+	// No run by itself tries before it, but for the nightly one.
+	NextTry time.Time `json:"nextTry,omitzero"`
 }
 
 // hasCause reports an outcome that has a cause.
@@ -464,6 +467,13 @@ func (st Status) hasCause() bool {
 // finishes it before anything else.
 func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
+}
+
+// Waiting reports why an update or a rollback that was cut short is not finished yet although
+// it goes on by itself: another program is changing packages. The service may be down for as
+// long. That it was cut short is part of the text.
+func (st Status) Waiting() (why string, ok bool) {
+	return st.Error, st.Outcome == OutcomeUnsettled && st.Error != ""
 }
 
 // PuttingBack reports the release that is going back, after an update that failed or

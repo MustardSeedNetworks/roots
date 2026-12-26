@@ -391,6 +391,8 @@ jobs:
           # pkg/truststore adds and removes throwaway certificates in this
           # runner's own root store, and checks that it is as it was.
           ROOTS_TEST_TRUST_STORE: '1'
+      # What Windows itself answers: the key that ends with a boot, and the clock of a lock file.
+      - run: go test -v -run 'TestABootHasOneName|TestTheDataCountAsUsedByAnotherProcessRightAfterTheNote' ./pkg/update
 
   # Kills a host in the middle of real package installs, and puts one right by
   # hand with the steps in docs/update-recovery.md. The step-by-step tests in
@@ -406,8 +408,10 @@ jobs:
         # that cut at every change to the records takes 16 minutes.
         part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
         include:
-          - { kind: deb, host: container, part: 1/1 }
-          - { kind: rpm, host: container, part: 1/1 }
+          - { kind: deb, host: container, part: 1/2 }
+          - { kind: deb, host: container, part: 2/2 }
+          - { kind: rpm, host: container, part: 1/2 }
+          - { kind: rpm, host: container, part: 2/2 }
     runs-on: ubuntu-latest
     needs: [changes]
     if: needs.changes.outputs.update == 'true'
@@ -435,7 +439,7 @@ jobs:
         run: ./scripts/test-update-kill.sh "$KIND" 6
       # Build & Test runs a part of it.
       - name: Every damage to the updater's records
-        if: matrix.host == 'container' && matrix.kind == 'deb'
+        if: matrix.host == 'container' && matrix.kind == 'deb' && matrix.part == '1/2'
         env:
           UPDATE_TEST_ALL_DAMAGES: '1'
         run: go test -run TestDamagedRecords ./pkg/update

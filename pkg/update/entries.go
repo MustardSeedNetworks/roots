@@ -239,7 +239,11 @@ func (u *Updater) removeOtherEntries(ctx context.Context, m msiMethod, version s
 				return fmt.Errorf("%w: %w", errNothingToRepairWith, errors.Join(err, inPoint))
 			}
 		}
-		if err = u.removeEntries(ctx, m, others, path, begun); err == nil {
+		err = u.removeEntries(ctx, m, others, path, begun)
+		if !u.stopNoted.IsZero() {
+			u.forgetStop(ctx)
+		}
+		if err == nil {
 			u.log().InfoContext(ctx, "removed the entry of a release that is no longer installed",
 				"event", "update.other_entry_removed", "installed", version)
 			return errors.Join(u.endRemoval(), u.forgetRepair())
@@ -284,6 +288,9 @@ func (u *Updater) giveUp(ctx context.Context, m msiMethod, begun *entryRemoval) 
 		u.resumeService(ctx, u.log(), u.runningDir())
 	}
 	down := u.startHealthy(ctx, begun.Version, time.Now().Add(StartLimit))
+	if errors.Is(down, errNotStarted) {
+		down = u.startLater(down)
+	}
 	now, err := u.parts(ctx, m, begun)
 	lost := missing(begun.Parts, now)
 	if err != nil || len(lost) == 0 {
@@ -322,15 +329,15 @@ func (u *Updater) removeEntries(ctx context.Context, m msiMethod, others []strin
 	}
 	if err = u.stop(ctx); err != nil {
 		begun.Running = cut
-		return errors.Join(fmt.Errorf("stop the service: %w", err), u.Method.Start(ctx))
+		return errors.Join(fmt.Errorf("stop the service: %w", err), u.startNowOrLater(ctx))
 	}
 	if err = u.saveService(u.runningDir()); err != nil {
 		begun.Running = cut
-		return errors.Join(err, u.Method.Start(ctx))
+		return errors.Join(err, u.startNowOrLater(ctx))
 	}
 	if cut {
 		if others, err = u.undoCut(ctx, m, path, begun); err != nil {
-			return errors.Join(err, u.Method.Start(ctx))
+			return errors.Join(err, u.startNowOrLater(ctx))
 		}
 	}
 	done := m.remove(ctx, msiexec, others)
@@ -345,6 +352,9 @@ func (u *Updater) removeEntries(ctx context.Context, m msiMethod, others []strin
 	if err = u.startHealthy(ctx, begun.Version, time.Now().Add(StartLimit)); err != nil {
 		u.log().ErrorContext(ctx, "the product does not run as it should after another release's entry was removed",
 			"event", "update.unhealthy_after_removal", "installed", begun.Version, "error", err)
+		if errors.Is(err, errNotStarted) {
+			err = u.startLater(err)
+		}
 		return errors.Join(done, err)
 	}
 	if now, err = u.parts(ctx, m, begun); err == nil {

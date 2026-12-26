@@ -33,7 +33,7 @@ func overLeftover(t *testing.T, name string, files map[string]string) (f *fixtur
 	}
 	c = update.CLI{
 		Product: f.updater.Product, Running: "0.28.0", DataDir: f.dataDir, DataDirTrust: f.updater.DataDirTrust,
-		Log: slog.New(slog.DiscardHandler), Out: io.Discard,
+		Log: slog.New(slog.DiscardHandler), Out: io.Discard, SetupComplete: func() (bool, error) { return true, nil },
 	}
 	update.SetUpdater(&c, f.updater)
 	if name == rollbackFolder { // the page offered it when it was asked for
@@ -136,8 +136,8 @@ func TestUpdateOverADamagedLeftover(t *testing.T) {
 			if err := os.RemoveAll(dir); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
-				t.Errorf("--settle once it is gone = %v", err)
+			if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+				t.Errorf("--scheduled once it is gone = %v", err)
 			}
 			if st, _, err := update.LoadStatus(f.dataDir); err != nil || st.Outcome != update.OutcomeInstalled ||
 				strings.Contains(st.Error, cannotReadIn) || strings.HasPrefix(st.Error, noWayBack) != (name == rollbackFolder) ||
