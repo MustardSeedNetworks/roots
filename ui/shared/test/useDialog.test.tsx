@@ -265,6 +265,80 @@ describe('useDialog keyboard', () => {
     expect(fireEvent.keyDown(screen.getByRole('button', { name: 'a' }), { key: 'Tab' })).toBe(true);
   });
 
+  it.each([
+    ['Tab', false, 'last link'],
+    ['Shift+Tab', true, 'first link'],
+  ])('brings focus back to the end that %s left by', async (_name, shiftKey, expected) => {
+    render(
+      <Host>
+        <a href="#a">first link</a>
+        <button type="button">a</button>
+        <a href="#b">last link</a>
+      </Host>,
+    );
+    open();
+    const middle = screen.getByRole('button', { name: 'a' });
+    act(() => middle.focus());
+    // Safari's Tab: it skips the link and goes on in the page.
+    expect(fireEvent.keyDown(middle, { key: 'Tab', shiftKey })).toBe(true);
+    act(() => screen.getByRole('button', { name: 'elsewhere' }).focus());
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: expected })),
+    );
+  });
+
+  describe('when focus is outside the dialog', () => {
+    it.each([
+      ['Tab', false, 'a'],
+      ['Shift+Tab', true, 'b'],
+    ])('%s comes back in', (_name, shiftKey, expected) => {
+      render(
+        <Host>
+          <button type="button">a</button>
+          <button type="button">b</button>
+        </Host>,
+      );
+      open();
+      act(() => (document.activeElement as HTMLElement).blur());
+      expect(document.activeElement).toBe(document.body);
+      expect(fireEvent.keyDown(document.body, { key: 'Tab', shiftKey })).toBe(false);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: expected }));
+    });
+
+    it('Escape still closes it', () => {
+      render(
+        <Host>
+          <button type="button">a</button>
+        </Host>,
+      );
+      open();
+      act(() => (document.activeElement as HTMLElement).blur());
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('leaves the keys to another dialog, and to the page once it is closed', () => {
+      render(
+        <>
+          <Host>
+            <button type="button">a</button>
+          </Host>
+          <div role="alertdialog" aria-label="other">
+            <button type="button">other</button>
+          </div>
+        </>,
+      );
+      open();
+      const other = screen.getByRole('button', { name: 'other' });
+      act(() => other.focus());
+      expect(fireEvent.keyDown(other, { key: 'Tab' })).toBe(true);
+      fireEvent.keyDown(other, { key: 'Escape' });
+      expect(panel()).toBeTruthy();
+      fireEvent.keyDown(panel(), { key: 'Escape' });
+      expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(true);
+    });
+  });
+
   it('leaves every other key to the focused control', () => {
     render(
       <Host>

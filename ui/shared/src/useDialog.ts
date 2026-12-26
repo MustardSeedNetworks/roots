@@ -25,6 +25,12 @@
  * A caller that opens from somewhere else (a timer, a route change) passes
  * `returnFocusRef`, which wins over both.
  *
+ * Between stops Tab is the browser's. Safari skips links unless a setting is
+ * changed, so with a link at either end its Tab leaves the panel; focus then
+ * comes back to that end. It can also end up outside in other ways: a toast
+ * above the dialog takes it on a click and drops it on the page when it closes.
+ * The keys still go to the open dialog then: Escape closes it, Tab comes in.
+ *
  * "Tabbable" excludes `tabindex="-1"`, so a roving-tabindex tab list as the
  * last stop does not hide the real last stop from the wrap, and a panel with
  * nothing tabbable still traps: focus stays on the panel.
@@ -72,13 +78,18 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', rememberActivation, true);
 }
 
-/** The panels of the open dialogs, the top one last. */
-const openPanels: HTMLElement[] = [];
+interface OpenDialog {
+  panel: HTMLElement;
+  close: () => void;
+}
+
+/** The open dialogs, the top one last. */
+const openDialogs: OpenDialog[] = [];
 
 function keepFocus() {
   const { activeElement } = document;
   if (!activeElement || activeElement === document.body || activeElement.matches(':disabled')) {
-    openPanels.at(-1)?.focus();
+    openDialogs.at(-1)?.panel.focus();
   }
 }
 
@@ -87,6 +98,36 @@ export function tabbables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter(
     (element) => !element.closest('[hidden], [inert]'),
   );
+}
+
+const inDialog = (element: Element | null) =>
+  Boolean(element?.closest('[role="dialog"], [role="alertdialog"]'));
+
+function focusEnd(panel: HTMLElement, end: 'first' | 'last') {
+  (tabbables(panel).at(end === 'first' ? 0 : -1) ?? panel).focus();
+}
+
+/** A key pressed outside the dialogs. Whatever has handled it already keeps it. */
+function reachDialog(event: KeyboardEvent) {
+  const top = openDialogs.at(-1);
+  if (
+    !top ||
+    event.defaultPrevented ||
+    !(event.target instanceof Element) ||
+    inDialog(event.target)
+  ) {
+    return;
+  }
+  if (event.key === 'Escape') {
+    top.close();
+  } else if (event.key === 'Tab') {
+    event.preventDefault();
+    focusEnd(top.panel, event.shiftKey ? 'last' : 'first');
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', reachDialog);
 }
 
 export interface DialogOptions {
@@ -127,6 +168,10 @@ export function useDialog(
   { returnFocusRef }: DialogOptions = {},
 ): Dialog {
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => {
+    closeRef.current = onClose;
+  });
   useLayoutEffect(() => {
     const { current: panel } = panelRef;
     if (!open || !panel) {
@@ -145,7 +190,8 @@ export function useDialog(
       panel.querySelector<HTMLElement>('[data-autofocus]') ?? tabbables(panel)[0] ?? panel;
     target.focus();
     const observer = new MutationObserver(keepFocus);
-    openPanels.push(panel);
+    const dialog = { panel, close: () => closeRef.current() };
+    openDialogs.push(dialog);
     observer.observe(panel, {
       subtree: true,
       childList: true,
@@ -154,13 +200,13 @@ export function useDialog(
     });
     return () => {
       observer.disconnect();
-      openPanels.splice(openPanels.indexOf(panel), 1);
+      openDialogs.splice(openDialogs.indexOf(dialog), 1);
       document.body.style.overflow = overflow;
       if (opener?.isConnected) {
         opener.focus();
       }
       if (document.activeElement !== opener) {
-        openPanels.at(-1)?.focus();
+        openDialogs.at(-1)?.panel.focus();
       }
     };
   }, [open, returnFocusRef]);
@@ -186,7 +232,15 @@ export function useDialog(
     if (leavesPanel(document.activeElement, panel, first, last, event.shiftKey)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
+      return;
     }
+    const end = event.shiftKey ? 'first' : 'last';
+    // The browser moves focus once this event is over.
+    setTimeout(() => {
+      if (openDialogs.at(-1)?.panel === panel && !inDialog(document.activeElement)) {
+        focusEnd(panel, end);
+      }
+    });
   };
 
   return { panelRef, onKeyDown };
