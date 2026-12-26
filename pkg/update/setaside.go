@@ -181,7 +181,7 @@ func (u *Updater) keepSince(dir string) error {
 			continue
 		}
 		if err := u.keepLive(name); err != nil {
-			return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+			return u.notKept(err)
 		}
 		return nil
 	}

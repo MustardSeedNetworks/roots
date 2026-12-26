@@ -120,10 +120,26 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to stri
 		return nil
 	}
 	if u.settles && (!unused || !diskFull(err)) || u.answered {
-		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+		return u.notKept(err)
 	}
 	u.goBackWithoutCopy(ctx, log, err)
 	return nil
+}
+
+// notKept is why an undoing is put off: err kept the live data from being copied.
+func (u *Updater) notKept(err error) error {
+	err = fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+	if !diskFull(err) {
+		return err
+	}
+	need, sizeErr := stateSize(u.DataDir, u.Product.KeepOnRollback)
+	free, freeErr := u.free(need)
+	if sizeErr != nil || freeErr != nil {
+		return err
+	}
+	// Only its words: why the attempt failed is something else.
+	room := &NoRoomError{Place: u.place, Need: need, Free: min(free, need)}
+	return fmt.Errorf("%w. %s. The undoing waits for that room. Then %s, or wait for the next run", err, room.Error(), u.Product.runUpdate())
 }
 
 func (u *Updater) goBackWithoutCopy(ctx context.Context, log *slog.Logger, why error) {

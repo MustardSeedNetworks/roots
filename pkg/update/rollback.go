@@ -691,8 +691,9 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 	}
 	log.ErrorContext(context.Background(), "restore failed",
 		"event", "update.rollback_failed", "error", restoreErr, "state_copy", state)
-	return fmt.Errorf("%s failed (%w) and so did restoring %s (%w); the state copy is kept at %s",
-		attempt, err, back, restoreErr, state)
+	// What to do now comes first: the installer's output in err can be longer than a status.
+	return fmt.Errorf("%s failed and so did restoring %s (%w); the state copy is kept at %s; %s failed with: %w",
+		attempt, back, restoreErr, state, attempt, err)
 }
 
 // readPrivate decodes name in dir, strictly, once dir is shown to be
