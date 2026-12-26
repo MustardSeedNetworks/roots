@@ -5,7 +5,6 @@ package update
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
@@ -654,99 +652,6 @@ func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	if err := method.load(context.WithoutCancel(ctx)); err != nil {
 		log.ErrorContext(ctx, "the service could not be loaded again", "event", "update.load_failed", "error", err)
 	}
-}
-
-// undo puts back the state copy in work and the release a began from, after a failed
-// update.
-func (u *Updater) undo(ctx context.Context, log *slog.Logger, work, previous string, a attempt) (bool, error) {
-	restored, reinstalled := filepath.Join(work, restoredName), filepath.Join(work, reinstalledName)
-	if err := errors.Join(os.RemoveAll(restored), os.RemoveAll(reinstalled), syncDirs(work)); err != nil {
-		return false, err
-	}
-	if err := u.stop(ctx); err != nil {
-		return false, fmt.Errorf("stop the service: %w", err)
-	}
-	if err := u.waitForHolder(ctx, dataStays); err != nil {
-		return false, err
-	}
-	if err := u.holdRoomAgain(ctx, log, work); err != nil {
-		return false, err
-	}
-	if err := u.shutOut(ctx, false); err != nil {
-		return false, err
-	}
-	if err := u.keepNewer(ctx, log, work, a.To); err != nil {
-		return false, errors.Join(err, u.giveMarkBack())
-	}
-	current := filepath.Join(work, currentName)
-	switch {
-	case exists(current):
-	case u.mixed():
-		current = ""
-	default:
-		// It could not be kept, but nothing has replaced it yet. After a cut it may
-		// be the older state, with what AfterRestore made of that.
-		current = u.DataDir
-	}
-	return u.restore(ctx, func(ctx context.Context, artifact string) error {
-		// The state went live just now. The mark must not reach the disk before it.
-		if err := flushInstalled(u.DataDir, u.place); err != nil {
-			return err
-		}
-		encoded, err := json.Marshal(restoredMark{Next: reinstalledName})
-		if err != nil {
-			return err
-		}
-		if err = atomicfile.WriteFile(restored, encoded, 0o600); err != nil {
-			return err
-		}
-		u.step()
-		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
-	}, previous, filepath.Join(work, stateName), a.From, u.adapt(ctx, current))
-}
-
-// keepNewer copies the live data into work before undo replaces it. No copy, no
-// undoing, with one exception: a new release that has never answered. Such a release
-// can have saved something, and that is then lost, but nobody has worked with it, and
-// a service that runs again matters more. The update run itself knows whether the
-// release answered. A later one goes by the mark, which explains only a copy that had
-// no room.
-func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to string) error {
-	u.unkept = false
-	// The release that was put on has to be the one installed: under the old one, put back
-	// by hand, people may have worked since.
-	unused := strings.TrimPrefix(u.Running, "v") == to && (u.markSays(undoingName, to) || u.markSays(unansweredName, to))
-	if u.replacedIn(work) {
-		if u.mixed() {
-			return nil // nothing has run on it, and what was whole is kept
-		}
-		err := u.keepSince(work)
-		if err == nil || !unused || u.answered || !diskFull(err) {
-			return err
-		}
-		u.goBackWithoutCopy(ctx, log, err)
-		return nil
-	}
-	// A copy left by an attempt that replaced nothing is out of date.
-	if err := os.RemoveAll(filepath.Join(work, currentName)); err != nil {
-		return err
-	}
-	err := u.keepCurrentState(work)
-	if err == nil {
-		return nil
-	}
-	if u.settles && (!unused || !diskFull(err)) || u.answered {
-		return fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
-	}
-	u.goBackWithoutCopy(ctx, log, err)
-	return nil
-}
-
-func (u *Updater) goBackWithoutCopy(ctx context.Context, log *slog.Logger, why error) {
-	u.unkept = true
-	log.ErrorContext(ctx, "the older data goes back without a copy of the current data; "+
-		"what the new release saved since its start is lost",
-		"event", "update.current_copy_failed", "error", why)
 }
 
 // fetch downloads and verifies the target release and the running one, and
