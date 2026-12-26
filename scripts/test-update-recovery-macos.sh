@@ -38,7 +38,13 @@ build_package() {
 	local version=$1 root=$work/root scripts=$work/scripts out=$work/releases/v$1
 	rm -rf "$root" "$scripts" && mkdir -p "$root$install_dir/launchd" "$scripts" "$out"
 	if [[ $version == 4.0.0 ]]; then
-		echo 'not a program' >"$root$install_dir/widget"
+		# It changes the data as a service, in a way that 1.0.0 does not notice. As an
+		# updater it is no use.
+		cat >"$root$install_dir/widget" <<BROKEN
+#!/bin/sh
+[ "\$1" != serve ] || echo 4 >"$data/part1/note"
+exit 1
+BROKEN
 	else
 		CGO_ENABLED=0 go build -buildvcs=false -ldflags "-X main.version=$version -X main.dataDir=$data -X main.certDir=/var/db/widget-certs" \
 			-o "$root$install_dir/widget" ./pkg/update/testdata/killtest
@@ -101,7 +107,7 @@ for data in "$install_dir" "$install_dir/data"; do
 	sudo mkdir -p /opt && sudo cp -R "$work/releases" /opt/releases
 
 	# 1.0.0, on its own state.
-	sudo bash -c 'for i in $(seq 40); do mkdir -p "$0/part$i"; echo 1 >"$0/part$i/schema"; echo loose >"$0/part$i/access"; done' "$data"
+	sudo bash -c 'for i in $(seq 40); do mkdir -p "$0/part$i"; echo 1 >"$0/part$i/schema"; echo loose >"$0/part$i/access"; done; echo 1 >"$0/part1/note"' "$data"
 	as_root installer -target / -pkg "/opt/releases/v1.0.0/widget-1.0.0-darwin-$arch.pkg" >"$work/install.log" 2>&1 || fail "1.0.0 was not installed"
 	[[ $(serving) == 1.0.0 ]] || fail "1.0.0 did not come up"
 
@@ -115,7 +121,8 @@ for data in "$install_dir" "$install_dir/data"; do
 	[[ $(receipt) == 4.0.0 ]] || fail "4.0.0 was not installed"
 	sudo pkill -KILL -xf '/usr/local/bin/widget update' || fail "the update ended before it was cut off"
 	wait || true
-	grep -q 'not a program' "$install_dir/widget" || fail "the update was cut off too late: 4.0.0 is gone again"
+	grep -q 'part1/note' "$install_dir/widget" || fail "the update was cut off too late: 4.0.0 is gone again"
+	[[ $(sudo cat "$data/part1/note") == 4 ]] || fail "4.0.0 did not change the data"
 	latest v1.0.0
 	as_root widget update >"$work/broken.log" 2>&1 && fail "the program that cannot run settled the update"
 
@@ -137,7 +144,10 @@ for data in "$install_dir" "$install_dir/data"; do
 	[[ $(receipt) == 1.0.0 ]] || fail "macOS has $(receipt) on record"
 	schemas=$(sudo bash -c 'cat "$0"/part*/schema | sort -u | tr -d "\n"' "$data")
 	[[ $schemas == 1 ]] || fail "1.0.0 runs on state of schema $schemas"
-	left=$(sudo find /usr/local -maxdepth 3 -name '.widget-update-*' && sudo find /var/db -maxdepth 1 -name '.widget-update-*')
+	before=$(sudo find /usr/local /var/db -maxdepth 3 -path '*/.widget-update-replaced-data/before')
+	[[ $(sudo cat "$data/part1/note") == 4 && $(sudo cat "$before/part1/note") == 1 ]] || fail "the data are not as they were, or the copy from before the update is not in '$before'"
+	grep -qF "$before" "$work/hand.log" || fail "the updater did not say where the copy is"
+	left=$(sudo find /usr/local /var/db -maxdepth 3 -name '.widget-update-*' ! -name '.widget-update-replaced-data')
 	[[ -z $left ]] || fail "the attempt was left behind: $left"
 	echo "ok: with the data in $data, a release that cannot run was put right by hand"
 done

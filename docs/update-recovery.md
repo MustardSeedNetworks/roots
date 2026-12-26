@@ -10,7 +10,8 @@ undone, state included. Until then the product's log says
 sudo <product> update
 ```
 
-On Windows, run `<product> update` in PowerShell as administrator.
+On Windows, run `<product> update` in PowerShell or a Command Prompt as
+administrator.
 
 If the service refuses to start and says that an update was cut off while it was
 replacing the data, that is the same case. Run the command, then start the
@@ -47,7 +48,9 @@ the product's command: `seed`, `stem`, `niac` or `trellisd`.
 release you put back can finish a cut-off update, and that it refuses to start
 on data that is half replaced. Releases built with roots v0.76.0 or later do
 both, and leave that file. After the package is in, such a release may start on
-data the new one changed; `update` then puts back the data from before.
+data the new one changed. If it runs on them, `update` leaves them as they are,
+and keeps the copy from before the update: see "The data from before the update"
+below.
 
 If there is no `attempt.json`, the release you had is older. Its `update` cannot
 finish this, and would look for a newer release instead. Leave out `update` and
@@ -113,7 +116,39 @@ if (@($old).Count -ne 1 -or @($code).Count -ne 1) {
 }
 ```
 
-If the web interface was open to the network, use `FIREWALL=1`.
+**Windows without PowerShell**, in an elevated Command Prompt. These are the same
+steps, but here you compare what each one prints, and stop yourself if it is not
+what is described. First find the package and the installed product:
+
+```bat
+dir /s /b /a-d "%ProgramData%\<product>-<version>-windows-*.msi" | findstr /l /i ".<product>-update-"
+reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall /s /d /e /f "<Product name in Settings > Apps>"
+```
+
+The first has to print one path, the `<package>` below. The second has to print
+one key, whose last part, with its braces, is the `<code>` below. If either
+prints none or more than one, stop. Then take the new release off, without
+leaving out `UPGRADINGPRODUCTCODE`:
+
+```bat
+start /wait "" msiexec /x <code> /qn /norestart UPGRADINGPRODUCTCODE=<code>
+echo %errorlevel%
+```
+
+Go on only if that prints 0 or 3010. Put the old release on:
+
+```bat
+start /wait "" msiexec /i "<package>" /qn /norestart FIREWALL=0 TRUSTCERT=0 OPENSETUP=0
+echo %errorlevel%
+```
+
+Again, go on only after 0 or 3010:
+
+```bat
+"%ProgramFiles%\<Product>\<product>.exe" update
+```
+
+For both ways: if the web interface was open to the network, use `FIREWALL=1`.
 
 The last command also gives the service back the environment you set on it,
 which putting a package on by hand drops. The update saved it, readable only by
@@ -124,12 +159,40 @@ The log says which one the service has (`event=update.service_environment`), or
 that the saved one could not be read (`event=update.service_environment_lost`):
 then set it again.
 
+### The data from before the update
+
+`update` cannot know which data you want: those the new release may have changed,
+or those from before the update. So it changes nothing. The release you had runs
+on the data as they are, with everything that was saved since. The copy from
+before the update is moved to `.<product>-update-replaced-data/before`, in the
+same place as the hidden directory above. The message names it, and the release
+that may have changed the data last. Only one such directory is kept: the next
+update that is undone, or removing the product with its data, takes it away.
+
+If the release you had does not run on the data, `update` puts the copy back
+itself, and keeps the data it replaced.
+
+If something is wrong with the data, go back to the copy. What was saved since
+the update is then no longer live:
+
+1. Stop the service.
+2. Move everything out of the data directory to a folder that only
+   administrators can read. Do not delete it.
+3. Copy what is in `before` into the data directory, with its owners and access
+   rights: `sudo cp -a` on Linux, `sudo cp -Rp` on macOS, and on Windows
+   `robocopy <before> <data directory> /E /COPYALL` in an elevated Command Prompt.
+   The accounts and the logs are often not in `before`. If `auth`, `setup`,
+   `recovery`, names that begin with `auth-`, or `logs` are missing there, move
+   them back from the folder of step 2. Move back nothing that ends in `-wal` or
+   `-shm`: it belongs to the newer database.
+4. Start the service, and check who may sign in. A password that was changed since
+   the update can be the old one again.
+
 CI runs the Linux and macOS steps as they are written here, against real packages
-(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`). That
-shows that they install the old package and settle the update, not that they
-recover data a new release has changed: the one in the test never ran.
-`pkg/update/updatetest` runs the Windows removal and installation against each
-product's own MSI, without looking for the package or settling.
+(`scripts/test-update-kill.sh` and `scripts/test-update-recovery-macos.sh`), with a
+new release that has run and changed the data. `pkg/update/updatetest` runs the
+Windows removal and installation against each product's own MSI, without looking
+for the package or settling.
 
 ## If that command runs and fails
 

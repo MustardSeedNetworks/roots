@@ -492,6 +492,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		err = u.holdDataRoom(ctx)
 	}
 	if err == nil {
+		err = atomicfile.WriteFile(filepath.Join(work, installingName), []byte("{}\n"), 0o600)
+	}
+	if err == nil {
 		err = u.writeMark(to)
 	}
 	if err != nil {
