@@ -37,6 +37,9 @@ var answerTimeout = 2 * time.Minute
 // outputDelay is for the rest of its output after it has ended.
 var outputDelay = 10 * time.Second
 
+var errUnfinished = errors.New("nothing was removed, because an update is unfinished. " +
+	"To remove the product and all its data instead, uninstall with PURGE=1")
+
 var errNoAnswer = errors.New("it did not finish in time and was ended")
 
 // ask runs the program and returns its exit code. What it prints goes to out.
@@ -87,8 +90,7 @@ func checkUpdate(s setup) error {
 		return nil
 	}
 	if code == exitUnfinished || code == exitCannotTell {
-		return errors.Join(errors.New("nothing was removed, because an update is unfinished. "+
-			"To remove the product and all its data instead, uninstall with PURGE=1"), resumeTasks(s))
+		return errors.Join(errUnfinished, resumeTasks(s))
 	}
 	return nil
 }

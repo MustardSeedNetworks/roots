@@ -51,8 +51,11 @@ type computer struct {
 	suspended []undoing
 	// resumed has Windows say that it goes on with an install, though none was cut off.
 	resumed bool
-	bare    bool // the older version ran without the operator's environment
-	failed  []error
+	// same is the package that is installed already: Windows removes, makes and starts
+	// nothing for it.
+	same   bool
+	bare   bool // the older version ran without the operator's environment
+	failed []error
 }
 
 var errBroken = errors.New("broken")
@@ -188,7 +191,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		{"undo", nothing, step(undoes)},
 		{"keep", step(keep), nothing},
 		{"remove", func() error {
-			if c.older {
+			if c.older && !c.same {
 				removed, c.svc, c.older = c.svc, nil, false
 			}
 			return nil
@@ -218,7 +221,13 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 			return unwrite(c, io.Discard)
 		}},
 		{"write", step(write), nothing},
-		{"start", c.start, c.stop},
+		{"start", func() error {
+			if c.same {
+				return nil
+			}
+			return c.start()
+		}, c.stop},
+		{"start again", step(startAgain), nothing},
 		{"settle", step(settle), nothing},
 		{"end", nothing, nothing},
 	}
@@ -270,6 +279,8 @@ type try struct {
 	before func(c *computer)
 	// resumed is a computer that says it goes on with an install, without one.
 	resumed bool
+	// same is a run of the package that is installed already.
+	same bool
 }
 
 func restart(c *computer) {
@@ -325,6 +336,10 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 			older: true, after: was(startAuto, true)},
 		{row: "the older service does not start, and somebody repairs it", before: auto, tries: []try{{broken: []string{"start"}},
 			{before: func(c *computer) { setEnvironment(c); c.svc.Start, c.svc.Running = startManual, true }}}, after: serviceState{theirs, startManual, true}},
+		{row: "the same again", before: auto, tries: []try{{same: true}}, older: true, after: auto},
+		{row: "the same again, stopped", before: was(startAuto, false), tries: []try{{same: true}}, older: true, after: was(startAuto, false)},
+		{row: "the same again, disabled but running", before: was(startDisabled, true), tries: []try{{same: true}}, older: true, after: was(startDisabled, true)},
+		{row: "the same again, and it does not start", before: auto, tries: []try{{same: true, broken: []string{"start"}}}, older: true, after: was(startAuto, false)},
 		{row: "F1", before: auto, tries: []try{{broken: []string{"writeNotes"}}}, older: true, after: auto},
 		{row: "F2", before: auto, tries: []try{{failAt: "create"}}, older: true, after: auto},
 		{row: "F2 off", before: off, tries: []try{{failAt: "create"}}, older: true, after: off},
@@ -396,7 +411,7 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 				if one.before != nil {
 					one.before(c)
 				}
-				c.broken, c.cutAt, c.resumed = one.broken, one.cutAt, one.resumed
+				c.broken, c.cutAt, c.resumed, c.same = one.broken, one.cutAt, one.resumed, one.same
 				c.upgrade(one.failAt)
 				if c.cutAt != "" {
 					t.Fatalf("never came to %q", c.cutAt)

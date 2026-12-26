@@ -62,7 +62,12 @@ func TestFinishNamesWhatStayed(t *testing.T) {
 		t.Errorf("without the installer's own folder it has %q", text)
 	}
 	again("a certificate")
-	f.service = "installed again"
+	f.service = filepath.Join(s.data, "gone.exe") // Windows still lists the service
+	if text = finishTest(t, s); !strings.HasSuffix(text, "a certificate\r\n") {
+		t.Errorf("while a program has the removed service open, it has %q", text)
+	}
+	again("a certificate")
+	f.service = exe
 	if text = finishTest(t, s); text != "" {
 		t.Errorf("after an install it has %q", text)
 	}
@@ -87,7 +92,7 @@ func TestAnUninstallFinishesAfterTheInstallThatWasCutOff(t *testing.T) {
 	if err = place(s.own, exe, &strings.Builder{}); err != nil {
 		t.Fatal(err)
 	}
-	f.service = "installed"
+	f.service = exe
 	if err = finishInstall(s); err != nil || isThere(s.own) {
 		t.Errorf("an install: %v, the folder is there: %t", err, isThere(s.own))
 	}

@@ -234,6 +234,24 @@ func startAs(h host, start startType, s settings) error {
 	return h.apply(s)
 }
 
+// startAgain starts a service that ran before. Windows does that only for one whose files
+// it installs, and [keep] has stopped it in any case: for the same package again, there
+// are none.
+func startAgain(h host, out io.Writer) error {
+	n, now, err := read(h)
+	if err != nil || n == nil || n.Stage != stageWritten || !n.Running {
+		return err
+	}
+	if now == nil {
+		return errors.New("there is no service")
+	}
+	if err = h.start(); err != nil {
+		return fmt.Errorf("start the service, which ran before: %w", err)
+	}
+	_, _ = fmt.Fprintln(out, "The service runs, as before")
+	return nil
+}
+
 // settle stops the service if it did not run, and makes it manual or disabled again
 // if it was, once the new version has proven itself: a disabled service cannot be
 // started.

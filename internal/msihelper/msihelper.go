@@ -85,6 +85,7 @@ var steps = map[string]step{
 
 	"KeepService":     onService(keep),
 	"WriteService":    onService(write),
+	"StartService":    onService(startAgain),
 	"SettleService":   onService(settle),
 	"UnwriteService":  onService(unwrite),
 	"UndoService":     onService(undo),
@@ -127,6 +128,10 @@ func inSetup(do func(s setup) error) step {
 	}
 }
 
+// exitRefused is the only exit code of CheckUpdate that holds an uninstall back. The
+// package compares with it, so that a program that is missing or may not run never does.
+const exitRefused = 77
+
 // Main runs the step that args names and returns the exit code. The installer's log
 // gets what a step writes only when the program runs from its own folder, so a
 // failure goes to the event log too.
@@ -137,10 +142,14 @@ func Main(encoded string, args []string, out io.Writer) int {
 		return 1
 	}
 	if err = run(p, args, out); err != nil {
+		refused := errors.Is(err, errUnfinished)
 		text := fmt.Sprintf("Installer of %s %s: %v", p.Name, p.Version, err)
 		_, _ = fmt.Fprintln(out, text)
 		if err = reportEvent(p.Service, text); err != nil {
 			_, _ = fmt.Fprintln(out, "This could not be written to the event log:", err)
+		}
+		if refused {
+			return exitRefused
 		}
 		return 1
 	}

@@ -30,18 +30,21 @@ const maxSaid = 20
 func purgeUpdater(s setup) error {
 	const step = "PurgeUpdater"
 	parent := filepath.Dir(s.data)
-	if err := onlyAdministratorsChange(parent); err != nil {
+	allStay := func(why error) error {
 		return s.leave(step, fmt.Sprintf("The updater's copies of the data in %s were not removed (%v). An administrator "+
-			"should look for folders there whose names begin with .%s-, and at what is in them before deleting them", parent, err, s.updater()))
+			"should look for folders there whose names begin with .%s-, and at what is in them before deleting them", parent, why, s.updater()))
+	}
+	if err := onlyAdministratorsChange(parent); err != nil {
+		return allStay(err)
 	}
 	root, err := os.OpenRoot(parent)
 	if err != nil {
-		return err
+		return allStay(err)
 	}
 	defer root.Close()
 	entries, err := os.ReadDir(parent)
 	if err != nil {
-		return err
+		return allStay(err)
 	}
 	name := regexp.QuoteMeta(s.updater())
 	theirs := regexp.MustCompile(`(?i)^(\.` + name + `-(rollback|moving|updating|update-.+|taken-.+)|\.\.` + name + `-taken-\w+\.tmp-\w+)$`)
@@ -110,7 +113,7 @@ func purgeData(s setup) error {
 	}, func(process) bool { return true })
 	root, err := os.OpenRoot(filepath.Dir(s.data))
 	if err != nil {
-		return err
+		return s.leave("PurgeData", notRemoved(s.data, err))
 	}
 	defer root.Close()
 	if err = s.remove(root, filepath.Base(s.data), time.Now().Add(purgeTimeout)); err != nil {

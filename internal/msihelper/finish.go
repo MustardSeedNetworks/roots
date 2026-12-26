@@ -41,16 +41,29 @@ func finish(s setup) error {
 // finishInstall is finish for an install. If an uninstall went on after an install that
 // was cut off, Windows finishes that one first, and the uninstall still needs the folder.
 func finishInstall(s setup) error {
-	if program, err := s.serviceProgram(); err != nil || program == "" {
+	if installed, err := s.installed(); err != nil || !installed {
 		return err
 	}
 	return finish(s)
 }
 
+// installed is whether a version of the product is. Windows keeps the entry of a service
+// that was removed for as long as a program has it open, so the entry alone says nothing.
+func (s setup) installed() (bool, error) {
+	program, err := s.serviceProgram()
+	if program == "" {
+		return false, err
+	}
+	if _, statErr := os.Stat(program); !errors.Is(statErr, fs.ErrNotExist) {
+		return true, errors.Join(err, statErr)
+	}
+	return false, err
+}
+
 // whatIsLeft is nothing while a version of the product is installed.
 func (s setup) whatIsLeft() (string, error) {
-	program, err := s.serviceProgram()
-	if program != "" {
+	installed, err := s.installed()
+	if installed {
 		return "", err
 	}
 	placed, ownErr := verified(s.own)
@@ -59,7 +72,7 @@ func (s setup) whatIsLeft() (string, error) {
 	}
 	f, foundErr := s.found()
 	if ownErr = errors.Join(ownErr, foundErr); ownErr != nil {
-		return fmt.Sprintf("The installer's own steps did not all run (%v), so its scheduled tasks and its trusted certificate can still be there. "+
+		return fmt.Sprintf("The installer's own steps did not all run (%v). So nobody asked whether an update was unfinished, and its scheduled tasks and its trusted certificate can still be there. "+
 			"Install %s again and then remove it", ownErr, s.Name), err
 	}
 	var texts []string

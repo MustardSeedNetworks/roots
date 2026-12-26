@@ -242,7 +242,7 @@ func TestCheckUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := checkUpdate(s)
-		if (err != nil) != test.refuses || !strings.Contains(out.String(), test.says) {
+		if errors.Is(err, errUnfinished) != test.refuses || !strings.Contains(out.String(), test.says) {
 			t.Errorf("answer %s: %v, %q", answer, err, out)
 		}
 		if f.tasks[s.UpdateTask] != test.refuses || f.tasks[s.BootTask] {
