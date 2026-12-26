@@ -28,6 +28,8 @@ import (
 type Product struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// UpgradeCode is what all versions of the package have in common, without braces.
+	UpgradeCode string `json:"upgradeCode"`
 	// Service is the name of the Windows service, and of its event log source.
 	Service string `json:"service"`
 	// Program is the file name of the product's program.
@@ -43,6 +45,8 @@ type Product struct {
 
 // plainName fits into a path or a registry key without changing where it leads.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9 ._+-]*[A-Za-z0-9])?$`)
+
+var guid = regexp.MustCompile(`^[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$`)
 
 // Decode reads a product from the base64 of its JSON, the form in which it goes
 // through the linker's -X flag.
@@ -67,6 +71,9 @@ func Decode(encoded string) (Product, error) {
 			return p, fmt.Errorf("the product this was built for: its %s %q is not a plain name", field, value)
 		}
 	}
+	if !guid.MatchString(p.UpgradeCode) {
+		return p, fmt.Errorf("the product this was built for: its upgrade code %q is not a GUID without braces", p.UpgradeCode)
+	}
 	return p, nil
 }
 
@@ -82,6 +89,7 @@ var steps = map[string]step{
 	"Report": report,
 
 	"FinishInstall": inSetup(finishInstall),
+	"CheckUndone":   inSetup(checkUndone),
 
 	"KeepService":     onService(keep),
 	"WriteService":    onService(write),
