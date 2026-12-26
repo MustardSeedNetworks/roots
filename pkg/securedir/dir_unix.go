@@ -420,6 +420,14 @@ func pinDir(dir string, trust trustSet) (int, error) {
 	return fd, nil
 }
 
+func verifyDir(dir string, trust trustSet) error {
+	fd, err := pinDir(dir, trust)
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
 func writeFile(path string, data []byte, trust trustSet) error {
 	dir, base := filepath.Split(path)
 	if err := plainName(base); err != nil {
