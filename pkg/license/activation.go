@@ -451,11 +451,7 @@ func (m *Manager) Activate(licenseKey string) *ActivationResult {
 		save = m.replaceUnusable
 	}
 	if saveErr := save(state); saveErr != nil {
-		return &ActivationResult{
-			Success: false,
-			Message: fmt.Sprintf("Failed to save activation: %v", saveErr),
-			Tier:    tierInvalid,
-		}
+		return m.notSaved(state, saveErr)
 	}
 	m.state = state
 	m.loadStatus, m.loadErr = StatusLoaded, nil
@@ -466,6 +462,22 @@ func (m *Manager) Activate(licenseKey string) *ActivationResult {
 		Tier:          info.Tier,
 		DaysRemaining: daysUntil(info.ExpiresAt),
 	}
+}
+
+// notSaved is the result after saving state failed. If only the last step failed, the new
+// file is in place all the same, and the manager goes on with it.
+func (m *Manager) notSaved(state *ActivationState, saveErr error) *ActivationResult {
+	message := fmt.Sprintf("Failed to save activation: %v", saveErr)
+	before, removed := m.state, m.removed
+	m.state = nil
+	status, loadErr := m.loadState()
+	if m.state != nil && m.state.ActivatedAt.Equal(state.ActivatedAt) {
+		m.loadStatus, m.loadErr = status, loadErr
+		message = fmt.Sprintf("The license was saved, but the disk reported an error. Restart and check it. (%v)", saveErr)
+	} else {
+		m.state, m.removed = before, removed
+	}
+	return &ActivationResult{Success: false, Message: message, Tier: tierInvalid}
 }
 
 // daysUntil reports whole days left until t, rounded up so any unexpired
@@ -639,45 +651,30 @@ func stripGrant(state *ActivationState, reason error) (LoadStatus, error) {
 	return StatusUnverified, fmt.Errorf("license state is not backed by a valid license: %w", reason)
 }
 
+// maxState is far above the size of any state.
+const maxState = 1 << 20
+
 // replaceUnusable saves state and leaves a copy of the file that could not be used beside
-// it: it may hold a license that another version can read. There is a state file throughout.
-//
-// A file that this account cannot read is replaced without a copy, and the log says so. It
-// is not renamed either, because a service opens every file in its directories when it
-// starts, and would refuse to.
+// it: it may hold a license that another version can read.
 func (m *Manager) replaceUnusable(state *ActivationState) error {
-	root, err := m.openDir()
-	if errors.Is(err, fs.ErrNotExist) {
-		return m.saveState(state)
+	sealed, err := m.seal(state)
+	if err == nil {
+		err = m.ensureDir()
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
-
-	var writeErr error
-	kept, err := fileformat.KeepBeside(root, m.policy.LicenseFileName, func(aside string, data []byte) error {
-		writeErr = securedir.WriteFile(filepath.Join(m.configDir, aside), data, m.trust)
-		return writeErr
-	})
-	if writeErr != nil {
-		return fmt.Errorf("the old license file cannot be kept, so nothing was changed: %w", writeErr)
-	}
-	if saveErr := m.saveState(state); saveErr != nil {
-		if err == nil {
-			saveErr = errors.Join(saveErr, root.Remove(kept))
-		}
-		return saveErr
-	}
+	path := filepath.Join(m.configDir, m.policy.LicenseFileName)
+	kept, err := fileformat.ReplacePrivate(path, sealed, maxState, m.trust)
 	switch {
-	case err == nil:
+	case kept.Path != "": // also after an error at the very end
 		slog.Default().Warn("the old license could not be used and stays beside the new one",
-			"event", "license.kept", "file", filepath.Join(m.configDir, kept))
-	case !errors.Is(err, fs.ErrNotExist):
+			"event", "license.kept", "file", kept.Path)
+	case kept.Err != nil:
 		slog.Default().Warn("the old license could not be read, and was replaced without a copy",
-			"event", "license.not_kept", "error", err)
+			"event", "license.not_kept", "error", kept.Err)
 	}
-	return nil
+	return err
 }
 
 // removeKept removes what replaceUnusable left: who removes a license does not want an
@@ -710,26 +707,37 @@ func (m *Manager) openDir() (*os.Root, error) {
 }
 
 func (m *Manager) saveState(state *ActivationState) error {
-	data, encodeErr := m.stateFormat().Encode(state)
-	if encodeErr != nil {
-		return fmt.Errorf("failed to encode license state: %w", encodeErr)
+	sealed, err := m.seal(state)
+	if err != nil {
+		return err
 	}
-
-	encrypted, encryptErr := m.encrypt(data)
-	if encryptErr != nil {
-		return encryptErr
-	}
-	return m.writeState(encrypted)
+	return m.writeState(sealed)
 }
 
-// writeState replaces the state file atomically. Ensure runs only to create a
-// missing directory: an existing one is never re-owned or re-ACLed here, and
-// WriteFile refuses it unless it is still private to the trusted set.
-func (m *Manager) writeState(data []byte) error {
+func (m *Manager) seal(state *ActivationState) ([]byte, error) {
+	data, encodeErr := m.stateFormat().Encode(state)
+	if encodeErr != nil {
+		return nil, fmt.Errorf("failed to encode license state: %w", encodeErr)
+	}
+
+	return m.encrypt(data)
+}
+
+// ensureDir creates a missing directory. An existing one is never re-owned or
+// re-ACLed here, and WriteFile refuses it unless it is still private to the trusted set.
+func (m *Manager) ensureDir() error {
 	if _, statErr := os.Lstat(m.configDir); errors.Is(statErr, fs.ErrNotExist) {
 		if ensureErr := securedir.Ensure(m.configDir, m.trust); ensureErr != nil {
 			return fmt.Errorf("failed to create config directory: %w", ensureErr)
 		}
+	}
+	return nil
+}
+
+// writeState replaces the state file atomically.
+func (m *Manager) writeState(data []byte) error {
+	if err := m.ensureDir(); err != nil {
+		return err
 	}
 
 	licensePath := filepath.Join(m.configDir, m.policy.LicenseFileName)

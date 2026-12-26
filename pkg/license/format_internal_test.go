@@ -118,6 +118,37 @@ func TestAnUnusableStateStaysIfNoneTakesItsPlace(t *testing.T) {
 	}
 }
 
+// The page has to show what is in the file, whichever step of saving it failed.
+func TestAFailedSaveGoesOnWithTheFile(t *testing.T) {
+	t.Parallel()
+	pub, priv := internalTestKeyPair(t)
+	verifier := NewVerifier(pub, internalTestPolicy())
+	for name, inPlace := range map[string]bool{"before the file was there": false, "after": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			sealState(t, newTestManager(t, verifier, dir), `{"format":2}`)
+			m := newTestManager(t, verifier, dir)
+			state := &ActivationState{
+				LicenseKey: internalSignToken(t, priv, 2, 0), DeviceHash: m.fingerprint.Hash(), ActivatedAt: time.Now(),
+			}
+			if inPlace {
+				if err := m.saveState(state); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res := m.notSaved(state, errors.New("disk"))
+			if res.Success || strings.HasPrefix(res.Message, "The license was saved, but") != inPlace {
+				t.Errorf("result: %+v", res)
+			}
+			if m.IsActivated() != inPlace || newTestManager(t, verifier, dir).IsActivated() != inPlace {
+				t.Errorf("activated %v, after a start %v, want %v",
+					m.IsActivated(), newTestManager(t, verifier, dir).IsActivated(), inPlace)
+			}
+		})
+	}
+}
+
 // Who removes a license wants none to stay, whether this release can read it or not.
 func TestRemovingLeavesNoOlderLicense(t *testing.T) {
 	t.Parallel()
