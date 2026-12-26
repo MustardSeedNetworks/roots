@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 )
 
 // A pipe can take a file's place between the listing and the copy. The copy
@@ -46,8 +48,8 @@ func TestCopyFileDoesNotWaitForAPipe(t *testing.T) {
 		go func() { done <- copyFile(from, to, "widget.db", 0o600) }()
 		select {
 		case err = <-done:
-			if !errors.Is(err, errNotRegular) {
-				t.Errorf("attended %v: copyFile = %v, want errNotRegular", attended, err)
+			if !errors.Is(err, regularfile.ErrNot) {
+				t.Errorf("attended %v: copyFile = %v, want ErrNot", attended, err)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatalf("attended %v: it waits", attended)

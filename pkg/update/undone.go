@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 )
@@ -138,7 +139,7 @@ func (u *Updater) readRecord(name string, v any) error {
 		return err
 	}
 	defer root.Close()
-	file, err := openRegular(root, name)
+	file, err := regularfile.Open(root, name)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", name, err)
 	}
@@ -150,7 +151,7 @@ func (u *Updater) readRecord(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	data, err := readOpened(file, maxFileBytes)
+	data, err := regularfile.ReadAll(file, maxFileBytes)
 	if err != nil {
 		return err
 	}

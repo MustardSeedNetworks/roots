@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
@@ -153,7 +154,7 @@ func openMark(data *os.Root, name string) (*os.File, error) {
 		return nil, err
 	}
 	if !listed.Mode().IsRegular() {
-		return nil, errNotRegular
+		return nil, regularfile.ErrNot
 	}
 	file, err := data.OpenFile(name, os.O_WRONLY|openNonblock, 0)
 	if err != nil {
@@ -161,7 +162,7 @@ func openMark(data *os.Root, name string) (*os.File, error) {
 	}
 	opened, err := file.Stat()
 	if err == nil && !os.SameFile(listed, opened) {
-		err = errNotRegular
+		err = regularfile.ErrNot
 	}
 	if err != nil {
 		return nil, errors.Join(err, file.Close())

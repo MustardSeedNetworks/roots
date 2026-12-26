@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -41,11 +42,13 @@ func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
 		t.Skip("only root can be another account")
 	}
 	for name, tc := range map[string]struct {
-		mode fs.FileMode
-		kept int
+		mode    fs.FileMode
+		content string
+		kept    int
 	}{
-		"readable":   {0o644, 1},
-		"unreadable": {0o600, 0},
+		"readable":   {0o644, "damaged", 1},
+		"unreadable": {0o600, "damaged", 0},
+		"too large":  {0o644, strings.Repeat("x", 1<<20+1), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -55,7 +58,7 @@ func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
 				}
 			}
 			path := filepath.Join(dataDir, update.SettingsName)
-			writeFile(t, path, "damaged")
+			writeFile(t, path, tc.content)
 			if err := errors.Join(os.Chown(dataDir, serviceAccount, serviceAccount), chmod(path, tc.mode)); err != nil {
 				t.Fatal(err)
 			}
@@ -67,10 +70,10 @@ func TestServiceAccountReplacesSettingsOfRoot(t *testing.T) {
 			}
 			left := unread(t, dataDir)
 			if len(left) != tc.kept {
-				t.Errorf("kept %q, want %d", left, tc.kept)
+				t.Errorf("kept %d files, want %d", len(left), tc.kept)
 			}
 			for aside, content := range left {
-				if content != "damaged" {
+				if content != tc.content {
 					t.Errorf("%s = %q", aside, content)
 				}
 			}
