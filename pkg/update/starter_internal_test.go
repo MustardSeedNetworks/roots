@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 var starterProduct = Product{Name: "widget", LaunchdLabel: "com.widget", WindowsTask: "Widget Update"}
@@ -50,7 +52,7 @@ func TestStarterCheck(t *testing.T) {
 		"systemd, missing":  {goos: "linux", answer: "LoadState=not-found\nActiveState=inactive\n", state: StarterMissing},
 		"systemd, stopped":  {goos: "linux", answer: "LoadState=loaded\nActiveState=inactive\n", state: StarterOff, fix: enable},
 		"systemd, masked":   {goos: "linux", answer: "LoadState=masked\nActiveState=inactive\n", state: StarterOff, fix: "sudo systemctl unmask widget-update.path && " + enable},
-		"systemd, failed":   {goos: "linux", answer: "LoadState=loaded\nActiveState=failed\n", state: StarterFailed, fix: "sudo systemctl reset-failed widget-update.path widget-update.service && sudo systemctl restart widget-update.path", log: "journalctl -u widget-update.path -u widget-update.service"},
+		"systemd, failed":   {goos: "linux", answer: "LoadState=loaded\nActiveState=failed\n", state: StarterFailed, fix: "sudo systemctl reset-failed widget-update.path widget-update.service && sudo systemctl restart widget-update.path", log: "sudo journalctl -u widget-update.path -u widget-update.service"},
 		"systemd, silent":   {goos: "linux", unknown: true},
 		"systemd, no bus":   {goos: "linux", fails: exitStatus(1), unknown: true},
 		"launchd, loaded":   {goos: "darwin", answer: "system/com.widget.update = {\n"},
@@ -91,6 +93,15 @@ func TestStarterCheck(t *testing.T) {
 				if refused && (down.State != tc.state || !strings.HasPrefix(down.Fix, tc.fix) || (down.Fix == "") != (tc.fix == "") || down.Log != tc.log) {
 					t.Errorf("Check = %+v", down)
 				}
+				if refused {
+					shell := map[string]securedir.Shell{"windows": securedir.ShellPowerShellAdmin}[tc.goos]
+					if shell == "" {
+						shell = securedir.ShellPOSIX
+					}
+					if (down.Fix != "") != (down.Shell == shell) {
+						t.Errorf("%q is run in %q", down.Fix, down.Shell)
+					}
+				}
 			}
 			if got := strings.Count(logged.String(), "event=update.starter_unknown"); got != map[bool]int{true: 1}[tc.unknown] {
 				t.Errorf("%d lines about an unusable answer: %s", got, &logged)
@@ -130,7 +141,7 @@ func TestStarterStart(t *testing.T) {
 				t.Errorf("ran %q, want %q", ran, want)
 			}
 			down, failed := errors.AsType[*StarterError](err)
-			if failed != (want != nil) || failed && (down.State != StarterFailed || down.Fix == "" || down.Log == "" || !errors.Is(err, broken)) {
+			if failed != (want != nil) || failed && (down.State != StarterFailed || down.Fix == "" || down.Log == "" || down.Shell == "" || !errors.Is(err, broken)) {
 				t.Errorf("Start = %+v", err)
 			}
 		})

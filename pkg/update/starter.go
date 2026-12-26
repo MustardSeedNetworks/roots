@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 // An administrator waits for both. askTimeout bounds one question to the system.
@@ -51,7 +53,9 @@ type StarterError struct {
 	Fix string `json:"fix,omitempty"`
 	// Log is the command that shows why it failed, for [StarterFailed].
 	Log string `json:"log,omitempty"`
-	err error
+	// Shell is where Fix and Log are run.
+	Shell securedir.Shell `json:"shell,omitempty"`
+	err   error
 }
 
 func (e *StarterError) Error() string {
@@ -105,6 +109,12 @@ func (s *Starter) Check(ctx context.Context) error {
 	if found == nil {
 		return nil
 	}
+	if found.Fix != "" {
+		found.Shell = securedir.ShellPOSIX
+		if s.goos == "windows" {
+			found.Shell = securedir.ShellPowerShellAdmin
+		}
+	}
 	return found
 }
 
@@ -126,8 +136,9 @@ func (s *Starter) Start(ctx context.Context) error {
 	if err != nil {
 		return &StarterError{
 			State: StarterFailed, Name: task, err: err,
-			Fix: `schtasks /Run /TN "` + task + `"`,
-			Log: `schtasks /Query /TN "` + task + `" /V /FO LIST`,
+			Fix:   `schtasks /Run /TN "` + task + `"`,
+			Log:   `schtasks /Query /TN "` + task + `" /V /FO LIST`,
+			Shell: securedir.ShellPowerShellAdmin,
 		}
 	}
 	return nil
@@ -170,7 +181,7 @@ func (s *Starter) lookSystemd(ctx context.Context) (*StarterError, error) {
 		return &StarterError{
 			State: StarterFailed, Name: unit,
 			Fix: "sudo systemctl reset-failed " + unit + " " + service + " && sudo systemctl restart " + unit,
-			Log: "journalctl -u " + unit + " -u " + service,
+			Log: "sudo journalctl -u " + unit + " -u " + service,
 		}, nil
 	default:
 		return nil, fmt.Errorf("systemd says %q and %q about %s", load, active, unit)
