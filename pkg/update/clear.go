@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -67,6 +69,7 @@ func (u *Updater) clearDisposable(ctx context.Context, start func(context.Contex
 			if err = start(ctx); err != nil {
 				u.log().Error("an update that was cut off had stopped the service, and it does not start",
 					"event", "update.restart_failed", "error", err)
+				u.stampDisposable(ctx, dir)
 				continue
 			}
 			u.log().Info("started the service, which an update that was cut off had stopped", "event", "update.restarted")
@@ -80,11 +83,52 @@ func (u *Updater) clearDisposable(ctx context.Context, start func(context.Contex
 	}
 }
 
+// stampDisposable gives the mark of dir the time from which on somebody else's use of the
+// data counts: a service can write to its lock until it has stopped, and one that does not
+// start can have taken it.
+func (u *Updater) stampDisposable(ctx context.Context, dir string) {
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(dir, disposableName), now, now); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		u.stopNotNoted(ctx, err)
+	}
+}
+
+// startStopped starts the service that an earlier run had stopped, with the environment
+// which that run may have saved.
+func (u *Updater) startStopped(ctx context.Context) error {
+	if err := u.findPlace(); err != nil {
+		return err
+	}
+	if exists(filepath.Join(u.runningDir(), serviceName)) {
+		u.resumeService(ctx, u.log(), u.runningDir())
+	}
+	return u.Method.Start(ctx)
+}
+
 // wantsRestart reports whether the update of the disposable folder dir was cut off
-// with the service stopped, or about to be.
+// with the service stopped, or about to be. If it was started since, somebody else has
+// stopped it.
 func (u *Updater) wantsRestart(dir string) bool {
 	var a attempt
-	return readPrivate(dir, disposableName, u.DataDirTrust, &a) == nil && a.Restart
+	if readPrivate(dir, disposableName, u.DataDirTrust, &a) != nil || !a.Restart {
+		return false
+	}
+	mark, err := os.Lstat(filepath.Join(dir, disposableName))
+	used, heldErr := u.lastHeld()
+	return err != nil || heldErr != nil || !used.After(mark.ModTime())
+}
+
+// leftToStart reports whether [Updater.clearDisposable] would start the service.
+func (u *Updater) leftToStart() bool {
+	entries, err := os.ReadDir(u.place)
+	return err == nil && slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		dir := filepath.Join(u.place, entry.Name())
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), u.stagingPrefix()) {
+			return false
+		}
+		disposable, _ := judgeFolder(dir, u.Running, u.DataDirTrust)
+		return disposable && u.wantsRestart(dir)
+	})
 }
 
 var (
@@ -114,13 +158,16 @@ func judgeFolder(dir, running string, trust securedir.Options) (disposable bool,
 	if err = readMark(folder, keepingName, &a); !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	// A run that was cut off before the mark was there had put nothing else in it.
+	// A run that was cut off before the mark was there had put nothing in it but perhaps
+	// that the service was stopped before, which only matters with the mark.
 	entries, err := fs.ReadDir(folder.FS(), ".")
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), "."+disposableName+".tmp-") {
+		name := entry.Name()
+		early := name == askedName || strings.HasPrefix(name, "."+askedName+".tmp-") || strings.HasPrefix(name, "."+disposableName+".tmp-")
+		if !entry.Type().IsRegular() || !early {
 			return false, errUnmarked
 		}
 	}

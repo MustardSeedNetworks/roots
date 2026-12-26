@@ -461,6 +461,12 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		return "", u.endAttempt(ctx, log, work, running, a)
 	}
 
+	if busy := u.packagesHeld(ctx); busy != nil {
+		// Undoing puts the older data back before the older release, so no cut leaves that one on
+		// newer data. Somebody who installed it by hand has started it on them.
+		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
+		return "", u.packagesWait(ctx, busy, running == a.From || !older)
+	}
 	switch {
 	case u.mixed():
 	case running == a.To && u.comesUp(ctx, log, a.To):

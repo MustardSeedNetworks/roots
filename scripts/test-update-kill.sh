@@ -110,6 +110,18 @@ for version in 1.0.0 2.0.0 3.0.0 4.0.0 5.0.0; do
 		dpkg-deb -b "$root" "$out/widget_${version}_amd64.deb" >/dev/null
 	fi
 done
+# Somebody else's package, whose script keeps the package manager busy while /run/hold is there.
+hold='touch /run/holding; while [ -e /run/hold ]; do sleep 0.2; done'
+mkdir -p /work/releases/hold
+if command -v rpmbuild >/dev/null; then
+	printf 'Name: hold\nVersion: 1\nRelease: 1\nSummary: h\nLicense: none\nBuildArch: x86_64\n%%description\nh\n%%pre\n%s\n%%files\n' "$hold" >/tmp/h.spec
+	rpmbuild -bb --quiet --define '_rpmdir /work/releases/hold' --define '_build_name_fmt hold.rpm' /tmp/h.spec
+else
+	mkdir -p /tmp/hold/DEBIAN
+	printf 'Package: hold\nVersion: 1\nArchitecture: amd64\nMaintainer: w\nDescription: h\n' >/tmp/hold/DEBIAN/control
+	printf '#!/bin/sh\n%s\n' "$hold" >/tmp/hold/DEBIAN/preinst && chmod 755 /tmp/hold/DEBIAN/preinst
+	dpkg-deb -b /tmp/hold /work/releases/hold/hold.deb >/dev/null
+fi
 # The script writes beside the packages, and a rootful container made them.
 chmod -R a+rwX /work/releases
 BUILD
@@ -454,6 +466,116 @@ if [[ ${HOST:-container} == vm ]]; then
 			if ours; then cut_at_each_record "$first" 3 "$how"; fi
 		done
 	done
+fi
+
+# --- only the updater is ended --------------------------------------------------
+# The host keeps running, and nobody does anything. The run that comes again every few
+# minutes, here seconds, has to bring the service back. With nothing to do it leaves no
+# line in the journal, and otherwise the program's own words are there.
+repeat_settle() {
+	run bash -c 'cat >/etc/systemd/system/widget-settle.service <<UNIT
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/widget settle
+LogLevelMax=notice
+SyslogLevel=notice
+UNIT
+cat >/etc/systemd/system/widget-settle.timer <<UNIT
+[Timer]
+OnBootSec=1s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+UNIT
+systemctl daemon-reload && systemctl start widget-settle.timer'
+	for _ in $(seq 40); do
+		run test -e /var/lib/.widget-updating/settling.json && return 0
+		sleep 0.5
+	done
+	fail "the repeated run did not come"
+}
+settle_lines() { run journalctl -q --no-pager -o cat -u widget-settle; }
+settle_runs() { run systemctl show widget-settle -p ExecMainStartTimestampMonotonic --value; }
+updater_ended() {
+	local verb=$1 down=0 quiet=0 lines first
+	start_host
+	if [[ $verb == rollback ]]; then
+		latest v2.0.0
+		run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "2.0.0 was not installed"; }
+	fi
+	repeat_settle
+	latest "v$target"
+	run systemd-run -q --unit widget-update /usr/bin/widget "$verb"
+	sleep "$delay"
+	run systemctl kill -s KILL widget-update 2>/dev/null || true
+	latest v1.0.0
+	run systemctl is-active -q widget || down=1
+	# It is finished when a whole run has come and gone with the service up and no new line.
+	for _ in $(seq 20); do
+		first=$(settle_runs) lines=$(settle_lines | wc -l)
+		sleep 12
+		if run systemctl is-active -q widget && [[ $(settle_runs) != "$first" ]] && (($(settle_lines | wc -l) == lines)); then
+			quiet=1 && break
+		fi
+	done
+	((quiet == 1)) || { settle_lines >&2 && fail "the repeated run does not come to an end"; }
+	check_settled
+	((down == 0 || lines > 0)) || fail "the repeated run started the service without a word"
+	was_down=$((was_down + down))
+	echo "ok: only the updater ended, $verb after ${delay}s, down: $down, and $version runs without a person"
+}
+# Somebody installs another package while an update waits to be finished. The service comes
+# back or goes on, no try is counted, and the update is finished when they are done. $1 says
+# whether they begin before the repeated run looks, or between that and its own command: that
+# is when the service has just been stopped for it.
+packages_busy() {
+	local when=$1 log
+	start_host
+	run bash -c "cat >/usr/local/bin/hold-packages <<'HOLD'
+#!/bin/sh
+touch /run/hold
+systemd-run -q --unit hold-packages $([[ $kind == deb ]] && echo 'dpkg -i' || echo 'rpm -U') /opt/releases/hold/hold.$kind
+while ! [ -e /run/holding ]; do sleep 0.1; done
+HOLD
+chmod 755 /usr/local/bin/hold-packages"
+	latest "v$target"
+	run systemd-run -q --unit widget-update /usr/bin/widget update
+	sleep "$delay"
+	run systemctl kill -s KILL widget-update
+	latest v1.0.0
+	run bash -c 'ls /var/lib/.widget-update-*/attempt.json' >/dev/null 2>&1 || fail "no update is left to finish"
+	! run systemctl is-active -q widget || fail "the updater had not stopped the service"
+	if [[ $when == before* ]]; then
+		run hold-packages
+	else
+		run bash -c "mkdir -p /etc/systemd/system/widget.service.d
+printf '[Service]\nExecStopPost=/bin/sh -c \"[ -e /run/holding ] || hold-packages\"\n' >/etc/systemd/system/widget.service.d/hold.conf"
+	fi
+	repeat_settle
+	reached '[ -e /run/holding ]' || fail "the other program did not begin"
+	sleep 20
+	log=$(settle_lines)
+	run bash -c '[ -e /run/hold ] && systemctl is-active -q hold-packages' || fail "the other program has ended"
+	run bash -c 'ls /var/lib/.widget-update-*/attempt.json' >/dev/null 2>&1 || fail "the update was finished while packages could not be changed"
+	# rpm waits for the lock itself, once it was called, and the service with it.
+	if [[ $kind == deb || $when == before* ]]; then
+		[[ $(serving) == 1.0.0 ]] || fail "the service is down while another program changes packages"
+		run grep -q '"tries"' /var/lib/.widget-updating/settling.json && fail "a try was counted"
+		grep -q 'another program is changing packages' <<<"$log" || { echo "$log" >&2 && fail "nobody was told why the update waits"; }
+	fi
+	run rm /run/hold
+	reached '! ls /var/lib/.widget-update-*/attempt.json && systemctl is-active -q widget' 300 || { settle_lines >&2 && fail "the update was not finished afterwards"; }
+	check_settled
+	echo "ok: another program began to change packages $when, and $version runs without a person"
+}
+if [[ ${HOST:-container} != vm ]]; then
+	was_down=0
+	for delay in 0.30 1.50 5.00 14.00; do target=3.0.0 && updater_ended update; done
+	for delay in 1.20 3.00 5.00; do target=2.0.0 && updater_ended rollback; done
+	((was_down > 0)) || fail "the service was never down when the updater was ended"
+	echo "$kind: the service was down after $was_down of 7"
+	target=2.0.0 delay=1.50
+	packages_busy "before the look"
+	packages_busy "after the look"
 fi
 
 # --- the release that cannot run: the steps in docs/update-recovery.md --------

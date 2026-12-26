@@ -30,6 +30,8 @@ type twoEntries struct {
 	stays  bool // the service does not start again
 	// down is a service that somebody has stopped.
 	down bool
+	// stopped is called once the service is down.
+	stopped func()
 	// staysUp is a service that does not stop.
 	staysUp bool
 	// undone is what comes back on record once Windows undoes the run that was cut off.
@@ -78,6 +80,9 @@ func (s *entriesService) Stop(context.Context) error {
 		s.saved = s.host.environment
 	}
 	s.host.running = false
+	if s.host.stopped != nil {
+		s.host.stopped()
+	}
 	return nil
 }
 
@@ -85,7 +90,10 @@ func (s *entriesService) Start(context.Context) error {
 	if s.host.stays {
 		return errors.New("it does not start")
 	}
-	s.host.environment, s.host.running = s.saved, true
+	if s.saved != nil {
+		s.host.environment = s.saved
+	}
+	s.host.running = true
 	return nil
 }
 func (s *entriesService) Down() (bool, error)         { return s.host.down, nil }
@@ -546,5 +554,62 @@ func TestAPackageThatCannotBeKeptLeavesTheOneThatIs(t *testing.T) {
 	kept, err := os.ReadDir(filepath.Join(u.runningDir(), repairName))
 	if err != nil || len(kept) != 1 || exists(next) {
 		t.Errorf("kept %v (%v), and what a cut left is there: %v", kept, err, exists(next))
+	}
+}
+
+// The next try to remove the entry is at night. A service that does not start again is not
+// left for that: the repeated run starts it, with its environment.
+func TestAStartThatFailsAtARemovalIsLeftForTheRepeatedRun(t *testing.T) {
+	cut := &entryRemoval{Version: "1.2.0", Name: "Widget", Tries: 1, Running: true}
+	last := &entryRemoval{Version: "1.2.0", Name: "Widget", Tries: maxRemovalTries}
+	for name, tt := range map[string]struct {
+		begun  *entryRemoval
+		change func(*Updater, *twoEntries)
+	}{
+		"it did not stop": {change: func(_ *Updater, host *twoEntries) {
+			host.stopped, host.staysUp = nil, true
+		}},
+		"its environment could not be saved": {change: func(u *Updater, host *twoEntries) {
+			host.stopped = func() {
+				if err := os.MkdirAll(filepath.Join(u.runningDir(), serviceName, "in the way"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}},
+		"the removal that was cut off could not be undone": {begun: cut, change: func(_ *Updater, host *twoEntries) { host.broken = true }},
+		"after the removal":  {},
+		"after the last try": {begun: last},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, m, host := entriesFixture(t)
+			keepPackage(t, u)
+			settings := slices.Clone(host.environment)
+			host.stays = true
+			if tt.begun != nil {
+				begun := *tt.begun
+				begun.Parts = host.intact
+				if err := u.saveRemoval(&begun); err != nil {
+					t.Fatal(err)
+				}
+				host.running = false
+			}
+			if tt.change != nil {
+				tt.change(u, host)
+			}
+			err := u.removeOtherEntries(t.Context(), m, "1.2.0")
+			if !u.leftToStart() || exists(u.stoppedNote()) {
+				t.Fatalf("removeOtherEntries = %v; nothing says that the service is to be started", err)
+			}
+			host.running, host.stays, host.staysUp = false, false, false
+			if info, statErr := os.Lstat(filepath.Join(u.runningDir(), serviceName)); statErr == nil && info.Mode().IsRegular() {
+				host.environment = nil // the package can have taken it
+			}
+			m.service = &entriesService{host: host} // the next run is another process
+			u.Method = m
+			u.clearDisposable(t.Context(), u.startStopped)
+			if !host.running || !slices.Equal(host.environment, settings) || u.leftToStart() {
+				t.Errorf("the service runs: %v, with %q", host.running, host.environment)
+			}
+		})
 	}
 }

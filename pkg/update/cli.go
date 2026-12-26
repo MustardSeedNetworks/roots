@@ -41,7 +41,8 @@ type Args struct {
 	Scheduled bool
 	// Settle finishes an update or a rollback that was cut off, and does
 	// nothing else: it installs no release that was not under way and never
-	// uses the network. It is for a trigger that runs after every boot.
+	// uses the network. It is for a trigger that runs after every boot and every few
+	// minutes from then on: with nothing to do it only reads, and says nothing.
 	Settle bool
 	// Unfinished only asks: Run returns [ErrUnfinished] when an update or a
 	// rollback was cut off and has to be finished, or is running, nil when none
@@ -139,6 +140,14 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
+	exe, exeErr := thisBinary()
+	installed, aside := "", false
+	if exeErr == nil && runtime.GOOS == "windows" {
+		installed, aside = movedFrom(exe)
+	}
+	if args.Settle && !aside && c.nothingToSettle(ctx) {
+		return nil
+	}
 	if c.Blocked != nil {
 		return c.blocked(ctx, args)
 	}
@@ -148,10 +157,10 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if err := c.ensureDataDir(); err != nil {
 		return err
 	}
-	if exe, err := thisBinary(); err == nil && runtime.GOOS == "windows" {
-		if installed, aside := movedFrom(exe); aside {
-			return c.putBack(ctx, installed, args)
-		}
+	if aside {
+		return c.putBack(ctx, installed, args)
+	}
+	if exeErr == nil && runtime.GOOS == "windows" {
 		c.tidyPrograms(exe)
 	}
 	if args.ModeSet {
@@ -295,7 +304,7 @@ func (c CLI) configure(args Args) error {
 // update that was cut off and cannot be read.
 func (c CLI) scheduled(ctx context.Context) error {
 	if c.unfinished() || c.downWithoutRecord(ctx) {
-		return c.settle(ctx)
+		return c.waited(ctx, c.settle(ctx))
 	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
@@ -338,7 +347,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 			"event", "update.skipped", "reason", "service_stopped", "detail", err)
 		return c.reportDamaged(ctx)
 	case errors.Is(err, ErrRollbackRefused): // logged and recorded by install
-		if errors.Is(err, ErrRunActive) {
+		if errors.Is(err, ErrRunActive) || errors.Is(err, errPackagesBusy) {
 			return nil // nothing is broken, and they can ask again
 		}
 		return err
@@ -382,6 +391,9 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
+		if err := c.startLeftStopped(ctx); err != nil {
+			return err
+		}
 		if err := c.sayWhatIsLeft(); err != nil {
 			return err
 		}
@@ -393,6 +405,13 @@ func (c CLI) settleOnly(ctx context.Context) error {
 		return err
 	}
 	err := c.settle(ctx)
+	if errors.Is(err, errPackagesBusy) && c.unfinished() {
+		c.notCounted(ctx)
+	}
+	err = c.waited(ctx, err)
+	if err != nil && c.unfinished() {
+		c.tellNextTry(ctx)
+	}
 	if err == nil || c.unfinished() || errors.Is(err, errRecordLost) {
 		return err
 	}
@@ -422,7 +441,7 @@ func (c CLI) clearDisposable(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	u.Log = c.Log
+	u.Log, u.LockDir = c.Log, c.LockDir
 	if ended, lockErr := u.holdRunning(); lockErr == nil {
 		defer ended()
 		u.clearDisposable(context.WithoutCancel(ctx), func(ctx context.Context) error {
@@ -430,7 +449,7 @@ func (c CLI) clearDisposable(ctx context.Context) {
 			if buildErr != nil {
 				return buildErr
 			}
-			return whole.Method.Start(ctx)
+			return whole.startStopped(ctx)
 		})
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return c.build(ctx, DefaultSource) })
 	}
@@ -634,9 +653,14 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	if errors.Is(err, ErrServiceStopped) && extensionErr == nil {
 		return "", err // nothing was tried
 	}
-	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
+	}
+	if errors.Is(err, errPackagesBusy) && c.unfinished() {
+		return "", err // the status that it is not finished stays true
+	}
+	status := StatusFor(time.Now(), c.Running, installed, err)
+	if extensionErr != nil {
 		status.Error = extensionErr.Error()
 		if err != nil {
 			status.Error = err.Error() + "\n" + extensionErr.Error()
@@ -709,11 +733,16 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if runtime.GOOS == "windows" && !HasService(method) {
 		health = binaryHealth(exe)
 	}
+	var locks func(context.Context) []string
+	if locker, ok := method.(packageLocker); ok {
+		locks = locker.packageLocks
+	}
 	return &Updater{
 		Product:      c.Product,
 		Verifier:     verifier,
 		Source:       src,
 		Method:       method,
+		packageLocks: locks,
 		DataDir:      c.DataDir,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,

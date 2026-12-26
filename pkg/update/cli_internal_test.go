@@ -708,10 +708,13 @@ func TestCLIBlocked(t *testing.T) {
 		if err := SaveStatus(c.DataDir, Status{At: time.Now().UTC(), Outcome: OutcomeFailed, From: "1.0.0", Error: note}); err != nil {
 			t.Fatal(err)
 		}
-		for range 2 {
-			if err := c.Run(t.Context(), Args{Settle: true}); !errors.Is(err, reason) {
+		for _, args := range []Args{{Settle: true}, {Scheduled: true}} {
+			if err := c.Run(t.Context(), args); !errors.Is(err, reason) {
 				t.Errorf("Run = %v, want the reason", err)
 			}
+		}
+		if err := c.Run(t.Context(), Args{Settle: true}); err != nil {
+			t.Errorf("a repeated run = %v; the first after the boot has said it", err)
 		}
 		if st, _, err := LoadStatus(c.DataDir); err != nil || st.Error != reason.Error()+"\n"+note {
 			t.Errorf("outcome = %+v, %v, want the reason and then the note", st, err)
