@@ -80,12 +80,17 @@ func newFixture(t *testing.T) *fixture {
 		Issuer:       "test",
 		CookiePrefix: "test",
 		Lifetime:     time.Hour,
-		Epoch: func(account string) uint64 {
+		Epoch: func(_ context.Context, account string) (uint64, error) {
 			acct, err := store.Account()
-			if f.epochDown.Load() || err != nil || acct.Username != account {
-				return 0
+			switch {
+			case f.epochDown.Load():
+				return 0, errors.New("the account cannot be read")
+			case err != nil:
+				return 0, err
+			case acct.Username != account:
+				return 0, nil
 			}
-			return acct.Epoch
+			return acct.Epoch, nil
 		},
 		CSRF: tokens,
 	})
@@ -309,8 +314,8 @@ func TestChange_NoNewSessionStillChangesThePassword(t *testing.T) {
 	f.epochDown.Store(true)
 
 	_, err := f.changer.Change(t.Context(), client, c, oldPassword, newPassword)
-	if !errors.Is(err, passwordchange.ErrSignInAgain) || !errors.Is(err, session.ErrNoEpoch) {
-		t.Fatalf("Change error = %v, want ErrSignInAgain wrapping ErrNoEpoch", err)
+	if !errors.Is(err, passwordchange.ErrSignInAgain) || !errors.Is(err, session.ErrUnavailable) {
+		t.Fatalf("Change error = %v, want ErrSignInAgain wrapping ErrUnavailable", err)
 	}
 	f.epochDown.Store(false)
 	after := f.account(t)

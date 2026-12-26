@@ -38,9 +38,9 @@ type pending struct {
 // BeginSecondFactor records that username passed the password stage and
 // returns the token the second-factor step redeems. It opens no session.
 func (m *Manager) BeginSecondFactor(username string) (Pending, error) {
-	epoch := m.cfg.Epoch(username)
-	if epoch == 0 {
-		return Pending{}, ErrNoEpoch
+	epoch, err := m.epochToStart(username)
+	if err != nil {
+		return Pending{}, err
 	}
 	token, err := randomText(pendingBytes)
 	if err != nil {
@@ -63,18 +63,32 @@ func (m *Manager) BeginSecondFactor(username string) (Pending, error) {
 // [Manager.FinishSecondFactor], never between PendingUser and a later call,
 // or concurrent requests on one token would each get a guess.
 func (m *Manager) PendingUser(token string) (string, error) {
-	hash := hashToken(token)
+	p, err := m.currentPending(hashToken(token))
+	if err != nil {
+		return "", err
+	}
+	return p.username, nil
+}
+
+// currentPending is the live pending state behind hash, provided the epoch it
+// was minted in is still its account's; it is dropped when it is not. An
+// account that cannot be read costs the token nothing.
+func (m *Manager) currentPending(hash string) (*pending, error) {
 	m.mu.Lock()
 	p, err := m.livePendingLocked(hash)
 	m.mu.Unlock()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if !m.epochHolds(p) {
+	epoch, err := m.epoch(p.username)
+	if err != nil {
+		return nil, err
+	}
+	if epoch == 0 || epoch != p.epoch {
 		m.dropPending(hash, p)
-		return "", ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
-	return p.username, nil
+	return p, nil
 }
 
 // FinishSecondFactor redeems a pending token. It claims the token under the
@@ -93,7 +107,10 @@ func (m *Manager) FinishSecondFactor(token string, verify func(username string) 
 	if err := verify(p.username); err != nil {
 		return Tokens{}, err
 	}
-	epoch := m.cfg.Epoch(p.username)
+	epoch, err := m.epoch(p.username)
+	if err != nil {
+		return Tokens{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if epoch == 0 || epoch != p.epoch {
@@ -102,21 +119,15 @@ func (m *Manager) FinishSecondFactor(token string, verify func(username string) 
 	return m.startLocked(p.username, epoch, m.now())
 }
 
-// claimPending removes a live pending entry and returns it, provided the
-// account epoch it was minted in is still current. The entry is spent either
-// way.
+// claimPending removes the current pending entry and returns it, to one caller
+// only.
 func (m *Manager) claimPending(token string) (*pending, error) {
 	hash := hashToken(token)
-	m.mu.Lock()
-	p, err := m.livePendingLocked(hash)
-	if err == nil {
-		delete(m.pending, hash)
-	}
-	m.mu.Unlock()
+	p, err := m.currentPending(hash)
 	if err != nil {
 		return nil, err
 	}
-	if !m.epochHolds(p) {
+	if !m.dropPending(hash, p) {
 		return nil, ErrInvalidToken
 	}
 	return p, nil
@@ -137,20 +148,16 @@ func (m *Manager) livePendingLocked(hash string) (*pending, error) {
 	return p, nil
 }
 
-// epochHolds reports whether p's account is still at the epoch p was minted
-// in.
-func (m *Manager) epochHolds(p *pending) bool {
-	epoch := m.cfg.Epoch(p.username)
-	return epoch != 0 && epoch == p.epoch
-}
-
-// dropPending removes the entry behind hash if it is still p.
-func (m *Manager) dropPending(hash string, p *pending) {
+// dropPending removes the entry behind hash if it is still p, and reports
+// whether it was.
+func (m *Manager) dropPending(hash string, p *pending) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.pending[hash] == p {
-		delete(m.pending, hash)
+	if m.pending[hash] != p {
+		return false
 	}
+	delete(m.pending, hash)
+	return true
 }
 
 func (m *Manager) sweepPendingLocked(now time.Time) {

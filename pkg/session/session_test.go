@@ -3,6 +3,7 @@
 package session_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,19 +48,26 @@ type fixture struct {
 	clock *clock
 	// epoch is "admin"'s; every other account's is in epochs, and an account
 	// missing from it does not exist.
-	epoch  atomic.Uint64
-	mu     sync.Mutex
-	epochs map[string]uint64
-	key    []byte
+	epoch atomic.Uint64
+	// unreadable makes every account's epoch an error, as a locked database does.
+	unreadable atomic.Bool
+	mu         sync.Mutex
+	epochs     map[string]uint64
+	key        []byte
 }
 
-func (f *fixture) epochOf(account string) uint64 {
+var errLocked = errors.New("database is locked")
+
+func (f *fixture) epochOf(_ context.Context, account string) (uint64, error) {
+	if f.unreadable.Load() {
+		return 0, errLocked
+	}
 	if account == "admin" {
-		return f.epoch.Load()
+		return f.epoch.Load(), nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.epochs[account]
+	return f.epochs[account], nil
 }
 
 func (f *fixture) setEpoch(account string, epoch uint64) {
@@ -138,7 +146,7 @@ func TestNew_RejectsBadConfig(t *testing.T) {
 	good := func() session.Config {
 		return session.Config{
 			Key: make([]byte, session.MinKeyBytes), Issuer: issuer, CookiePrefix: prefix,
-			Lifetime: lifetime, Epoch: func(string) uint64 { return 1 }, CSRF: nil, Now: nil,
+			Lifetime: lifetime, Epoch: func(context.Context, string) (uint64, error) { return 1, nil }, CSRF: nil, Now: nil,
 		}
 	}
 	mgr := csrf.NewManager()
@@ -438,7 +446,7 @@ func TestEpoch_ChangeEndsSessionsAndZeroFailsClosed(t *testing.T) {
 
 	f.epoch.Store(0)
 	if f.valid(tok.Access) {
-		t.Fatal("token accepted while the epoch is unreadable")
+		t.Fatal("token accepted though the account does not exist")
 	}
 	if _, err := f.m.Start("admin"); !errors.Is(err, session.ErrNoEpoch) {
 		t.Fatalf("Start with no epoch: got %v", err)

@@ -33,9 +33,9 @@ type Local struct {
 // lasts [LocalTTL]. A third issue for one account ends that account's oldest
 // of the two kept.
 func (m *Manager) IssueLocal(username string) (Local, error) {
-	epoch := m.cfg.Epoch(username)
-	if epoch == 0 {
-		return Local{}, ErrNoEpoch
+	epoch, err := m.epochToStart(username)
+	if err != nil {
+		return Local{}, err
 	}
 	id, err := randomText(idBytes)
 	if err != nil {

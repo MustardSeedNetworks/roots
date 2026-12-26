@@ -98,7 +98,7 @@ func (m *Manager) RefreshToken(r *http.Request) (string, bool) {
 // the pair another tab, a sign-in or a password change was just given. So a
 // cookie can outlive its session; ask [Manager.Renewable], not whether there is
 // one. Answer [ErrRotated] 409 rather than 401, so the page tries again instead
-// of showing sign-in. A browser must not sign out because a refresh was
+// of showing sign-in, and [ErrUnavailable] 503. A browser must not sign out because a refresh was
 // refused. A request with no refresh cookie gets [ErrNoToken].
 func (m *Manager) RefreshCookies(w http.ResponseWriter, r *http.Request) (Tokens, error) {
 	refresh, ok := m.RefreshToken(r)
@@ -115,7 +115,8 @@ func (m *Manager) RefreshCookies(w http.ResponseWriter, r *http.Request) (Tokens
 // Renewable reports whether the request's refresh cookie belongs to a live
 // session, so a page can tell a session worth renewing from a dead cookie. It
 // changes nothing and spends nothing. A token already spent counts while its
-// session lives: only [Manager.Refresh] may judge its reuse.
+// session lives: only [Manager.Refresh] may judge its reuse. So does a session
+// whose account cannot be read just now: renewing it says so.
 func (m *Manager) Renewable(r *http.Request) bool {
 	refresh, ok := m.RefreshToken(r)
 	if !ok {
@@ -126,13 +127,13 @@ func (m *Manager) Renewable(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	epoch := m.cfg.Epoch(account)
+	epoch, err := m.epoch(account)
 	now := m.now()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.sessions[m.refresh[hash]]
-	return s != nil && epoch != 0 && epoch == s.epoch && now.Before(s.expires)
+	return s != nil && (err != nil || epoch != 0 && epoch == s.epoch) && now.Before(s.expires)
 }
 
 // CSRFKey is the csrf.SessionKeyFunc for this manager's requests: the CSRF

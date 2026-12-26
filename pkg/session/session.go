@@ -30,6 +30,7 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -48,6 +49,9 @@ const (
 	// AccessTTL is how long an access token is valid. It is a constant, not a
 	// knob: a leaked bearer is useful for at most this long.
 	AccessTTL = 15 * time.Minute
+
+	// EpochTimeout is how long reading an account's epoch may take.
+	EpochTimeout = 5 * time.Second
 
 	// MinKeyBytes is the shortest accepted signing key.
 	MinKeyBytes = 32
@@ -81,9 +85,14 @@ var (
 	// holds or is about to receive the new one. It is an [ErrInvalidToken], so
 	// it is refused wherever that is, but the session it names is still live.
 	ErrRotated = fmt.Errorf("%w: just replaced by another refresh", ErrInvalidToken)
-	// ErrNoEpoch is returned when the account's epoch cannot be read, or the
-	// account does not exist, so no session can be proven current.
-	ErrNoEpoch = errors.New("session: account epoch unavailable")
+	// ErrNoEpoch is returned when a session is asked for and the account does
+	// not exist.
+	ErrNoEpoch = errors.New("session: no such account")
+	// ErrUnavailable is returned when the account cannot be read just now, such
+	// as from a locked database, so nothing can be said about the session. It
+	// refuses the request and ends nothing. It is no [ErrInvalidToken]: answer
+	// it 503, because a page takes a 401 for the end of its session.
+	ErrUnavailable = errors.New("session: the account cannot be read")
 )
 
 // Config is the product's policy.
@@ -100,11 +109,12 @@ type Config struct {
 	Lifetime time.Duration
 	// Epoch returns the named account's current epoch: credstore.Account.Epoch
 	// for a single-account product, the user's token version for a multi-user
-	// one. It must return 0 when the account does not exist or its epoch cannot
-	// be read, which no token matches. It is called once per authenticated
+	// one. It returns 0 without an error when the account does not exist or may
+	// not sign in, which ends its sessions, and an error when it cannot tell,
+	// which ends none; see [ErrUnavailable]. It is called once per authenticated
 	// request and never with the manager's lock held, so it may read a
-	// database.
-	Epoch func(account string) uint64
+	// database. ctx ends after [EpochTimeout].
+	Epoch func(ctx context.Context, account string) (uint64, error)
 	// CSRF holds the per-session CSRF tokens. The session retires a token's
 	// entry when the access token behind it is replaced or revoked.
 	CSRF *csrf.Manager
@@ -232,13 +242,33 @@ func New(cfg Config) (*Manager, error) {
 	return m, nil
 }
 
+// epoch reads account's epoch. Its error is an [ErrUnavailable].
+func (m *Manager) epoch(account string) (uint64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), EpochTimeout)
+	defer cancel()
+	epoch, err := m.cfg.Epoch(ctx, account)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return epoch, nil
+}
+
+// epochToStart is the epoch a new credential for account is opened in.
+func (m *Manager) epochToStart(account string) (uint64, error) {
+	epoch, err := m.epoch(account)
+	if err == nil && epoch == 0 {
+		err = ErrNoEpoch
+	}
+	return epoch, err
+}
+
 // Start opens a session for username after a completed login. An account with
 // a second factor enrolled signs in through [Manager.BeginSecondFactor] and
 // [Manager.FinishSecondFactor] instead.
 func (m *Manager) Start(username string) (Tokens, error) {
-	epoch := m.cfg.Epoch(username)
-	if epoch == 0 {
-		return Tokens{}, ErrNoEpoch
+	epoch, err := m.epochToStart(username)
+	if err != nil {
+		return Tokens{}, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -262,7 +292,8 @@ func (m *Manager) startLocked(username string, epoch uint64, now time.Time) (Tok
 // rotated away is refused with [ErrRotated] inside the short race window, which
 // starts at the rotation and which asking again does not move. After it, the
 // token is treated as stolen and the whole session ends. Only the last token
-// rotated away is remembered. A handler for browsers wants
+// rotated away is remembered. An account that cannot be read is refused with
+// [ErrUnavailable] and the token stays good. A handler for browsers wants
 // [Manager.RefreshCookies].
 func (m *Manager) Refresh(refreshToken string) (Tokens, error) {
 	hash := hashToken(refreshToken)
@@ -270,7 +301,10 @@ func (m *Manager) Refresh(refreshToken string) (Tokens, error) {
 	if !ok {
 		return Tokens{}, ErrInvalidToken
 	}
-	epoch := m.cfg.Epoch(account)
+	epoch, err := m.epoch(account)
+	if err != nil {
+		return Tokens{}, err
+	}
 	now := m.now()
 
 	m.mu.Lock()
@@ -362,19 +396,26 @@ func (m *Manager) signLocked(s *session, jti string, now, expires time.Time) (st
 
 // Authenticate verifies an access token or a local credential and returns who
 // it speaks for. It is the only check either passes; a pending second-factor
-// token never does.
+// token never does. When the account cannot be read, a token that is good
+// otherwise gets [ErrUnavailable].
 func (m *Manager) Authenticate(access string) (Claims, error) {
 	c, err := m.parse(access, true)
 	if err != nil {
 		return Claims{}, err
 	}
-	epoch := m.cfg.Epoch(c.Subject)
+	epoch, epochErr := m.epoch(c.Subject)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.sessions[c.SessionID]
-	if s == nil || !m.now().Before(s.expires) || epoch == 0 || epoch != s.epoch ||
+	if s == nil || !m.now().Before(s.expires) ||
 		c.Epoch != s.epoch || c.Subject != s.username || c.Kind != s.kind.claim() {
+		return Claims{}, ErrInvalidToken
+	}
+	if epochErr != nil {
+		return Claims{}, epochErr
+	}
+	if epoch == 0 || epoch != s.epoch {
 		return Claims{}, ErrInvalidToken
 	}
 	return Claims{Username: s.username, SessionID: s.id, Epoch: s.epoch, Expires: c.ExpiresAt.Time, Kind: s.kind}, nil

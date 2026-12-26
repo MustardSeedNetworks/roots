@@ -131,7 +131,7 @@ func TestSecondFactor_Refusals(t *testing.T) {
 		}},
 		{"expired", func(f *fixture, _ session.Pending) { f.clock.Advance(session.PendingTTL) }},
 		{"account epoch moved on", func(f *fixture, _ session.Pending) { f.epoch.Add(1) }},
-		{"epoch unreadable", func(f *fixture, _ session.Pending) { f.epoch.Store(0) }},
+		{"account gone", func(f *fixture, _ session.Pending) { f.epoch.Store(0) }},
 		{"revoked with every session", func(f *fixture, _ session.Pending) { f.m.RevokeAll() }},
 	}
 	for _, tt := range tests {

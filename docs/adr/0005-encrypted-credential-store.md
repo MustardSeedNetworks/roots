@@ -284,7 +284,10 @@ can adopt them; the credential store stays single-account.
 - `Config.Epoch` takes the account name and is read for the account a token,
   refresh token or pending token belongs to, never under the manager's lock
   (a multi-user product reads a per-user token version from its database).
-  An unknown account reads 0 and fails closed.
+  An unknown account reads 0 and fails closed. *Amended 2026-12-26:* `Epoch`
+  also returns an error. An account that cannot be read is refused with
+  `ErrUnavailable` (503) and keeps its sessions; 0 only means that there is no
+  such account.
 - `RevokeAccount(account)` ends that account's sessions, local credentials,
   pending second-factor tokens and their CSRF entries; `RevokeAll` stays for
   recovery.
