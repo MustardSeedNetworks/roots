@@ -79,9 +79,9 @@ func (h windowsHost) readNotes() (*notes, error) {
 		err = errors.New("the value is damaged") // more could show what is in it
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w. An earlier install that was not finished left them in %s. "+
+		return nil, fmt.Errorf("an earlier install that was not finished left them in %s (%w). "+
 			"Delete that value in the registry editor and run the installer again: "+
-			"it then goes by the settings that the service has now", err, keptsettings.NotedAt(h.name))
+			"it then goes by the settings that the service has now", keptsettings.NotedAt(h.name), err)
 	}
 	return &n, nil
 }
