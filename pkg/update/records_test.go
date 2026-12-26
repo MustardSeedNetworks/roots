@@ -96,6 +96,17 @@ var courses = map[string]func(t *testing.T) *fixture{
 		update.SetOneByOne(f.updater)
 		return f
 	},
+	"stopped before": func(t *testing.T) *fixture {
+		f := recorded(t, func(v string) bool { return v != "0.29.0" })
+		f.method.down = true
+		askForInstall(t, f, update.TriggerRequest)
+		return f
+	},
+	"stopped before the rollback": func(t *testing.T) *fixture {
+		f := recordedRollback(t, func(string) bool { return true })
+		f.method.down = true
+		return f
+	},
 	"failed rollback": func(t *testing.T) *fixture {
 		return recordedRollback(t, func(v string) bool { return v != "0.28.0" })
 	},
@@ -164,7 +175,7 @@ func (f *fixture) ended(t *testing.T) (release string, wrong []string) {
 	if f.unfinished() {
 		wrong = append(wrong, "unfinished")
 	}
-	if f.down() {
+	if f.down() && !f.method.down {
 		wrong = append(wrong, "stopped")
 	}
 	return release, wrong
@@ -281,8 +292,16 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 	mixed, perhaps := f.unclear(t)
 	left, refused := refusals[filepath.Base(name)]
 
+	before := len(f.method.calls)
 	err := f.again(t)
 	needsRecord := slices.Contains(left, otherPackage)
+	if needsRecord && f.method.down {
+		// The run that was cut off may have started it, to see whether the release works.
+		if !f.down() && slices.Contains(f.method.calls[before:], "start") {
+			t.Errorf("the service that was stopped before is started: %v", err)
+		}
+		return
+	}
 	if needsRecord && f.down() {
 		if !perhaps || !strings.Contains(err.Error(), "cannot be told, so the service stays stopped") {
 			t.Errorf("the service stays down on data that are whole, or without a word: %v", err)

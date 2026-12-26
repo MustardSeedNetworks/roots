@@ -457,7 +457,10 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
-	if err = markDisposable(work, a); err != nil {
+	if err = markDisposable(work, a); err == nil && u.down {
+		err = writeAsked(work, true)
+	}
+	if err != nil {
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), removeDisposable(work, u.DataDirTrust))
 	}
 	u.step()
@@ -526,7 +529,12 @@ func (u *Updater) installed(ctx context.Context, log *slog.Logger, work string, 
 		log.WarnContext(ctx, "a later start may ask for the room to undo this update", "event", "update.room_not_dropped", "error", err)
 	}
 	u.step()
-	if err := u.closeInstalled(work); err != nil {
+	// The folder becomes the rollback point, and there it would be about a rollback.
+	err := os.RemoveAll(filepath.Join(work, askedName))
+	if err != nil {
+		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
+	}
+	if err = u.closeInstalled(work); err != nil {
 		return fmt.Errorf("%s is installed, but the update could not be closed: %w", a.To, err)
 	}
 	log.InfoContext(ctx, "update installed", "event", "update.installed")

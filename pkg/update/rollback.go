@@ -69,10 +69,19 @@ const (
 	forwardStateName = "forward"
 )
 
-// askedMark is what askedName holds.
+// askedMark is what askedName holds. An update writes one too if it found the service
+// stopped, for a run that finds its own record damaged.
 type askedMark struct {
-	// Down is a service that was stopped before the rollback.
+	// Down is a service that was stopped before the run.
 	Down bool `json:"down,omitempty"`
+}
+
+func writeAsked(dir string, down bool) error {
+	raw, err := json.Marshal(askedMark{Down: down})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(filepath.Join(dir, askedName), raw, 0o600)
 }
 
 // ErrNoRollbackPoint reports a rollback asked for when no update this verb
@@ -522,11 +531,7 @@ func (u *Updater) prepareRevert(
 		if u.down, err = u.Method.Down(ctx); err != nil {
 			return "", "", err
 		}
-		asked, encodeErr := json.Marshal(askedMark{Down: u.down})
-		if encodeErr != nil {
-			return "", "", encodeErr
-		}
-		if err = atomicfile.WriteFile(filepath.Join(dir, askedName), asked, 0o600); err != nil {
+		if err = writeAsked(dir, u.down); err != nil {
 			return "", "", err
 		}
 		u.step()
