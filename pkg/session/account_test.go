@@ -3,6 +3,7 @@
 package session_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -255,9 +256,9 @@ func TestAccounts_EpochIsReadOutsideTheLock(t *testing.T) {
 	var m *session.Manager
 	m, err = session.New(session.Config{
 		Key: key, Issuer: issuer, CookiePrefix: prefix, Lifetime: lifetime, CSRF: c,
-		Epoch: func(string) uint64 {
+		Epoch: func(context.Context, string) (uint64, error) {
 			_ = m.PendingEntries()
-			return 1
+			return 1, nil
 		},
 	})
 	if err != nil {

@@ -55,13 +55,13 @@ func TestLocal_EndsWithTheAccount(t *testing.T) {
 			t.Fatal("local credential survived an epoch change")
 		}
 	})
-	t.Run("epoch unreadable", func(t *testing.T) {
+	t.Run("account gone", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		l := f.local(t)
 		f.epoch.Store(0)
 		if f.valid(l.Token) {
-			t.Fatal("local credential accepted without an epoch")
+			t.Fatal("local credential accepted without an account")
 		}
 		if _, err := f.m.IssueLocal("admin"); !errors.Is(err, session.ErrNoEpoch) {
 			t.Fatalf("IssueLocal = %v, want ErrNoEpoch", err)
