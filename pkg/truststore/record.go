@@ -17,18 +17,24 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
-// recordFileName is the copy of the certificate install-ca trusted.
+// recordFileName holds the certificates install-ca trusted.
 const recordFileName = "trusted-root.crt"
 
-// maxRecordBytes bounds what a record read takes in: a certificate is a few
-// kilobytes, and a record that is not one must not stall or bloat the
-// uninstall that reads it.
-const maxRecordBytes = 64 << 10
+// maxRecorded is how many certificates may be on the list for install-ca to trust
+// another: each beyond the current one could not be removed. Only that is refused,
+// so the limit never stands in the way of a removal.
+const maxRecorded = 32
 
-// Record remembers the certificate a product's install-ca put in the trust
+// maxRecordBytes bounds what a record read takes in: a certificate is a few
+// kilobytes, and a record that is not one must not stall or bloat the uninstall
+// that reads it.
+const maxRecordBytes = 256 << 10
+
+// Record remembers the certificates a product's install-ca put in the trust
 // store, so uninstall removes what was trusted rather than what the daemon
 // serves now. A daemon replaces its pair (expiry, or a CA from before name
-// constraints), and the old root would otherwise stay trusted.
+// constraints), and the old root would otherwise stay trusted. It is a list
+// because an old root that cannot be removed stays on it beside the new one.
 //
 // The record lives in a directory only root can write (SYSTEM and
 // Administrators on Windows), never beside the certificate: the certificate
@@ -61,55 +67,64 @@ func RecordDir(names httpserver.ServiceDirNames) string {
 	return ""
 }
 
-// ErrRecordRefused marks a record that exists but is not a certificate the
-// caller's check accepts. Nothing is removed on its say-so.
+// ErrRecordRefused marks a record that exists but is not a list of certificates
+// only root could have written. Nothing is removed on its say-so.
 var ErrRecordRefused = errors.New("trust record refused")
 
-// Read returns the recorded certificate, or found false when there is none.
+// Read returns the recorded certificates, none when there is no record.
 // The file is opened without following a link and judged through the handle
 // it is read from (regular file, root-owned, nobody else able to write it),
-// read up to a certificate's size, and parsed. accept is the product's own
-// test that this is its certificate (subject, name constraints); a record it
-// refuses is an error wrapping [ErrRecordRefused].
-func (r Record) Read(accept func(*x509.Certificate) error) (pem []byte, cert *x509.Certificate, found bool, err error) {
+// read up to a record's size, and parsed; a record that fails this is an error
+// wrapping [ErrRecordRefused]. accept is the product's own test that a certificate
+// is its own (subject, name constraints). Those it refuses are returned apart:
+// never remove their trust.
+func (r Record) Read(accept func(*x509.Certificate) error) (accepted, refused []*x509.Certificate, err error) {
 	if r.Dir == "" {
-		return nil, nil, false, nil
+		return nil, nil, nil
 	}
 	file, err := securedir.OpenFile(filepath.Join(r.Dir, recordFileName), os.O_RDONLY, securedir.Options{})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, false, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("%w: %w", ErrRecordRefused, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrRecordRefused, err)
 	}
 	defer func() { _ = file.Close() }()
 	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read trust record: %w", err)
+		return nil, nil, fmt.Errorf("read trust record: %w", err)
 	}
 	if len(data) > maxRecordBytes {
-		return nil, nil, false, fmt.Errorf("%w: %s is larger than a certificate", ErrRecordRefused, file.Name())
+		return nil, nil, fmt.Errorf("%w: %s is larger than a record", ErrRecordRefused, file.Name())
 	}
-	cd, err := parseCert(data)
+	certs, err := parseChain(data)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("%w: %w", ErrRecordRefused, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrRecordRefused, err)
 	}
-	if err = accept(cd.cert); err != nil {
-		return nil, nil, false, fmt.Errorf("%w: %w", ErrRecordRefused, err)
+	for _, cert := range certs {
+		if accept(cert) == nil {
+			accepted = append(accepted, cert)
+		} else {
+			refused = append(refused, cert)
+		}
 	}
-	return cd.pem, cd.cert, true, nil
+	return accepted, refused, nil
 }
 
-// Write records pem as the trusted certificate, creating the directory
-// private to root if it is missing.
-func (r Record) Write(pem []byte) error {
+// Write replaces the record with certs, creating the directory private to root
+// if it is missing.
+func (r Record) Write(certs []*x509.Certificate) error {
 	if r.Dir == "" {
 		return nil
 	}
 	if err := securedir.Ensure(r.Dir, securedir.Options{}); err != nil {
 		return fmt.Errorf("secure trust record directory: %w", err)
 	}
-	return securedir.WriteFile(filepath.Join(r.Dir, recordFileName), pem, securedir.Options{})
+	var list []byte
+	for _, cert := range certs {
+		list = append(list, PEM(cert)...)
+	}
+	return securedir.WriteFile(filepath.Join(r.Dir, recordFileName), list, securedir.Options{})
 }
 
 // Remove deletes the record, and its directory once that is empty; a missing

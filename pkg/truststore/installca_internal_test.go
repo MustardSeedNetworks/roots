@@ -54,8 +54,7 @@ func writeCertNaming(t *testing.T, dir string, notAfter time.Time, names ...stri
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  true,
-		// The shape httpserver generates (v0.29.2+): install-ca trusts
-		// nothing else.
+		// The shape httpserver generates: install-ca trusts nothing else.
 		MaxPathLenZero:              true,
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         names,
@@ -113,14 +112,14 @@ func (f *fakeBackend) backend() backend {
 			f.uninstalled = append(f.uninstalled, name+" "+Fingerprint(cd.cert))
 			return Result{Stores: []string{"Fake store"}}, f.err
 		},
-		trusted: func(_ context.Context, _, commonName string) ([]certData, error) {
+		trusted: func(_ context.Context, _, commonName string) ([]certData, []string, error) {
 			var named []certData
 			for _, cd := range f.store {
 				if cd.cert.Subject.CommonName == commonName {
 					named = append(named, cd)
 				}
 			}
-			return named, nil
+			return named, nil, nil
 		},
 	}
 }
@@ -332,10 +331,10 @@ func TestNeedsElevation(t *testing.T) {
 
 func TestElevationHint(t *testing.T) {
 	t.Parallel()
-	if got := elevationHint("linux", "seed"); !strings.Contains(got, "sudo seed install-ca") {
+	if got := elevationHint("linux"); !strings.Contains(got, "with sudo") {
 		t.Errorf("unix hint = %q", got)
 	}
-	if got := elevationHint("windows", "seed"); !strings.Contains(got, "elevated prompt") || strings.Contains(got, "sudo") {
+	if got := elevationHint("windows"); !strings.Contains(got, "elevated prompt") || strings.Contains(got, "sudo") {
 		t.Errorf("windows hint = %q", got)
 	}
 }

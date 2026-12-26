@@ -63,12 +63,10 @@ type CAOptions struct {
 	// host's names and addresses, and the constrained CA shape.
 	Cert httpserver.CertOptions
 
-	// Record, when its Dir is set, keeps the certificate install-ca trusted.
-	// InstallCA then removes the roots it trusted before and records the exact
-	// bytes it trusts before trusting them; UninstallCA removes every root the
-	// product trusted, not whatever certificate the daemon serves by then.
-	// Those roots are found in the trust store by Cert's common name, or by
-	// the record alone for a product without one.
+	// Record, when its Dir is set, keeps the certificates install-ca trusted, so
+	// that a later InstallCA or UninstallCA ends that trust although the daemon
+	// serves another certificate by then. Others of the product's name are
+	// reported and stay: they may be the product's on another computer.
 	Record Record
 }
 
@@ -102,8 +100,8 @@ type backend struct {
 	install   func(ctx context.Context, name string, cd certData) (Result, error)
 	uninstall func(ctx context.Context, name string, cd certData) (Result, error)
 	// trusted lists the certificates in the trust store whose subject common
-	// name is commonName.
-	trusted func(ctx context.Context, name, commonName string) ([]certData, error)
+	// name is commonName, and the files it could read no certificate from.
+	trusted func(ctx context.Context, name, commonName string) (found []certData, skipped []string, err error)
 }
 
 var hostBackend = backend{install: installPlatform, uninstall: uninstallPlatform, trusted: trustedPlatform}
@@ -170,17 +168,29 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 			What: fmt.Sprintf("refusing to trust %s", loc.CertPath),
 			Why: "install-ca trusts only the certificate " + opts.Product + " generates for this host, " +
 				"an authority limited to its own names, and this is not it: " + err.Error(),
-			Next: fmt.Sprintf("restart %s so it replaces the certificate (roots v0.29.2 or later), then run install-ca again", opts.StartHint),
+			Next: fmt.Sprintf("restart %s so it replaces the certificate, then run install-ca again", opts.StartHint),
 			Err:  err,
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, installTimeout)
-	defer cancel()
-	if err = replaceRecorded(ctx, w, opts, cd, b); err != nil {
+	recorded, refused, err := recordedBefore(ctx, w, opts, b)
+	if err != nil {
 		return err
 	}
-	res, err := b.install(ctx, opts.Product, cd)
+	if len(recorded) >= maxRecorded && !holds(recorded, cd) {
+		return &Error{
+			What: "refusing to trust another certificate",
+			Why: fmt.Sprintf("%s already names %d certificates that were trusted here and could not be removed",
+				opts.Record.Dir, len(recorded)),
+			Next: "run install-ca --uninstall to remove them, then run install-ca again",
+		}
+	}
+	if err = writeRecord(opts, withCert(recorded, cd)); err != nil {
+		return failure(opts, "recording the certificate to trust failed", err)
+	}
+	timed, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	res, err := b.install(timed, opts.Product, cd)
 	if err != nil {
 		return failure(opts, "trusting the certificate failed", err)
 	}
@@ -189,24 +199,98 @@ func installCA(ctx context.Context, w io.Writer, opts CAOptions, b backend, now 
 	describe(w, cert, res)
 	write(w, "\nVerify the running service serves this certificate (the fingerprints must match):\n")
 	write(w, "  curl -sk https://localhost:%d/__version | jq -r .tlsFingerprint\n", opts.Port)
+	replacePrevious(ctx, w, opts, b, cd, withoutCert(recorded, cd), refused)
 	return nil
 }
 
-// discardCertificate deletes the certificate the service generated, which makes
-// it generate another when it next starts ([httpserver.EnsureCertificate]). It
-// deletes nothing an operator supplied. The key can stay: it is replaced with
-// the certificate, and on Windows an administrator may not open it.
-func discardCertificate(w io.Writer, opts CAOptions) error {
-	loc, cd, err := load(opts)
+// recordedBefore is what install-ca trusted here before, and what the record names
+// that is not the product's own. A record it cannot use is reported and replaced; a
+// product without its own common name has nothing else to tell what was trusted, so
+// there it is an error.
+func recordedBefore(ctx context.Context, w io.Writer, opts CAOptions, b backend) (recorded, refused []certData, err error) {
+	if err = checkRecordAccess(opts); err != nil {
+		return nil, nil, err
+	}
+	recorded, refused, err = readRecord(opts)
+	if err != nil && opts.Cert.CommonName == "" {
+		return nil, nil, err
+	}
+	reportRecord(ctx, w, opts, b, refused, err)
+	return recorded, refused, nil
+}
+
+// reportRecord says what a run leaves out of the record: all of it, if reading it
+// failed with err, or each certificate in refused, which it takes off the list.
+func reportRecord(ctx context.Context, w io.Writer, opts CAOptions, b backend, refused []certData, err error) {
+	if err != nil {
+		write(w, "Ignoring the trust record: %s\n", withoutNext(err))
+	}
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	for _, cd := range refused {
+		write(w, "Taking a certificate off the trust record that is not %s's own: SHA-256 %s.", opts.Product, Fingerprint(cd.cert))
+		// Its name may not be the product's, so listTrusted would miss it.
+		store, _, err := b.trusted(ctx, opts.Product, cd.cert.Subject.CommonName)
+		switch {
+		case err != nil:
+			write(w, " Could not check whether this computer trusts it.")
+		case holds(store, cd):
+			write(w, " It stays trusted. %s", removeByHand(runtime.GOOS, cd.cert))
+		}
+		write(w, "\n")
+	}
+}
+
+// replacePrevious ends the trust in previous, now that cd is trusted. In this
+// order previous is never the last trusted certificate, for whose removal macOS
+// asks a password. A trust that does not end is reported, not returned: the
+// current certificate is trusted, and the record leaves the rest to the next run.
+func replacePrevious(ctx context.Context, w io.Writer, opts CAOptions, b backend, cd certData, previous, refused []certData) {
+	store, err := listTrusted(ctx, w, opts, b)
+	stay := previous
+	if err == nil {
+		stay, err = untrust(ctx, w, opts, b, store, previous, cd)
+	}
+	if err != nil {
+		write(w, "\nWarning: %s\n", withoutNext(err))
+		for _, old := range stay {
+			write(w, "The current certificate is trusted, and so may be an earlier one. Run install-ca again to remove that one. %s\n",
+				removeByHand(runtime.GOOS, old.cert))
+		}
+		return
+	}
+	reportOthers(w, opts, store, slices.Concat(previous, refused, []certData{cd}))
+}
+
+// newCertificate deletes the certificate the service generated, which makes it
+// generate another when it next starts ([httpserver.EnsureCertificate]), and
+// ends this host's trust in its authority. It deletes nothing an operator
+// supplied. The key can stay: it is replaced with the certificate, and on
+// Windows an administrator may not open it.
+//
+// The certificate goes first, so an old authority that cannot be removed never
+// keeps a key that may have been copied in service.
+func newCertificate(ctx context.Context, w io.Writer, opts CAOptions, b backend, goos string) error {
+	loc, cd, err := loadGenerated(opts)
 	if err != nil {
 		return err
 	}
-	if err = httpserver.CheckSelfSignedShape(cd.cert, opts.Cert.CommonName); err != nil {
-		return &Error{
-			What: "leaving " + loc.CertPath + " as it is",
-			Why:  opts.Product + " did not generate it: " + err.Error(),
-			Next: "replace it where you got it, and copy the new certificate and key over the old ones",
-			Err:  err,
+	if err = checkRecordAccess(opts); err != nil {
+		return err
+	}
+	recorded, refused, err := readRecord(opts)
+	reportRecord(ctx, w, opts, b, refused, err)
+	store, listErr := listTrusted(ctx, w, opts, b)
+	unsupported := errors.Is(listErr, ErrUnsupportedPlatform)
+	old := recorded
+	if holds(store, cd) || (listErr != nil && !unsupported) {
+		// Once the file is gone, only the record can tell a later run which
+		// authority to remove.
+		old = withCert(recorded, cd)
+	}
+	if len(old) > len(recorded) || len(refused) > 0 {
+		if err = writeRecord(opts, old); err != nil {
+			return failure(opts, "recording the certificate to delete failed", err)
 		}
 	}
 	dir, err := os.OpenRoot(loc.Dir)
@@ -217,9 +301,144 @@ func discardCertificate(w io.Writer, opts CAOptions) error {
 		return failure(opts, "deleting the certificate failed", err)
 	}
 	write(w, "Deleted %s (SHA-256 %s)\n", loc.CertPath, Fingerprint(cd.cert))
+
+	announcePasswordWindow(w, goos)
+	held := slices.ContainsFunc(old, func(cd certData) bool { return holds(store, cd) })
+	stay, err := old, listErr
+	if err == nil {
+		stay, err = untrust(ctx, w, opts, b, store, old)
+	}
+	if err != nil && !unsupported {
+		var byHand strings.Builder
+		for _, cd := range stay {
+			byHand.WriteString(" " + removeByHand(goos, cd.cert))
+		}
+		return &Error{
+			What: "the certificate is deleted, but this computer may still trust the authority that signed it",
+			Why:  withoutNext(err),
+			Next: fmt.Sprintf("restart %s, which makes a new certificate, and run install-ca to trust that one.%s", opts.Product, byHand.String()),
+			Err:  err,
+		}
+	}
+	switch {
+	case unsupported:
+		write(w, "Could not check whether this computer trusts it.\n")
+	case !held:
+		write(w, "This computer's trust store did not hold its authority.\n")
+	}
 	write(w, "Next: restart %s, which makes a new certificate, then trust the new one again on every computer that trusted this one: "+
 		"download it from Trust this certificate, or run install-ca on this host.\n", opts.Product)
+	write(w, "Other computers trust the old one until you remove it there. So does a browser or an account "+
+		"on this computer that you imported it into.\n")
+	reportOthers(w, opts, store, slices.Concat(old, refused))
 	return nil
+}
+
+// loadGenerated is load for a certificate about to be deleted: it refuses one
+// the product did not generate.
+func loadGenerated(opts CAOptions) (httpserver.Location, certData, error) {
+	loc, cd, err := load(opts)
+	if err != nil {
+		return loc, cd, err
+	}
+	if err = httpserver.CheckSelfSignedShape(cd.cert, opts.Cert.CommonName); err != nil {
+		return loc, cd, &Error{
+			What: "leaving " + loc.CertPath + " as it is",
+			Why:  opts.Product + " did not generate it: " + err.Error(),
+			Next: "replace it where you got it, and copy the new certificate and key over the old ones",
+			Err:  err,
+		}
+	}
+	return loc, cd, nil
+}
+
+// certName is the common name of the product's certificates.
+func (opts CAOptions) certName() string {
+	if opts.Cert.CommonName == "" {
+		return "localhost"
+	}
+	return opts.Cert.CommonName
+}
+
+// listTrusted lists the certificates of the product's name this host trusts.
+func listTrusted(ctx context.Context, w io.Writer, opts CAOptions, b backend) ([]certData, error) {
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	found, skipped, err := b.trusted(ctx, opts.Product, opts.certName())
+	if err != nil {
+		return nil, failure(opts, "listing the trusted "+opts.Product+" certificates failed", err)
+	}
+	if len(skipped) > 0 {
+		write(w, "Skipped, because no certificate could be read from it: %s\n", strings.Join(skipped, ", "))
+	}
+	return found, nil
+}
+
+// holds reports whether store holds exactly cd.
+func holds(store []certData, cd certData) bool {
+	return slices.ContainsFunc(store, func(have certData) bool { return have.cert.Equal(cd.cert) })
+}
+
+// withCert is list and cd, once.
+func withCert(list []certData, cd certData) []certData {
+	return append(withoutCert(list, cd), cd)
+}
+
+// withoutCert is list without cd. It leaves list as it is.
+func withoutCert(list []certData, cd certData) []certData {
+	return slices.DeleteFunc(slices.Clone(list), func(have certData) bool { return have.cert.Equal(cd.cert) })
+}
+
+// untrust ends this host's trust in each of old that store, what the host
+// trusts, holds. The record names all of old, and current, before any is removed,
+// and each of old is taken off once it is gone, so the next run finishes one that
+// fails or is cut off. One that stays does not keep the others: a package that is
+// being removed gets no second try. It returns those that stay.
+func untrust(ctx context.Context, w io.Writer, opts CAOptions, b backend, store, old []certData, current ...certData) ([]certData, error) {
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	if len(old) == 0 {
+		return nil, nil
+	}
+	if err := writeRecord(opts, slices.Concat(old, current)); err != nil {
+		return old, failure(opts, "recording the certificates to remove failed", err)
+	}
+	stay := old
+	var failed error
+	for _, cd := range old {
+		if holds(store, cd) {
+			res, err := b.uninstall(ctx, opts.Product, cd)
+			if err == nil && len(res.Stores) == 0 {
+				err = errors.New(strings.Join(res.Skipped, "; "))
+			}
+			if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+			write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(cd.cert))
+		}
+		stay = withoutCert(stay, cd)
+		if err := writeRecord(opts, slices.Concat(stay, current)); err != nil {
+			return stay, failure(opts, "updating the trust record failed", errors.Join(failed, err))
+		}
+	}
+	if failed != nil {
+		return stay, failure(opts, "removing a previously trusted certificate failed", failed)
+	}
+	return stay, nil
+}
+
+// reportOthers names each certificate in store that the product made, but not
+// here as far as anyone recorded: ours are the ones that were. A product without
+// its own common name shares "localhost" with other tools and reports none.
+func reportOthers(w io.Writer, opts CAOptions, store, ours []certData) {
+	for _, cd := range store {
+		if opts.Cert.CommonName == "" || holds(ours, cd) || !generatedBy(cd.cert, opts.Cert.CommonName) {
+			continue
+		}
+		write(w, "Still trusted: SHA-256 %s; it may belong to %s on another computer or in another account. %s\n",
+			Fingerprint(cd.cert), opts.Product, removeByHand(runtime.GOOS, cd.cert))
+	}
 }
 
 func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) error {
@@ -231,92 +450,58 @@ func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) er
 		return err
 	}
 	cert := cd.cert
-	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	timed, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
-	res, err := b.uninstall(ctx, opts.Product, cd)
+	res, err := b.uninstall(timed, opts.Product, cd)
 	if err != nil {
 		return failure(opts, "removing the certificate from the trust store failed", err)
 	}
 	write(w, "Removed %s from the trust store\n", loc.CertPath)
 	describe(w, cert, res)
+	store, err := listTrusted(ctx, w, opts, b)
+	if err != nil {
+		write(w, "Warning: %s\n", withoutNext(err))
+	}
+	reportOthers(w, opts, store, []certData{cd})
 	return nil
 }
 
-// replaceRecorded untrusts what install-ca trusted before, then records cd. It
-// runs after cd is validated and before cd is trusted, so the record always
-// holds the bytes about to be trusted and a root is never trusted without one.
-//
-// An old root that cannot be removed is reported, not fatal: it must not stand
-// in the way of trusting the certificate the service serves now, and the next
-// run or an uninstall finds it again by the product's name. A product without
-// its own common name has only the record to find it by, so there the failure
-// stops the install before the record is replaced.
-func replaceRecorded(ctx context.Context, w io.Writer, opts CAOptions, cd certData, b backend) error {
-	if opts.Record.Dir == "" {
-		return nil
-	}
-	if err := checkRecordAccess(opts); err != nil {
-		return err
-	}
-	if _, err := untrustPrevious(ctx, w, opts, b, cd.cert); err != nil {
-		if opts.Cert.CommonName == "" {
-			return err
-		}
-		write(w, "Warning: %s\nThe current certificate is trusted anyway. %s\n\n",
-			withoutNext(err), removeByHand(runtime.GOOS, opts))
-	}
-	if err := opts.Record.Write(cd.pem); err != nil {
-		return failure(opts, "recording the certificate to trust failed", err)
-	}
-	return nil
-}
-
+// uninstallRecorded ends the trust in the certificates install-ca recorded and in
+// the one the service serves, which a record that is lost or refused does not name.
 func uninstallRecorded(ctx context.Context, w io.Writer, opts CAOptions, b backend) error {
 	if err := checkName(opts.Product); err != nil {
 		return err
 	}
-	if err := checkRecordAccess(opts); err != nil {
+	recorded, refused, err := recordedBefore(ctx, w, opts, b)
+	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, installTimeout)
-	defer cancel()
-	removed, err := untrustPrevious(ctx, w, opts, b, nil)
+	store, err := listTrusted(ctx, w, opts, b)
 	if err != nil {
+		return err
+	}
+	old := recorded
+	var missing *httpserver.NotFoundError
+	switch _, served, err := loadGenerated(opts); {
+	case err == nil && holds(store, served):
+		old = withCert(recorded, served)
+	case errors.Is(err, fs.ErrPermission):
+		return failure(opts, "reading the certificate failed", err)
+	case err != nil && !errors.As(err, &missing):
+		write(w, "Leaving the served certificate out: %s\n", withoutNext(err))
+	}
+	held := slices.ContainsFunc(old, func(cd certData) bool { return holds(store, cd) })
+	if _, err = untrust(ctx, w, opts, b, store, old); err != nil {
 		return err
 	}
 	if err = opts.Record.Remove(); err != nil {
 		return failure(opts, "removing the trust record failed", err)
 	}
-	if removed == 0 {
-		write(w, "Nothing to remove: no %s certificate is trusted on this host\n", opts.Product)
+	if !held {
+		write(w, "Nothing to remove: this host does not trust its own %s certificate\n", opts.Product)
 	}
+	reportOthers(w, opts, store, slices.Concat(old, refused))
 	return nil
-}
-
-// untrustPrevious removes the roots install-ca trusted, except keep, and
-// returns how many it removed. For a product with its own common name the trust
-// store is listed rather than the record believed: a root already gone is not
-// an error, one trusted before records existed is not missed, and a record
-// that is not the product's certificate is reported and otherwise ignored.
-func untrustPrevious(ctx context.Context, w io.Writer, opts CAOptions, b backend, keep *x509.Certificate) (int, error) {
-	prev, found, err := readRecord(opts)
-	if opts.Cert.CommonName != "" {
-		if err != nil {
-			write(w, "Ignoring the trust record: %s\n", withoutNext(err))
-		}
-		return removeUnrecorded(ctx, w, opts, b, keep)
-	}
-	if err != nil {
-		return 0, err
-	}
-	if !found || (keep != nil && prev.cert.Equal(keep)) {
-		return 0, nil
-	}
-	if _, err = b.uninstall(ctx, opts.Product, prev); err != nil {
-		return 0, failure(opts, "removing the previously trusted certificate failed", err)
-	}
-	write(w, "Removed the previously trusted certificate (SHA-256 %s)\n", Fingerprint(prev.cert))
-	return 1, nil
 }
 
 // checkRecordAccess stops a run without the privilege to read the record
@@ -338,97 +523,77 @@ func withoutNext(err error) string {
 	return err.Error()
 }
 
-// removeByHand is the next step for an old root install-ca could not remove.
-// It never offers a command that matches by common name: that would remove the
-// current certificate with it.
-func removeByHand(goos string, opts CAOptions) string {
+// removeByHand is how to remove cert, which install-ca leaves or could not
+// remove. The name alone would remove the current certificate with it, so each
+// names what tells them apart in that place.
+func removeByHand(goos string, cert *x509.Certificate) string {
 	switch goos {
 	case "darwin":
-		return fmt.Sprintf("To remove the old one, open Keychain Access, choose the System keychain, and delete "+
-			"the older %q certificate (compare the expiry dates).", opts.Cert.CommonName)
+		return fmt.Sprintf("To remove it by hand, open Keychain Access, choose the System keychain, and delete the %q certificate "+
+			"with the SHA-256 fingerprint %s.", cert.Subject.CommonName, Fingerprint(cert))
 	case "windows":
-		return fmt.Sprintf("To remove the old one, open certlm.msc, go to Trusted Root Certification Authorities > "+
-			"Certificates, and delete the older %q certificate.", opts.Cert.CommonName)
+		return fmt.Sprintf("To remove it by hand, open certlm.msc, go to Trusted Root Certification Authorities > Certificates, "+
+			"and delete the %q certificate with the serial number %x.", cert.Subject.CommonName, cert.SerialNumber.Bytes())
 	default:
-		return fmt.Sprintf("To remove the old one, delete the older %s certificate from your distribution's trust "+
-			"anchors directory and rebuild the bundle (update-ca-certificates or update-ca-trust).", opts.Product)
+		return fmt.Sprintf("To remove it by hand, delete the file with the %q certificate of that fingerprint (%s) from your distribution's "+
+			"trust anchors directory and rebuild the bundle (update-ca-certificates or update-ca-trust).", cert.Subject.CommonName, Fingerprint(cert))
 	}
-}
-
-// RemoveUnrecorded is the cleanup [InstallCA] and [UninstallCA] run for a
-// product with a [Record], for a product that drives [Install] and
-// [Uninstall] itself: it untrusts every trust-store certificate under
-// commonName that the product could have generated (self-signed, that name
-// as subject and issuer), except keep, and reports each one to w. It returns
-// how many it removed. An empty commonName removes nothing.
-func RemoveUnrecorded(ctx context.Context, w io.Writer, product, commonName string, keep *x509.Certificate) (int, error) {
-	opts := CAOptions{Product: product, Cert: httpserver.CertOptions{CommonName: commonName}}
-	return removeUnrecorded(ctx, w, opts, hostBackend, keep)
-}
-
-// removeUnrecorded untrusts every certificate the trust store holds under the
-// product's common name that the product could have generated (self-signed,
-// that name as subject and issuer), except keep. An install-ca from before
-// records existed trusted the certificate of its day, possibly a CA without
-// name constraints, and nothing else will ever remove it. The test is looser
-// than [httpserver.CheckTrustAnchor] because it only ever takes trust away; a
-// certificate it would remove is never one install-ca would trust. A product without its own common name gets no
-// sweep, since "localhost" is shared with other tools.
-func removeUnrecorded(ctx context.Context, w io.Writer, opts CAOptions, b backend, keep *x509.Certificate) (int, error) {
-	if opts.Cert.CommonName == "" {
-		return 0, nil
-	}
-	found, err := b.trusted(ctx, opts.Product, opts.Cert.CommonName)
-	if errors.Is(err, ErrUnsupportedPlatform) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, failure(opts, "listing the trusted "+opts.Product+" certificates failed", err)
-	}
-	removed := 0
-	for _, cd := range found {
-		if !generatedBy(cd.cert, opts.Cert.CommonName) || (keep != nil && cd.cert.Equal(keep)) {
-			continue
-		}
-		if _, err = b.uninstall(ctx, opts.Product, cd); err != nil {
-			return removed, failure(opts, "removing a previously trusted certificate failed", err)
-		}
-		removed++
-		write(w, "Removed a previously trusted %s certificate (SHA-256 %s)\n", opts.Product, Fingerprint(cd.cert))
-	}
-	return removed, nil
 }
 
 // generatedBy reports whether cert is self-signed under commonName: the
 // subject and issuer are that name and its signature verifies with its own
-// key. Any shape an earlier release generated passes; that is safe only for
-// removing trust.
+// key. That is enough to report one, never to trust it.
 func generatedBy(cert *x509.Certificate, commonName string) bool {
 	return cert.Subject.CommonName == commonName &&
 		bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
 		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
-// readRecord reads the record, accepting only a certificate of the product's
-// shape and common name. Host names are not compared: the record may predate
-// a rename, and it must still be removable.
-func readRecord(opts CAOptions) (certData, bool, error) {
-	commonName := opts.Cert.CommonName
-	if commonName == "" {
-		commonName = "localhost"
+// readRecord reads the record, accepting only certificates of the product's
+// shape and common name, and returns the others apart. Host names are not
+// compared: the record may predate a rename, and it must still be removable. For a
+// product without its own common name one refused certificate spoils the record.
+func readRecord(opts CAOptions) (recorded, refused []certData, err error) {
+	var why error
+	accept := func(c *x509.Certificate) error {
+		err := httpserver.CheckSelfSignedShape(c, opts.certName())
+		why = errors.Join(why, err)
+		return err
 	}
-	accept := func(c *x509.Certificate) error { return httpserver.CheckSelfSignedShape(c, commonName) }
-	pemBytes, cert, found, err := opts.Record.Read(accept)
+	own, others, err := opts.Record.Read(accept)
+	if err == nil && len(others) > 0 && opts.Cert.CommonName == "" {
+		err = fmt.Errorf("%w: %w", ErrRecordRefused, why)
+	}
 	if err != nil {
-		return certData{}, false, &Error{
+		return nil, nil, &Error{
 			What: "refusing to use the trust record in " + opts.Record.Dir,
 			Why:  err.Error(),
-			Next: fmt.Sprintf("inspect %s; remove it only if you know which certificate it names, "+
-				"and remove that certificate from the trust store yourself", opts.Record.Dir),
+			Next: fmt.Sprintf("inspect %s; remove it only if you know which certificates it names, "+
+				"and remove those from the trust store yourself", opts.Record.Dir),
 			Err: err,
 		}
 	}
-	return certData{cert: cert, pem: pemBytes}, found, nil
+	return certDataOf(own), certDataOf(others), nil
+}
+
+func certDataOf(certs []*x509.Certificate) []certData {
+	list := make([]certData, 0, len(certs))
+	for _, cert := range certs {
+		list = append(list, certData{cert: cert, pem: PEM(cert)})
+	}
+	return list
+}
+
+// writeRecord records list, or removes the record when list is empty.
+func writeRecord(opts CAOptions, list []certData) error {
+	if len(list) == 0 {
+		return opts.Record.Remove()
+	}
+	certs := make([]*x509.Certificate, 0, len(list))
+	for _, cd := range list {
+		certs = append(certs, cd.cert)
+	}
+	return opts.Record.Write(certs)
 }
 
 // load locates the certificate and reads it once. Everything after this
@@ -542,7 +707,7 @@ func failure(opts CAOptions, what string, err error) error {
 	}
 	e := &Error{What: what, Why: err.Error(), Err: err}
 	if needsElevation(runtime.GOOS, os.Geteuid(), err) {
-		e.Next = elevationHint(runtime.GOOS, opts.Product)
+		e.Next = elevationHint(runtime.GOOS)
 	} else {
 		e.Next = "fix the cause above and run the command again"
 	}
@@ -563,11 +728,12 @@ func needsElevation(goos string, euid int, err error) bool {
 	return euid > 0
 }
 
-func elevationHint(goos, product string) string {
+// elevationHint names no whole command, since install-ca has more than one action.
+func elevationHint(goos string) string {
 	if goos == "windows" {
-		return fmt.Sprintf("run `%s install-ca` again from an elevated prompt (Run as administrator)", product)
+		return "run the same command again from an elevated prompt (Run as administrator)"
 	}
-	return fmt.Sprintf("run it with sudo: `sudo %s install-ca`", product)
+	return "run the same command again with sudo"
 }
 
 func describe(w io.Writer, cert *x509.Certificate, res Result) {
