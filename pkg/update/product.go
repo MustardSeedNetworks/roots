@@ -40,7 +40,8 @@ type Product struct {
 	// directory that a rollback leaves as they are now, such as a log or a
 	// list that must not go back in time. The copy taken before an update
 	// leaves them out, so no old version of them stays on disk. The release a
-	// rollback restores must cope with a newer version of them.
+	// rollback restores must cope with a newer version of them. One that is a link,
+	// such as to another disk, stays that link; nothing follows it.
 	KeepOnRollback []string
 	// ServiceLog is the file the service writes its log to on macOS, an absolute
 	// path, so that a failed update can say what the new release wrote last. Where

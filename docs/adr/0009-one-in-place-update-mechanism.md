@@ -166,6 +166,8 @@ but carries the changes over instead. For the credential store a test compares
 the format with a file the previous release wrote. For that, and for what a whole
 file is too coarse for, `Updater.AfterRestore` changes the older state, with the
 newer one to read, before it goes live.
+One of them can be a link that the operator made, such as to another disk. The link
+stays, for an update and for a rollback. What it leads to is neither copied nor replaced.
 
 **Older state goes live in one step (2026-12-22).** The host starts the service
 again after a power failure, whatever the verb was doing. So the older state is

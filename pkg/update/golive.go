@@ -263,8 +263,7 @@ func (u *Updater) swapWhole(prepared string) error {
 		if top == "." {
 			return false
 		}
-		info, statErr := live.Lstat(top)
-		return top == RunLockName || top == MixedName || !u.stays(top) || statErr != nil || isLink(info.Mode())
+		return top == RunLockName || top == MixedName || !u.stays(top)
 	}, func() {})
 	if err != nil {
 		return err
@@ -343,8 +342,7 @@ func (u *Updater) plannedMoves(ready, live *os.Root) (incoming, outgoing []strin
 		return nil, nil, err
 	}
 	for _, entry := range current {
-		// A link where a kept entry belongs is not that entry.
-		if name := entry.Name(); !leftAlone(name) && (!u.stays(name) || isLink(entry.Type())) {
+		if name := entry.Name(); !u.stays(name) {
 			outgoing = append(outgoing, name)
 		}
 	}
