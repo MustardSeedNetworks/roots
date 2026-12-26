@@ -159,6 +159,29 @@ func TestCheckUndoRoomAsksForWhatIsNotHeld(t *testing.T) {
 	}
 }
 
+// A release that starts after a cut goes by the word. While that says the room is held, the
+// room has to be there.
+func TestTheHeldRoomGoesOnlyAfterTheWord(t *testing.T) {
+	for name, blocked := range map[string]bool{"the word can be removed": false, "it cannot": true} {
+		t.Run(name, func(t *testing.T) {
+			dataDir, work := t.TempDir(), t.TempDir()
+			word, held := filepath.Join(dataDir, undoRoomName), filepath.Join(work, heldName)
+			err := errors.Join(os.WriteFile(word, []byte("{"), 0o600), os.WriteFile(held, nil, 0o600))
+			if blocked {
+				err = errors.Join(err, os.Remove(word), os.MkdirAll(filepath.Join(word, "in the way"), 0o700))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			u := &Updater{Product: Product{Name: "widget"}, DataDir: dataDir, Log: slog.New(slog.DiscardHandler)}
+			u.giveRoomBack(work)
+			if exists(word) != blocked || exists(held) != blocked {
+				t.Errorf("the word is there: %v, the room is held: %v; want %v for both", exists(word), exists(held), blocked)
+			}
+		})
+	}
+}
+
 // Copying what stays into the prepared data fails halfway, as on a full disk.
 // Those copies go, and the data that is live is as it was.
 func TestAFailedSwapLeavesTheLiveDataAlone(t *testing.T) {

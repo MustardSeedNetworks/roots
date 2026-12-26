@@ -122,21 +122,39 @@ func (u *Updater) letDataRoomGo() error { return removeData(u.DataDir, dataHeldN
 // here is logged and stops nothing: the old release comes back first, and if that then
 // has no room it says so itself. What is still held goes when the undoing ends.
 func (u *Updater) giveRoomBack(work string) {
-	if err := errors.Join(u.letDataRoomGo(), u.tellNothingHeld(work), letRoomGo(work)); err != nil {
+	told := u.tellNothingHeld(work)
+	err := errors.Join(u.letDataRoomGo(), told)
+	if told == nil {
+		err = errors.Join(err, letRoomGo(work))
+	}
+	if err != nil {
 		u.log().Warn("the room held to undo the update could not all be given back",
 			"event", "update.room_not_given_back", "folder", work, "error", err)
 	}
 }
 
 // tellNothingHeld tells a new release that starts after a cut that nothing is held any
-// more. It would take the room for its own.
+// more. It would take the room for its own. Without the word it asks for no room, and may
+// not start before the undoing has ended, so a word that cannot be changed is removed. If
+// that fails too, the room must not go.
 func (u *Updater) tellNothingHeld(work string) error {
+	err := u.changeWord(work)
+	if err == nil {
+		return nil
+	}
+	if goneErr := removeData(u.DataDir, undoRoomName); goneErr != nil {
+		return errors.Join(err, goneErr)
+	}
+	u.log().Warn("the word about the room to undo the update could not be changed and was removed",
+		"event", "update.room_word_removed", "error", err)
+	return nil
+}
+
+func (u *Updater) changeWord(work string) error {
 	var word undoRoom
 	found, err := readFile(u.DataDir, undoRoomName, &word)
 	if err != nil {
-		// Without the word such a release asks for no room, and may not start before the
-		// undoing has ended.
-		return errors.Join(err, removeData(u.DataDir, undoRoomName))
+		return err
 	}
 	if !found || word.Held == 0 {
 		return nil
