@@ -102,8 +102,8 @@ interface ListProps extends Pick<AppNavProps, 'currentPath' | 'renderLink'> {
 /**
  * The bar on the current page, which also scrolls the list, never the page, just
  * far enough to show it. A key per path and rail state mounts it anew when either
- * changes. The observer reports the list's first size and each later one: a
- * footer that grows, a lower window, the rail appearing as the window widens.
+ * changes. The observer reports each later size of the list: a footer that grows,
+ * a lower window, the rail appearing as the window widens.
  */
 function CurrentBar() {
   const bar = useRef<HTMLSpanElement>(null);
@@ -113,7 +113,7 @@ function CurrentBar() {
     if (!entry || !list) {
       return;
     }
-    const observer = new ResizeObserver(() => {
+    const show = () => {
       const shown = entry.getBoundingClientRect();
       const view = list.getBoundingClientRect();
       if (shown.top < view.top) {
@@ -121,7 +121,11 @@ function CurrentBar() {
       } else if (shown.bottom > view.bottom) {
         list.scrollTop += Math.ceil(shown.bottom - view.bottom);
       }
-    });
+    };
+    // Measured before it is observed: otherwise WebKit's first report has the
+    // size 0 x 0, and the real one in the same frame raises a loop error.
+    show();
+    const observer = new ResizeObserver(show);
     observer.observe(list);
     return () => observer.disconnect();
   }, []);
