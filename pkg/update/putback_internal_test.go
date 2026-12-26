@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -300,6 +301,12 @@ func TestTidyProgramsKeepsWhatAnUpdateNeeds(t *testing.T) {
 func TestTidyProgramsKeepsTheRecordIfItCannotTell(t *testing.T) {
 	c, exe, _ := cutProgram(t, nil)
 	c.DataDir = filepath.Join(exe+".old", "data") // below a file
+	if runtime.GOOS != "windows" {
+		if os.Geteuid() == 0 {
+			t.Skip("root can always write the system's directory")
+		}
+		c.DataDir = "/usr/widget/data" // without a safe place
+	}
 	c.tidyPrograms(exe)
 	if !exists(exe+".old") || !exists(programRecordPath(exe)) {
 		t.Error("the record or its program is gone")

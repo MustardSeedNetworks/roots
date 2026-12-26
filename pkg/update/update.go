@@ -362,9 +362,6 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", err
 	}
 	defer unlock()
-	if err = u.takeOldFolders(); err != nil {
-		return "", err
-	}
 	work, cut, updateCut := u.cutShortUpdate()
 	keeping, on, keepCut := u.keepCutShort()
 	u.stopped = updateCut || u.revertCutShort()
@@ -376,7 +373,7 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		}
 	}
 	if !unfinished && u.mixed() {
-		// Its folder was not taken, or is gone. An update would copy the mixture.
+		// Its folder is gone. An update would copy the mixture.
 		return "", u.mixedWithoutFolder()
 	}
 	if !updateCut {
@@ -615,9 +612,6 @@ func (u *Updater) undoFailed(
 	u.step()
 	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
-	}
-	if err := u.wentBackTo(a.From); err != nil {
-		return errors.Join(fmt.Errorf("%w: update to %s failed and %s was restored: %w", ErrRolledBack, a.To, a.From, cause), err)
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
 	where += u.sinceServed(where)

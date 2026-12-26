@@ -245,19 +245,19 @@ func TestLeftoverKeepsTheCommand(t *testing.T) {
 }
 
 // What a rollback leaves after it used its point up is a finished one: nothing about it
-// is damaged, and it may go.
+// is damaged.
 func TestRollbackWithoutItsPointIsFinished(t *testing.T) {
 	c, u := asked(t)
 	dir := rollbackWith(t, u, "", askedName, stateName+begunSuffix, holdName, usedName)
-	if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
-		t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
+	if err := u.damageIn(dir); err != nil {
+		t.Errorf("damage = %v, want nil", err)
 	}
 	if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 		t.Errorf("--scheduled = %v", err)
 	}
 	put(t, filepath.Join(dir, pointName), "{")
-	if err := u.damageIn(dir); err == nil || u.usedUp(dir) {
-		t.Errorf("with a point nobody can read: damage = %v, used up = %v; want an error and false", err, u.usedUp(dir))
+	if err := u.damageIn(dir); err == nil {
+		t.Error("a point nobody can read counts as finished")
 	}
 }
 
@@ -269,8 +269,8 @@ func TestUnreadableRecordIsNoLeftover(t *testing.T) {
 			c, u := asked(t)
 			dir := rollbackWith(t, u, "")
 			put(t, filepath.Join(dir, name), "{")
-			if err := u.damageIn(dir); err != nil || !u.usedUp(dir) {
-				t.Errorf("damage = %v, used up = %v; want nil and true", err, u.usedUp(dir))
+			if err := u.damageIn(dir); err != nil {
+				t.Errorf("damage = %v, want nil", err)
 			}
 			if err := c.Run(t.Context(), Args{Scheduled: true}); err != nil {
 				t.Errorf("--scheduled = %v", err)
@@ -394,10 +394,6 @@ func TestNoAnswerDeletesMoreThanTheUpdaterMade(t *testing.T) {
 			dir := staging(t, u)
 			put(t, filepath.Join(dir, attemptName), wholeAttempt)
 			return dir
-		}, ErrUnfinished, "To finish it"},
-		"one with the name an older release gave": {func(t *testing.T, u *Updater) string {
-			named(t, u, "4294967295", wholeAttempt)
-			return filepath.Join(u.place, u.stagingPrefix()+"4294967295")
 		}, ErrUnfinished, "To finish it"},
 		"a damaged one": {func(t *testing.T, u *Updater) string {
 			dir := staging(t, u)

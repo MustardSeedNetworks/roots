@@ -27,15 +27,8 @@ which only root can open. Put it back by hand, then let it settle the rest.
 That directory is in the nearest one above the data directory that only root can
 change: `/var/lib` for the Linux packages. On macOS it is `/usr/local` or the
 product's own directory in there, `/var/db` where other accounts can write to
-`/usr/local`, or `/Users` for data in your home. Releases built with roots
-v0.76.1 or earlier keep it beside the data directory instead. The steps below
-look in all of these places.
-
-The first run of a later version moves such an older directory. After that it is
-moved only when a rollback, or an update that was undone, went back to the
-version that made it. If the log says `event=update.old_folder_ignored` and the
-directory is one you know, move it to the place the log names and run the update
-again.
+`/usr/local`, or `/Users` for data in your home. The steps below look in all of
+these places.
 
 Do not remove that directory, and do not uninstall the product the ordinary way
 first: it holds the only whole copy of your data from before the update.
@@ -44,18 +37,10 @@ first: it holds the only whole copy of your data from before the update.
 directories in there; the other is the release that does not run. `<product>` is
 the product's command: `seed`, `stem`, `niac` or `trellisd`.
 
-**Look for `attempt.json` in that directory first.** The steps assume that the
-release you put back can finish a cut-off update, and that it refuses to start
-on data that is half replaced. Releases built with roots v0.76.0 or later do
-both, and leave that file. After the package is in, such a release may start on
-data the new one changed. If it runs on them, `update` leaves them as they are,
-and keeps the copy from before the update: see "The data from before the update"
-below.
-
-If there is no `attempt.json`, the release you had is older. Its `update` cannot
-finish this, and would look for a newer release instead. Leave out `update` and
-the `&&` before it, and stop the service as soon as the package is in. Your data
-from before the update is in `state` in that directory.
+The release you put back may start on data the new one changed. If it runs on
+them, `update` leaves them as they are, and keeps the copy from before the
+update: see "The data from before the update" below. If it does not, `update`
+puts back the data from before.
 
 Each block stops at the first step that fails, and installs nothing unless it
 finds exactly one package. If it stops, do not go on with the rest: look at the

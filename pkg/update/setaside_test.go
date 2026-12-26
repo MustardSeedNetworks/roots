@@ -284,8 +284,8 @@ func TestReplacedDataIsSetAsideOnce(t *testing.T) {
 	}
 }
 
-// A folder of an update by a release before 0.76.0 has no mark. Nothing settles it
-// and nothing removes it: it may hold a copy somebody wants.
+// Nothing settles an update's folder without a mark, and nothing removes it: it may
+// hold a copy somebody wants.
 func TestAFolderWithoutAMarkChangesNothing(t *testing.T) {
 	f := undoneUnseen(t)
 	work := f.attemptDir(t)
