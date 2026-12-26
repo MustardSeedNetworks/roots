@@ -534,6 +534,17 @@ func (u *Updater) startAgain(ctx context.Context) error {
 	return u.Method.Start(ctx)
 }
 
+// startNowOrLater is startAgain for a rollback, which has no folder of its own that
+// makes the next run start the service.
+func (u *Updater) startNowOrLater(ctx context.Context) error {
+	err := u.startAgain(ctx)
+	if err == nil {
+		return nil
+	}
+	_, markErr := u.stagingDir(attempt{Restart: true})
+	return errors.Join(fmt.Errorf("start the service: %w", err), markErr)
+}
+
 // stopAgain ends an undoing: a service that was down before stays down. The release
 // that is back had to start to show that it runs.
 func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {

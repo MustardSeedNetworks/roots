@@ -162,6 +162,14 @@ rollback point and is offered. A run that finds the record only finishes that. I
 stops no service and changes no data, and the product can be removed without it. If
 the way back cannot be kept, the log and the update's outcome say so.
 
+**launchd gets its daemon back (2026-12-25).** A daemon that `launchctl bootout`
+unloads is on record as `SIGTERMed` until it has ended, takes no order to start, and
+is then forgotten. `kickstart` reports success all the same. So the updater waits
+for that to be over before it starts the daemon, for a minute at most. If it takes
+longer, or the updater is killed, the staging directory stays with its mark and the
+next run starts the daemon. A rollback that cannot start it leaves such a directory
+too.
+
 **What a rollback keeps, and one that is cut short (2026-12-22).** A product
 names top-level entries of its data directory in `Product.KeepOnRollback` that
 must not go back in time. The copy taken before an update leaves them out, and
