@@ -360,6 +360,13 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		// This install answers whatever else was waiting too.
 		req, requested, err = *u.request, true, nil
 	}
+	if err != nil && unfinished {
+		// What was cut off does not wait for that. The request is gone, or the next run
+		// that has nothing to finish reports it.
+		base.WarnContext(ctx, "the waiting request cannot be read; what was cut off is finished all the same",
+			"event", "update.request_unreadable", "error", err)
+		requested, err = false, nil
+	}
 	if err != nil {
 		return "", err
 	}

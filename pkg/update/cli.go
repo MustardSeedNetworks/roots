@@ -540,6 +540,9 @@ func (c CLI) keepAutomatic(blocked error) error {
 // it here with the way to fix it.
 func (c CLI) manual(ctx context.Context, args Args) error {
 	settings, err := c.settings()
+	if err != nil && c.unfinished() {
+		return errors.Join(c.settle(ctx), err) // that needs no settings, and the service may be stopped
+	}
 	if err != nil {
 		return err
 	}

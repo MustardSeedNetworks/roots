@@ -477,14 +477,14 @@ func (u *Updater) prepareRevert(
 	if err = checkKeptState(dir); err != nil {
 		return "", "", err
 	}
-	// The operator's update choice survives the rollback, so it must be one
-	// the restored release can read.
-	if _, err = LoadSettings(u.DataDir); err != nil {
-		return "", "", err
-	}
 	// One that was cut short has the service stopped already and its copies made,
 	// and only finishing it starts the service again.
 	if !u.revertCutShort() {
+		// The operator's update choice survives the rollback, so it must be one
+		// the restored release can read.
+		if _, err = LoadSettings(u.DataDir); err != nil {
+			return "", "", err
+		}
 		copies := uint64(rollbackCopies)
 		if u.BeforeForward != nil {
 			copies++
