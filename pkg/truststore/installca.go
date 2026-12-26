@@ -476,6 +476,8 @@ func uninstallCA(ctx context.Context, w io.Writer, opts CAOptions, b backend) er
 
 // uninstallRecorded ends the trust in the certificates install-ca recorded and in
 // the one the service serves, which a record that is lost or refused does not name.
+// A served one that may not be read is an error only once the recorded ones are
+// gone: a package that is being removed gets no second try.
 func uninstallRecorded(ctx context.Context, w io.Writer, opts CAOptions, b backend) error {
 	if err := checkName(opts.Product); err != nil {
 		return err
@@ -490,11 +492,12 @@ func uninstallRecorded(ctx context.Context, w io.Writer, opts CAOptions, b backe
 	}
 	old := recorded
 	var missing *httpserver.NotFoundError
+	var unread error
 	switch _, served, err := loadGenerated(opts); {
 	case err == nil && holds(store, served):
 		old = withCert(recorded, served)
 	case errors.Is(err, fs.ErrPermission):
-		return failure(opts, "reading the certificate failed", err)
+		unread = failure(opts, "reading the certificate failed", err)
 	case err != nil && !errors.As(err, &missing):
 		write(w, "Leaving the served certificate out: %s\n", withoutNext(err))
 	}
@@ -502,14 +505,14 @@ func uninstallRecorded(ctx context.Context, w io.Writer, opts CAOptions, b backe
 	if _, err = untrust(ctx, w, opts, b, store, old); err != nil {
 		return err
 	}
+	reportOthers(w, opts, store, slices.Concat(old, refused))
 	if err = opts.Record.Remove(); err != nil {
-		return failure(opts, "removing the trust record failed", err)
+		return errors.Join(unread, failure(opts, "removing the trust record failed", err))
 	}
-	if !held {
+	if !held && unread == nil {
 		write(w, "Nothing to remove: this host does not trust its own %s certificate\n", opts.Product)
 	}
-	reportOthers(w, opts, store, slices.Concat(old, refused))
-	return nil
+	return unread
 }
 
 // checkRecordAccess stops a run without the privilege to read the record
