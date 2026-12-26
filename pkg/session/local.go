@@ -46,7 +46,7 @@ func (m *Manager) IssueLocal(username string) (Local, error) {
 		return Local{}, err
 	}
 	now := m.now()
-	s := &session{id: id, kind: KindLocal, username: username, epoch: epoch, created: now, expires: now.Add(LocalTTL)}
+	s := &session{id: id, kind: KindLocal, username: username, epoch: epoch, created: now, expires: now.Add(LocalTTL), ended: make(chan struct{})}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

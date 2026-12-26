@@ -210,6 +210,8 @@ type session struct {
 	current   string
 	previous  string
 	rotatedAt time.Time
+	// ended is closed when the session ends.
+	ended chan struct{}
 }
 
 // Manager issues, verifies and revokes sessions. Create it with [New]; it is
@@ -244,7 +246,11 @@ func New(cfg Config) (*Manager, error) {
 
 // epoch reads account's epoch. Its error is an [ErrUnavailable].
 func (m *Manager) epoch(account string) (uint64, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), EpochTimeout)
+	return m.epochWithin(context.Background(), account)
+}
+
+func (m *Manager) epochWithin(ctx context.Context, account string) (uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, EpochTimeout)
 	defer cancel()
 	epoch, err := m.cfg.Epoch(ctx, account)
 	if err != nil {
@@ -280,7 +286,7 @@ func (m *Manager) startLocked(username string, epoch uint64, now time.Time) (Tok
 	if err != nil {
 		return Tokens{}, err
 	}
-	s := &session{id: id, kind: KindBrowser, username: username, epoch: epoch, created: now, expires: now.Add(m.cfg.Lifetime)}
+	s := &session{id: id, kind: KindBrowser, username: username, epoch: epoch, created: now, expires: now.Add(m.cfg.Lifetime), ended: make(chan struct{})}
 	m.sweepLocked(now)
 	m.makeRoomLocked(KindBrowser, username, maxAccountSessions, maxSessions)
 	m.sessions[id] = s
@@ -497,6 +503,51 @@ func (m *Manager) endLocked(s *session) {
 	if s.csrfKey != "" {
 		m.cfg.CSRF.Revoke(s.csrfKey)
 	}
+	close(s.ended)
+}
+
+// Ended returns a channel that closes when the session with the given id ends:
+// by logout, revocation, a reused refresh token, or to make room for another.
+// It is closed already when no such session is live, so nothing is missed
+// between authenticating a request and asking. Once it is closed the session
+// authenticates nothing. Closing waits for nobody, so ending a session never
+// depends on who listens.
+//
+// A session that merely ran out, or whose account's epoch moved without
+// [Manager.RevokeAccount], ends when it is next noticed. Something that
+// outlives its request, such as an event stream, asks [Manager.Live] now and
+// then as well.
+func (m *Manager) Ended(sessionID string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.sessions[sessionID]; s != nil {
+		return s.ended
+	}
+	ended := make(chan struct{})
+	close(ended)
+	return ended
+}
+
+// Live reports whether the session with the given id would still authenticate,
+// whatever became of the access token it was asked with: it has not ended or
+// run out, and its account's epoch has not moved. When the account cannot be
+// read the answer is [ErrUnavailable], and the session may be either: look at
+// the error first, the bool beside it is always false.
+func (m *Manager) Live(ctx context.Context, sessionID string) (bool, error) {
+	m.mu.Lock()
+	s := m.sessions[sessionID]
+	m.mu.Unlock()
+	if s == nil {
+		return false, nil
+	}
+	// A session's account never changes, so it is read without the lock.
+	epoch, epochErr := m.epochWithin(ctx, s.username)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessions[sessionID] != s || !m.now().Before(s.expires) {
+		return false, nil
+	}
+	return epoch != 0 && epoch == s.epoch, epochErr
 }
 
 func (m *Manager) sweepLocked(now time.Time) {
