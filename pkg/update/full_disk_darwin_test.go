@@ -50,6 +50,10 @@ func smallDisk(t *testing.T) string {
 			if err == nil {
 				return
 			}
+			// It can also have detached the disk and failed all the same.
+			if images, infoErr := hdiutil("info"); infoErr == nil && !strings.Contains(images, image) {
+				return
+			}
 			if time.Now().After(deadline) {
 				t.Error(err)
 				return
