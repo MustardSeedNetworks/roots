@@ -19,6 +19,8 @@
 // A key without any structure, such as raw key bytes, has no number: its form is the
 // format, and another form gets another file name.
 //
+// [Private] is a file in a directory that has to be checked each time.
+//
 // [Format.WriteFile] and [SetAside] look at the directory first and change it after
 // that, so the caller has to be the only one who writes the file: it holds the
 // product's instance lock, or a lock of the file's own.
@@ -248,11 +250,15 @@ const maxCopy = 1 << 20
 // It is no hard link: a product also refuses data in which a file has two names, as it
 // would after a power cut before the first name is replaced.
 func KeepBeside(root *os.Root, name string, write func(aside string, data []byte) error) (string, error) {
+	return keepBeside(root, name, maxCopy, write)
+}
+
+func keepBeside(root *os.Root, name string, limit int64, write func(string, []byte) error) (string, error) {
 	aside, err := freeName(root, name)
 	if err != nil {
 		return "", err
 	}
-	data, err := regularfile.Read(root, name, maxCopy)
+	data, err := regularfile.Read(root, name, limit)
 	if err != nil {
 		return "", err
 	}

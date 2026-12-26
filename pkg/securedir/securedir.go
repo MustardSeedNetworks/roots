@@ -293,6 +293,20 @@ func Verify(path string, opts Options) error {
 	return nil
 }
 
+// VerifyDir checks the directory path and every ancestor above it as [Verify] does, and
+// nothing that is in it. [WriteFile] and [OpenFile] do the same first. It is for a caller
+// that then goes through the directory with an [os.Root].
+func VerifyDir(path string, opts Options) error {
+	trust, err := newTrustSet(opts)
+	if err != nil {
+		return err
+	}
+	if err = requireAbs(path); err != nil {
+		return err
+	}
+	return verifyDir(filepath.Clean(path), trust)
+}
+
 // WriteFile atomically writes data to path, which must be a plain file name
 // inside an existing directory: a temporary file is created next to it with
 // owner-only access already in place, filled, flushed and renamed over the

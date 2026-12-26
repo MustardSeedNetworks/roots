@@ -613,6 +613,15 @@ func pinDir(dir string, trust trustSet) (*chain, error) {
 	return c, nil
 }
 
+func verifyDir(dir string, trust trustSet) error {
+	c, err := pinDir(dir, trust)
+	if err != nil {
+		return err
+	}
+	c.close()
+	return nil
+}
+
 // fileRenameInformation is FILE_RENAME_INFORMATION from the WDK, which
 // x/sys/windows does not define. RootDirectory makes FileName relative to a
 // directory handle instead of a full path.
