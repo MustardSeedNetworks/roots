@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -456,6 +457,34 @@ func TestInstallCA_RefusesUntrustedInstalledDirectory(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q:\n%s", want, err)
 		}
+	}
+}
+
+// Windows has neither root nor a file mode for group and others.
+func TestPrivateToUsesThePlatformsWords(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ goos, account, owner, others string }{
+		{"linux", "", "root", "group or others"},
+		{"linux", "stem", "root or the stem service account", "group or others"},
+		{"darwin", "", "root", "group or others"},
+		{"windows", "", "Administrators or SYSTEM", "Users or any other account"},
+		{"windows", "stem", "Administrators or SYSTEM", "Users or any other account"},
+	} {
+		if owner, others := privateTo(tt.goos, tt.account); owner != tt.owner || others != tt.others {
+			t.Errorf("privateTo(%q, %q) = %q, %q, want %q, %q", tt.goos, tt.account, owner, others, tt.owner, tt.others)
+		}
+	}
+}
+
+// The refusal reads as one sentence in the words of the system it runs on.
+func TestLocateErrorAdvisesInThePlatformsWords(t *testing.T) {
+	t.Parallel()
+	o := opts("")
+	refused := &httpserver.UntrustedError{Path: filepath.Join("certs", "server.crt"), Err: fs.ErrPermission}
+	owner, others := privateTo(runtime.GOOS, o.Locator.ServiceAccount)
+	want := "make certs and its parents owned by " + owner + " and not writable by " + others + ", or inspect"
+	if got := locateError(o, refused).Error(); !strings.Contains(got, want) {
+		t.Errorf("locateError = %q, want %q in it", got, want)
 	}
 }
 

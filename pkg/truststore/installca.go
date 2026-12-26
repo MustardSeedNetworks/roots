@@ -661,6 +661,19 @@ func unusableCert(path string, err error) error {
 	}
 }
 
+// privateTo names, in goos's own words, who may own the certificate's directory
+// and who must not be able to write to it.
+func privateTo(goos, serviceAccount string) (string, string) {
+	switch {
+	case goos == "windows":
+		return "Administrators or SYSTEM", "Users or any other account"
+	case serviceAccount != "":
+		return "root or the " + serviceAccount + " service account", "group or others"
+	default:
+		return "root", "group or others"
+	}
+}
+
 func locateError(opts CAOptions, err error) error {
 	// A Source that already says what, why and next is reported as it is.
 	var complete *Error
@@ -669,16 +682,13 @@ func locateError(opts CAOptions, err error) error {
 	}
 	var untrusted *httpserver.UntrustedError
 	if errors.As(err, &untrusted) {
-		owner := "root"
-		if account := opts.Locator.ServiceAccount; account != "" {
-			owner = "root or the " + account + " service account"
-		}
+		owner, others := privateTo(runtime.GOOS, opts.Locator.ServiceAccount)
 		return &Error{
 			What: fmt.Sprintf("refusing to trust %s", untrusted.Path),
 			Why: "install-ca makes this file a trusted root CA, and its directory is not private to " + owner + ": " +
 				untrusted.Err.Error(),
-			Next: fmt.Sprintf("make %s and its parents owned by %s and not writable by group or others, "+
-				"or inspect the file yourself and pass it with --cert", filepath.Dir(untrusted.Path), owner),
+			Next: fmt.Sprintf("make %s and its parents owned by %s and not writable by %s, "+
+				"or inspect the file yourself and pass it with --cert", filepath.Dir(untrusted.Path), owner, others),
 			Err: err,
 		}
 	}
