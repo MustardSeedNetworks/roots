@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/MustardSeedNetworks/roots/internal/rootstore"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -91,21 +92,7 @@ func (msiPackage) Local(code string) (bool, error) {
 	return product&math.MaxUint32 == msiStateDefault && feature&math.MaxUint32 == msiStateLocal, nil
 }
 
-// Working looks for the mutex that Windows Installer has while it changes the computer.
-func (msiPackage) Working() (bool, error) {
-	name, err := windows.UTF16PtrFromString(`Global\_MSIExecute`)
-	if err != nil {
-		return false, err
-	}
-	mutex, err := windows.OpenMutex(windows.SYNCHRONIZE, false, name)
-	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("ask whether Windows Installer is working: %w", err)
-	}
-	return true, windows.CloseHandle(mutex)
-}
+func (msiPackage) Working() (bool, error) { return servicestop.InstallerRuns() }
 
 // Installed lists the product's packages.
 func (p msiPackage) Installed() ([]string, error) {
