@@ -120,15 +120,7 @@ func runInParts(ctx context.Context, flags []string, pkg string, parts int) erro
 	var running sync.WaitGroup
 	for i, part := range dealt {
 		running.Go(func() {
-			// Without a prefix: the updater cuts a message that names long folders.
-			temp, err := os.MkdirTemp("", "")
-			if err != nil {
-				results[i].err = err
-				return
-			}
-			defer os.RemoveAll(temp)
 			cmd := goTest(ctx, flags, "-v", "-timeout=20m", "-run="+only(part), pkg)
-			cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TEMP="+temp, "TMP="+temp)
 			results[i].started, results[i].err = runPart(cmd, i+1)
 		})
 	}
