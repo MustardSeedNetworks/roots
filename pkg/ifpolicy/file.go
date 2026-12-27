@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
 // maxFileBytes bounds what a load reads. A real policy is a few lines.
@@ -340,7 +342,7 @@ func writeAtomic(path string, data []byte) error {
 		_ = root.Remove(temp)
 		return fmt.Errorf("write %s: %w", temp, err)
 	}
-	if err = root.Rename(temp, name); err != nil {
+	if err = atomicfile.Rename(root, temp, name); err != nil {
 		_ = root.Remove(temp)
 		return fmt.Errorf("replace %s: %w", path, err)
 	}

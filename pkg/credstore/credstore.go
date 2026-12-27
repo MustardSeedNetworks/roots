@@ -278,7 +278,8 @@ func (s *Store) update(fn func(*Account) error, bumpEpoch bool) error {
 // RotateKey replaces the data-encryption key and reseals the account under
 // it. The key file briefly holds both keys so that a crash at any step leaves
 // a store that opens; see ADR 0005. It is ErrUnclaimed when there is nothing
-// to protect yet.
+// to protect yet. It replaces a file three times, and on Windows each can wait two
+// seconds for a reader.
 func (s *Store) RotateKey() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

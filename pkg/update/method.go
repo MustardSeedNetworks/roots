@@ -696,7 +696,7 @@ func extractMember(root *os.Root, member *zip.File) error {
 		err = flush.File(file)
 	}
 	if err = errors.Join(err, file.Close()); err == nil {
-		err = root.Rename(next, name)
+		err = patiently(func() error { return root.Rename(next, name) })
 	}
 	if err != nil {
 		return errors.Join(err, root.Remove(next))

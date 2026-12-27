@@ -77,7 +77,8 @@ func TestAPollTriesAgainForATokenItCouldNotWrite(t *testing.T) {
 		wait   time.Duration
 		issued bool
 	}{
-		"soon":           {DefaultTTL - time.Second, true},
+		// On Windows each failed save has waited two seconds for a reader before.
+		"soon":           {DefaultTTL - time.Minute, true},
 		"after its time": {DefaultTTL, false},
 	} {
 		t.Run(name, func(t *testing.T) {

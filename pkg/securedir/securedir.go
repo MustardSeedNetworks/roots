@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/heldfile"
 )
 
 var (
@@ -402,7 +403,7 @@ func ReplaceFile(path string, serviceDirs []string, write func(io.Writer) error)
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(tmp, path)
+		err = heldfile.Wait(heldfile.Moment, func() error { return os.Rename(tmp, path) })
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

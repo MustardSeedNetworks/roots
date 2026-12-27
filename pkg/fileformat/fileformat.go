@@ -235,7 +235,7 @@ func SetAside(root *os.Root, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return aside, root.Rename(name, aside)
+	return aside, atomicfile.Rename(root, name, aside)
 }
 
 // maxCopy is far above any file with a format.
