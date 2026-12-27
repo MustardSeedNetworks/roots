@@ -3,6 +3,7 @@
 package runas_test
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"io/fs"
@@ -143,6 +144,7 @@ func TestReadFileOnWindowsFollowsAnAdministratorsLink(t *testing.T) {
 	const administrators, users = "*S-1-5-32-544", "*S-1-5-32-545"
 	for name, tc := range map[string]struct {
 		link, file string // below the test's folder
+		target     string // moved if empty
 		owner      string
 		grant      string // what everybody may do with the link
 		want       bool
@@ -153,17 +155,16 @@ func TestReadFileOnWindowsFollowsAnAdministratorsLink(t *testing.T) {
 		"another account's, in the middle":   {link: "link", file: `link\sub\settings.json`, owner: users},
 		"a link that everybody may change":   {link: "link", file: `link\settings.json`, owner: administrators, grant: users + ":F"},
 		"in a folder that everybody changes": {link: `open\link`, file: `open\link\settings.json`, owner: administrators},
+		"to a folder that everybody changes": {link: "link", file: `link\settings.json`, target: `open\moved`, owner: administrators},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := administratorsFolder(t)
 			put(t, filepath.Join(dir, "moved", "settings.json"), "settings")
 			put(t, filepath.Join(dir, "moved", "sub", "settings.json"), "settings")
-			if err := os.Mkdir(filepath.Join(dir, "open"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			put(t, filepath.Join(dir, "open", "moved", "settings.json"), "settings")
 			icacls(t, filepath.Join(dir, "open"), "/grant", users+":F")
 			link := filepath.Join(dir, tc.link)
-			junction(t, link, filepath.Join(dir, "moved"))
+			junction(t, link, filepath.Join(dir, cmp.Or(tc.target, "moved")))
 			icacls(t, link, "/setowner", tc.owner, "/L")
 			if tc.grant != "" {
 				icacls(t, link, "/grant", tc.grant, "/L")

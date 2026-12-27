@@ -115,7 +115,7 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 // ReadTail reads what the file at path has after its first from bytes, or the last
 // limit bytes of that, for a log. If the file is shorter than from it was started
 // anew, and all of it counts. end is how long the file is. What [ReadFile] says of
-// the path goes here too.
+// the path goes here too, also which links it follows on Windows.
 func ReadTail(path string, from, limit int64) (data []byte, end int64, err error) {
 	if from < 0 || limit < 0 {
 		return nil, 0, fmt.Errorf("runas: read %s: %d bytes after %d", path, limit, from)
