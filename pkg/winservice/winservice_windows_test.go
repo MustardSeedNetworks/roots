@@ -357,7 +357,7 @@ func TestServiceHelper(t *testing.T) {
 			return nil, errors.New("may pass")
 		}
 		if dir := os.Getenv(helperRefuseEnv); dir != "" {
-			return nil, securedir.Verify(dir, securedir.Options{})
+			return nil, refusalOf(dir)
 		}
 		if err := countStart(os.Getenv(helperStartsEnv)); err != nil {
 			return nil, err
@@ -405,6 +405,39 @@ func countStart(dir string) error {
 	}
 	_, err = file.WriteString("started\n")
 	return errors.Join(err, file.Close())
+}
+
+// refusalOf is what a service has against dir: against the link where it is one.
+func refusalOf(dir string) error {
+	if _, err := securedir.Canonical(dir, securedir.Options{}); errors.Is(err, securedir.ErrReparsePoint) {
+		return err
+	}
+	return securedir.Verify(dir, securedir.Options{})
+}
+
+// accountsLink is a link to folder, straight below %ProgramData%, that the account of
+// this test can change.
+func accountsLink(t *testing.T, folder string) string {
+	t.Helper()
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(programData, "roots-test-20261225101112")
+	t.Cleanup(func() { _ = os.Remove(link) })
+	for _, args := range [][]string{
+		{"cmd", "/c", "mklink", "/J", link, folder},
+		{"icacls", link, "/grant", "*" + user.User.Sid.String() + ":F", "/L"},
+	} {
+		if out, runErr := exec.CommandContext(t.Context(), args[0], args[1:]...).CombinedOutput(); runErr != nil {
+			t.Fatalf("%v: %v: %s", args, runErr, out)
+		}
+	}
+	return link
 }
 
 // nobodyElseWrites tries what would let an ordinary user change what is kept for
@@ -517,35 +550,39 @@ func TestServiceLifecycle(t *testing.T) {
 	if out, grantErr := exec.CommandContext(t.Context(), "icacls", open, "/grant", "*S-1-1-0:F").CombinedOutput(); grantErr != nil {
 		t.Fatalf("let everybody write to %s: %v: %s", open, grantErr, out)
 	}
-	refusal := securedir.Verify(open, securedir.Options{})
-	advice := securedir.RepairAdvice(refusal)
-	if advice == "" {
-		t.Fatalf("Verify() of a folder everybody may write to = %v, want a refusal with advice", refusal)
-	}
-	if redact.String(advice) == advice {
-		t.Fatalf("the redactor leaves %q alone, so this does not test the command", advice)
-	}
-	refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"="+open)
 	// No recovery, so the SCM does not restart the refusal while this test
 	// goes on; it also covers clearing recovery on an update.
 	refusing.Recovery = Recovery{}
-	if _, err = refusing.Install(); err != nil {
-		t.Fatalf("Install() with a refusing environment = %v", err)
+	// The advice for a link has several lines, commands to copy among them.
+	for _, dir := range []string{open, accountsLink(t, open)} {
+		refusal := refusalOf(dir)
+		advice := securedir.RepairAdvice(refusal)
+		if advice == "" || strings.Contains(advice, "\n") != (dir != open) {
+			t.Fatalf("the refusal of %s is %v with the advice %q, want advice, and lines of it for the link", dir, refusal, advice)
+		}
+		if redact.String(advice) == advice {
+			t.Fatalf("the redactor leaves %q alone, so this does not test the command", advice)
+		}
+		refusing.Environment = append(slices.Clone(s.Environment), helperRefuseEnv+"="+dir)
+		if _, err = refusing.Install(); err != nil {
+			t.Fatalf("Install() with a refusing environment = %v", err)
+		}
+		began := time.Now()
+		if err = refusing.Start(); err == nil || !strings.Contains(err.Error(), "stopped while starting at ") ||
+			!strings.Contains(err.Error(), advice) {
+			t.Fatalf("Start() of a refusing service = %v, want a stopped-while-starting error with the advice", err)
+		}
+		if elapsed := time.Since(began); elapsed > StateTimeout/2 {
+			t.Errorf("a refused start took %s to report", elapsed)
+		}
+		entry, logErr := exec.CommandContext(t.Context(), "wevtutil", "qe", "Application",
+			"/q:*[System[Provider[@Name='"+name+"']]]", "/c:1", "/rd:true", "/f:text").CombinedOutput()
+		shown := strings.ReplaceAll(string(entry), "\r\n", "\n")
+		if logErr != nil || !strings.Contains(shown, name+" refused to start: ") || !strings.Contains(shown, advice) {
+			t.Errorf("the event log has %q (%v), want the refusal and %q", entry, logErr, advice)
+		}
+		mustReason("refused to start: ", advice, ", exit code 1: ")
 	}
-	began := time.Now()
-	if err = refusing.Start(); err == nil || !strings.Contains(err.Error(), "stopped while starting at ") ||
-		!strings.Contains(err.Error(), advice) {
-		t.Fatalf("Start() of a refusing service = %v, want a stopped-while-starting error with the advice", err)
-	}
-	if elapsed := time.Since(began); elapsed > StateTimeout/2 {
-		t.Errorf("a refused start took %s to report", elapsed)
-	}
-	entry, err := exec.CommandContext(t.Context(), "wevtutil", "qe", "Application",
-		"/q:*[System[Provider[@Name='"+name+"']]]", "/c:1", "/rd:true", "/f:text").CombinedOutput()
-	if err != nil || !strings.Contains(string(entry), name+" refused to start: ") || !strings.Contains(string(entry), advice) {
-		t.Errorf("the event log has %q (%v), want the refusal and %q", entry, err, advice)
-	}
-	mustReason("refused to start: ", advice, ", exit code 1: ")
 	t.Run("an ordinary user cannot change the reason", func(t *testing.T) { nobodyElseWrites(t, name) })
 
 	ending := refusing

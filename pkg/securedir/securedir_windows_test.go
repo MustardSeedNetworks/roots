@@ -846,3 +846,56 @@ func TestOpenFileRefusesAFileOthersCanWriteOrOwn(t *testing.T) {
 		expectErr(t, err, ErrUntrustedOwner)
 	})
 }
+
+// The command of the message takes a link and leaves what is behind it, whatever the
+// name holds, and it does not take a folder with something in it.
+func TestRemoveLinkCommandTakesOnlyTheLink(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "real & kept")
+	kept := filepath.Join(folder, "below", "file")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(path string) ([]byte, error) {
+		return exec.CommandContext(t.Context(), "powershell", "-NoProfile", "-NonInteractive", "-Command",
+			removeLinkCommand(powershellQuote(path))).CombinedOutput()
+	}
+	for kind, link := range map[string]func(t *testing.T, link string){
+		"a junction": func(t *testing.T, link string) { t.Helper(); makeJunction(t, link, folder) },
+		"a symbolic link": func(t *testing.T, link string) {
+			t.Helper()
+			if err := os.Symlink(folder, link); err != nil {
+				t.Skipf("this account makes no symbolic links: %v", err)
+			}
+		},
+	} {
+		for title, name := range map[string]string{"plain": "plain", "ampersand": "a&b", "spaces": "a & echo b", "apostrophe": "it's"} {
+			t.Run(kind+" "+title, func(t *testing.T) {
+				// Renamed, because the cmd that makes a junction takes an & for its own.
+				first := filepath.Join(t.TempDir(), "link")
+				link(t, first)
+				path := filepath.Join(filepath.Dir(first), name)
+				if err := os.Rename(first, path); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := remove(path); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the link is still there: %v", err)
+				}
+				if got, err := os.ReadFile(kept); err != nil || string(got) != "kept" {
+					t.Errorf("behind the link there is %q, %v", got, err)
+				}
+			})
+		}
+	}
+	if out, err := remove(folder); err == nil {
+		t.Errorf("a folder with files was removed: %s", out)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Error(err)
+	}
+}
