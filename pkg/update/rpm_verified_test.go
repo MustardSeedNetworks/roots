@@ -48,8 +48,7 @@ func strictRPM(t *testing.T, f *fixture) *[]string {
 		if err != nil {
 			return nil, err
 		}
-		writeFile(t, filepath.Join(f.dataDir, "installed"), string(tag))
-		return nil, nil
+		return nil, writeIn(f.dataDir, "installed", tag)
 	}
 	method, err := update.Detect(t.Context(), run, widget, "linux", "/usr/bin/widget", "0.28.0")
 	if err != nil {
@@ -58,6 +57,15 @@ func strictRPM(t *testing.T, f *fixture) *[]string {
 	f.updater.Method = method
 	update.SetPackageLocks(f.updater, func() []string { return nil })
 	return &installs
+}
+
+// writeIn writes a file below dir.
+func writeIn(dir, name string, content []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(root.WriteFile(name, content, 0o600), root.Close())
 }
 
 // onlyOurs checks the folder of a package and the one above it, the updater's own. The package
@@ -129,7 +137,9 @@ func TestRpmGetsNothingUnverified(t *testing.T) {
 			}
 		})
 	}
-	for _, folder := range []string{"previous", "next"} {
+	for folder, name := range map[string]string{
+		"previous": "widget-0.28.0-1.x86_64.rpm", "next": "widget-0.29.0-1.x86_64.rpm",
+	} {
 		t.Run("a rollback, "+folder, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
 			installs := strictRPM(t, f)
@@ -137,13 +147,15 @@ func TestRpmGetsNothingUnverified(t *testing.T) {
 				t.Fatal(err)
 			}
 			*installs, f.updater.Running = nil, "0.29.0"
-			kept, err := filepath.Glob(filepath.Join(rollbackDir(f), folder, "*.rpm"))
-			if err != nil || len(kept) != 1 {
-				t.Fatalf("kept: %q, %v", kept, err)
+			kept := filepath.Join(folder, name)
+			if _, err := os.Stat(filepath.Join(rollbackDir(f), kept)); err != nil {
+				t.Fatal(err)
 			}
-			writeFile(t, kept[0], "something else")
+			if err := writeIn(rollbackDir(f), kept, []byte("something else")); err != nil {
+				t.Fatal(err)
+			}
 			requestRollback(t, f.dataDir)
-			if _, err = f.updater.Run(t.Context()); err == nil || len(*installs) != 0 {
+			if _, err := f.updater.Run(t.Context()); err == nil || len(*installs) != 0 {
 				t.Errorf("Run = %v, and rpm ran %q", err, *installs)
 			}
 		})
@@ -153,16 +165,66 @@ func TestRpmGetsNothingUnverified(t *testing.T) {
 		if !cutAt(t, f.updater, f.onceBegun) {
 			t.Fatal("not cut off")
 		}
-		kept, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "0.*", "*"))
-		if err != nil || len(kept) != 2 {
-			t.Fatalf("kept: %q, %v", kept, err)
+		work, err := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*"))
+		if err != nil || len(work) != 1 {
+			t.Fatalf("unfinished: %q, %v", work, err)
 		}
 		installs := strictRPM(t, f)
-		for _, path := range kept { // under rpm's names
-			writeFile(t, filepath.Join(filepath.Dir(path), "widget-"+filepath.Base(filepath.Dir(path))+"-1.x86_64.rpm"), "something else")
+		for _, version := range []string{"0.28.0", "0.29.0"} { // under rpm's names
+			kept := filepath.Join(version, "widget-"+version+"-1.x86_64.rpm")
+			if err = writeIn(work[0], kept, []byte("something else")); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err = f.updater.Run(t.Context()); err == nil || len(*installs) != 0 {
 			t.Errorf("Run = %v, and rpm ran %q", err, *installs)
 		}
 	})
 }
+
+// An updater from before could install nothing on such a system and left its update open. An
+// administrator has then installed the new release by hand. The next run ends the old
+// update under it, and updates go on.
+func TestAnUpdateThatRpmRefusedEndsUnderTheReleaseInstalledByHand(t *testing.T) {
+	for _, byHand := range []string{"0.29.0", "0.30.0"} {
+		t.Run(byHand, func(t *testing.T) {
+			f := newFixture(t, "0.28.0", "v0.29.0")
+			installs := strictRPM(t, f)
+			strict := f.updater.Method
+			f.updater.Method = fromBefore{strict}
+			if _, err := f.updater.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "does not verify") {
+				t.Fatalf("Run = %v, want both packages refused", err)
+			}
+			if !update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) {
+				t.Fatal("nothing is unfinished")
+			}
+			writeFile(t, filepath.Join(f.dataDir, "installed"), "v"+byHand)
+			writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved since")
+			*installs, f.updater.Method, f.updater.Running = nil, strict, byHand
+			if _, err := f.updater.Run(t.Context()); err != nil && !errors.Is(err, update.ErrSuperseded) {
+				t.Errorf("the next run = %v", err)
+			}
+			for _, command := range *installs {
+				if !strings.HasSuffix(command, "widget-"+byHand+"-1.x86_64.rpm") {
+					t.Errorf("rpm ran %q", command)
+				}
+			}
+			if update.Unfinished(f.updater.Product, f.dataDir, f.updater.DataDirTrust) || f.read(t, "widget.db") != "saved since" {
+				t.Errorf("it is still unfinished, or the data are the old ones: %q", f.read(t, "widget.db"))
+			}
+			f.updater.Source = fakeSource{latest: "v0.31.0"}
+			if got, err := f.updater.Run(t.Context()); err != nil || got != "0.31.0" {
+				t.Errorf("the update after that: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// fromBefore is the method of an updater that does not tell rpm that the checksums are enough.
+type fromBefore struct{ update.Method }
+
+func (fromBefore) Apply(context.Context, string) error {
+	return errors.New("does not verify: no signature")
+}
+
+func (m fromBefore) Reapply(ctx context.Context, path string) error { return m.Apply(ctx, path) }
