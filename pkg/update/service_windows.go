@@ -21,6 +21,9 @@ import (
 
 const (
 	serviceStateTimeout = 30 * time.Second
+	// installerPatience is what a run waits for an installer that has the service disabled.
+	// The next run can be a day away.
+	installerPatience   = 2 * time.Minute
 	servicePollInterval = 250 * time.Millisecond
 )
 
@@ -46,9 +49,11 @@ type scmService struct {
 	// disable keeps Windows from starting the service, release undoes that, and held is
 	// whether it was done.
 	disable func(serviceHandle) (bool, error)
-	release func(serviceHandle) error
+	release func(serviceHandle, time.Duration) error
 	held    func(serviceHandle) (bool, error)
 	tidy    func(serviceHandle) error
+	// refused is that this run has waited for an installer already.
+	refused bool
 	// say gets a line about what the stop waits for.
 	say func(string)
 	// known records that there was a service before anything was installed.
@@ -65,7 +70,9 @@ func newServiceController(name string) serviceController {
 		readEnvironment:  func() ([]string, error) { return readEnvironment(name) },
 		writeEnvironment: func(env []string) error { return writeEnvironment(name, env) },
 		disable:          func(h serviceHandle) (bool, error) { return servicestop.Disable(h.(*mgr.Service), false) },
-		release:          func(h serviceHandle) error { return servicestop.Release(h.(*mgr.Service)) },
+		release: func(h serviceHandle, patience time.Duration) error {
+			return servicestop.Release(h.(*mgr.Service), patience)
+		},
 		held: func(h serviceHandle) (bool, error) {
 			start, err := servicestop.Held(h.(*mgr.Service))
 			return start != nil, err
@@ -177,7 +184,18 @@ func (c *scmService) HeldOff() (bool, error) {
 }
 
 // Release lets the service start as before the upgrade.
-func (c *scmService) Release() error { return c.with(c.release) }
+func (c *scmService) Release() error { return c.with(c.letStart) }
+
+// letStart waits for an installer once in a run, however often the run ends in it.
+func (c *scmService) letStart(handle serviceHandle) error {
+	patience := installerPatience
+	if c.refused {
+		patience = 0
+	}
+	err := c.release(handle, patience)
+	c.refused = errors.Is(err, servicestop.ErrInstallerRuns)
+	return err
+}
 
 // Tidy forgets an upgrade's disabling if somebody has set the start type since.
 func (c *scmService) Tidy() error { return c.with(c.tidy) }
@@ -209,7 +227,7 @@ func (c *scmService) Start(ctx context.Context) error {
 	if err = c.restoreEnvironment(ctx, handle); err != nil {
 		return err
 	}
-	if err = c.release(handle); err != nil {
+	if err = c.letStart(handle); err != nil {
 		return err
 	}
 	if err = handle.Start(); errors.Is(err, windows.ERROR_SERVICE_DISABLED) {

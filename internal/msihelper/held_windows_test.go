@@ -48,8 +48,8 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		t.Helper()
 		onHost(t, name, func(h windowsHost) error { _, err := servicestop.Disable(h.svc, installer); return err })
 	}
-	release := func() (err error) {
-		onHost(t, name, func(h windowsHost) error { err = servicestop.Release(h.svc); return nil })
+	release := func(patience time.Duration) (err error) {
+		onHost(t, name, func(h windowsHost) error { err = servicestop.Release(h.svc, patience); return nil })
 		return err
 	}
 
@@ -69,13 +69,13 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 
 	// What the updater has disabled is its own, whatever else is installed meanwhile.
 	disable(false)
-	if err := release(); err != nil || isDisabled(t, name) {
+	if err := release(0); err != nil || isDisabled(t, name) {
 		t.Errorf("the updater's own: %v, disabled %t", err, isDisabled(t, name))
 	}
 	// An installer takes it over.
 	disable(false)
 	disable(true)
-	if err := release(); !errors.Is(err, servicestop.ErrInstallerRuns) || !isDisabled(t, name) {
+	if err := release(2 * time.Second); !errors.Is(err, servicestop.ErrInstallerRuns) || !isDisabled(t, name) {
 		t.Errorf("during the installer: %v, disabled %t", err, isDisabled(t, name))
 	}
 	select {
@@ -83,11 +83,11 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		t.Fatalf("the installer had ended already, so this test shows nothing: %v", err)
 	default:
 	}
+	if err := release(time.Minute); err != nil {
+		t.Errorf("with the patience for the installer to end: %v", err)
+	}
 	if err := <-ended; err != nil {
 		t.Fatalf("the slow installer: %v", err)
-	}
-	if err := release(); err != nil {
-		t.Errorf("after the installer: %v", err)
 	}
 	if after := stateOf(t, name); after.Start != before.Start || !after.Settings.equal(before.Settings) {
 		t.Errorf("before %+v\nafter %+v", before, after)
@@ -123,7 +123,7 @@ func TestLooksWhileTheServiceIsDisabledAndReleased(t *testing.T) {
 			if held, err := servicestop.Held(h.svc); held == nil || err != nil {
 				t.Errorf("disabled, and the record is %+v, %v", held, err)
 			}
-			if err := servicestop.Release(h.svc); err != nil {
+			if err := servicestop.Release(h.svc, 0); err != nil {
 				return err
 			}
 		}

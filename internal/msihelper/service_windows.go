@@ -316,15 +316,7 @@ func (h windowsHost) setStart(s startType) error {
 	if h.svc == nil {
 		return windows.ERROR_SERVICE_DOES_NOT_EXIST
 	}
-	err := windows.ChangeServiceConfig(h.svc.Handle, windows.SERVICE_NO_CHANGE, uint32(s), windows.SERVICE_NO_CHANGE,
-		nil, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		return err
-	}
-	if err = keptsettings.FlushService(h.name); err != nil {
-		return err
-	}
-	return keptsettings.DropHeldOff(h.name)
+	return servicestop.SetStart(h.svc, uint32(s))
 }
 
 // start returns when the service runs: one that Windows has started can still refuse.
@@ -379,6 +371,9 @@ func (h windowsHost) tidyHeldOff() error {
 	return servicestop.Tidy(h.svc)
 }
 
+// dropHeldOff needs no lock: the service is gone, so nobody can disable it. Should an
+// updater have been about to, its record counts for no other service, unless that one is
+// disabled before the next run looks.
 func (h windowsHost) dropHeldOff() error { return keptsettings.DropHeldOff(h.name) }
 
 func (h windowsHost) stopWith(ask func() error) error {
