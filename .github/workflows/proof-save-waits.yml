@@ -1,0 +1,35 @@
+name: Proof - saving a file on Windows waits for a reader
+on:
+  push:
+    branches: [proof/save-waits]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@6f5bdc6946a16439c7b0636255857c6c3efc0880 # v1.42.0
+      - name: Put the temp folder on the fast disk
+        run: |
+          $admins, $system, $users = '*S-1-5-32-544', '*S-1-5-18', '*S-1-5-32-545'
+          function Set-Rights { icacls @args; if ($LASTEXITCODE) { throw "icacls $args failed" } }
+          Set-Rights D:\ /setowner $admins
+          Set-Rights D:\ /inheritance:r /grant:r "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F" "${users}:(OI)(CI)RX" /remove '*S-1-1-0' '*S-1-3-0' '*S-1-5-11'
+          New-Item -ItemType Directory D:\temp | Out-Null
+          Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
+          'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
+      - name: Which rename waits for which reader
+        run: go test -count=1 -v -run TestMeasureRenames ./pkg/securedir
+      - name: Test
+        if: always()
+        run: go test -count=3 -race -v -run 'Wait|GivesUp|WhileTheFileIsRead|Save' ./internal/heldfile ./pkg/atomicfile ./pkg/securedir
+      - name: The whole packages
+        if: always()
+        run: go test -count=1 -race ./internal/heldfile ./pkg/atomicfile ./pkg/securedir

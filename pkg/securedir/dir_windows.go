@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/heldfile"
 	"github.com/MustardSeedNetworks/roots/internal/winpath"
 )
 
@@ -690,7 +691,7 @@ func writeFile(path string, data []byte, trust trustSet) error {
 		err = flush.File(file)
 	}
 	if err == nil {
-		err = renameInto(handle, dirHandle, base)
+		err = heldfile.Wait(heldfile.Moment, func() error { return renameInto(handle, dirHandle, base) })
 	}
 	if err != nil {
 		markForDeletion(handle)
