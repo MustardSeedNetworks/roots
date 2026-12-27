@@ -657,7 +657,8 @@ A product's own method can put a second package on after the program's. If the s
 out, that part is still done (`OwnPart`), because the second package has its own file and
 its own record, and can be in order when the first is not. What it cannot bring along is
 named in the outcome. It never makes the program count as not whole, and a method around
-the system's without that part is named as well.
+the system's without that part is named as well. So an undoing no longer fails either if
+only the second package does not go on after the program's: that is named instead.
 
 macOS writes the receipt after the package's script has ended, so an installation that
 was cut off has the old one or none. rpm has both releases on record until the new one's

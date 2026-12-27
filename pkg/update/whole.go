@@ -119,7 +119,7 @@ func (u *Updater) putOn(version string, apply func(context.Context, string) erro
 		if err := u.whole(ctx, version); err != nil {
 			return refused // which is why version is not there
 		}
-		u.notRepaired[version] = fmt.Sprintf("the package manager did not install the kept package of %s (%v)", version, refused)
+		u.notRepaired[version] = fmt.Sprintf("the package manager did not finish installing the kept package of %s (%v)", version, refused)
 		u.log().WarnContext(ctx, "the kept package was not installed, and the installation is complete without it",
 			"event", "update.checked_not_repaired", "version", version, "error", refused)
 		u.doOwnPart(ctx, artifact, version)
@@ -135,7 +135,7 @@ type OwnPart interface {
 	// kept package that was refused, which the Verifier has passed in this run, or empty if
 	// it cannot be used. It can be called again after a cut. The error says what does not
 	// belong to version afterwards. It is added to the outcome as what [CLI.Extend] returns
-	// is, and changes nothing else.
+	// is, and changes nothing else. The service is stopped then, and this must not start it.
 	WithoutPackage(ctx context.Context, path, version string) error
 }
 
