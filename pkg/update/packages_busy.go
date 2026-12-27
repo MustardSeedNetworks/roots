@@ -60,7 +60,7 @@ func (m rpmMethod) packageLocks(ctx context.Context) []string {
 // somebody's installation fail. A lock that cannot be read counts as free. On Windows it is
 // [installerAtWork], so the updater must have no package command of its own under way.
 func (u *Updater) packagesHeld(ctx context.Context) error {
-	return cmp.Or(installerAtWork(ctx, u.log()), u.packagesLocked(ctx))
+	return cmp.Or(installerAtWork(), u.packagesLocked(ctx))
 }
 
 // packagesLocked is the part of packagesHeld that also holds after a package command of the

@@ -172,7 +172,7 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if aside {
 		return c.putBack(ctx, installed, args)
 	}
-	idle := installerAtWork(ctx, c.Log) == nil
+	idle := installerAtWork() == nil
 	if exeErr == nil && runtime.GOOS == "windows" && idle {
 		c.tidyPrograms(exe)
 	}
@@ -469,7 +469,7 @@ func (c CLI) settleLeftUpgrade(ctx context.Context) {
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
 // does nothing while another run or an installer is under way.
 func (c CLI) clearDisposable(ctx context.Context) {
-	if installerAtWork(ctx, c.Log) != nil {
+	if installerAtWork() != nil {
 		return
 	}
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)

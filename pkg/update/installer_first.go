@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 )
 
@@ -28,20 +27,27 @@ var (
 // packages have the first one come then.
 const afterBoot = 2 * time.Minute
 
-// installerAtWork is [errInstallerAtWork] or nil. If Windows cannot say, nobody is. The caller has no
-// package command of its own under way.
-func installerAtWork(ctx context.Context, log *slog.Logger) error {
+// installerAtWork is [errInstallerAtWork] or nil. If Windows cannot say, nobody is. The
+// caller has no package command of its own under way.
+func installerAtWork() error {
 	if askInstaller == nil {
 		return nil
 	}
-	runs, err := askInstaller()
-	if err != nil {
-		log.WarnContext(ctx, "whether Windows Installer is at work is not known", "event", "update.installer_unknown", "error", err)
-	}
-	if !runs {
+	if runs, _ := askInstaller(); !runs { // [CLI.sayUnknownInstaller] says why
 		return nil
 	}
 	return errInstallerAtWork
+}
+
+// sayUnknownInstaller logs once in a run that Windows cannot say whether an installer is at
+// work, and for the repeated runs once an hour.
+func (c CLI) sayUnknownInstaller(ctx context.Context, args Args) {
+	if askInstaller == nil || args.Settle && !onceAnHour() {
+		return
+	}
+	if _, err := askInstaller(); err != nil {
+		c.Log.WarnContext(ctx, "whether Windows Installer is at work is not known", "event", "update.installer_unknown", "error", err)
+	}
 }
 
 // waitsForInstaller ends a run that has to leave everything as it is, because busy may be
@@ -49,7 +55,8 @@ func installerAtWork(ctx context.Context, log *slog.Logger) error {
 // something to finish. A new update goes on, and finds busy itself before it changes
 // anything.
 func (c CLI) waitsForInstaller(ctx context.Context, args Args, aside bool) (over bool, err error) {
-	busy := installerAtWork(ctx, c.Log)
+	c.sayUnknownInstaller(ctx, args)
+	busy := installerAtWork()
 	if busy == nil {
 		return false, nil
 	}

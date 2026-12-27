@@ -18,6 +18,9 @@ import (
 // A copy of this test binary with a version at its end is a program that says so.
 const versionTail = "\nwidget-version:"
 
+// windowsInstaller is what askInstaller is outside tests.
+var windowsInstaller func() (bool, error)
+
 func TestMain(m *testing.M) {
 	exe, err := os.Executable()
 	if err == nil && strings.Contains(filepath.Base(exe), "widget.exe") {
@@ -30,6 +33,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	// Tests of other packages install and upgrade at the same time.
+	windowsInstaller = askInstaller
 	askInstaller, leftUpgrade = nil, nil
 	// Thousands of small writes, and what they are for shows only after a power cut:
 	// scripts/test-update-kill.sh. The tests on small disks need them.

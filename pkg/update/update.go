@@ -293,7 +293,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
-		if installerAtWork(ctx, base) == nil {
+		if installerAtWork() == nil {
 			u.tidyUp(ctx, base)
 		}
 	}

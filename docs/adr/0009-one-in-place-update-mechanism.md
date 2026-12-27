@@ -460,7 +460,8 @@ that a restart removes. A later run with nothing to finish only reads and says n
   for each other: the updater's comes after the service is stopped. So an installer of
   whatever program counts like a held lock for as long as it is at work. A run that finds
   one ends before it touches anything, and starts no service either, since the installer
-  may be replacing just that program. A new update looks at the same two places and waits
+  may be replacing just that program. An installer that never ends so keeps a stopped
+  service down for as long; the status says why. A new update looks at the same two places and waits
   in the same way (`packages_busy`). Writing the request starts nothing on Windows, so the
   repeated run also starts the updater's own task then. With updates switched off that
   task installs nothing.

@@ -5,8 +5,6 @@ package msihelper
 import (
 	"context"
 	"errors"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,53 +13,8 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/servicestop"
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 )
-
-// slowPackage makes a package that installs nothing and takes 25 seconds for that.
-const slowPackage = `$ErrorActionPreference = 'Stop'
-$installer = New-Object -ComObject WindowsInstaller.Installer
-$db = $installer.OpenDatabase($env:SLOW_MSI, 3)
-$product, $package = [guid]::NewGuid().ToString('B').ToUpper(), [guid]::NewGuid().ToString('B').ToUpper()
-@(
-  'CREATE TABLE Property (Property CHAR(72) NOT NULL, Value LONGCHAR NOT NULL LOCALIZABLE PRIMARY KEY Property)'
-  "INSERT INTO Property (Property, Value) VALUES ('ProductCode', '$product')"
-  "INSERT INTO Property (Property, Value) VALUES ('ProductName', 'Roots slow test')"
-  "INSERT INTO Property (Property, Value) VALUES ('ProductVersion', '1.0.0')"
-  "INSERT INTO Property (Property, Value) VALUES ('ProductLanguage', '1033')"
-  "INSERT INTO Property (Property, Value) VALUES ('Manufacturer', 'Roots')"
-  "INSERT INTO Property (Property, Value) VALUES ('PING', '$env:SystemRoot\System32\PING.EXE')"
-  'CREATE TABLE CustomAction (Action CHAR(72) NOT NULL, Type SHORT NOT NULL, Source CHAR(72), Target CHAR(255) PRIMARY KEY Action)'
-  "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('Slow', 50, 'PING', '-n 26 127.0.0.1')"
-  'CREATE TABLE InstallExecuteSequence (Action CHAR(72) NOT NULL, Condition CHAR(255), Sequence SHORT PRIMARY KEY Action)'
-  "INSERT INTO InstallExecuteSequence (Action, Sequence) VALUES ('Slow', 100)"
-) | ForEach-Object { $view = $db.OpenView($_); $view.Execute(); $view.Close() }
-$about = $db.SummaryInformation(5)
-$about.Property(7) = 'x64;1033'
-$about.Property(9) = $package
-$about.Property(14) = 200
-$about.Property(15) = 2
-$about.Persist()
-$db.Commit()
-`
-
-// installSlowly returns when Windows Installer is in the middle of [slowPackage].
-func installSlowly(t *testing.T) (ended <-chan error) {
-	t.Helper()
-	file := filepath.Join(t.TempDir(), "slow.msi")
-	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
-	build.Env = append(build.Environ(), "SLOW_MSI="+file)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("make the package: %v\n%s", err, out)
-	}
-	install := exec.CommandContext(t.Context(), "msiexec.exe", "/i", file, "/qn")
-	if err := install.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- install.Wait() }()
-	time.Sleep(3 * time.Second)
-	return done
-}
 
 // The run that a real installer turns away is not the only one after a start.
 func TestTheEndOfACutUpgradeWaitsForAnInstaller(t *testing.T) {
@@ -72,7 +25,7 @@ func TestTheEndOfACutUpgradeWaitsForAnInstaller(t *testing.T) {
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
 	restarted(t, name)
 
-	ended := installSlowly(t)
+	ended := windowstest.InstallSlowly(t)
 	if err := SettleLeft(name, t.Output()); err != nil {
 		t.Error(err)
 	}
@@ -116,7 +69,7 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		return err
 	}
 
-	ended := installSlowly(t)
+	ended := windowstest.InstallSlowly(t)
 
 	// What the updater has disabled is its own, whatever else is installed meanwhile.
 	disable(false)

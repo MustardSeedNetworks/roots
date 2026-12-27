@@ -203,3 +203,29 @@ func TestARequestThatWaitedForAnInstallerStartsTheUpdater(t *testing.T) {
 		})
 	}
 }
+
+// Each run says once that Windows gives no answer, the repeated ones do so once an hour.
+func TestAnUnknownInstallerIsNotSaidAllTheTime(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+	c, _, logged := testCLI(t, dataDir)
+	askInstaller = func() (bool, error) { return false, errors.New("no answer") }
+	t.Cleanup(func() { askInstaller = nil })
+	said := func(args Args) int {
+		logged.Reset()
+		if err := c.Run(t.Context(), args); err != nil {
+			t.Errorf("%+v: Run = %v", args, err)
+		}
+		return strings.Count(logged.String(), "update.installer_unknown")
+	}
+	if got := said(Args{Scheduled: true}); got != 1 {
+		t.Errorf("the nightly run says it %d times, want once", got)
+	}
+	for range 2 {
+		now := onceAnHour()
+		got := said(Args{Settle: true})
+		if want := map[bool]int{true: 1}[now]; got != want && now == onceAnHour() {
+			t.Errorf("the repeated run says it %d times, want %d", got, want)
+		}
+	}
+}
