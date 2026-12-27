@@ -390,6 +390,9 @@ that a restart removes. A later run with nothing to finish only reads and says n
   one whose service somebody has enabled since. If somebody enables the service and
   disables it again before such a run, the record still counts. An upgrade from a release
   whose installer has the earlier helper was read in the code and not tried.
+  Not covered yet is a service that did not run before the upgrade. The installer stops it
+  again at the end, and waits up to a minute for a planned restart. A later one starts it
+  after the upgrade, when nothing is being replaced any more.
 - **The updater and an installer at once.** Nothing keeps somebody from running the package
   while the updater works; only their two calls of Windows Installer wait for each other.
   Each changes the start type and its record under one lock, the mutex
