@@ -188,9 +188,7 @@ func (c *scmService) Down() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("query service: %w", err)
 	}
-	ended := windows.Errno(st.Win32ExitCode)
-	return st.State == svc.Stopped && (ended == windows.ERROR_SUCCESS ||
-		ended == windows.ERROR_SERVICE_NEVER_STARTED && config.StartType != mgr.StartAutomatic), nil
+	return servicestop.OnPurpose(c.name, st, config.StartType)
 }
 
 // HeldOff is whether an upgrade has disabled the service.

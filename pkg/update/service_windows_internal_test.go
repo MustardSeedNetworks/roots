@@ -21,6 +21,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 )
 
 // fakeHandle is a service that moves to the state a control or start asks for.
@@ -144,6 +146,31 @@ func TestWindowsServiceDown(t *testing.T) {
 	}
 	if down, err := controllerFor(nil).Down(); down || err != nil {
 		t.Errorf("without a service: %v, %v", down, err)
+	}
+}
+
+// After a failed upgrade Windows has only a service that has never started, as before the
+// first start of the computer. Nobody asked for this run, so it must leave it alone.
+func TestAnAutomaticRunLeavesAServiceStoppedThatAFailedUpgradePutBack(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an administrator")
+	}
+	h := &fakeHandle{state: svc.Stopped, startType: mgr.StartAutomatic, ended: uint32(windows.ERROR_SERVICE_NEVER_STARTED)}
+	c := controllerFor(h)
+	u := &Updater{Method: windowsMethod{service: c}}
+	if err := u.checkStopped(t.Context()); err != nil {
+		t.Fatalf("before its first start: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := keptsettings.DropStopped(c.name); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := keptsettings.LeaveStopped(c.name); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.checkStopped(t.Context()); !errors.Is(err, ErrServiceStopped) {
+		t.Errorf("checkStopped = %v, want the service left alone", err)
 	}
 }
 

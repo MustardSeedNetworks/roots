@@ -258,7 +258,7 @@ func TestAStoppedServiceStaysStoppedForTheNextUpgrade(t *testing.T) {
 	runStep(t, name, undo)
 	onHost(t, name, func(h windowsHost) error {
 		status, err := h.svc.Query()
-		if status.State != svc.Stopped || status.Win32ExitCode != neverStarted {
+		if status.State != svc.Stopped || status.Win32ExitCode != uint32(windows.ERROR_SERVICE_NEVER_STARTED) {
 			t.Errorf("Windows says state %d, exit code %d", status.State, status.Win32ExitCode)
 		}
 		return err
