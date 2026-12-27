@@ -116,16 +116,12 @@ func (u *Updater) takeRequest(unfinished bool) (Request, bool, error) {
 }
 
 // dropAnswered removes the request that this run answers. Another one that has replaced it
-// stays.
+// stays. The end of the run does so once more, for a service that was just raising it.
 func (u *Updater) dropAnswered() error {
 	if u.answers == nil {
 		return nil
 	}
-	err := dropRequest(u.DataDir, *u.answers)
-	if err == nil {
-		u.answers = nil
-	}
-	return err
+	return dropRequest(u.DataDir, *u.answers)
 }
 
 // hasWaited is a request to install that has waited for the package manager and need not any
@@ -156,24 +152,40 @@ const packagesPatience = 24 * time.Hour
 // errPackagesTooLong is why such a request is dropped.
 var errPackagesTooLong = errors.New("the update was not installed, because other programs kept changing packages; ask again")
 
-// overdue is an administrator's request that has waited longer than that. An automatic one
-// may wait: whether it is still wanted is looked at when it is taken. A run may be answering
-// it right now.
+// overdue is an administrator's request that has waited longer than that, or one from the
+// future: the clock was set since. An automatic one may wait: whether it is still wanted is
+// looked at when it is taken. Only a request that waited for packages last is meant: one that
+// waits for a run is the service's to raise.
 func (c CLI) overdue() (Request, bool) {
 	st, found, err := LoadStatus(c.DataDir)
 	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
 		return Request{}, false
 	}
-	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
-		return Request{}, false
-	}
 	req, found, err := PendingRequest(c.DataDir)
+	age := time.Since(req.firstAsked())
 	return req, err == nil && found && req.Action == ActionInstall && req.Trigger == TriggerRequest &&
-		time.Since(req.firstAsked()) >= packagesPatience
+		(age >= packagesPatience || age < -time.Minute)
 }
 
-// dropOverdue drops such a request and records why.
+// dropOverdue drops such a request and records why. An updater that is running answers it
+// itself.
 func (c CLI) dropOverdue(ctx context.Context) error {
+	if _, over := c.overdue(); !over {
+		return nil
+	}
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return err
+	}
+	u.Log = c.Log
+	ended, err := u.holdRunning()
+	if errors.Is(err, ErrUpdateRunning) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer ended()
 	req, over := c.overdue()
 	if !over {
 		return nil

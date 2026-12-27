@@ -325,7 +325,7 @@ func dropRequest(dataDir string, answered Request) error {
 	return err
 }
 
-// takeSame removes the waiting request if it is still req.
+// takeSame removes the waiting request if it is still req, raised again or not.
 func takeSame(dataDir string, req Request) (taken bool, err error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
@@ -333,7 +333,7 @@ func takeSame(dataDir string, req Request) (taken bool, err error) {
 	}
 	defer root.Close()
 	current, found, err := readRequest(root)
-	if err != nil || !found || current != req {
+	if err != nil || !found || !current.same(req) {
 		return false, err
 	}
 	err = removeRequest(root)
@@ -366,7 +366,7 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 
 // raise writes the waiting request req again, unless another one has replaced it.
 func raise(dataDir string, req Request) (Request, bool, error) {
-	if now, still, err := PendingRequest(dataDir); err != nil || !still || now != req {
+	if now, still, err := PendingRequest(dataDir); err != nil || !still || !now.same(req) {
 		return Request{}, false, err
 	}
 	req.AskedAt, req.RequestedAt = req.firstAsked(), time.Now().UTC()
@@ -379,6 +379,13 @@ func (r Request) firstAsked() time.Time {
 		return r.RequestedAt
 	}
 	return r.AskedAt
+}
+
+// same reports that both are one request: raising it changes only its times. The service can
+// do that at any moment, also while an updater is working on it.
+func (r Request) same(other Request) bool {
+	return r.Action == other.Action && r.Trigger == other.Trigger && r.By == other.By &&
+		r.Version == other.Version && r.firstAsked().Equal(other.firstAsked())
 }
 
 // rollbackExpired reports a rollback that was not taken when it was asked for, or

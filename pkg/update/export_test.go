@@ -109,6 +109,14 @@ func (u *Updater) UpdateRunning() (bool, error) {
 	return u.updateRunning()
 }
 
+// HoldRunning is an update by u that is under way until release is called.
+func HoldRunning(u *Updater) (release func(), err error) {
+	if err = u.findPlace(); err != nil {
+		return nil, err
+	}
+	return u.holdRunning()
+}
+
 // RunPrivileged is Run for a process that need not be root.
 func (c CLI) RunPrivileged(ctx context.Context, args Args) error {
 	c.privileged = func() bool { return true }
