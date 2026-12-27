@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,16 @@ func eachCut(t *testing.T, start func(*testing.T) *fixture, then func(t *testing
 		if t.Failed() {
 			t.Fatalf("cut after step %d; calls %v", steps, f.method.calls)
 		}
+	}
+}
+
+// oneByOne is start where the data are swapped entry by entry, as always on Windows.
+func oneByOne(start func(*testing.T) *fixture) func(*testing.T) *fixture {
+	return func(t *testing.T) *fixture {
+		t.Helper()
+		f := start(t)
+		update.SetOneByOne(f.updater)
+		return f
 	}
 }
 
@@ -122,6 +133,7 @@ func TestUnfinishedWithoutItsPackagesSaysTheWayOut(t *testing.T) {
 	sameOnWindows(t)
 	for name, start := range map[string]func(*testing.T) *fixture{
 		"update that fails": failingUpdate, "rollback": askedToRollBack,
+		"update that fails, one by one": oneByOne(failingUpdate), "rollback, one by one": oneByOne(askedToRollBack),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -134,7 +146,11 @@ func TestUnfinishedWithoutItsPackagesSaysTheWayOut(t *testing.T) {
 				f.byHand(t, "0.28.0")
 				f.method.halfInstalled = true
 				f.healthy = func(string) bool { return update.CheckState(f.updater.Product, f.dataDir) == nil }
-				before := f.read(t, "widget.db")
+				database := func() string { // it is missing while the data are swapped one by one
+					body, err := os.ReadFile(filepath.Join(f.dataDir, "widget.db"))
+					return fmt.Sprintf("%q, missing: %v", body, errors.Is(err, fs.ErrNotExist))
+				}
+				before := database()
 				_, err := f.updater.Run(t.Context())
 				if !f.unfinished() {
 					return // one that had changed nothing yet, and needs no package
@@ -144,8 +160,8 @@ func TestUnfinishedWithoutItsPackagesSaysTheWayOut(t *testing.T) {
 						t.Errorf("Run = %v, want %q in it", err, want)
 					}
 				}
-				if after := f.read(t, "widget.db"); after != before {
-					t.Errorf("widget.db = %q, was %q", after, before)
+				if after := database(); after != before {
+					t.Errorf("widget.db = %s, was %s", after, before)
 				}
 			})
 		})
