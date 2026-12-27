@@ -73,8 +73,9 @@ func ProcessTrust() (securedir.Options, error)           // Windows run-mode tru
 validates the result, seals and writes it, and only then replaces the in-memory
 copy. A failed write leaves memory as it was, and the store then reloads from
 disk, because a rename may have happened even though the call failed. If the
-reload fails too, the store refuses every call until reopened, and a product
-must stop authenticating, not fall back to stale state. Callers get
+reload fails too, the store refuses every call, and a product must stop
+authenticating, not fall back to stale state. *Amended 2026-12-26:* it no longer
+needs a restart to come back; see "A store that broke". Callers get
 read-modify-write atomicity from the store's mutex. One process owns a
 directory at a time by `pkg/instance`.
 
@@ -131,6 +132,24 @@ store as empty would hand the daemon to whoever reaches the setup page first
 (the rule `newAuthManager` already states). An absent sealed file is
 unclaimed, whether or not a key file exists, and nothing is written for an
 unclaimed daemon.
+
+### A store that broke
+
+*Added 2026-12-26.* A store whose reload failed after a failed write reads its
+files again on a later call, at most once a second. One caller reads, outside
+the store's lock; the others get the last error at once. A read that never
+returns keeps the store refused until the read returns or the service restarts.
+
+A claimed store takes back only the account it held: the same `UserHandle`, at
+the same `Epoch` or a later one. Files that are gone, or that belong to another
+install or to an older password, leave it broken, and the error says what to do.
+Opening the store after a restart has nothing to compare with and takes any
+valid files, as before.
+
+The limit: removing a passkey or TOTP does not move the epoch, so files from
+before that removal are taken, and the removed factor is back, as it would be
+after a restart with them. Closing that needs a counter that moves on every
+write.
 
 ### Atomic writes and the directory
 

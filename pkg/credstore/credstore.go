@@ -16,6 +16,7 @@
 package credstore
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -30,6 +32,18 @@ import (
 const (
 	sealedName = "credentials.sealed"
 	keyName    = "credential.key"
+
+	// reloadInterval is the least time between two attempts to reload a store
+	// that could not be read.
+	reloadInterval = time.Second
+)
+
+// Why a store that broke does not take the files it finds.
+var (
+	errAccountGone = errors.New("credstore: the account's files are gone; put them back, " +
+		"or restart the service if they were deleted to set it up again")
+	errOtherAccount = errors.New("credstore: the files hold another account or an older state of this one; " +
+		"put the latest files back, or restart the service to use these")
 )
 
 // Files names the files a store keeps in its directory, for an installer that
@@ -73,11 +87,25 @@ type Store struct {
 	dir   string
 	trust securedir.Options
 	write func(path string, data []byte, opts securedir.Options) error
+	read  func(path string, limit int64, opts securedir.Options) ([]byte, error)
+	now   func() time.Time
 
-	ring   *keyring
-	plain  []byte
-	acct   *Account
-	broken error
+	// contents stays as it was while the store is broken, to compare the files
+	// with once they can be read.
+	contents
+	// broken is why the store could not be reloaded after a failed write, nil
+	// while it works. The first call from retryAt on tries again; retrying
+	// says that one is reading.
+	broken   error
+	retryAt  time.Time
+	retrying bool
+}
+
+// contents is what the two files hold: acct is nil while unclaimed.
+type contents struct {
+	ring  *keyring
+	plain []byte
+	acct  *Account
 }
 
 // Open prepares dir, which must be dedicated to this store, and loads it. A
@@ -96,8 +124,8 @@ func Open(dir string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credstore: %w", err)
 	}
-	s := &Store{dir: canonical, trust: opts.Trust, write: securedir.WriteFile}
-	if err = s.load(); err != nil {
+	s := &Store{dir: canonical, trust: opts.Trust, write: securedir.WriteFile, read: readFile, now: time.Now}
+	if s.contents, err = s.load(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -107,8 +135,8 @@ func Open(dir string, opts Options) (*Store, error) {
 func (s *Store) Account() (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.broken != nil {
-		return Account{}, s.broken
+	if err := s.usable(); err != nil {
+		return Account{}, err
 	}
 	if s.acct == nil {
 		return Account{}, ErrUnclaimed
@@ -198,8 +226,8 @@ func (s *Store) ResetPassword(passwordHash string) error {
 func (s *Store) update(fn func(*Account) error, bumpEpoch bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.broken != nil {
-		return s.broken
+	if err := s.usable(); err != nil {
+		return err
 	}
 	var next Account
 	if s.acct != nil {
@@ -254,8 +282,8 @@ func (s *Store) update(fn func(*Account) error, bumpEpoch bool) error {
 func (s *Store) RotateKey() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.broken != nil {
-		return s.broken
+	if err := s.usable(); err != nil {
+		return err
 	}
 	if s.acct == nil {
 		return ErrUnclaimed
@@ -280,14 +308,59 @@ func (s *Store) RotateKey() error {
 }
 
 // resync is the answer to a failed write: the rename may have happened even
-// though the call failed, so memory is replaced by what is on disk. If the
-// disk cannot be read either, the store refuses every further call.
+// though the call failed, so memory is replaced by what is on disk. While the
+// disk cannot be read either, the store refuses every call; see usable.
 func (s *Store) resync(cause error) error {
-	if err := s.load(); err != nil {
-		s.broken = err
+	if err := s.adopt(s.load()); err != nil {
 		return fmt.Errorf("%w (and the store could not be reloaded: %w)", cause, err)
 	}
 	return cause
+}
+
+// usable is nil when memory holds what is on disk. A store that could not be
+// reloaded tries again here, at most once per reloadInterval, so it comes back
+// by itself once the disk does.
+//
+// It is called with mu held and gives it up while it reads, so a disk that
+// hangs holds up one caller and the others get the error at once. Nothing can
+// change the store meanwhile: broken stays set and refuses every write.
+func (s *Store) usable() error {
+	if s.broken == nil || s.retrying || s.now().Before(s.retryAt) {
+		return s.broken
+	}
+	return s.adopt(s.retry())
+}
+
+// retry is load without mu, which the caller holds and gets back, also when
+// load panics.
+func (s *Store) retry() (contents, error) {
+	s.retrying = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.retrying = false
+	}()
+	return s.load()
+}
+
+// adopt takes the outcome of a load. An installation that was claimed takes
+// back only its own account, at the epoch it had or a later one: files that
+// are gone, such as on a volume that is not mounted, would offer first-run
+// setup, and older ones would bring a replaced password back.
+func (s *Store) adopt(found contents, err error) error {
+	switch {
+	case err != nil || s.acct == nil:
+	case found.acct == nil:
+		err = errAccountGone
+	case !bytes.Equal(found.acct.UserHandle, s.acct.UserHandle) || found.acct.Epoch < s.acct.Epoch:
+		err = errOtherAccount
+	}
+	if s.broken = err; err != nil {
+		s.retryAt = s.now().Add(reloadInterval)
+		return err
+	}
+	s.contents = found
+	return nil
 }
 
 func (s *Store) writeKeyring(r keyring) error {
@@ -312,46 +385,47 @@ func (s *Store) writeSealed(r keyring, plain []byte) error {
 	return nil
 }
 
-// load replaces the in-memory state with the files on disk.
-func (s *Store) load() error {
-	sealed, sealedErr := s.read(sealedName, maxRecordBytes+1<<10)
-	keyData, keyErr := s.read(keyName, 1<<10)
+// load reads the files on disk. It touches nothing that mu guards.
+func (s *Store) load() (contents, error) {
+	sealed, sealedErr := s.read(filepath.Join(s.dir, sealedName), maxRecordBytes+1<<10, s.trust)
+	keyData, keyErr := s.read(filepath.Join(s.dir, keyName), 1<<10, s.trust)
 	sealedAbsent, keyAbsent := errors.Is(sealedErr, fs.ErrNotExist), errors.Is(keyErr, fs.ErrNotExist)
 	for _, err := range []error{sealedErr, keyErr} {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return contents{}, err
 		}
 	}
-	s.ring, s.plain, s.acct = nil, nil, nil
+	var found contents
 	if !keyAbsent {
 		ring, err := decodeKeyring(keyData)
 		if err != nil {
-			return err
+			return contents{}, err
 		}
-		s.ring = &ring
+		found.ring = &ring
 	}
 	if sealedAbsent {
-		return nil
+		return found, nil
 	}
-	if s.ring == nil {
-		return ErrKeyMissing
+	if found.ring == nil {
+		return contents{}, ErrKeyMissing
 	}
-	plain, err := open(*s.ring, sealed)
+	plain, err := open(*found.ring, sealed)
 	if err != nil {
-		return err
+		return contents{}, err
 	}
 	acct, err := decodeAccount(plain)
 	if err != nil {
-		return err
+		return contents{}, err
 	}
-	s.plain, s.acct = plain, &acct
-	return nil
+	found.plain, found.acct = plain, &acct
+	return found, nil
 }
 
-// read returns a file's content, fs.ErrNotExist when it is absent. securedir
-// refuses a link in its place.
-func (s *Store) read(name string, limit int64) ([]byte, error) {
-	f, err := securedir.OpenFile(filepath.Join(s.dir, name), os.O_RDONLY, s.trust)
+// readFile returns a file's content, fs.ErrNotExist when it is absent.
+// securedir refuses a link in its place.
+func readFile(path string, limit int64, opts securedir.Options) ([]byte, error) {
+	name := filepath.Base(path)
+	f, err := securedir.OpenFile(path, os.O_RDONLY, opts)
 	if err != nil {
 		return nil, fmt.Errorf("credstore: open %s: %w", name, err)
 	}

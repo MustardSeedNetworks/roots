@@ -168,7 +168,8 @@ func (s *Store) Redeem(c session.Claims, token string) error {
 // error means none: an API token, or no credential); the token is read from
 // header and spent whether or not the action then succeeds. A refusal goes to
 // refuse with [ErrBrowserOnly] or [ErrRequired], for the product to write in
-// its own error shape and audit.
+// its own error shape and audit. [session.ErrUnavailable] is passed on as it
+// is: the session goes on and the token is not spent, so answer 503.
 func (s *Store) Require(
 	header string,
 	authenticate func(*http.Request) (session.Claims, error),
@@ -182,6 +183,10 @@ func (s *Store) Require(
 				return
 			}
 			c, err := authenticate(r)
+			if errors.Is(err, session.ErrUnavailable) {
+				refuse(w, r, err)
+				return
+			}
 			if err != nil {
 				refuse(w, r, ErrBrowserOnly)
 				return

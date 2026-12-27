@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -503,6 +504,306 @@ func TestStoreRefusesEverythingWhenResyncFails(t *testing.T) {
 	}
 	if err := s.Update(func(*Account) error { return nil }); !errors.Is(err, ErrCorrupt) {
 		t.Errorf("Update after unreadable resync = %v; want ErrCorrupt", err)
+	}
+}
+
+// files returns what the store has on disk.
+func files(t *testing.T, s *Store) map[string][]byte {
+	t.Helper()
+	kept := map[string][]byte{}
+	for _, name := range Files() {
+		data, err := os.ReadFile(filepath.Join(s.dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept[name] = data
+	}
+	return kept
+}
+
+// putFiles makes the store's files on disk exactly these.
+func putFiles(t *testing.T, s *Store, data map[string][]byte) {
+	t.Helper()
+	for _, name := range Files() {
+		path := filepath.Join(s.dir, name)
+		var err error
+		if content, ok := data[name]; ok {
+			err = securedir.WriteFile(path, content, s.trust)
+		} else if err = os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func dropTOTP(a *Account) error { a.TOTPSecret = ""; return nil }
+
+// breakStore fails a write and leaves only this on disk. The clock it returns
+// is the store's.
+func breakStore(t *testing.T, s *Store, left map[string][]byte) *time.Time {
+	t.Helper()
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.write = func(string, []byte, securedir.Options) error {
+		putFiles(t, s, left)
+		return errors.New("disk full")
+	}
+	if err := s.Update(dropTOTP); err == nil {
+		t.Fatal("Update succeeded although the write failed")
+	}
+	s.write = securedir.WriteFile
+	return &now
+}
+
+var garbage = map[string][]byte{sealedName: []byte("garbage"), keyName: []byte("garbage")}
+
+// A store that broke comes back by itself once its files can be read again,
+// and not before the interval is over.
+func TestABrokenStoreRecovers(t *testing.T) {
+	for name, left := range map[string]map[string][]byte{"unreadable": garbage, "gone": nil} {
+		t.Run(name, func(t *testing.T) {
+			s := openAt(t, newDir(t))
+			claim(t, s)
+			kept := files(t, s)
+			now := breakStore(t, s, left)
+			refused := func(when string) {
+				t.Helper()
+				if _, err := s.Account(); err == nil || errors.Is(err, ErrUnclaimed) {
+					t.Errorf("Account %s = %v; want the store refused as unreadable", when, err)
+				}
+			}
+			refused("at once")
+			*now = now.Add(reloadInterval)
+			refused("after a retry that changed nothing")
+			putFiles(t, s, kept)
+			refused("before the next retry is due")
+			*now = now.Add(reloadInterval)
+			if got := mustAccount(t, s); got.TOTPSecret != testTOTP {
+				t.Errorf("recovered TOTP %q, want %q", got.TOTPSecret, testTOTP)
+			}
+			if err := s.Update(dropTOTP); err != nil {
+				t.Errorf("Update after recovery: %v", err)
+			}
+		})
+	}
+}
+
+// A claimed store that broke takes back its own account only, at the epoch it
+// had or a later one, and cannot be claimed meanwhile.
+func TestABrokenStoreTakesBackOnlyItsAccount(t *testing.T) {
+	s := openAt(t, newDir(t))
+	claim(t, s)
+	older := files(t, s)
+	if err := s.ResetPassword(secondHash); err != nil {
+		t.Fatal(err)
+	}
+	current := files(t, s)
+	ahead := openAt(t, newDir(t))
+	putFiles(t, ahead, current)
+	ahead = openAt(t, ahead.dir)
+	if err := ahead.ResetPassword(testHash); err != nil {
+		t.Fatal(err)
+	}
+	other := openAt(t, newDir(t))
+	claim(t, other)
+	for range 3 { // an epoch above the store's, so only the handle differs
+		if err := other.ResetPassword(secondHash); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		found map[string][]byte
+		want  error
+	}{
+		"nothing":               {nil, errAccountGone},
+		"only the key":          {map[string][]byte{keyName: current[keyName]}, errAccountGone},
+		"an older epoch":        {older, errOtherAccount},
+		"another install":       {files(t, other), errOtherAccount},
+		"its own":               {current, nil},
+		"its own, a step ahead": {files(t, ahead), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := newDir(t)
+			broken := openAt(t, dir)
+			putFiles(t, broken, current)
+			broken = openAt(t, dir)
+			now := breakStore(t, broken, garbage)
+			putFiles(t, broken, c.found)
+			*now = now.Add(reloadInterval)
+
+			_, err := broken.Account()
+			if !errors.Is(err, c.want) {
+				t.Fatalf("Account = %v; want %v", err, c.want)
+			}
+			if c.want == nil {
+				return
+			}
+			if claimed, claimedErr := broken.Claimed(); claimed || !errors.Is(claimedErr, c.want) {
+				t.Errorf("Claimed = %v, %v; want %v", claimed, claimedErr, c.want)
+			}
+			*now = now.Add(reloadInterval)
+			if err = broken.Claim("someone", testHash); !errors.Is(err, c.want) || errors.Is(err, ErrUnclaimed) {
+				t.Errorf("Claim = %v; want %v", err, c.want)
+			}
+			putFiles(t, broken, current)
+			*now = now.Add(reloadInterval)
+			if got := mustAccount(t, broken); got.PasswordHash != secondHash {
+				t.Error("the store did not come back with its own files")
+			}
+		})
+	}
+}
+
+// One caller tries the disk again. The others are refused at once, also while
+// that read hangs, and none of them reads or writes.
+func TestABrokenStoreHoldsUpOneCaller(t *testing.T) {
+	s := openAt(t, newDir(t))
+	claim(t, s)
+	kept := files(t, s)
+	now := breakStore(t, s, garbage)
+	putFiles(t, s, kept)
+	*now = now.Add(reloadInterval)
+
+	reading, release := make(chan struct{}), make(chan struct{})
+	var tries atomic.Int32
+	s.read = func(path string, limit int64, opts securedir.Options) ([]byte, error) {
+		if filepath.Base(path) == sealedName {
+			if tries.Add(1) == 1 {
+				close(reading)
+			}
+			<-release
+		}
+		return readFile(path, limit, opts)
+	}
+	s.write = func(string, []byte, securedir.Options) error {
+		t.Error("a call wrote while the store was broken")
+		return errors.New("must not write")
+	}
+	first := make(chan error, 1)
+	go func() { _, err := s.Account(); first <- err }()
+	<-reading
+
+	others := make(chan error)
+	for i := range 20 {
+		go func() {
+			if i%2 == 0 {
+				_, err := s.Account()
+				others <- err
+				return
+			}
+			others <- s.Update(dropTOTP)
+		}()
+	}
+	for range 20 {
+		select {
+		case err := <-others:
+			if !errors.Is(err, ErrCorrupt) {
+				t.Errorf("a caller beside the retry got %v; want the error from before", err)
+			}
+		case <-time.After(10 * time.Second):
+			close(release)
+			t.Fatal("a caller waited for the read")
+		}
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Errorf("the caller that read the disk: %v", err)
+	}
+	if got := tries.Load(); got != 1 {
+		t.Errorf("the disk was read %d times, want once", got)
+	}
+	mustAccount(t, s)
+}
+
+// A hanging read that ends in an error leaves the old error to the callers
+// beside it and gives the new one to those after it, who do not read again
+// before the interval is over.
+func TestABrokenStoreKeepsTheLatestError(t *testing.T) {
+	s := openAt(t, newDir(t))
+	claim(t, s)
+	kept := files(t, s)
+	now := breakStore(t, s, garbage)
+	*now = now.Add(reloadInterval)
+
+	errDisk := errors.New("the disk went away")
+	reading, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s.read = func(string, int64, securedir.Options) ([]byte, error) {
+		once.Do(func() { close(reading) })
+		<-release
+		return nil, errDisk
+	}
+	first := make(chan error, 1)
+	go func() { _, err := s.Account(); first <- err }()
+	<-reading
+	if _, err := s.Account(); !errors.Is(err, ErrCorrupt) || errors.Is(err, errDisk) {
+		t.Errorf("beside the read: %v; want the error from before", err)
+	}
+	close(release)
+	if err := <-first; !errors.Is(err, errDisk) {
+		t.Errorf("the caller that read: %v; want %v", err, errDisk)
+	}
+
+	putFiles(t, s, kept)
+	s.read = readFile
+	if _, err := s.Account(); !errors.Is(err, errDisk) {
+		t.Errorf("within the interval: %v; want %v", err, errDisk)
+	}
+	*now = now.Add(reloadInterval)
+	mustAccount(t, s)
+}
+
+// A panic while reading arrives as itself and does not lock the store up.
+func TestABrokenStoreSurvivesAPanic(t *testing.T) {
+	s := openAt(t, newDir(t))
+	claim(t, s)
+	kept := files(t, s)
+	now := breakStore(t, s, garbage)
+	putFiles(t, s, kept)
+	*now = now.Add(reloadInterval)
+
+	s.read = func(string, int64, securedir.Options) ([]byte, error) { panic("boom") }
+	func() {
+		defer func() {
+			if got := recover(); got != "boom" {
+				t.Errorf("recovered %v, want boom", got)
+			}
+		}()
+		_, _ = s.Account()
+	}()
+	s.read = readFile
+	mustAccount(t, s)
+}
+
+// However many callers come when a retry is due, the disk is read once.
+func TestABrokenStoreReadsOncePerInterval(t *testing.T) {
+	s := openAt(t, newDir(t))
+	claim(t, s)
+	now := breakStore(t, s, garbage)
+	var tries atomic.Int32
+	s.read = func(path string, limit int64, opts securedir.Options) ([]byte, error) {
+		if filepath.Base(path) == sealedName {
+			tries.Add(1)
+		}
+		return readFile(path, limit, opts)
+	}
+	for round := int32(1); round <= 3; round++ {
+		*now = now.Add(reloadInterval)
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				if _, err := s.Account(); !errors.Is(err, ErrCorrupt) {
+					t.Errorf("Account = %v; want ErrCorrupt", err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := tries.Load(); got != round {
+			t.Fatalf("%d reads after %d intervals", got, round)
+		}
 	}
 }
 

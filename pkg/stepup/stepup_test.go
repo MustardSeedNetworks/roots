@@ -187,6 +187,7 @@ func guarded(f *fixture, authenticate func(*http.Request) (session.Claims, error
 func TestRequire(t *testing.T) {
 	t.Parallel()
 	noSession := func(*http.Request) (session.Claims, error) { return session.Claims{}, session.ErrInvalidToken }
+	unreadable := func(*http.Request) (session.Claims, error) { return session.Claims{}, session.ErrUnavailable }
 	asBrowser := func(*http.Request) (session.Claims, error) { return browserA, nil }
 	asLocal := func(*http.Request) (session.Claims, error) { return local, nil }
 
@@ -201,6 +202,7 @@ func TestRequire(t *testing.T) {
 		{"head passes", http.MethodHead, noSession, false, nil},
 		{"options passes", http.MethodOptions, noSession, false, nil},
 		{"API token or no session is refused", http.MethodPost, noSession, false, stepup.ErrBrowserOnly},
+		{"account that cannot be read", http.MethodPost, unreadable, true, session.ErrUnavailable},
 		{"local credential passes", http.MethodPost, asLocal, false, nil},
 		{"browser without a token", http.MethodPost, asBrowser, false, stepup.ErrRequired},
 		{"browser with its token", http.MethodDelete, asBrowser, true, nil},
