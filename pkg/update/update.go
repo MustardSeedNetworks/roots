@@ -202,8 +202,9 @@ type Updater struct {
 	openSince time.Time
 	// stopNoted is when this run began to stop the service, if it has written stoppedName.
 	stopNoted time.Time
-	// packageLocks is what [packageLocker] says. A product can put a Method of its own around
-	// the one that knows it.
+	// system is the Method from before [CLI.Extend], if there is one. See systemMethod.
+	system Method
+	// packageLocks replaces what [packageLocker] says, for tests.
 	packageLocks func(ctx context.Context) []string
 	// installing is that an installer was at work when the run of the command began.
 	installing bool
@@ -297,7 +298,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 
 // tidyUp ends what earlier runs have left to the next one.
 func (u *Updater) tidyUp(ctx context.Context, base *slog.Logger) {
-	if h, ok := u.Method.(holder); ok {
+	if h, ok := u.systemMethod().(holder); ok {
 		if tidyErr := h.tidy(); tidyErr != nil {
 			base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
 		}

@@ -571,6 +571,18 @@ func (m windowsMethod) ResumeService(environment []string) {
 // crashing new version is caught by the health check instead.
 func (windowsMethod) Restarts(context.Context) (int, error) { return 0, nil }
 
+// systemMethod is who answers what only some methods can tell or do. A product's own Method
+// around the system's ([CLI.Extend]) has the steps of a Method and none of these, and the
+// lack of an answer looks like an answer: that no other program is installing, that there is
+// no log, that there is nothing to put back. All of them are about the program's package and
+// its service, never about what a product adds.
+func (u *Updater) systemMethod() Method {
+	if u.system != nil {
+		return u.system
+	}
+	return u.Method
+}
+
 // HasService reports whether method has an installed service that the update
 // restarts.
 func HasService(method Method) bool {

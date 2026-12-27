@@ -72,7 +72,7 @@ func (u *Updater) readStopNote() (note stoppedNote, err error) {
 // the stop has disabled gets its start type back first. If that fails the note stays for
 // the next run. On data of two versions the run that settles those does it.
 func (u *Updater) forgetStop(ctx context.Context) {
-	if h, ok := u.Method.(holder); ok && !u.mixed() {
+	if h, ok := u.systemMethod().(holder); ok && !u.mixed() {
 		if err := h.release(ctx); err != nil {
 			u.log().ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 			return
@@ -134,7 +134,7 @@ func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	held := false
-	if h, ok := u.Method.(holder); ok {
+	if h, ok := u.systemMethod().(holder); ok {
 		if held, err = h.heldOff(); err != nil {
 			return false, err
 		}
@@ -197,7 +197,7 @@ func (c CLI) startLeftStopped(ctx context.Context) error {
 // stop stops the service for the rest of the run.
 func (u *Updater) stop(ctx context.Context) error {
 	u.stopped = true
-	if h, ok := u.Method.(holder); ok {
+	if h, ok := u.systemMethod().(holder); ok {
 		h.say(func(line string) { u.log().InfoContext(ctx, line, "event", "update.stop_waits") })
 	}
 	if !u.down {
@@ -255,7 +255,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 		return nil
 	}
 	stop := u.Method.Stop
-	if h, ok := u.Method.(holder); ok {
+	if h, ok := u.systemMethod().(holder); ok {
 		before := h.say(func(line string) {
 			log.InfoContext(ctx, line, "event", "update.stop_waits")
 			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
@@ -284,12 +284,12 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 // A service that the update has disabled may start again as well. On data of two
 // versions it may not, and the next run that settles those starts it.
 func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
-	if h, ok := u.Method.(holder); ok && u.stopped && !u.mixed() {
+	if h, ok := u.systemMethod().(holder); ok && u.stopped && !u.mixed() {
 		if err := h.release(ctx); err != nil {
 			log.ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 		}
 	}
-	method, ok := u.Method.(interface{ load(context.Context) error })
+	method, ok := u.systemMethod().(interface{ load(context.Context) error })
 	if !ok || !u.stopped || u.down {
 		return
 	}

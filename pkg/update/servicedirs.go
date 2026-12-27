@@ -47,7 +47,7 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 		if runtime.GOOS != "windows" {
 			return nil
 		}
-		if !HasService(u.Method) {
+		if !HasService(u.systemMethod()) {
 			return u.checkNoLinks()
 		}
 		verify = verifyServiceDir

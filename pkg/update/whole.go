@@ -78,7 +78,7 @@ func (u *Updater) whole(ctx context.Context, version string) error {
 	if busy := u.packagesHeld(ctx); busy != nil {
 		return busy
 	}
-	teller, ok := u.Method.(wholeTeller)
+	teller, ok := u.systemMethod().(wholeTeller)
 	if !ok {
 		return errUntold
 	}

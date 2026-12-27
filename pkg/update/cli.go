@@ -751,6 +751,7 @@ func (c CLI) runUpdater(
 	updater.request, updater.installing = req, c.installing
 	finish := func() error { return nil }
 	if c.Extend != nil {
+		updater.system = updater.Method
 		finish = c.Extend(ctx, updater)
 	}
 	installed, err = updater.Run(ctx)
@@ -791,16 +792,11 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if runtime.GOOS == "windows" && !HasService(method) {
 		health = binaryHealth(exe)
 	}
-	var locks func(context.Context) []string
-	if locker, ok := method.(packageLocker); ok {
-		locks = locker.packageLocks
-	}
 	return &Updater{
 		Product:      c.Product,
 		Verifier:     verifier,
 		Source:       src,
 		Method:       method,
-		packageLocks: locks,
 		DataDir:      c.DataDir,
 		link:         c.link,
 		DataDirTrust: c.DataDirTrust,

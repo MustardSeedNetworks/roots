@@ -68,7 +68,7 @@ func (u *Updater) packagesHeld(ctx context.Context) error {
 func (u *Updater) packagesLocked(ctx context.Context) error {
 	locks := u.packageLocks
 	if locks == nil {
-		method, ok := u.Method.(packageLocker)
+		method, ok := u.systemMethod().(packageLocker)
 		if !ok {
 			return nil
 		}

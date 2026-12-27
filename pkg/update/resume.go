@@ -110,7 +110,7 @@ func forgetUndo(work string) error {
 // saveService keeps the stopped service's environment in dir until the attempt
 // has ended.
 func (u *Updater) saveService(dir string) error {
-	keeper, ok := u.Method.(serviceKeeper)
+	keeper, ok := u.systemMethod().(serviceKeeper)
 	if !ok {
 		return nil
 	}
@@ -136,7 +136,7 @@ func (u *Updater) saveService(dir string) error {
 // service, and what that run saved in dir. Nothing here stops the settling: a
 // service without its environment is better than one that stays down.
 func (u *Updater) resumeService(ctx context.Context, log *slog.Logger, dir string) {
-	keeper, ok := u.Method.(serviceKeeper)
+	keeper, ok := u.systemMethod().(serviceKeeper)
 	if !ok {
 		return
 	}
@@ -423,7 +423,7 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	}
 	// Installing it dropped the service's environment, which only a start gives
 	// back. The service may well be up without it.
-	if keeper, ok := u.Method.(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
+	if keeper, ok := u.systemMethod().(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
 		if err := u.Method.Start(ctx); err != nil {
 			return fmt.Errorf("start the service: %w", err)
 		}
@@ -580,7 +580,7 @@ func (u *Updater) installedVersion(ctx context.Context) (string, error) {
 	if u.askInstalled != nil {
 		return u.askInstalled()
 	}
-	if method, ok := u.Method.(interface{ program() string }); ok {
+	if method, ok := u.systemMethod().(interface{ program() string }); ok {
 		return reportedVersion(ctx, method.program())
 	}
 	exe, err := thisBinary()
