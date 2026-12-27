@@ -33,8 +33,8 @@ const (
 )
 
 // maxRecordBytes bounds a record. A NIAC library is the largest swap: 20,000
-// files with names of up to 1 KiB, each of them named three times.
-const maxRecordBytes = 96 << 20
+// files with names of up to 1 KiB, each of them named three times. A test lowers it.
+var maxRecordBytes = 96 << 20
 
 var recordNames = []string{recordInstall, recordUndo, recordClean}
 
@@ -59,7 +59,10 @@ type recordFile struct {
 	New      stamp `json:"new,omitzero"`
 }
 
-// stamp describes a file for [swapItem.holdsNew]. A rename changes no part of it.
+// stamp describes a file for [swapItem.holdsNew]. That a new file and its original
+// have the same size and time does no harm: the side files tell them apart, and
+// after those the numbers. A rename changes no part of a stamp on NTFS, ReFS and the
+// file systems of Unix; on FAT it may change the number.
 type stamp struct {
 	Size    int64 `json:"size"`
 	ModTime int64 `json:"modTime"` // in nanoseconds
@@ -124,6 +127,10 @@ func (c *commit) begin() error {
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return fmt.Errorf("supportbundle: encode the restore's record: %w", err)
+	}
+	if len(data) > maxRecordBytes { // readRecord would refuse it
+		return fmt.Errorf("supportbundle: the record of this restore would take %d bytes, more than the %d allowed: "+
+			"it has too many files, or their names are too long", len(data), maxRecordBytes)
 	}
 	if err = c.syncDirs(); err != nil {
 		return err
@@ -514,12 +521,8 @@ func finishEarlier(dir string) error {
 		case err == nil:
 		case errors.Is(err, errLeftover):
 			return err
-		case errors.Is(err, errOriginalGone):
-			return fmt.Errorf("%w in %s (%s): %w. To give up on the old files, delete %s and restore a backup",
-				ErrUnfinished, dir, name, err, filepath.Join(dir, recordUndo))
-		case errors.Is(err, errCannotTell):
-			return fmt.Errorf("%w in %s (%s): %w. To go on, delete the file named .restore-* in that folder and restore a backup",
-				ErrUnfinished, dir, name, err)
+		case errors.Is(err, errOriginalGone), errors.Is(err, errCannotTell):
+			return fmt.Errorf("%w in %s (%s): %w. %s", ErrUnfinished, dir, name, err, giveUpAdvice(home))
 		case name == recordClean && !errors.Is(err, errStagedGone):
 			return fmt.Errorf("%w: %s: %w", errLeftover, filepath.Join(dir, name), err)
 		default:
@@ -538,6 +541,16 @@ var ErrUnfinished = errors.New("a restore was cut off before its files were all 
 const unfinishedAdvice = "Put that right (free disk space, a file another program has open, access rights) " +
 	"and start again, which goes on where it stopped. Do not delete the files named .restore-*. " +
 	"If a data directory was moved, put it back where it was"
+
+// giveUpAdvice is for a restore that can neither be finished nor undone.
+func giveUpAdvice(home *os.Root) string {
+	name := recordUndo
+	if there, err := exists(home, recordInstall); err == nil && there {
+		name = recordInstall
+	}
+	return "The files are of two states now, so do not start the service on them. Delete " +
+		filepath.Join(home.Name(), name) + ", then restore a backup, and only then start the service"
+}
 
 // Unfinished returns [ErrUnfinished] when dir needs [Recover], and changes
 // nothing. It is for a command that copies the data without the instance lock.
@@ -610,7 +623,7 @@ func readRecord(home *os.Root, name string) (record, error) {
 	if err = checkWriter(file); err != nil {
 		return doc, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, int64(maxRecordBytes)+1))
 	if err != nil {
 		return doc, err
 	}

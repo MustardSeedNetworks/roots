@@ -159,13 +159,20 @@ func newInstall(t *testing.T) string {
 // goes through or fails and is undone. What ends it next is itself ended after
 // every change it makes, and then runs once more. The files are then all old or
 // all new, with nothing beside them. This shows what a killed process leaves, not
-// what a disk loses that had not written its cache.
+// what a disk loses that had not written its cache. All files have the same size and
+// time, and it has to work as well where the files' numbers are not known.
 func TestKillAtEveryStep(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name   string
-		failAt int
-	}{{"goes through", 0}, {"fails at its last rename", 9}} {
+		name     string
+		failAt   int
+		numbered bool
+	}{
+		{"goes through", 0, true},
+		{"fails at its last rename", 9, true},
+		{"goes through, without numbers", 0, false},
+		{"fails at its last rename, without numbers", 9, false},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fail := envFailAt + "=" + strconv.Itoa(tt.failAt)
@@ -177,6 +184,9 @@ func TestKillAtEveryStep(t *testing.T) {
 				for second := 1; ; second++ {
 					again := newInstall(t)
 					runKilled(t, again, first, fail)
+					if !tt.numbered {
+						forgetNumbers(t, filepath.Join(again, "config"))
+					}
 					killed := runKilled(t, again, second, envRecovery+"=1")
 					if err := Recover(filepath.Join(again, "config")); err != nil {
 						t.Fatalf("cut at %d and %d: %v", first, second, err)
@@ -219,15 +229,33 @@ func recordOf(t *testing.T, dir string, doc record) {
 	}
 }
 
-func recordIn(t *testing.T, dir string) record {
+// forgetNumbers takes the files' numbers out of the record in dir, if there is one,
+// and returns it. So it looks where the system does not give them.
+func forgetNumbers(t *testing.T, dir string) record {
 	t.Helper()
-	var doc record
-	data, err := os.ReadFile(filepath.Join(dir, recordInstall))
-	if err == nil {
-		err = json.Unmarshal(data, &doc)
-	}
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	var doc record
+	for _, name := range recordNames {
+		data, err := root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = json.Unmarshal(data, &doc)
+		}
+		for i := range doc.Files {
+			doc.Files[i].Original.ID, doc.Files[i].New.ID = 0, 0
+		}
+		if err == nil {
+			data, err = json.Marshal(doc)
+		}
+		if err = errors.Join(err, root.WriteFile(name, data, 0o600)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return doc
 }
@@ -440,12 +468,7 @@ func TestRecoverRefusesAFileItCannotTell(t *testing.T) {
 		t.Fatal("the restore was not cut off")
 	}
 	config := filepath.Join(dir, "config")
-	doc := recordIn(t, config)
-	for i := range doc.Files {
-		doc.Files[i].Original.ID, doc.Files[i].New.ID = 0, 0
-	}
-	recordOf(t, config, doc)
-	for _, file := range doc.Files {
+	for _, file := range forgetNumbers(t, config).Files {
 		if file.Dir == 0 && file.Name == "app.json" {
 			if err := os.Remove(filepath.Join(config, file.Staged)); err != nil {
 				t.Fatal(err)
@@ -454,12 +477,40 @@ func TestRecoverRefusesAFileItCannotTell(t *testing.T) {
 	}
 	before := filesUnder(t, dir)
 	for range 2 {
-		if err := Recover(config); !errors.Is(err, ErrUnfinished) || !errors.Is(err, errCannotTell) {
+		err := Recover(config)
+		if !errors.Is(err, ErrUnfinished) || !errors.Is(err, errCannotTell) {
 			t.Fatalf("Recover = %v, want a refusal", err)
 		}
+		assertGiveUpAdvice(t, err, filepath.Join(config, recordInstall))
 		if after := filesUnder(t, dir); !maps.Equal(after, before) {
 			t.Errorf("the refusal changed the files to %v", after)
 		}
+	}
+}
+
+// assertGiveUpAdvice looks for the record's own path, and that the service comes last.
+func assertGiveUpAdvice(t *testing.T, err error, path string) {
+	t.Helper()
+	if _, statErr := os.Lstat(path); statErr != nil {
+		t.Errorf("the record it should name: %v", statErr)
+	}
+	want := "Delete " + path + ", then restore a backup, and only then start the service"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("Recover = %v, want the advice %q", err, want)
+	}
+}
+
+// A record that a later start could not read is refused while nothing has changed.
+func TestARestoreWithTooLongARecordDoesNotBegin(t *testing.T) {
+	allowed := maxRecordBytes
+	t.Cleanup(func() { maxRecordBytes = allowed })
+	maxRecordBytes = 200
+	dir := newInstall(t)
+	if err := restoreAll(t, dir); err == nil || !strings.Contains(err.Error(), "more than the 200 allowed") {
+		t.Errorf("Commit = %v, want a refusal", err)
+	}
+	if got := filesUnder(t, dir); !maps.Equal(got, filesBefore) {
+		t.Errorf("the refusal left %v, want %v", got, filesBefore)
 	}
 }
 
@@ -520,9 +571,11 @@ func TestRecoverKeepsEveryCopyWhenNeitherWayIsLeft(t *testing.T) {
 	}
 	before := copies()
 	for range 2 {
-		if err := Recover(filepath.Join(dir, "config")); !errors.Is(err, ErrUnfinished) || !errors.Is(err, errOriginalGone) {
+		err := Recover(filepath.Join(dir, "config"))
+		if !errors.Is(err, ErrUnfinished) || !errors.Is(err, errOriginalGone) {
 			t.Fatalf("Recover = %v, want a refusal that names the file", err)
 		}
+		assertGiveUpAdvice(t, err, filepath.Join(dir, "config", recordUndo))
 		if after := copies(); !slices.Equal(after, before) {
 			t.Errorf("the copies are %v, and were %v", after, before)
 		}
