@@ -33,8 +33,8 @@ const (
 )
 
 // maxRecordBytes bounds a record. A NIAC library is the largest swap: 20,000
-// files with names of up to 1 KiB.
-const maxRecordBytes = 64 << 20
+// files with names of up to 1 KiB, each of them named three times.
+const maxRecordBytes = 96 << 20
 
 var recordNames = []string{recordInstall, recordUndo, recordClean}
 
@@ -54,20 +54,23 @@ type recordFile struct {
 	Staged  string `json:"staged,omitempty"`
 	Aside   string `json:"aside,omitempty"`
 	Existed bool   `json:"existed,omitempty"`
-	// Original is empty when there was no file.
+	// Original is empty when there was no file, and New for a removal.
 	Original stamp `json:"original,omitzero"`
+	New      stamp `json:"new,omitzero"`
 }
 
-// stamp tells the original of a file from the new one, wherever they are: a
-// rename changes neither part.
-//
-// It relies on a staged file having the time it was written. If [Replacement.Write] took
-// over the time from the backup, a second restore of the same backup would find
-// its new files to be the originals, and report that they have disappeared.
+// stamp describes a file for [swapItem.holdsNew]. A rename changes no part of it.
 type stamp struct {
 	Size    int64 `json:"size"`
 	ModTime int64 `json:"modTime"` // in nanoseconds
+	// ID is the file's number in its file system, 0 when that is not known. Two files
+	// that are there at the same time never share it, however alike they are. A few
+	// file systems number their files anew when they are mounted, and a data directory
+	// that was copied has other numbers.
+	ID uint64 `json:"id,omitempty"`
 }
+
+func (s stamp) looksLike(other stamp) bool { return s.Size == other.Size && s.ModTime == other.ModTime }
 
 // stampOf returns the stamp of name, and whether there is such a file.
 func stampOf(dir *os.Root, name string) (stamp, bool, error) {
@@ -78,7 +81,7 @@ func stampOf(dir *os.Root, name string) (stamp, bool, error) {
 	if err != nil {
 		return stamp{}, false, err
 	}
-	return stamp{Size: info.Size(), ModTime: info.ModTime().UnixNano()}, true, nil
+	return stamp{Size: info.Size(), ModTime: info.ModTime().UnixNano(), ID: fileID(dir, name, info)}, true, nil
 }
 
 // commit is a swap's renames with their record in home.
@@ -110,7 +113,8 @@ func (c *commit) begin() error {
 			known[it.dir] = at
 		}
 		doc.Files = append(doc.Files, recordFile{
-			Dir: at, Name: it.name, Staged: it.staged, Aside: it.aside, Existed: it.existed, Original: it.original,
+			Dir: at, Name: it.name, Staged: it.staged, Aside: it.aside, Existed: it.existed,
+			Original: it.original, New: it.fresh,
 		})
 	}
 	// Refused now, while nothing has changed, rather than by Recover halfway.
@@ -213,6 +217,9 @@ var errStagedGone = errors.New("the restored file has disappeared")
 // errOriginalGone reports an original that something else removed, so that the
 // restore cannot be undone.
 var errOriginalGone = errors.New("the original has disappeared")
+
+// errCannotTell reports a file that may be the original or the new one.
+var errCannotTell = errors.New("a file beside it has disappeared, and nothing tells whether this is the original or the restored one")
 
 func (c *commit) install() error {
 	for _, it := range c.items {
@@ -339,9 +346,15 @@ func (it *swapItem) checkInstalled() error {
 	if it.staged == "" {
 		return nil
 	}
-	found, there, err := stampOf(it.dir, it.name)
-	if err == nil && (!there || it.existed && found == it.original) {
+	there, err := exists(it.dir, it.name)
+	if err == nil && !there {
 		err = errStagedGone
+	}
+	if err == nil && it.existed {
+		var fresh bool
+		if fresh, err = it.holdsNew(); err == nil && !fresh {
+			err = errStagedGone
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("supportbundle: install %s: %w", it.name, err)
@@ -354,14 +367,60 @@ func (it *swapItem) checkUndone() error {
 	if !it.existed {
 		return nil
 	}
-	found, there, err := stampOf(it.dir, it.name)
-	if err == nil && (!there || found != it.original) {
+	there, err := exists(it.dir, it.name)
+	if err == nil && !there {
 		err = errOriginalGone
+	}
+	if err == nil {
+		var fresh bool
+		if fresh, err = it.holdsNew(); err == nil && fresh {
+			err = errOriginalGone
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("supportbundle: put back %s: %w", it.name, err)
 	}
 	return nil
+}
+
+// holdsNew reports whether the file at the item's name, which is there and had an
+// original, is the new one. Each of the two is either there or at its own side
+// name, so a side file that is still there answers it. Without either, something
+// else has removed one of them, and only then are the files themselves compared.
+func (it *swapItem) holdsNew() (bool, error) {
+	if aside, err := exists(it.dir, it.aside); err != nil || aside {
+		return aside, err
+	}
+	if it.staged == "" {
+		return false, nil
+	}
+	if staged, err := exists(it.dir, it.staged); err != nil || staged {
+		return false, err
+	}
+	found, _, err := stampOf(it.dir, it.name)
+	if err != nil {
+		return false, err
+	}
+	return isNew(found, it.original, it.fresh)
+}
+
+// isNew reports whether found is fresh and not original. Its number decides, unless
+// the rest speaks for the other one: then the numbers are not those of the
+// time the record was written. When no number fits, the rest decides.
+func isNew(found, original, fresh stamp) (bool, error) {
+	likeOriginal, likeFresh := found.looksLike(original), found.looksLike(fresh)
+	if found.ID != 0 && original.ID != fresh.ID {
+		switch found.ID {
+		case original.ID:
+			likeOriginal, likeFresh = likeOriginal || !likeFresh, false
+		case fresh.ID:
+			likeOriginal, likeFresh = false, likeFresh || !likeOriginal
+		}
+	}
+	if likeOriginal == likeFresh {
+		return false, errCannotTell
+	}
+	return likeFresh, nil
 }
 
 // undo takes the new file away again and puts the original back.
@@ -458,6 +517,9 @@ func finishEarlier(dir string) error {
 		case errors.Is(err, errOriginalGone):
 			return fmt.Errorf("%w in %s (%s): %w. To give up on the old files, delete %s and restore a backup",
 				ErrUnfinished, dir, name, err, filepath.Join(dir, recordUndo))
+		case errors.Is(err, errCannotTell):
+			return fmt.Errorf("%w in %s (%s): %w. To go on, delete the file named .restore-* in that folder and restore a backup",
+				ErrUnfinished, dir, name, err)
 		case name == recordClean && !errors.Is(err, errStagedGone):
 			return fmt.Errorf("%w: %s: %w", errLeftover, filepath.Join(dir, name), err)
 		default:
@@ -510,7 +572,7 @@ func resume(home *os.Root, name string) error {
 	for _, file := range doc.Files {
 		it := &swapItem{
 			dir: dirs[file.Dir], name: file.Name, staged: file.Staged, aside: file.Aside,
-			existed: file.Existed, original: file.Original,
+			existed: file.Existed, original: file.Original, fresh: file.New,
 		}
 		if err = it.checkRecorded(); err != nil {
 			return err
