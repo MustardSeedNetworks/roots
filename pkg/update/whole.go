@@ -133,8 +133,9 @@ func (u *Updater) putOn(version string, apply func(context.Context, string) erro
 type OwnPart interface {
 	// WithoutPackage does that rest for version, which is installed completely. path is the
 	// kept package that was refused, which the Verifier has passed in this run, or empty if
-	// it cannot be used. It can be called again after a cut. The error says what does not belong to version afterwards. It is added to
-	// the outcome as what [CLI.Extend] returns is, and changes nothing else.
+	// it cannot be used. It can be called again after a cut. The error says what does not
+	// belong to version afterwards. It is added to the outcome as what [CLI.Extend] returns
+	// is, and changes nothing else.
 	WithoutPackage(ctx context.Context, path, version string) error
 }
 
