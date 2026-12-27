@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
 )
@@ -159,7 +160,7 @@ func (m *Manager) Outstanding() (setupcode.Issued, bool) { return m.tokens.Outst
 //
 // A trigger that is a link, that cannot be removed, or that sits in a directory
 // securedir does not trust, is an error, is left in place and gives no token.
-// If the token cannot be written once the trigger is gone, later polls try
+// If the removal or the token cannot be written to the disk, later polls try
 // again for as long as a token would live, and return the error until then.
 func (m *Manager) Poll() (setupcode.Issued, bool, error) {
 	m.mu.Lock()
@@ -176,6 +177,9 @@ func (m *Manager) Poll() (setupcode.Issued, bool, error) {
 	}
 	if m.asked.IsZero() || time.Since(m.asked) >= m.ttl {
 		return setupcode.Issued{}, false, nil
+	}
+	if err = m.syncDir(); err != nil {
+		return setupcode.Issued{}, false, err
 	}
 	issued, err := m.tokens.Issue()
 	if err != nil {
@@ -197,10 +201,33 @@ func (m *Manager) takeTrigger() (bool, error) {
 	if err = f.Close(); err != nil {
 		return false, fmt.Errorf("recovery: close trigger: %w", err)
 	}
-	if err = os.Remove(m.trigger); err != nil {
+	return m.removeTrigger()
+}
+
+// removeTrigger reports false for a trigger that the operator has taken back.
+func (m *Manager) removeTrigger() (bool, error) {
+	err := os.Remove(m.trigger)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("recovery: remove trigger: %w", err)
 	}
 	return true, nil
+}
+
+// syncDir puts the removal of the trigger on the disk, so a power cut cannot bring
+// it back once its token was used. Windows cannot flush a directory; NTFS logs its
+// changes in order, and the token's file is flushed after this one.
+func (m *Manager) syncDir() error {
+	dir, err := os.OpenRoot(filepath.Dir(m.trigger))
+	if err != nil {
+		return fmt.Errorf("recovery: %w", err)
+	}
+	if err = errors.Join(atomicfile.SyncDir(dir, "."), dir.Close()); err != nil {
+		return fmt.Errorf("recovery: remove trigger: %w", err)
+	}
+	return nil
 }
 
 // Recover checks token and, if it is the outstanding one, calls apply. The

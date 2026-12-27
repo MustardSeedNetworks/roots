@@ -14,8 +14,9 @@ import (
 	"time"
 )
 
-// keepTrigger makes the trigger one that cannot be removed. Except on Linux, where
-// only root could do that, the token beside it can still be written.
+// keepTrigger makes the trigger one that cannot be removed. On macOS and Windows the
+// token beside it could still be written. On Linux only root can arrange that, so
+// there the whole directory is closed to writing.
 func keepTrigger(t *testing.T, trigger string) (release func()) {
 	t.Helper()
 	dir := filepath.Dir(trigger)
@@ -103,5 +104,13 @@ func TestAPollTriesAgainForATokenItCouldNotWrite(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestATriggerTakenBackIsNoRequest(t *testing.T) {
+	t.Parallel()
+	m := newManager(t, DefaultTTL)
+	if removed, err := m.removeTrigger(); removed || err != nil {
+		t.Errorf("removeTrigger = %v, %v; want false, nil", removed, err)
 	}
 }
