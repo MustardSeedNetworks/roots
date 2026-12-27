@@ -60,9 +60,11 @@ type Method interface {
 	// Asset is the release asset this install type takes for version
 	// (without the leading v) on goarch.
 	Asset(version, goarch string) (string, error)
-	// Apply installs the verified artifact at path.
+	// Apply installs the artifact at path. It checks no signature, and with rpm not even the
+	// system does, so only a verified file may be passed, from a folder that only root can
+	// change. That goes for whatever a product installs along with it ([CLI.Extend]) too.
 	Apply(ctx context.Context, path string) error
-	// Reapply reinstalls the previous version's verified artifact at path.
+	// Reapply reinstalls the previous version's artifact at path, for which the same goes.
 	Reapply(ctx context.Context, path string) error
 	// Stop stops the service; Start starts it, unless it runs already.
 	Stop(ctx context.Context) error
@@ -254,16 +256,25 @@ func (m rpmMethod) Asset(version, goarch string) (string, error) {
 	return m.unit + "-" + version + "-1." + arch + ".rpm", nil
 }
 
-// Apply replaces the same version too: settling an update that was cut short
-// installs a package again that rpm may already have on record.
-func (m rpmMethod) Apply(ctx context.Context, path string) error {
-	_, err := m.run(ctx, "rpm", "-U", "--replacepkgs", path)
+// upgrade has rpm install the package at path. The updater has verified it with the
+// release's own signature, and it has been in a folder since then that only root can change.
+// The package has no signature of rpm's own kind. A system can be set to ask for one, so
+// this one run is told that the checksums in the package are enough. The system's own
+// setting stays as it is. Nothing that is not verified may be installed with this.
+func (m rpmMethod) upgrade(ctx context.Context, path string, more ...string) error {
+	args := append([]string{"-U", "--replacepkgs"}, more...)
+	_, err := m.run(ctx, "rpm", append(args, "--define", "_pkgverify_level digest", path)...)
 	return err
 }
 
+// Apply replaces the same version too: settling an update that was cut short
+// installs a package again that rpm may already have on record.
+func (m rpmMethod) Apply(ctx context.Context, path string) error {
+	return m.upgrade(ctx, path)
+}
+
 func (m rpmMethod) Reapply(ctx context.Context, path string) error {
-	_, err := m.run(ctx, "rpm", "-U", "--replacepkgs", "--oldpackage", path)
-	return err
+	return m.upgrade(ctx, path, "--oldpackage")
 }
 
 // darwinMethod installs the release's signed macOS package, the same install

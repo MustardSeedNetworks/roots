@@ -589,6 +589,17 @@ for the page, and when a repeated run may try again. The marks that a release ha
 answered yet count by being there, whatever is in them. `update-live.json` and the
 record beside the Windows program need no number: unknown fields in them are ignored.
 
+**rpm is not asked for a signature of its own (2026-12-27).** Our `.rpm` files have
+none, and a system decides with `_pkgverify_level` whether rpm asks for one (`all`) or
+only for the checksums (`digest`). The updater has checked the release's own signature
+on that very file, of a kept package too, in the same run. The check is not repeated
+right before rpm reads the file: stopping the service and copying the data come in
+between. The file is in a folder that only root can change, and root needs no package to
+change the system. So the two commands that install one, for an update and for going
+back, pass `--define "_pkgverify_level digest"`. rpm still checks the checksums. The
+system's setting is not touched, and a package that the updater has not verified never
+gets this far.
+
 **macOS installs the signed `.pkg`.** Stem replaced only the binary from the
 tarball. Seed's package also carries a Wi-Fi helper app and launchd plists, and
 every product's package scripts already stop the daemon before the payload and
