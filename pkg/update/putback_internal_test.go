@@ -11,12 +11,16 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
 
 // A copy of this test binary with a version at its end is a program that says so.
 const versionTail = "\nwidget-version:"
+
+// windowsInstaller is what askInstaller is outside tests.
+var windowsInstaller func() (bool, error)
 
 func TestMain(m *testing.M) {
 	exe, err := os.Executable()
@@ -29,6 +33,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "this is a test, which has no version")
 		os.Exit(1)
 	}
+	// Tests of other packages install and upgrade at the same time.
+	windowsInstaller = askInstaller
+	askInstaller, leftUpgrade = nil, nil
+	sinceBoot = func() time.Duration { return afterBoot }
 	// Thousands of small writes, and what they are for shows only after a power cut:
 	// scripts/test-update-kill.sh. The tests on small disks need them. The room is held
 	// thousands of times as well, over 130 MB each: a test that needs it calls [TakeRealRoom].

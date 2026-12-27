@@ -84,6 +84,32 @@ func (u *Updater) forgetStop(ctx context.Context) {
 	}
 }
 
+// downOnPurpose is whether somebody else has stopped the service. It is stopped again then if
+// the update or the rollback is undone. One that an earlier run of the updater has stopped is
+// not that, and still down if this run could not start it at its beginning. Whatever has taken
+// the instance lock since counts as somebody else, also a backup, a restore, a setup or a
+// support bundle. So does a note that cannot be read.
+func (u *Updater) downOnPurpose(ctx context.Context) (bool, error) {
+	down, err := u.Method.Down(ctx)
+	if err != nil || !down {
+		return false, err
+	}
+	if u.leftToStart() {
+		return false, nil
+	}
+	note, err := u.readStopNote()
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	used, heldErr := u.lastHeld()
+	if err = errors.Join(err, heldErr); err != nil {
+		u.log().WarnContext(ctx, "whether the updater had stopped the service is not known, so it stays stopped",
+			"event", "update.left_stopped_unknown", "error", err)
+		return true, nil
+	}
+	return used.After(note.At), nil
+}
+
 // startLeftStopped starts a service that an updater which was ended had stopped, and reports
 // whether it did. An update that is unfinished or has lost its record, and
 // [Updater.clearDisposable], see to their service themselves. Nothing is started

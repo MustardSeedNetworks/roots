@@ -174,6 +174,13 @@ const answerEnv = "MSIHELPER_TEST_ANSWER"
 // TestMain is the product's program when a step starts it.
 func TestMain(m *testing.M) {
 	switch answer := os.Getenv(answerEnv); {
+	case answer == "" && len(os.Args) == 3 && os.Args[1] == "update":
+		// A scheduled task has started it.
+		if !strings.HasPrefix(os.Args[2], "--") {
+			if _, err := os.MkdirTemp(os.Args[2], "run"); err != nil {
+				panic(err)
+			}
+		}
 	case answer == "" || len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-test."):
 		os.Exit(m.Run())
 	case answer == "leaves a child":

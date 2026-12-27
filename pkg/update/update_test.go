@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -593,5 +594,241 @@ func TestSquattedRunningMark(t *testing.T) {
 				t.Errorf("after the update: %v, %v; want none", running, err)
 			}
 		})
+	}
+}
+
+// Somebody can start an installation while the release is downloaded.
+func TestAnUpdateDoesNotStopTheServiceDuringAnInstallation(t *testing.T) {
+	f := newFixture(t, "0.27.0", "v0.28.0")
+	atWork := false
+	t.Cleanup(update.Installing(func() bool { return atWork }))
+	update.SetAfterStep(f.updater, func() { atWork = true })
+	_, err := f.updater.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), "Windows Installer is at work") {
+		t.Errorf("Run = %v, want why not", err)
+	}
+	if left := f.leftovers(t); !atWork || len(f.method.calls) != 0 || len(left) != 0 {
+		t.Errorf("calls %v, left %v; want neither", f.method.calls, left)
+	}
+}
+
+// neverItsTurn is a package manager that another installation keeps busy.
+type neverItsTurn struct{ *fakeMethod }
+
+func (m neverItsTurn) Apply(context.Context, string) error { return update.ErrInstallerAtWork }
+
+// Somebody can start an installation right after the last look, too. Then the update has
+// not begun, and what was asked for is still wanted.
+func TestAnUpdateThatNeverGetsItsTurnHasNotBegun(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("asked again %t", newer), func(t *testing.T) {
+			f := beforeUpdate(t)
+			t.Cleanup(update.Installing(func() bool { return false }))
+			before := f.read(t, "auth/account")
+			askForInstall(t, f, update.TriggerRequest)
+			asked, _, err := update.PendingRequest(f.dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.updater.Method = neverItsTurn{f.method}
+			if newer {
+				update.SetAfterStep(f.updater, func() {
+					if slices.Contains(f.method.calls, "stop") && asked.By == "admin" {
+						asked.By = "somebody else"
+						if err := update.SaveRequest(f.dataDir, asked); err != nil {
+							t.Error(err)
+						}
+					}
+				})
+			}
+			if err = update.RunScheduled(t.Context(), f.updater); err != nil {
+				t.Errorf("Run = %v", err)
+			}
+			if got := strings.Join(f.method.calls, " "); got != "stop start" {
+				t.Errorf("calls %q, want the service stopped and started", got)
+			}
+			if left := f.leftovers(t); len(left) != 0 || f.unfinished() || f.read(t, "auth/account") != before {
+				t.Errorf("left %v, unfinished: %t", left, f.unfinished())
+			}
+			if undone, held := f.updater.HeldBack(); held {
+				t.Errorf("the release is held for it: %+v", undone)
+			}
+			st, _, err := update.LoadStatus(f.dataDir)
+			if err != nil || st.Outcome != update.OutcomePackagesBusy || !strings.Contains(st.Error, "Windows Installer is at work") {
+				t.Errorf("status = %+v, %v", st, err)
+			}
+			got, found, err := update.PendingRequest(f.dataDir)
+			if err != nil || !found || got.By != asked.By || !got.RequestedAt.Equal(asked.RequestedAt) {
+				t.Errorf("the request is %+v, %t, %v; want %+v", got, found, err, asked)
+			}
+
+			f.updater.Method, f.method.calls = f.method, nil
+			update.SetAfterStep(f.updater, nil)
+			if err = update.RunScheduled(t.Context(), f.updater); err != nil || f.read(t, "installed") != "v0.29.0" {
+				t.Errorf("the next run = %v, and %s is installed", err, f.read(t, "installed"))
+			}
+		})
+	}
+}
+
+// staysDown is neverItsTurn with a service that does not start again.
+type staysDown struct{ neverItsTurn }
+
+func (staysDown) Start(context.Context) error { return errors.New("it does not start") }
+
+func TestAServiceThatStaysDownIsNoUpdateThatWaits(t *testing.T) {
+	f := beforeUpdate(t)
+	t.Cleanup(update.Installing(func() bool { return false }))
+	askForInstall(t, f, update.TriggerRequest)
+	f.updater.Method = staysDown{neverItsTurn{f.method}}
+	if err := update.RunScheduled(t.Context(), f.updater); err == nil {
+		t.Error("the run succeeds")
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil || st.Outcome != update.OutcomeFailed || !strings.Contains(st.Error, "it does not start") ||
+		!strings.Contains(st.Error, "ask for it again") {
+		t.Errorf("status = %+v, %v", st, err)
+	}
+	if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+		t.Errorf("the request is still there: %t, %v", found, err)
+	}
+}
+
+// A run can be ended at each step of putting back what was asked for. The next one starts the
+// service, and the request is there once it was written.
+func TestAnUpdateThatIsEndedAsItWaitsKeepsTheRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		request bool
+		outcome update.Outcome
+	}{
+		"before the request": {outcome: update.OutcomeUnsettled},
+		"before the status":  {request: true, outcome: update.OutcomeUnsettled},
+		"before the start":   {request: true, outcome: update.OutcomePackagesBusy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := beforeUpdate(t)
+			t.Cleanup(update.Installing(func() bool { return false }))
+			askForInstall(t, f, update.TriggerRequest)
+			turnedAway := false
+			f.updater.Method = turned{neverItsTurn{f.method}, &turnedAway}
+			if !cutAt(t, f.updater, func() {
+				st, _, err := update.LoadStatus(f.dataDir)
+				_, found, reqErr := update.PendingRequest(f.dataDir)
+				if err = errors.Join(err, reqErr); err != nil {
+					t.Error(err)
+				}
+				if turnedAway && found == tc.request && st.Outcome == tc.outcome {
+					panic(powerCut{})
+				}
+			}) {
+				t.Fatal("the run was not ended there")
+			}
+			if got := strings.Join(f.method.calls, " "); got != "stop" || f.unfinished() {
+				t.Fatalf("calls %q, unfinished: %t", got, f.unfinished())
+			}
+			f.updater.Method, f.method.calls, f.method.down = f.method, nil, true
+			f.method.onStart = func() { f.method.down = false }
+			if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+				t.Errorf("the next run = %v", err)
+			}
+			if got := strings.Join(f.method.calls, " "); f.read(t, "installed") != "v0.29.0" || !strings.HasPrefix(got, "start ") || !strings.HasSuffix(got, " start") {
+				t.Errorf("%s is installed after %q", f.read(t, "installed"), got)
+			}
+		})
+	}
+}
+
+// turned is neverItsTurn that says when it was.
+type turned struct {
+	neverItsTurn
+	away *bool
+}
+
+func (m turned) Apply(ctx context.Context, path string) error {
+	*m.away = true
+	return m.neverItsTurn.Apply(ctx, path)
+}
+
+// Without the request nothing goes on by itself, and the status must not say so.
+func TestAnUpdateThatCannotKeepTheRequestHasFailed(t *testing.T) {
+	f := beforeUpdate(t)
+	t.Cleanup(update.Installing(func() bool { return false }))
+	askForInstall(t, f, update.TriggerRequest)
+	f.updater.Method = blocked{neverItsTurn{f.method}, t}
+	if err := update.RunScheduled(t.Context(), f.updater); err == nil {
+		t.Error("the run succeeds")
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil || st.Outcome != update.OutcomeFailed || !strings.Contains(st.Error, "ask for it again") {
+		t.Errorf("status = %+v, %v", st, err)
+	}
+	if got := strings.Join(f.method.calls, " "); got != "stop start" {
+		t.Errorf("calls %q, want the service started again", got)
+	}
+}
+
+// blocked is neverItsTurn with a folder where the request would be written.
+type blocked struct {
+	neverItsTurn
+	t *testing.T
+}
+
+func (m blocked) Apply(ctx context.Context, path string) error {
+	if err := os.MkdirAll(filepath.Join(m.dataDir, update.RequestName, "in the way"), 0o700); err != nil {
+		m.t.Error(err)
+	}
+	return m.neverItsTurn.Apply(ctx, path)
+}
+
+// An installer that is at work as a run begins keeps it from starting a service that an
+// earlier run had stopped. If it ends before the update begins, the service is down, and
+// nobody has stopped it on purpose. An update that is undone leaves it as it was, so it runs.
+func TestAnUpdateStartsAServiceThatAnEarlierRunHadStopped(t *testing.T) {
+	f := beforeUpdate(t)
+	askForInstall(t, f, update.TriggerRequest)
+	step := func() {
+		if slices.Contains(f.method.calls, "stop") {
+			panic(powerCut{})
+		}
+	}
+	f.updater.Method = steppedMethod{f.method, step}
+	if !cutAt(t, f.updater, step) || f.unfinished() {
+		t.Fatal("the run was not ended right after the stop")
+	}
+	f.updater.Method = f.method
+	askForInstall(t, f, update.TriggerRequest)
+	looks := 0
+	t.Cleanup(update.Installing(func() bool { looks++; return looks == 1 }))
+	f.method.calls, f.method.down = nil, true
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	_ = update.RunScheduled(t.Context(), f.updater)
+	if got := f.method.calls; f.read(t, "installed") != "v0.28.0" || !slices.Contains(got, "apply v0.29.0") || got[len(got)-1] != "start" {
+		t.Errorf("%s is installed after %v", f.read(t, "installed"), got)
+	}
+}
+
+// The run that was ended was an update to a still newer release, and the administrator asks
+// for the rollback instead. That one fails.
+func TestARollbackStartsAServiceThatAnEarlierRunHadStopped(t *testing.T) {
+	f := updated(t)
+	f.method.calls = nil
+	step := func() {
+		if slices.Contains(f.method.calls, "stop") {
+			panic(powerCut{})
+		}
+	}
+	f.updater.Source = fakeSource{latest: "v0.30.0"}
+	f.updater.Method = steppedMethod{f.method, step}
+	if !cutAt(t, f.updater, step) || f.unfinished() {
+		t.Fatal("the run was not ended right after the stop")
+	}
+	requestRollback(t, f.dataDir)
+	looks := 0
+	t.Cleanup(update.Installing(func() bool { looks++; return looks == 1 }))
+	f.updater.Method, f.method.calls, f.method.down = f.method, nil, true
+	f.healthy = func(version string) bool { return version != "0.28.0" }
+	_ = update.RunScheduled(t.Context(), f.updater)
+	if got := f.method.calls; f.read(t, "installed") != "v0.29.0" || !slices.Contains(got, "reapply v0.28.0") || got[len(got)-1] != "start" {
+		t.Errorf("%s is installed after %v", f.read(t, "installed"), got)
 	}
 }

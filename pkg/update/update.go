@@ -225,6 +225,8 @@ type Updater struct {
 	// packageLocks is what [packageLocker] says. A product can put a Method of its own around
 	// the one that knows it.
 	packageLocks func(ctx context.Context) []string
+	// installing is that an installer was at work when the run of the command began.
+	installing bool
 	// ownProgram is the program this run is made of, also once its file was replaced, and
 	// installedProgram is that file. Tests set them, and otherwise [Updater.programReplaced] does.
 	ownProgram, installedProgram string
@@ -293,17 +295,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
-		if h, ok := u.Method.(holder); ok {
-			if tidyErr := h.tidy(); tidyErr != nil {
-				base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
-			}
+		if !u.installing {
+			u.tidyUp(ctx, base)
 		}
-		if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
-			base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
-				"event", "update.left_stopped_unknown", "error", startErr)
-		}
-		u.clearDisposable(context.WithoutCancel(ctx), u.startStopped)
-		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	installed, err := u.answer(ctx, base)
 	// Also one that was ended from outside: its status says that it failed, and an update that
@@ -319,6 +313,21 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		u.forgetStop(context.WithoutCancel(ctx)) // whatever the service is in now, this run has left it so
 	}
 	return installed, err
+}
+
+// tidyUp ends what earlier runs have left to the next one.
+func (u *Updater) tidyUp(ctx context.Context, base *slog.Logger) {
+	if h, ok := u.Method.(holder); ok {
+		if tidyErr := h.tidy(); tidyErr != nil {
+			base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
+		}
+	}
+	if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
+		base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
+			"event", "update.left_stopped_unknown", "error", startErr)
+	}
+	u.clearDisposable(context.WithoutCancel(ctx), u.startStopped)
+	u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 }
 
 // answer is the part of [Updater.run] under the updater's own lock.
@@ -509,7 +518,7 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 
-	if u.down, err = u.Method.Down(ctx); err != nil {
+	if u.down, err = u.downOnPurpose(ctx); err != nil {
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
@@ -564,7 +573,11 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
 	}
 	failed := u.markLog(ctx)
-	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
+	if err = u.install(ctx, u.Method.Apply, next, to); errors.Is(err, errInstallerAtWork) {
+		takeBack()
+		return "", u.notItsTurn(ctx, work, err)
+	}
+	if err != nil {
 		return "", u.undoFailed(ctx, log, work, previous, a, err, failed())
 	}
 	return to, u.installed(ctx, log, work, a)
@@ -673,6 +686,32 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 	}
 }
 
+// notItsTurn ends an update that Windows Installer turned away with busy, because another
+// installation began right after the last look. No package was changed, so what was asked for
+// waits. It is kept, and the status says so, before the service is started, so that a run
+// that is ended here loses nothing. If any of this fails, the update has failed.
+func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error {
+	notBegun := fmt.Errorf("%w: %w", errNotBegun, busy)
+	// The folder is needed no more, and without this the next run would settle the update.
+	err := renameDurably(filepath.Join(work, attemptName), filepath.Join(work, disposableName))
+	if err == nil {
+		err = syncDirs(work)
+	}
+	u.step()
+	if err == nil {
+		err = u.keepRequest()
+	}
+	u.step()
+	if err == nil {
+		err = SaveStatus(u.DataDir, StatusFor(time.Now(), u.Running, "", notBegun))
+	}
+	u.step()
+	if err = errors.Join(err, u.abandon(ctx, work)); err != nil {
+		return fmt.Errorf("%w. The update is not tried again by itself, so ask for it again: %w", busy, err)
+	}
+	return notBegun
+}
+
 // abandon ends an update that has changed nothing. Its folder stays until the service
 // runs again, so that otherwise the next run starts it.
 func (u *Updater) abandon(ctx context.Context, work string) error {
@@ -716,7 +755,7 @@ func (u *Updater) install(
 	artifact, version string,
 ) error {
 	if err := apply(ctx, artifact); err != nil {
-		return fmt.Errorf("install: %w", errors.Join(err, u.packagesHeld(ctx)))
+		return fmt.Errorf("install: %w", errors.Join(err, u.packagesLocked(ctx)))
 	}
 	return u.startHealthy(ctx, version, time.Now().Add(StartLimit))
 }

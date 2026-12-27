@@ -417,8 +417,8 @@ that a restart removes. A later run with nothing to finish only reads and says n
   Windows Installer is at work, whichever package that installs. It waits up to two
   minutes for the end of that, and otherwise leaves its note for its next run. What it
   has disabled itself it enables at any time, or an unrelated package could keep the
-  service down. Not covered yet is a service that the installer did not have to disable:
-  an updater run can stop or start it in the middle.
+  service down. An installer that begins after the updater's last look, right before the
+  service is stopped, still meets it.
 
 - **Another program changes packages.** With dpkg or rpm locked, what was cut short
   cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that
@@ -470,12 +470,55 @@ that a restart removes. A later run with nothing to finish only reads and says n
   request only after the second look, so a newer request is never overwritten. After such
   a wait it is also written again if a run by hand was in the way in between.
   What an administrator asked for waits 24 hours at most, counted from when it was asked,
-  and is then dropped with the cause `packages_busy`. Without a package lock, on macOS and
-  Windows, the run never writes one. An update by hand only says why it does not begin. A
+  and is then dropped with the cause `packages_busy`. On macOS, which has no
+  such lock, the run never writes one. An update by hand only says why it does not begin. A
   package that is removed takes the request file away, or it would wait for the next
   installation.
   A lock that is taken after the service was stopped still makes the update fail, or wait
   with rpm.
+- **Windows Installer is at work.** It has no lock to look at, and only its own calls
+  wait for each other: the updater's comes after the service is stopped. So an installer
+  of whatever program counts like a held lock for as long as it is at work. A run that
+  finds one ends before it touches anything, and starts no service either, since the
+  installer may be replacing just that program. An installer that never ends so keeps a
+  stopped service down for as long; the status says why. A new update looks at the same
+  two places and waits in the same way (`packages_busy`). Writing the request starts
+  nothing on Windows, so the repeated run also starts the updater's own task then. With
+  updates switched off that task installs nothing. If an installer begins right after
+  the second look, Windows Installer turns the updater's away. After five minutes of
+  that the request is written back and the service is started again; nothing has
+  changed, and the request waits too. No newer request is written over: the service,
+  which writes an administrator's, is normally still stopped then, and a scheduled run,
+  which can keep an automatic update as a request, ends before that while another run is
+  under way. Only if the other installer has started the service itself, a request made
+  in the same few milliseconds could be. If the request cannot be written back or the
+  service does not start, the update has failed, and the status says to ask again. Not
+  covered is an installer that begins after the first look: clearing up, and starting a
+  service that an earlier run has left stopped, can then run beside it.
+- **The repeated run on Windows.** The task has two triggers: two minutes after a start
+  of the computer, and every five minutes without an end. The second is there because a
+  task that a package registers anew would otherwise come again only after the next
+  start. It also comes during the first two minutes, and then ends at once. After a
+  shutdown with fast startup it does not wait. According to
+  [Microsoft](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states),
+  services are not started again after such a shutdown but go on in the state they were
+  in. We conclude that the run does no harm then; that was not tried. Should the service
+  manager not answer yet, the run fails and the next one tries. A run that Windows would
+  start beside another one of the task is left out.
+- **An upgrade by hand that was cut off.** A run finishes the last step of one only if
+  the computer has started since. Until then somebody may have set the service
+  themselves. The installer notes that in a key which goes with a restart. The run looks
+  at each time whether such a step is owed, so one that was ended meanwhile is not the
+  last. If only the package was ended, the service stays as it was then until the next
+  restart or the next installer: one that was stopped before runs, starts with the
+  computer, and Windows does not start it again if it fails. If it was ended while it
+  had the service disabled, the product's `status` says to run the installer again. A
+  shutdown with fast startup may count as no restart, since the key can survive it. The
+  nightly run has no rule of its own for this: it cannot tell what was left from what
+  somebody has set since. Not covered is an update by the updater and an upgrade by hand
+  that were both cut off. The first run finishes the update, and only a later one sets
+  the service as it was before the upgrade. If somebody has started the service in those
+  minutes, it is stopped again.
 
 What an earlier run has left over and nothing finishes is reported by the first run after a
 boot and by the nightly one, not by the repeated ones. With Windows' fast startup the key

@@ -86,6 +86,14 @@ func newServiceController(name string) serviceController {
 	}
 }
 
+func init() {
+	askInstaller = servicestop.InstallerRuns
+	leftUpgrade = func(service string) bool { return service != "" && msihelper.LeftUpgrade(service) }
+}
+
+// sinceBoot goes on over a shutdown with fast startup.
+var sinceBoot = windows.DurationSinceBoot
+
 // settleLeftUpgrade ends an upgrade by hand that was cut off before its last step.
 func settleLeftUpgrade(service string, out io.Writer) error {
 	if service == "" {
