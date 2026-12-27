@@ -61,11 +61,11 @@ jobs:
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
       - name: The test for the lost record on the earlier code
         run: |
-          git fetch -q --depth 1 origin 994c0780ac5f50805d26f00c14b722846b83bb70
-          git worktree add -q ..\before 994c0780ac5f50805d26f00c14b722846b83bb70
-          Copy-Item internal\msihelper\held_look_windows_test.go ..\before\internal\msihelper\
+          git fetch -q --depth 1 origin f39074973afff5c39449af662834389149758535
+          git worktree add -q ..\before f39074973afff5c39449af662834389149758535
+          Copy-Item internal\msihelper\held_race_windows_test.go ..\before\internal\msihelper\
           Set-Location ..\before
-          go test -v -timeout 5m -run TestALookBeforeTheServiceIsDisabled ./internal/msihelper
+          go test -v -timeout 5m -run TestAnInstallerSetsTheStartType ./internal/msihelper
           if ($LASTEXITCODE -eq 0) { throw 'it passed without the change' }
           exit 0
   lint:
