@@ -152,11 +152,12 @@ const packagesPatience = 24 * time.Hour
 // errPackagesTooLong is why such a request is dropped.
 var errPackagesTooLong = errors.New("the update was not installed, because other programs kept changing packages; ask again")
 
-// overdue is an administrator's request that has waited longer than that, or one from the
-// future: the clock was set since. An automatic one may wait: whether it is still wanted is
-// looked at when it is taken. Only a request that waited for packages last is meant: one that
-// waits for a run is the service's to raise.
-func (c CLI) overdue() (Request, bool) {
+// overdue is an administrator's request that has waited longer than that, or, for a scheduled
+// run, one from the future: the clock was set since. The other runs start with the computer,
+// whose clock can be wrong until it is set. An automatic request may wait: whether it is still
+// wanted is looked at when it is taken. Only a request that waited for packages last is meant:
+// one that waits for a run is the service's to raise.
+func (c CLI) overdue(scheduled bool) (Request, bool) {
 	st, found, err := LoadStatus(c.DataDir)
 	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
 		return Request{}, false
@@ -164,13 +165,13 @@ func (c CLI) overdue() (Request, bool) {
 	req, found, err := PendingRequest(c.DataDir)
 	age := time.Since(req.firstAsked())
 	return req, err == nil && found && req.Action == ActionInstall && req.Trigger == TriggerRequest &&
-		(age >= packagesPatience || age < -time.Minute)
+		(age >= packagesPatience || scheduled && age < -time.Minute)
 }
 
 // dropOverdue drops such a request and records why. An updater that is running answers it
 // itself.
-func (c CLI) dropOverdue(ctx context.Context) error {
-	if _, over := c.overdue(); !over {
+func (c CLI) dropOverdue(ctx context.Context, scheduled bool) error {
+	if _, over := c.overdue(scheduled); !over {
 		return nil
 	}
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
@@ -183,10 +184,13 @@ func (c CLI) dropOverdue(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		// Like in [Updater.Run], that must not stop the rest of the run.
+		c.Log.WarnContext(ctx, "whether an update is running is not known, so a request that has waited too long stays",
+			"event", "update.running_unmarked", "error", err)
+		return nil
 	}
 	defer ended()
-	req, over := c.overdue()
+	req, over := c.overdue(scheduled)
 	if !over {
 		return nil
 	}
