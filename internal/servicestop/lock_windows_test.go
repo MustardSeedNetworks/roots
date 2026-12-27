@@ -80,3 +80,29 @@ func TestAMutexOfSomebodyElseStopsNoUpdate(t *testing.T) {
 		})
 	}
 }
+
+// Whoever is ended in the middle must not keep the next one out.
+func TestAProgramThatWasEndedDoesNotKeepTheLock(t *testing.T) {
+	name := fmt.Sprintf("RootsLockAbandoned%d", os.Getpid())
+	handles, failed := make(chan windows.Handle, 1), make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // and never unlocked, so the thread ends with this function
+		handle, err := openLock(name)
+		if handle != 0 {
+			_, err = windows.WaitForSingleObject(handle, windows.INFINITE)
+		}
+		handles <- handle
+		failed <- err
+	}()
+	handle := <-handles
+	if err := <-failed; err != nil {
+		t.Fatal(err)
+	}
+	began, ran := time.Now(), false
+	if err := locked(name, func() error { ran = true; return nil }); err != nil || !ran {
+		t.Errorf("after %s: %v", time.Since(began), err)
+	}
+	if err := windows.CloseHandle(handle); err != nil {
+		t.Error(err)
+	}
+}

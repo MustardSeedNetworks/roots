@@ -24,19 +24,9 @@ var ErrInstallerRuns = errors.New("an installer has disabled the service, and Wi
 // Anybody signed in can make a mutex of that name first. One that is not the
 // administrators' is not waited for, or it could stop every update.
 func locked(service string, do func() error) (err error) {
-	name, err := windows.UTF16PtrFromString(`Global\MustardSeedNetworks-start-` + service)
-	if err != nil {
-		return err
-	}
-	descriptor, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)")
-	if err != nil {
-		return err
-	}
-	attributes := windows.SecurityAttributes{SecurityDescriptor: descriptor}
-	attributes.Length = uint32(unsafe.Sizeof(attributes))
 	runtime.LockOSThread() // which a mutex belongs to
 	defer runtime.UnlockOSThread()
-	handle, err := windows.CreateMutex(&attributes, false, name)
+	handle, err := openLock(service)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_INVALID_HANDLE) {
 		return do()
 	}
@@ -56,6 +46,21 @@ func locked(service string, do func() error) (err error) {
 	}
 	defer func() { err = errors.Join(err, windows.ReleaseMutex(handle)) }()
 	return do()
+}
+
+// openLock returns a handle also with an error that says that the mutex was there.
+func openLock(service string) (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(`Global\MustardSeedNetworks-start-` + service)
+	if err != nil {
+		return 0, err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)")
+	if err != nil {
+		return 0, err
+	}
+	attributes := windows.SecurityAttributes{SecurityDescriptor: descriptor}
+	attributes.Length = uint32(unsafe.Sizeof(attributes))
+	return windows.CreateMutex(&attributes, false, name)
 }
 
 func administrators(mutex windows.Handle) bool {
