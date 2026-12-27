@@ -99,14 +99,34 @@ func (u *Updater) whole(ctx context.Context, version string) error {
 }
 
 // putOn is apply for what toPutOn has returned for version. Copying the data can have taken
-// minutes since, so a release that is already on is asked for again.
+// minutes since, so a release that is already on is asked for again. A package manager can
+// also refuse a package before it changes anything. Then version may never have gone, and
+// it runs on.
 func (u *Updater) putOn(version string, apply func(context.Context, string) error) func(context.Context, string) error {
 	return func(ctx context.Context, artifact string) error {
-		if artifact != alreadyOn {
-			return apply(ctx, artifact)
+		if artifact == alreadyOn {
+			return u.whole(ctx, version)
 		}
-		return u.whole(ctx, version)
+		refused := apply(ctx, artifact)
+		if refused == nil {
+			return nil
+		}
+		if err := u.whole(ctx, version); err != nil {
+			return refused // which is why version is not there
+		}
+		u.notRepaired = fmt.Sprintf("the package manager did not install the kept package of %s (%v)", version, refused)
+		u.log().WarnContext(ctx, "the kept package was not installed, and the installation is complete without it",
+			"event", "update.checked_not_repaired", "version", version, "error", refused)
+		return nil
 	}
+}
+
+// backText says what became of the release that an update or a rollback goes back to.
+func (u *Updater) backText() string {
+	if u.notRepaired == "" {
+		return "was restored"
+	}
+	return "is still running"
 }
 
 // checkedText is what an outcome adds if the installation was not repaired.

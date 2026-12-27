@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,7 @@ func eachCut(t *testing.T, start func(*testing.T) *fixture, then func(t *testing
 func (f *fixture) byHand(t *testing.T, version string) {
 	t.Helper()
 	writeFile(t, filepath.Join(f.dataDir, "installed"), "v"+version)
-	f.method.halfInstalled = false
+	f.method.halfInstalled, f.method.record = false, "v"+version
 	f.updater.Running = version
 	f.method.calls = nil
 }
@@ -221,5 +222,76 @@ func TestADamagedPackageIsNamedAsSuch(t *testing.T) {
 	_, err := f.updater.Run(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the kept package of 0.28.0 is damaged or was changed") || f.unfinished() {
 		t.Fatalf("Run = %v, unfinished %v", err, f.unfinished())
+	}
+}
+
+// A package manager can refuse every package before it changes anything. The release from
+// before is then still there, and the service must not stay down for a package it does not
+// need.
+func TestARefusedPackageLeavesTheReleaseRunning(t *testing.T) {
+	refused := errors.New("the package does not verify")
+	for name, tc := range map[string]struct {
+		start func(*testing.T) *fixture
+		runs  string
+	}{"update": {beforeUpdate, "0.28.0"}, "rollback": {askedToRollBack, "0.29.0"}} {
+		t.Run(name, func(t *testing.T) {
+			f := tc.start(t)
+			before := f.read(t, "widget.db")
+			f.method.calls, f.method.refuses = nil, refused
+			_, err := f.updater.Run(t.Context())
+			if !errors.Is(err, refused) || !strings.Contains(err.Error(), tc.runs+" is still running") {
+				t.Errorf("Run = %v", err)
+			}
+			if f.unfinished() {
+				t.Error("it is unfinished, and every later run stops the service again")
+			}
+			if calls := strings.Join(f.method.calls, " "); !strings.HasSuffix(calls, "start") {
+				t.Errorf("calls = %s", calls)
+			}
+			if got := f.read(t, "widget.db"); got != before || f.read(t, "installed") != "v"+tc.runs {
+				t.Errorf("widget.db = %q, was %q; %s is installed", got, before, f.read(t, "installed"))
+			}
+		})
+	}
+}
+
+// The same for a run that goes on with what was cut short, whichever release is there by
+// then. Only an installation that is not complete keeps it open.
+func TestARefusedPackageEndsWhatWasCutShort(t *testing.T) {
+	sameOnWindows(t)
+	refused := errors.New("the package does not verify")
+	for name, start := range map[string]func(*testing.T) *fixture{
+		"update": beforeUpdate, "update that fails": failingUpdate,
+		"rollback": askedToRollBack, "rollback that fails": failingRollback,
+	} {
+		for _, installed := range []string{"0.28.0", "0.29.0"} {
+			for _, half := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, half installed %v", name, installed, half), func(t *testing.T) {
+					t.Parallel()
+					open := 0
+					cuts := eachCut(t, start, func(t *testing.T, f *fixture) {
+						if update.CheckState(f.updater.Product, f.dataDir) != nil && installed == "0.29.0" {
+							return // the package of the other release is needed for these data
+						}
+						f.byHand(t, installed)
+						f.method.refuses, f.method.halfInstalled = refused, half
+						f.healthy = func(string) bool { return update.CheckState(f.updater.Product, f.dataDir) == nil }
+						_, err := f.updater.Run(t.Context())
+						if f.unfinished() {
+							open++
+							if !half {
+								t.Errorf("it is still unfinished: %v", err)
+							}
+						}
+						if f.method.record != "v"+installed {
+							t.Errorf("%s is installed now", f.method.record)
+						}
+					})
+					if cuts < 5 || half && open == 0 {
+						t.Fatalf("%d cuts, %d of them still open", cuts, open)
+					}
+				})
+			}
+		}
 	}
 }

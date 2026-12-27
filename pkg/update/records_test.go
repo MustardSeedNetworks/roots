@@ -555,8 +555,9 @@ func TestAReleaseIsNotStartedOnDataOfWhichNobodyKnows(t *testing.T) {
 
 func TestARefusedRollbackStartsNothingOnMixedData(t *testing.T) {
 	for name, refuse := range map[string]func(f *fixture){
-		"a package is gone": func(f *fixture) {
-			if err := os.RemoveAll(filepath.Join(rollbackDir(f), "previous")); err != nil {
+		"both packages are gone": func(f *fixture) {
+			dir := rollbackDir(f)
+			if err := errors.Join(os.RemoveAll(filepath.Join(dir, "previous")), os.RemoveAll(filepath.Join(dir, "next"))); err != nil {
 				t.Error(err)
 			}
 		},

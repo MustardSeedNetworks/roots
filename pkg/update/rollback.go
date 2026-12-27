@@ -263,9 +263,12 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.toPutOn(ctx, filepath.Join(dir, nextName), point.ReplacedBy)
 		if err == nil {
-			return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
-		}
-		if running != point.Version || errors.Is(err, errPackagesBusy) {
+			err = u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
+			if running != point.Version || !u.revertCutShort() || u.whole(ctx, running) != nil {
+				return "", err
+			}
+			log.ErrorContext(ctx, "the newer release cannot go on again", "event", "update.forward_failed", "error", err)
+		} else if running != point.Version || errors.Is(err, errPackagesBusy) {
 			return "", notRolledBackYet(point, err)
 		}
 		// Somebody has installed the older release, so the rollback goes on after all.
@@ -525,7 +528,7 @@ func (u *Updater) goForward(
 	if !moved {
 		return errors.Join(mayRun, errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
-	return errors.Join(mayRun, fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
+	return errors.Join(mayRun, fmt.Errorf("%s failed and %s %s%s%s: %w", attempt, running, u.backText(), where, u.checkedText(), cause),
 		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 

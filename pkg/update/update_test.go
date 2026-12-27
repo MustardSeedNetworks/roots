@@ -91,6 +91,11 @@ type fakeMethod struct {
 	applyErr error
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
+	// refuses is why the package manager takes no package at all. It changes nothing.
+	refuses error
+	// record is the tag that the package manager has on record since somebody installed it by
+	// hand. Before, the data say it, and go with them when they are replaced.
+	record string
 }
 
 func (*fakeMethod) Name() string { return "fake" }
@@ -100,11 +105,18 @@ func (*fakeMethod) Asset(version, goarch string) (string, error) {
 }
 
 func (m *fakeMethod) install(verb, path string) error {
+	if m.refuses != nil {
+		m.calls = append(m.calls, "refuse")
+		return m.refuses
+	}
 	tag, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	m.calls = append(m.calls, verb+" "+string(tag))
+	if m.record != "" {
+		m.record = string(tag)
+	}
 	m.halfInstalled = false
 	root, err := os.OpenRoot(m.dataDir)
 	if err != nil {
@@ -131,6 +143,9 @@ func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.in
 // Whole tells what the package manager has on record.
 func (m *fakeMethod) Whole(_ context.Context, version string) error {
 	installed, err := os.ReadFile(filepath.Join(m.dataDir, "installed"))
+	if m.record != "" {
+		installed = []byte(m.record)
+	}
 	switch {
 	case err != nil:
 		return err
@@ -153,6 +168,11 @@ func (m *fakeMethod) Stop(context.Context) error {
 
 func (m *fakeMethod) Start(context.Context) error {
 	m.calls = append(m.calls, "start")
+	if m.record != "" {
+		if err := os.WriteFile(filepath.Join(m.dataDir, "installed"), []byte(m.record), 0o600); err != nil {
+			return err
+		}
+	}
 	if m.onStart != nil {
 		m.onStart()
 	}
