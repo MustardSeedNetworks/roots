@@ -107,17 +107,17 @@ func (u *Updater) hold(ctx context.Context, folder *os.Root, name string, want u
 		return 0, errors.Join(err, removeErr)
 	}
 	if diskFull(err) {
-		free, freeErr := roomFor(u.log(), want, folder.Name())
+		free, freeErr := roomFor(u.log(), want, filepath.Clean(folder.Name()))
 		if freeErr != nil {
 			return 0, errors.Join(err, freeErr)
 		}
-		return 0, &NoRoomError{Place: folder.Name(), Need: want, Free: min(free, want)}
+		return 0, &NoRoomError{Place: filepath.Clean(folder.Name()), Need: want, Free: min(free, want)}
 	}
 	if err == nil {
 		err = fmt.Errorf("%d of %d bytes were allocated", got, want)
 	}
 	u.log().WarnContext(ctx, "the room to undo the update cannot be held; if the new release fills the disk, "+
-		"going back needs some to be freed first", "event", "update.room_not_held", "folder", folder.Name(), "error", err)
+		"going back needs some to be freed first", "event", "update.room_not_held", "folder", filepath.Clean(folder.Name()), "error", err)
 	return 0, nil
 }
 

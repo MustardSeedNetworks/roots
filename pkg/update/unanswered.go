@@ -116,7 +116,7 @@ func takeToAnswer(data *os.Root, seen bool) error {
 		// not to serve on any other start.
 		if err = syncDir(data, "."); err != nil {
 			slog.Default().Warn("the names in the data directory cannot be written out",
-				"event", "update.mark_not_flushed", "folder", data.Name(), "error", err)
+				"event", "update.mark_not_flushed", "folder", filepath.Clean(data.Name()), "error", err)
 		}
 		return nil
 	}

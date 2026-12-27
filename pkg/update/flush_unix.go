@@ -72,7 +72,7 @@ func onlyAttributes(dir *os.File, known ...string) error {
 	}
 	for name := range strings.SplitSeq(strings.TrimRight(string(names[:size]), "\x00"), "\x00") {
 		if !slices.Contains(known, name) {
-			return fmt.Errorf("%s has the attribute %s", dir.Name(), name)
+			return fmt.Errorf("%s has the attribute %s", filepath.Clean(dir.Name()), name)
 		}
 	}
 	return nil
