@@ -410,10 +410,16 @@ that a restart removes. A later run with nothing to finish only reads and says n
   is: only writing its file starts the updater, so an untouched one starts nothing. Once
   the lock is free, the repeated run writes it again, without installing anything itself.
   If another program is quicker than the updater then, the request waits once more, so
-  there is one try at most each time the lock is given back. It waits as long as that
-  takes. Without a package lock, on macOS and Windows, the run never writes one. An
-  update by hand only says why it does not begin. A package that is removed takes the
-  request file away, or it would wait for the next installation.
+  there is one try at most each time the lock is given back. The repeated runs are minutes
+  apart, so they stay far from the limit at which systemd stops watching for requests
+  (five starts in ten seconds, unless the unit says otherwise). The updater removes the
+  request only after the second look, so a newer request is never overwritten. After such
+  a wait it is also written again if a run by hand was in the way in between.
+  What an administrator asked for waits 24 hours at most, counted from when it was asked,
+  and is then dropped with the cause `packages_busy`. Without a package lock, on macOS and
+  Windows, the run never writes one. An update by hand only says why it does not begin. A
+  package that is removed takes the request file away, or it would wait for the next
+  installation.
   A lock that is taken after the service was stopped still makes the update fail, or wait
   with rpm.
 

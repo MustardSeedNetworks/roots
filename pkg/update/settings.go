@@ -233,6 +233,8 @@ type Request struct {
 	// may do when it is taken.
 	Trigger     Trigger   `json:"trigger"`
 	RequestedAt time.Time `json:"requestedAt"`
+	// AskedAt is when it was first asked for, once it was raised again since.
+	AskedAt time.Time `json:"askedAt,omitzero"`
 	// By is the account that asked, for the log.
 	By string `json:"by"`
 	// Version is the newer release a kept automatic install was waiting to
@@ -312,7 +314,7 @@ func readRequest(root *os.Root) (req Request, found bool, err error) {
 		return req, true, err
 	}
 	// One location, so two reads of the same file compare equal.
-	req.RequestedAt = req.RequestedAt.UTC()
+	req.RequestedAt, req.AskedAt = req.RequestedAt.UTC(), req.AskedAt.UTC()
 	return req, true, req.Validate()
 }
 
@@ -340,7 +342,7 @@ func takeSame(dataDir string, req Request) (taken bool, err error) {
 
 // RaiseRequest is what a service calls when its last run has ended: it writes a
 // waiting install again, so the trigger that watches the file takes it now. Only
-// the time changes, since the rest decides what the request may do. raised is
+// the times change, since the rest decides what the request may do. raised is
 // false when none was waiting.
 //
 // A rollback is not raised. A run overtook it, so it is dropped, recorded as the
@@ -367,8 +369,16 @@ func raise(dataDir string, req Request) (Request, bool, error) {
 	if now, still, err := PendingRequest(dataDir); err != nil || !still || now != req {
 		return Request{}, false, err
 	}
-	req.RequestedAt = time.Now().UTC()
+	req.AskedAt, req.RequestedAt = req.firstAsked(), time.Now().UTC()
 	return req, true, SaveRequest(dataDir, req)
+}
+
+// firstAsked is when somebody asked for it, however often it was raised since.
+func (r Request) firstAsked() time.Time {
+	if r.AskedAt.IsZero() {
+		return r.RequestedAt
+	}
+	return r.AskedAt
 }
 
 // rollbackExpired reports a rollback that was not taken when it was asked for, or

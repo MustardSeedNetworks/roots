@@ -247,9 +247,9 @@ func TestRaiseRequestRaisesAnInstall(t *testing.T) {
 	if err != nil || loadErr != nil || !raised || !req.RequestedAt.After(asked) || saved != req {
 		t.Fatalf("RaiseRequest = %+v, %v, %v; saved %+v (%v)", req, raised, err, saved, loadErr)
 	}
-	want.RequestedAt = req.RequestedAt
+	want.RequestedAt, want.AskedAt = req.RequestedAt, asked
 	if req != want {
-		t.Errorf("request = %+v; want only the time changed from %+v", req, want)
+		t.Errorf("request = %+v; want only the times changed from %+v", req, want)
 	}
 }
 

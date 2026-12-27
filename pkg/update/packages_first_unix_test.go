@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -208,5 +209,191 @@ func TestWithoutAPackageLockNoRequestIsRaised(t *testing.T) {
 	}
 	if after, statErr := os.Stat(request); statErr != nil || !os.SameFile(before, after) {
 		t.Errorf("the request was written again: %v", statErr)
+	}
+}
+
+// A run by hand holds the run lock while the request starts the updater, which then writes
+// that a run is active. No service raises the request after such a run.
+func TestARequestThatAlsoWaitedForARunIsRaised(t *testing.T) {
+	lock := holdPackages(t)
+	f, c := besidePackages(t, lock)
+	askForInstall(t, f, update.TriggerRequest)
+	lock.held = true
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantNotBegun(t, f, lock)
+	unlock, err := update.NewRunGuard(f.dataDir).Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if st, _, _ := update.LoadStatus(f.dataDir); st.Outcome != update.OutcomeRunActive {
+		t.Fatalf("status = %+v, want a run that is active", st)
+	}
+	request := filepath.Join(f.dataDir, update.RequestName)
+	asked, err := os.Stat(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock.held = false
+	if err = c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+		t.Fatal(err)
+	}
+	if now, statErr := os.Stat(request); statErr != nil || !os.SameFile(asked, now) {
+		t.Fatalf("the request was written again while a run is active: %v", statErr)
+	}
+	unlock()
+	runRaised(t, f, c, asked)
+	if got := f.read(t, "installed"); got != "v0.29.0" {
+		t.Errorf("after the run, %s is installed: %v", got, f.method.calls)
+	}
+}
+
+// What somebody asks for while the update is downloaded is theirs, also if the update then
+// has to wait.
+func TestARequestMadeDuringTheDownloadStays(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("packages change %v", busy), func(t *testing.T) {
+			lock := holdPackages(t)
+			f, c := besidePackages(t, lock)
+			askForInstall(t, f, update.TriggerRequest)
+			rollback := update.Request{
+				Action: update.ActionRollback, Trigger: update.TriggerRequest,
+				RequestedAt: time.Now().UTC(), By: "admin", Version: "0.27.0",
+			}
+			made := false
+			update.SetAfterStep(f.updater, func() {
+				if made || slices.Contains(f.method.calls, "stop") {
+					return
+				}
+				made, lock.held = true, busy
+				if err := update.SaveRequest(f.dataDir, rollback); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+				t.Errorf("Run = %v", err)
+			}
+			if req, found, err := update.PendingRequest(f.dataDir); !made || err != nil || !found || req != rollback {
+				t.Errorf("the waiting request is %+v, %v, %v; made: %v", req, found, err, made)
+			}
+		})
+	}
+}
+
+// Cut off right after the undoing of a release that failed, the request must not install
+// that release again.
+func TestARequestIsTakenBeforeTheServiceIsStopped(t *testing.T) {
+	f, c := besidePackages(t, holdPackages(t))
+	askForInstall(t, f, update.TriggerRequest)
+	stopped := false
+	f.updater.Method = steppedMethod{f.method, func() {
+		if stopped || !slices.Contains(f.method.calls, "stop") {
+			return
+		}
+		stopped = true
+		if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+			t.Errorf("the request still waits: %v, %v", found, err)
+		}
+	}}
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil || !stopped {
+		t.Errorf("Run = %v; stopped: %v", err, stopped)
+	}
+}
+
+// A data directory can outlast its product, and a later installation must not carry out
+// what somebody asked for days ago.
+func TestARequestDoesNotWaitForPackagesForEver(t *testing.T) {
+	for _, args := range []update.Args{{Settle: true}, {Scheduled: true}} {
+		for _, raised := range []bool{false, true} {
+			for _, held := range []bool{false, true} {
+				t.Run(fmt.Sprintf("settle %v, raised %v, held %v", args.Settle, raised, held), func(t *testing.T) {
+					lock := holdPackages(t)
+					f, c := besidePackages(t, lock)
+					run := func(args update.Args) {
+						if err := c.RunPrivileged(t.Context(), args); err != nil {
+							t.Fatal(err)
+						}
+					}
+					askForInstall(t, f, update.TriggerRequest)
+					lock.held = true
+					run(update.Args{Scheduled: true})
+					if raised {
+						lock.held = false
+						run(update.Args{Settle: true})
+						lock.held = true
+						run(update.Args{Scheduled: true})
+					}
+					older(t, f, 23*time.Hour)
+					run(args)
+					if _, found, err := update.PendingRequest(f.dataDir); err != nil || !found {
+						t.Fatalf("it was dropped before a day had passed: %v", err)
+					}
+					older(t, f, time.Hour)
+					lock.held = held
+					// Tonight's own run would answer it too.
+					if err := update.SaveSettings(f.dataDir, update.Settings{Mode: update.ModeCheck}); err != nil {
+						t.Fatal(err)
+					}
+					run(args)
+					if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+						t.Errorf("it still waits: %v, %v", found, err)
+					}
+					st, _, err := update.LoadStatus(f.dataDir)
+					if err != nil || st.Outcome != update.OutcomeFailed || st.Cause != update.CausePackagesBusy || !strings.Contains(st.Error, "ask again") {
+						t.Errorf("status = %+v, %v", st, err)
+					}
+					if len(f.method.calls) != 0 || f.read(t, "installed") != "v0.28.0" {
+						t.Errorf("it changed something: %v", f.method.calls)
+					}
+				})
+			}
+		}
+	}
+}
+
+// An update that has begun just before the day is over still answers its request.
+func TestARequestIsNotTooLateDuringItsUpdate(t *testing.T) {
+	lock := holdPackages(t)
+	f, c := besidePackages(t, lock)
+	askForInstall(t, f, update.TriggerRequest)
+	lock.held = true
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+		t.Fatal(err)
+	}
+	older(t, f, 25*time.Hour)
+	unlock, err := update.NewRunGuard(f.dataDir).Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err = c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, reqErr := update.PendingRequest(f.dataDir); reqErr != nil || !found {
+		t.Errorf("the request was dropped: %v", reqErr)
+	}
+	if st, _, _ := update.LoadStatus(f.dataDir); st.Outcome != update.OutcomePackagesBusy {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// older makes the waiting request one that was asked for that much earlier.
+func older(t *testing.T, f *fixture, by time.Duration) {
+	t.Helper()
+	req, found, err := update.PendingRequest(f.dataDir)
+	if err != nil || !found {
+		t.Fatalf("no request waits: %v", err)
+	}
+	if req.AskedAt.IsZero() {
+		req.RequestedAt = req.RequestedAt.Add(-by)
+	} else {
+		req.AskedAt = req.AskedAt.Add(-by)
+	}
+	if err = update.SaveRequest(f.dataDir, req); err != nil {
+		t.Fatal(err)
 	}
 }
