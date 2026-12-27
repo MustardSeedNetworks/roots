@@ -83,3 +83,15 @@ func TestTheStatusNamesTheReleaseThatIsNotOn(t *testing.T) {
 		}
 	})
 }
+
+// A run that waits goes on by itself, so nobody is told to finish it.
+func TestAnUpdateThatWaitsWasNotCutShort(t *testing.T) {
+	st := update.Status{At: time.Now().Add(-time.Hour), Outcome: update.OutcomeUnsettled, From: "1.2.0", To: "1.3.0"}
+	if _, waits := st.Waiting(); waits || !st.CutShort(time.Now()) {
+		t.Errorf("one without a word: waits %v, cut short %v", waits, st.CutShort(time.Now()))
+	}
+	st.Error = "another program is changing packages"
+	if why, waits := st.Waiting(); !waits || why != st.Error || st.CutShort(time.Now()) {
+		t.Errorf("one that waits: %v, %q, cut short %v", waits, why, st.CutShort(time.Now()))
+	}
+}

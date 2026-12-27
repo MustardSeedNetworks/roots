@@ -421,10 +421,11 @@ type serviceController interface {
 	Start(ctx context.Context) error
 	Down() (bool, error)
 	HeldOff() (bool, error)
-	Release() error
+	Release(ctx context.Context) error
+	StopForGood(ctx context.Context) error
 	Tidy() error
 	// Say gives the service a place for a line about what its stop waits for.
-	Say(func(string))
+	Say(func(string)) (before func(string))
 	// Environment is what the service had at the first Stop.
 	Environment() []string
 	// Resume says that an earlier process stopped the service, so there has to
@@ -494,10 +495,13 @@ func (m windowsMethod) Down(context.Context) (bool, error) {
 // does not start it during the update. Start undoes that.
 type holder interface {
 	heldOff() (bool, error)
-	release() error
+	release(ctx context.Context) error
+	// stopForGood is Stop for a service that then stays stopped as it is.
+	stopForGood(ctx context.Context) error
 	// tidy forgets the disabling if somebody has set the start type since.
 	tidy() error
-	say(func(string))
+	// say sets who hears what a stop waits for, and returns who did.
+	say(func(string)) (before func(string))
 }
 
 func (m windowsMethod) heldOff() (bool, error) {
@@ -507,11 +511,18 @@ func (m windowsMethod) heldOff() (bool, error) {
 	return m.service.HeldOff()
 }
 
-func (m windowsMethod) release() error {
+func (m windowsMethod) release(ctx context.Context) error {
 	if m.service == nil {
 		return nil
 	}
-	return m.service.Release()
+	return m.service.Release(ctx)
+}
+
+func (m windowsMethod) stopForGood(ctx context.Context) error {
+	if m.service == nil {
+		return nil
+	}
+	return m.service.StopForGood(ctx)
 }
 
 func (m windowsMethod) tidy() error {
@@ -521,10 +532,11 @@ func (m windowsMethod) tidy() error {
 	return m.service.Tidy()
 }
 
-func (m windowsMethod) say(say func(string)) {
-	if m.service != nil {
-		m.service.Say(say)
+func (m windowsMethod) say(say func(string)) (before func(string)) {
+	if m.service == nil {
+		return nil
 	}
+	return m.service.Say(say)
 }
 
 // serviceKeeper is a [Method] that puts back what a package drops from the

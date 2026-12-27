@@ -73,7 +73,7 @@ func (u *Updater) readStopNote() (note stoppedNote, err error) {
 // the next run. On data of two versions the run that settles those does it.
 func (u *Updater) forgetStop(ctx context.Context) {
 	if h, ok := u.Method.(holder); ok && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			u.log().ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 			return
 		}
@@ -218,18 +218,36 @@ func (u *Updater) startLater(err error) error {
 	return errors.Join(err, markErr)
 }
 
+// errMayStart is a service that was down before an undoing and may not stay so.
+var errMayStart = errors.New("the service may still be started by Windows after its last failure. Stop it again if it runs")
+
 // stopAgain ends an undoing: a service that was down before stays down. The release
-// that is back had to start to show that it runs.
-func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
+// that is back had to start to show that it runs. What it returns changes nothing about
+// the undoing, and is for the status. It goes first there: the cause can be too long.
+func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 	if !u.down {
-		return
+		return nil
 	}
-	if err := u.Method.Stop(ctx); err != nil {
-		log.WarnContext(ctx, "the service was stopped before, and could not be stopped again",
+	stop := u.Method.Stop
+	if h, ok := u.Method.(holder); ok {
+		before := h.say(func(line string) {
+			log.InfoContext(ctx, line, "event", "update.stop_waits")
+			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
+				". To run the service, start it after that")
+		})
+		defer func() { h.say(before) }()
+		stop = h.stopForGood
+	}
+	if err := stop(ctx); err != nil {
+		log.WarnContext(ctx, "the service was stopped before, and may not stay stopped now",
 			"event", "update.stop_failed", "error", err)
-		return
+		if errors.Is(err, errMayStart) {
+			return err
+		}
+		return fmt.Errorf("the service was stopped before, and could not be stopped again: %w", err)
 	}
 	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
+	return nil
 }
 
 // loadAgain ends every run that stopped the service, or found it stopped by one
@@ -241,7 +259,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
 // versions it may not, and the next run that settles those starts it.
 func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	if h, ok := u.Method.(holder); ok && u.stopped && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			log.ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 		}
 	}

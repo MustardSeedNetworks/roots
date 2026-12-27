@@ -4,7 +4,10 @@
 
 package msihelper
 
-import "errors"
+import (
+	"errors"
+	"io"
+)
 
 // Only Windows has these. The rest is built and tested everywhere.
 var errNotWindows = errors.New("the installer's program runs on Windows only")
@@ -20,5 +23,7 @@ func systemOf(Product) system { return nil }
 func reportEvent(string, string) error { return errNotWindows }
 
 func withHost(string, func(host) error) error { return errNotWindows }
+
+func inUpgrade(_ string, _ io.Writer, step func() error) error { return step() }
 
 func ownerOf(string) string { return "another account" }

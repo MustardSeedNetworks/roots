@@ -503,11 +503,11 @@ func (u *Updater) goForward(
 		return errors.Join(cause, err)
 	}
 	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
-	u.stopAgain(ctx, log)
+	mayRun := u.stopAgain(ctx, log)
 	if !moved {
-		return errors.Join(errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
+		return errors.Join(mayRun, errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
-	return errors.Join(fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
+	return errors.Join(mayRun, fmt.Errorf("%s failed and %s was restored%s: %w", attempt, running, where, cause),
 		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 

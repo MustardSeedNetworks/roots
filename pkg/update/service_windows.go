@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/MustardSeedNetworks/roots/internal/msihelper"
 	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 )
 
@@ -23,7 +25,9 @@ const (
 	serviceStateTimeout = 30 * time.Second
 	// installerPatience is what a run waits for an installer that has the service disabled.
 	// The next run can be a day away.
-	installerPatience   = 2 * time.Minute
+	installerPatience = 2 * time.Minute
+	// restartPatience is what the end of an undoing waits for restarts that are planned.
+	restartPatience     = 10 * time.Minute
 	servicePollInterval = 250 * time.Millisecond
 )
 
@@ -49,7 +53,7 @@ type scmService struct {
 	// disable keeps Windows from starting the service, release undoes that, and held is
 	// whether it was done.
 	disable func(serviceHandle) (bool, error)
-	release func(serviceHandle, time.Duration) error
+	release func(context.Context, serviceHandle, time.Duration) error
 	held    func(serviceHandle) (bool, error)
 	tidy    func(serviceHandle) error
 	// refused is that this run has waited for an installer already.
@@ -70,8 +74,8 @@ func newServiceController(name string) serviceController {
 		readEnvironment:  func() ([]string, error) { return readEnvironment(name) },
 		writeEnvironment: func(env []string) error { return writeEnvironment(name, env) },
 		disable:          func(h serviceHandle) (bool, error) { return servicestop.Disable(h.(*mgr.Service), false) },
-		release: func(h serviceHandle, patience time.Duration) error {
-			return servicestop.Release(h.(*mgr.Service), patience)
+		release: func(ctx context.Context, h serviceHandle, patience time.Duration) error {
+			return servicestop.Release(ctx, h.(*mgr.Service), patience)
 		},
 		held: func(h serviceHandle) (bool, error) {
 			start, err := servicestop.Held(h.(*mgr.Service))
@@ -80,6 +84,14 @@ func newServiceController(name string) serviceController {
 		tidy: func(h serviceHandle) error { return servicestop.Tidy(h.(*mgr.Service)) },
 		say:  func(string) {},
 	}
+}
+
+// settleLeftUpgrade ends an upgrade by hand that was cut off before its last step.
+func settleLeftUpgrade(service string, out io.Writer) error {
+	if service == "" {
+		return nil
+	}
+	return msihelper.SettleLeft(service, out)
 }
 
 func openService(name string) (serviceHandle, func(), error) {
@@ -184,15 +196,30 @@ func (c *scmService) HeldOff() (bool, error) {
 }
 
 // Release lets the service start as before the upgrade.
-func (c *scmService) Release() error { return c.with(c.letStart) }
+func (c *scmService) Release(ctx context.Context) error {
+	return c.with(func(h serviceHandle) error { return c.letStart(ctx, h) })
+}
+
+// StopForGood also waits until Windows starts the service no more after a failure. It
+// is for when nothing is replaced any more, so the service need not be disabled for that.
+func (c *scmService) StopForGood(ctx context.Context) error {
+	return c.with(func(h serviceHandle) error {
+		if err := servicestop.ForGoodWithin(ctx, h, serviceStateTimeout, restartPatience, c.say); errors.Is(err, servicestop.ErrMayRestart) {
+			return errMayStart
+		} else if err != nil {
+			return fmt.Errorf("service %s: %w", c.name, err)
+		}
+		return nil
+	})
+}
 
 // letStart waits for an installer once in a run, however often the run ends in it.
-func (c *scmService) letStart(handle serviceHandle) error {
+func (c *scmService) letStart(ctx context.Context, handle serviceHandle) error {
 	patience := installerPatience
 	if c.refused {
 		patience = 0
 	}
-	err := c.release(handle, patience)
+	err := c.release(ctx, handle, patience)
 	c.refused = errors.Is(err, servicestop.ErrInstallerRuns)
 	return err
 }
@@ -209,7 +236,10 @@ func (c *scmService) with(do func(serviceHandle) error) error {
 	return do(handle)
 }
 
-func (c *scmService) Say(say func(string)) { c.say = say }
+func (c *scmService) Say(say func(string)) (before func(string)) {
+	before, c.say = c.say, say
+	return before
+}
 
 func (c *scmService) disabled() error {
 	return disabledError(c.name, "sc.exe config "+c.name+" start= auto")
@@ -227,7 +257,7 @@ func (c *scmService) Start(ctx context.Context) error {
 	if err = c.restoreEnvironment(ctx, handle); err != nil {
 		return err
 	}
-	if err = c.letStart(handle); err != nil {
+	if err = c.letStart(ctx, handle); err != nil {
 		return err
 	}
 	if err = handle.Start(); errors.Is(err, windows.ERROR_SERVICE_DISABLED) {

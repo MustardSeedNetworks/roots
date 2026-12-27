@@ -23,7 +23,6 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/truststore"
-	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
 // fakeSystem is a [system] with what the package has put on it.
@@ -486,9 +485,6 @@ func TestUntrustLooksItselfWhetherTheCertificateIsGone(t *testing.T) {
 }
 
 func TestWhatIsWrittenTwiceIsTheSame(t *testing.T) {
-	if exitUnfinished != update.ExitUnfinished || exitCannotTell != update.ExitCannotTell {
-		t.Error("the exit codes differ from the update package's")
-	}
 	if got, want := fingerprintOf([]byte("x")), httpserver.Fingerprint([]byte("x")); got != want {
 		t.Errorf("fingerprintOf = %s, want %s", got, want)
 	}

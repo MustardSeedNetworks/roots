@@ -15,8 +15,8 @@ const startManual startType = 3
 
 func text(s string) value { return value{Kind: 1, Data: []byte(s)} }
 
-// delayed is a REG_DWORD of 1.
-var delayed = value{Kind: 4, Data: []byte{1, 0, 0, 0}}
+// delays is a REG_DWORD of 1.
+var delays = value{Kind: 4, Data: []byte{1, 0, 0, 0}}
 
 func with(s settings, name, to string) settings {
 	s = maps.Clone(s)
@@ -27,7 +27,7 @@ func with(s settings, name, to string) settings {
 // What the operator set, and what a package makes.
 var (
 	operators = settings{environment: text("DATA=D:"), "FailureActions": text("operator's")}
-	defaults  = settings{"FailureActions": text("package's"), delayedStart: delayed}
+	defaults  = settings{"FailureActions": text("package's"), delayedStart: delays}
 )
 
 // computer is a fake Windows with an installer that does what was measured: it
@@ -47,6 +47,8 @@ type computer struct {
 	held *startType
 	// restarts is a restart that Windows has planned for later than an upgrade waits.
 	restarts bool
+	// planned is one after a failure during the upgrade. It comes when that is over.
+	planned bool
 	// broken are the methods that fail. cutAt ends everything before a step, as a
 	// power cut does.
 	broken []string
@@ -118,24 +120,16 @@ func (c *computer) apply(s settings) error {
 	return nil
 }
 
-func (c *computer) setStart(s startType) error {
+func (c *computer) setStart(s startType, delayed bool) error {
 	if err := c.broke("start type after the start"); err != nil && c.older && c.svc.Running {
 		return err
 	}
-	c.svc.Start, c.held = s, nil
-	if s != startAuto {
-		c.delays = false
-		c.svc.Settings = maps.Clone(c.svc.Settings)
-		delete(c.svc.Settings, delayedStart)
+	c.svc.Start, c.held, c.delays = s, nil, s == startAuto && delayed
+	c.svc.Settings = maps.Clone(c.svc.Settings)
+	delete(c.svc.Settings, delayedStart)
+	if delayed {
+		c.svc.Settings[delayedStart] = delays
 	}
-	return nil
-}
-
-func (c *computer) setDelayed(on bool) error {
-	if c.svc.Start != startAuto {
-		return errors.New("the service is not automatic")
-	}
-	c.delays = on
 	return nil
 }
 
@@ -147,6 +141,10 @@ func (c *computer) start() error {
 		return err
 	}
 	c.svc.Running, c.neverRan = true, false
+	if c.broke("fails later") != nil && !c.older {
+		_, c.planned = c.svc.Settings[recovery]
+		c.svc.Running = false
+	}
 	c.bare = c.bare || c.older && len(c.svc.Settings[environment].Data) == 0
 	return nil
 }
@@ -241,7 +239,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 			return nil
 		}, func() error {
 			if created {
-				c.svc = nil
+				c.svc, c.planned = nil, false
 			}
 			return nil
 		}},
@@ -269,7 +267,7 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 			if c.svc != nil {
 				c.svc.Running = false
 			}
-			c.neverRan, c.leftStopped = true, false
+			c.neverRan, c.leftStopped, c.planned = true, false, false
 			panic(cutOff{})
 		}
 	}
@@ -330,10 +328,11 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 	theirs := with(operators, environment, "DATA=E:")
 	// Windows forgot the delay when the service was disabled.
 	leftOff := serviceState{settings{"FailureActions": defaults["FailureActions"]}, startDisabled, false}
+	fails := try{broken: []string{"fails later"}}
 	undoFails := try{failAt: "start", broken: []string{"apply"}}
 	withDelay := func(start startType) serviceState {
 		s := maps.Clone(operators)
-		s[delayedStart] = delayed
+		s[delayedStart] = delays
 		return serviceState{s, start, false}
 	}
 	was := func(start startType, running bool) serviceState { return serviceState{operators, start, running} }
@@ -447,6 +446,13 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 			after: was(startManual, true)},
 		{row: "disabled for it, cut off, disabled before", before: was(startDisabled, true), tries: []try{{restarts: true, cutAt: "remove"}, good},
 			after: was(startDisabled, true)},
+		{row: "fails, and Windows starts it again", before: auto, tries: []try{fails}, after: auto},
+		{row: "fails, and did not run", before: was(startAuto, false), tries: []try{fails}, after: was(startAuto, false)},
+		{row: "fails, and did not run, manual", before: was(startManual, false), tries: []try{fails}, after: was(startManual, false)},
+		{row: "fails, and did not run, cut off", before: was(startManual, false),
+			tries: []try{{broken: []string{"fails later"}, cutAt: "settle"}, fails}, after: was(startManual, false)},
+		{row: "fails, and did not run, cut off, failed", before: was(startManual, false),
+			tries: []try{{broken: []string{"fails later"}, cutAt: "settle"}, {failAt: "end"}}, older: true, after: was(startManual, false)},
 		{row: "cut off twice", before: off, tries: []try{{cutAt: "settle"}, {cutAt: "settle", before: restart}, {before: restart}}, after: off},
 		{row: "cut off, then cut off again after the removal", before: was(startManual, true),
 			tries: []try{{cutAt: "create"}, {cutAt: "write"}, good}, after: was(startManual, true)},
@@ -463,6 +469,10 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 				if c.cutAt != "" {
 					t.Fatalf("never came to %q", c.cutAt)
 				}
+				if c.planned && c.svc != nil && c.svc.Start != startDisabled {
+					c.svc.Running = true
+				}
+				c.planned = false
 			}
 			if c.svc == nil || c.older != test.older || !c.svc.Settings.equal(test.after.Settings) ||
 				c.svc.Start != test.after.Start || c.svc.Running != test.after.Running {

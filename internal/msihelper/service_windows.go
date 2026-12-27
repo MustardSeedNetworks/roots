@@ -72,6 +72,52 @@ func openHost(name string, do func(windowsHost) error) error {
 	return do(windowsHost{name: name, svc: service})
 }
 
+// stepPatience is longer than [SettleLeft] can take, which is 4:15 minutes at most:
+// startTimeout, twice stopTimeout, endTimeout, and twice the 30 seconds for the lock on
+// how the service starts. If somebody has set a restart since, however late, the stop waits
+// for one no longer than stopTimeout, and then as long again for the last one to stop.
+const stepPatience = 5 * time.Minute
+
+// inUpgrade runs a step of the installer once [SettleLeft] is done, which does not begin
+// while Windows Installer is at work. An installation never fails because of that wait.
+func inUpgrade(service string, out io.Writer, step func() error) error {
+	ran, err := servicestop.Upgrading(service, stepPatience, step)
+	if ran {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "An update may still be setting how the service was before. Going on without waiting for it: %v\n", err)
+	return step()
+}
+
+// SettleLeft is the last step of an upgrade that was cut off just before it, for the
+// updater's run after the computer has started. Until somebody runs the installer again,
+// a service that did not run before starts with the computer and has no recovery.
+func SettleLeft(service string, out io.Writer) error {
+	return settleLeft(service, func(h host) error { return settle(h, out) })
+}
+
+// settleLeft leaves everything to an installer that is at work: it goes by the notes, and
+// settles the service itself. The service is opened under the lock, because an installer
+// makes it anew.
+func settleLeft(service string, settle func(host) error) error {
+	ran, err := servicestop.Upgrading(service, 0, func() error {
+		if runs, err := servicestop.InstallerRuns(); err != nil || runs {
+			return err
+		}
+		return withHost(service, func(h host) error {
+			n, err := h.readNotes()
+			if err != nil || n == nil || n.Stage != stageWritten {
+				return err
+			}
+			return settle(h)
+		})
+	})
+	if !ran && errors.Is(err, servicestop.ErrBusy) {
+		return nil
+	}
+	return err
+}
+
 func (h windowsHost) readNotes() (*notes, error) {
 	data, err := keptsettings.Noted(h.name)
 	if err == nil && data == nil {
@@ -300,23 +346,11 @@ func (v value) text() string {
 	return windows.UTF16ToString(units)
 }
 
-func (h windowsHost) setDelayed(on bool) error {
-	var info windows.SERVICE_DELAYED_AUTO_START_INFO
-	if on {
-		info.IsDelayedAutoStartUp = 1
-	}
-	err := windows.ChangeServiceConfig2(h.svc.Handle, windows.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (*byte)(unsafe.Pointer(&info)))
-	if err != nil {
-		return fmt.Errorf("delayed start: %w", err)
-	}
-	return keptsettings.FlushService(h.name)
-}
-
-func (h windowsHost) setStart(s startType) error {
+func (h windowsHost) setStart(s startType, delayed bool) error {
 	if h.svc == nil {
 		return windows.ERROR_SERVICE_DOES_NOT_EXIST
 	}
-	return servicestop.SetStart(h.svc, uint32(s))
+	return servicestop.SetStart(h.svc, uint32(s), delayed)
 }
 
 // start returns when the service runs: one that Windows has started can still refuse.

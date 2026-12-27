@@ -96,13 +96,14 @@ func (s *entriesService) Start(context.Context) error {
 	s.host.running = true
 	return nil
 }
-func (s *entriesService) Down() (bool, error)         { return s.host.down, nil }
-func (*entriesService) HeldOff() (bool, error)        { return false, nil }
-func (*entriesService) Tidy() error                   { return nil }
-func (*entriesService) Release() error                { return nil }
-func (*entriesService) Say(func(string))              {}
-func (s *entriesService) Environment() []string       { return s.saved }
-func (s *entriesService) Resume(environment []string) { s.saved = environment }
+func (s *entriesService) Down() (bool, error)                   { return s.host.down, nil }
+func (*entriesService) HeldOff() (bool, error)                  { return false, nil }
+func (*entriesService) Tidy() error                             { return nil }
+func (*entriesService) Release(context.Context) error           { return nil }
+func (s *entriesService) StopForGood(ctx context.Context) error { return s.Stop(ctx) }
+func (*entriesService) Say(func(string)) func(string)           { return nil }
+func (s *entriesService) Environment() []string                 { return s.saved }
+func (s *entriesService) Resume(environment []string)           { s.saved = environment }
 
 // entriesFixture is 1.2.0 installed, running and on record beside 1.3.0, after an
 // update to that was cut off and undone.

@@ -400,6 +400,7 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
+		c.settleLeftUpgrade(ctx)
 		if err := errors.Join(c.dropOverdue(ctx, false), c.raiseWaiting(ctx)); err != nil {
 			return err
 		}
@@ -427,6 +428,29 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
 	_, printErr := fmt.Fprintln(c.Out, err)
 	return printErr
+}
+
+// settleLeftUpgrade does nothing while another run is under way, like clearDisposable.
+func (c CLI) settleLeftUpgrade(ctx context.Context) {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return
+	}
+	u.LockDir = c.LockDir
+	ended, err := u.holdRunning()
+	if err != nil {
+		return
+	}
+	defer ended()
+	var said strings.Builder
+	err = settleLeftUpgrade(c.Product.WindowsService, &said)
+	if err != nil {
+		c.Log.WarnContext(ctx, "an upgrade was cut off, and how the service was set before could not be put back",
+			"event", "update.upgrade_not_settled", "error", err)
+	} else if said.Len() > 0 {
+		c.Log.InfoContext(ctx, "an upgrade was cut off; the service is set as it was before",
+			"event", "update.upgrade_settled", "detail", strings.TrimSpace(said.String()))
+	}
 }
 
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It

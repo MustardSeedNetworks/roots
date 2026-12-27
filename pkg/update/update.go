@@ -647,8 +647,7 @@ func (u *Updater) undoFailed(
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
-	u.stopAgain(ctx, log)
-	outcome = errors.Join(outcome, u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
+	outcome = errors.Join(u.stopAgain(ctx, log), outcome, u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	u.keepLog(ctx, written)
 	return outcome
 }
