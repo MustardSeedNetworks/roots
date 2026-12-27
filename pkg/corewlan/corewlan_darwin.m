@@ -234,6 +234,14 @@ char *cw_scan(void) {
     NSSet<CWNetwork *> *found = [iface scanForNetworksWithSSID:nil
                                                  includeHidden:YES
                                                          error:&err];
+    // Asked again too soon, CoreWLAN gives an error and still hands over what it
+    // heard before. That is an answer. With nothing in it, it is a failure.
+    if (!found || (err && found.count == 0)) {
+      return cw_encode(@{
+        @"authorized" : @(cw_authorized()),
+        @"error" : err.localizedDescription ?: @"unknown CoreWLAN error",
+      });
+    }
 
     NSMutableArray *networks = [NSMutableArray arrayWithCapacity:found.count];
     for (CWNetwork *n in found) {

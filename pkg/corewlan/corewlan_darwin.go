@@ -30,7 +30,10 @@ func bridge(call func() *C.char) ([]byte, error) {
 // Scan performs a Wi-Fi scan, including hidden networks.
 //
 // It returns [ErrLocationDenied] when the process lacks Location Services
-// authorization, because CoreWLAN reports redacted results rather than failing.
+// authorization, because CoreWLAN reports redacted results rather than failing,
+// and [ErrScanFailed] when CoreWLAN could not scan. An empty result without an
+// error means that CoreWLAN answered and named no network; it may answer from an
+// earlier scan, which it does not say.
 func Scan() ([]Network, error) {
 	payload, err := bridge(func() *C.char { return C.cw_scan() })
 	if err != nil {

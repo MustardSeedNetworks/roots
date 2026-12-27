@@ -49,6 +49,10 @@ var (
 	// ErrNotAssociated means the Wi-Fi interface is not joined to a network.
 	ErrNotAssociated = errors.New("corewlan: not associated")
 
+	// ErrScanFailed means CoreWLAN could not make the scan, so nothing is known
+	// about the networks here. The error that wraps it carries CoreWLAN's reason.
+	ErrScanFailed = errors.New("corewlan: scan failed")
+
 	// ErrDecode means the CoreWLAN bridge returned a payload we could not read.
 	ErrDecode = errors.New("corewlan: malformed scan payload")
 )
@@ -124,11 +128,13 @@ func DecodeNames(payload []byte) ([]string, error) {
 type scanPayload struct {
 	Authorized bool      `json:"authorized"`
 	Networks   []Network `json:"networks"`
+	Error      string    `json:"error"` // why CoreWLAN could not scan
 }
 
 // DecodeScan converts a bridge payload into networks, mapping a redacted scan
-// onto [ErrLocationDenied]. It is exported so the decoding rules can be tested
-// without a Wi-Fi adapter.
+// onto [ErrLocationDenied] and a failed one onto [ErrScanFailed]. A missing
+// authorization goes first, because the operator has to grant it either way. It
+// is exported so the decoding rules can be tested without a Wi-Fi adapter.
 func DecodeScan(payload []byte) ([]Network, error) {
 	var p scanPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -137,6 +143,9 @@ func DecodeScan(payload []byte) ([]Network, error) {
 
 	if !p.Authorized || redacted(p.Networks) {
 		return nil, ErrLocationDenied
+	}
+	if p.Error != "" {
+		return nil, fmt.Errorf("%w: %s", ErrScanFailed, p.Error)
 	}
 
 	networks := make([]Network, 0, len(p.Networks))
