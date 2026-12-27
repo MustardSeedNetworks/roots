@@ -23,6 +23,12 @@ var ErrEarlierUndone = errEarlierUndone
 // WorkPlace is the directory the updater keeps its folders in.
 func WorkPlace(dataDir string) (string, error) { return workPlace(dataDir) }
 
+// Installing has Windows Installer at work whenever at says so.
+func Installing(at func() bool) (done func()) {
+	askInstaller = func() (bool, error) { return at(), nil }
+	return func() { askInstaller = nil }
+}
+
 // NextStart makes what follows another start of the program.
 func NextStart() { thisStart = rand.Text() }
 

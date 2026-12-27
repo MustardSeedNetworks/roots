@@ -595,3 +595,18 @@ func TestSquattedRunningMark(t *testing.T) {
 		})
 	}
 }
+
+// Somebody can start an installation while the release is downloaded.
+func TestAnUpdateDoesNotStopTheServiceDuringAnInstallation(t *testing.T) {
+	f := newFixture(t, "0.27.0", "v0.28.0")
+	atWork := false
+	t.Cleanup(update.Installing(func() bool { return atWork }))
+	update.SetAfterStep(f.updater, func() { atWork = true })
+	_, err := f.updater.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !strings.Contains(err.Error(), "Windows Installer is at work") {
+		t.Errorf("Run = %v, want why not", err)
+	}
+	if left := f.leftovers(t); !atWork || len(f.method.calls) != 0 || len(left) != 0 {
+		t.Errorf("calls %v, left %v; want neither", f.method.calls, left)
+	}
+}

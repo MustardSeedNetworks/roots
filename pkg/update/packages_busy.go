@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +57,15 @@ func (m rpmMethod) packageLocks(ctx context.Context) []string {
 
 // packagesHeld is [errPackagesBusy] with the program that holds a lock of the package
 // manager, or nil. It only looks: to take the lock, even for a moment, could make
-// somebody's installation fail. A lock that cannot be read counts as free.
+// somebody's installation fail. A lock that cannot be read counts as free. On Windows it is
+// [installerAtWork], so the updater must have no package command of its own under way.
 func (u *Updater) packagesHeld(ctx context.Context) error {
+	return cmp.Or(installerAtWork(ctx, u.log()), u.packagesLocked(ctx))
+}
+
+// packagesLocked is the part of packagesHeld that also holds after a package command of the
+// updater's own.
+func (u *Updater) packagesLocked(ctx context.Context) error {
 	locks := u.packageLocks
 	if locks == nil {
 		method, ok := u.Method.(packageLocker)
@@ -126,8 +134,8 @@ func (u *Updater) dropAnswered() error {
 
 // hasWaited is a request to install that has waited for the package manager and need not any
 // more. It may have waited for a run too, for example of an update by hand, after which no
-// service raises it. Without a package lock there is never one, so an uninstaller for macOS,
-// which runs this with the lock free, starts nothing.
+// service raises it. On macOS, where nothing says that packages change, there is never one, so
+// its uninstaller, which runs this, starts nothing.
 func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 	st, found, err := LoadStatus(c.DataDir)
 	if err != nil || !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
@@ -141,7 +149,7 @@ func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 		return Request{}, false
 	}
 	u, err := c.build(ctx, DefaultSource)
-	return req, err == nil && u.packageLocks != nil && u.packagesHeld(ctx) == nil
+	return req, err == nil && (u.packageLocks != nil || askInstaller != nil) && u.packagesHeld(ctx) == nil
 }
 
 // packagesPatience is how long a request to install waits for the package manager. A data
@@ -204,14 +212,26 @@ func (c CLI) dropOverdue(ctx context.Context, scheduled bool) error {
 // raiseWaiting writes a request that has waited again, which starts the updater as the
 // request did. A repeated run does not install it, as it uses no network. Only these runs
 // write it, minutes apart, so they do not come near the limit at which systemd stops
-// watching for requests.
+// watching for requests. On Windows nothing watches the file, and the updater's own task is
+// started. The next run tries again if that fails.
 func (c CLI) raiseWaiting(ctx context.Context) error {
 	req, over := c.hasWaited(ctx)
 	if !over {
 		return nil
 	}
-	_, _, err := raise(c.DataDir, req)
-	return err
+	_, raised, err := raise(c.DataDir, req)
+	if err != nil || !raised {
+		return err
+	}
+	start := c.startUpdater
+	if start == nil {
+		start = NewStarter(c.Product, c.Log).Start
+	}
+	if err = start(ctx); err != nil && onceAnHour() {
+		c.Log.WarnContext(ctx, "the updater could not be started for a request that has waited",
+			"event", "update.starter_failed", "error", err)
+	}
+	return nil
 }
 
 // packagesWait ends a run that would finish what was cut short while busy holds the package
@@ -224,6 +244,8 @@ func (u *Updater) packagesWait(ctx context.Context, busy error, own bool) error 
 	stopped, startErr := "", error(nil)
 	switch {
 	case u.down:
+	case errors.Is(busy, errInstallerAtWork):
+		stopped = stays + "that can be replacing the program. "
 	case u.mixed() || u.liveUnread():
 		stopped = stays + "its data are not known to be of one release. "
 	case !own:
@@ -235,9 +257,10 @@ func (u *Updater) packagesWait(ctx context.Context, busy error, own bool) error 
 			stopped = "The service is down, because it could not be started. "
 		}
 	}
-	return errors.Join(fmt.Errorf("%w: %w. %sIt goes on by itself, within %d minutes of the other program's end",
-		errPackagesWait, busy, stopped, int(settleEvery.Minutes())), startErr)
+	return errors.Join(fmt.Errorf("%w: %w. %s%s", errPackagesWait, busy, stopped, goesOnByItself), startErr)
 }
+
+var goesOnByItself = fmt.Sprintf("It goes on by itself, within %d minutes of the other program's end", int(settleEvery.Minutes()))
 
 const programChanged = "the installed program was replaced meanwhile"
 
@@ -278,16 +301,17 @@ func (u *Updater) startUnrepaired(ctx context.Context, err error) error {
 // sayWaiting puts why an unfinished update waits in the status, for whoever asks why the
 // service is down or the update takes so long. It is the only text that the status of an unfinished one has, and is empty
 // once a run goes on with it. The caller holds the updater's own lock: this writes the whole
-// status again.
-func sayWaiting(ctx context.Context, log *slog.Logger, dataDir, why string) {
+// status again. said is whether that is new.
+func sayWaiting(ctx context.Context, log *slog.Logger, dataDir, why string) (said bool) {
 	st, found, err := LoadStatus(dataDir)
 	if err != nil || !found || st.Outcome != OutcomeUnsettled || st.Error == why {
-		return
+		return false
 	}
 	st.Error = why
 	if err = SaveStatus(dataDir, st); err != nil {
 		log.WarnContext(ctx, "could not record why the update waits", "event", "update.status_failed", "error", err)
 	}
+	return err == nil
 }
 
 // waitsForPackages reports that a repeated run has nothing to do but wait for the package

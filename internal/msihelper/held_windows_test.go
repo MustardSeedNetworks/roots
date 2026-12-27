@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
@@ -43,6 +44,67 @@ $about.Persist()
 $db.Commit()
 `
 
+// installSlowly returns when Windows Installer is in the middle of [slowPackage].
+func installSlowly(t *testing.T) (ended <-chan error) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "slow.msi")
+	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
+	build.Env = append(build.Environ(), "SLOW_MSI="+file)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("make the package: %v\n%s", err, out)
+	}
+	install := exec.CommandContext(t.Context(), "msiexec.exe", "/i", file, "/qn")
+	if err := install.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- install.Wait() }()
+	time.Sleep(3 * time.Second)
+	return done
+}
+
+// The run that a real installer turns away is not the only one after a start.
+func TestTheEndOfACutUpgradeWaitsForAnInstaller(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
+	onHost(t, name, windowsHost.stop)
+	runStep(t, name, keep)
+	runStep(t, name, write)
+	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
+	restarted(t, name)
+
+	ended := installSlowly(t)
+	if err := SettleLeft(name, t.Output()); err != nil {
+		t.Error(err)
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("the installer had ended already, so this test shows nothing: %v", err)
+	default:
+	}
+	onHost(t, name, func(h windowsHost) error {
+		status, err := h.svc.Query()
+		if status.State != svc.Running {
+			t.Errorf("state %d during the installer, want it left running", status.State)
+		}
+		return err
+	})
+	if err := <-ended; err != nil {
+		t.Fatalf("the slow installer: %v", err)
+	}
+	if !LeftUpgrade(name) {
+		t.Error("the updater does not find what the run during the installer has left")
+	}
+	if err := SettleLeft(name, t.Output()); err != nil {
+		t.Error(err)
+	}
+	if LeftUpgrade(name) {
+		t.Error("the updater still finds that something is left")
+	}
+	restarts(t, name, time.Second)
+	runStep(t, name, forget)
+	noNotes(t, name)
+}
+
 func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 	name, before := serviceTest(t, "runs", startAuto)
 	disable := func(installer bool) {
@@ -54,19 +116,7 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		return err
 	}
 
-	file := filepath.Join(t.TempDir(), "slow.msi")
-	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
-	build.Env = append(build.Environ(), "SLOW_MSI="+file)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("make the package: %v\n%s", err, out)
-	}
-	install := exec.CommandContext(t.Context(), "msiexec.exe", "/i", file, "/qn")
-	if err := install.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- install.Wait() }()
-	time.Sleep(3 * time.Second) // until it is in the middle of it
+	ended := installSlowly(t)
 
 	// What the updater has disabled is its own, whatever else is installed meanwhile.
 	disable(false)

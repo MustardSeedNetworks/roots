@@ -467,11 +467,20 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 			runStep(t, name, forget)
 		},
 		"without another installer": func(t *testing.T, name string) {
-			for range 2 {
+			settleLeft := func(left bool) {
+				t.Helper()
+				if LeftUpgrade(name) != left {
+					t.Errorf("the updater finds that something is left: %t, want %t", !left, left)
+				}
 				if err := SettleLeft(name, t.Output()); err != nil {
 					t.Fatal(err)
 				}
 			}
+			settleLeft(false)
+			restarts(t, name, 0) // the computer has not started since
+			restarted(t, name)
+			settleLeft(true)
+			settleLeft(false)
 			runStep(t, name, forget)
 		},
 	} {
@@ -497,6 +506,18 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 			}
 			noNotes(t, name)
 		})
+	}
+}
+
+// restarted takes away what a restart of the computer does.
+func restarted(t *testing.T, service string) {
+	t.Helper()
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\MustardSeedNetworks\ServiceKeptNow`, registry.SET_VALUE|registry.WOW64_64KEY)
+	if err == nil {
+		err = errors.Join(key.DeleteValue(service), key.Close())
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -531,6 +552,7 @@ func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
 	step(keep)
 	step(write)
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
+	restarted(t, name)
 
 	stopping, upgraded, settled := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var done atomic.Bool

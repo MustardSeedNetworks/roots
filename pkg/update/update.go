@@ -293,17 +293,9 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
-		if h, ok := u.Method.(holder); ok {
-			if tidyErr := h.tidy(); tidyErr != nil {
-				base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
-			}
+		if installerAtWork(ctx, base) == nil {
+			u.tidyUp(ctx, base)
 		}
-		if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
-			base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
-				"event", "update.left_stopped_unknown", "error", startErr)
-		}
-		u.clearDisposable(context.WithoutCancel(ctx), u.startStopped)
-		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	installed, err := u.answer(ctx, base)
 	// Also one that was ended from outside: its status says that it failed, and an update that
@@ -319,6 +311,21 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		u.forgetStop(context.WithoutCancel(ctx)) // whatever the service is in now, this run has left it so
 	}
 	return installed, err
+}
+
+// tidyUp ends what earlier runs have left to the next one.
+func (u *Updater) tidyUp(ctx context.Context, base *slog.Logger) {
+	if h, ok := u.Method.(holder); ok {
+		if tidyErr := h.tidy(); tidyErr != nil {
+			base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
+		}
+	}
+	if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
+		base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
+			"event", "update.left_stopped_unknown", "error", startErr)
+	}
+	u.clearDisposable(context.WithoutCancel(ctx), u.startStopped)
+	u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 }
 
 // answer is the part of [Updater.run] under the updater's own lock.
@@ -716,7 +723,7 @@ func (u *Updater) install(
 	artifact, version string,
 ) error {
 	if err := apply(ctx, artifact); err != nil {
-		return fmt.Errorf("install: %w", errors.Join(err, u.packagesHeld(ctx)))
+		return fmt.Errorf("install: %w", errors.Join(err, u.packagesLocked(ctx)))
 	}
 	return u.startHealthy(ctx, version, time.Now().Add(StartLimit))
 }

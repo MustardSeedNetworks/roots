@@ -120,6 +120,8 @@ type CLI struct {
 
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
+	// startUpdater replaces [Starter.Start] in tests.
+	startUpdater func(ctx context.Context) error
 	// updater replaces newUpdater in tests, where no package owns the binary.
 	updater func(ctx context.Context, source string) (*Updater, error)
 }
@@ -147,6 +149,14 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if exeErr == nil && runtime.GOOS == "windows" {
 		installed, aside = movedFrom(exe)
 	}
+	if args.Settle && sinceBoot() < afterBoot {
+		return nil
+	}
+	if !args.Unfinished && !args.ModeSet {
+		if over, err := c.waitsForInstaller(ctx, args, aside); over {
+			return err
+		}
+	}
 	if args.Settle && !aside && c.nothingToSettle(ctx) {
 		return nil
 	}
@@ -162,13 +172,16 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if aside {
 		return c.putBack(ctx, installed, args)
 	}
-	if exeErr == nil && runtime.GOOS == "windows" {
+	idle := installerAtWork(ctx, c.Log) == nil
+	if exeErr == nil && runtime.GOOS == "windows" && idle {
 		c.tidyPrograms(exe)
 	}
 	if args.ModeSet {
 		return c.configure(args)
 	}
-	defer c.oneEntry(ctx)
+	if idle {
+		defer c.oneEntry(ctx)
+	}
 	switch {
 	case args.Settle:
 		return c.settleOnly(ctx)
@@ -454,8 +467,11 @@ func (c CLI) settleLeftUpgrade(ctx context.Context) {
 }
 
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
-// does nothing while another run is under way.
+// does nothing while another run or an installer is under way.
 func (c CLI) clearDisposable(ctx context.Context) {
+	if installerAtWork(ctx, c.Log) != nil {
+		return
+	}
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
 		return

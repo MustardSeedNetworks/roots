@@ -104,6 +104,11 @@ func settleLeft(service string, settle func(host) error) error {
 		if runs, err := servicestop.InstallerRuns(); err != nil || runs {
 			return err
 		}
+		// The run after a start comes again and again. By then somebody can have cut off
+		// an installer and set the service themselves.
+		if now, err := keptsettings.NotedNow(service); err != nil || now {
+			return err
+		}
 		return withHost(service, func(h host) error {
 			n, err := h.readNotes()
 			if err != nil || n == nil || n.Stage != stageWritten {
@@ -116,6 +121,17 @@ func settleLeft(service string, settle func(host) error) error {
 		return nil
 	}
 	return err
+}
+
+// LeftUpgrade is whether [SettleLeft] has something to do for service, once no installer is at
+// work. It only reads.
+func LeftUpgrade(service string) bool {
+	n, err := windowsHost{name: service}.readNotes()
+	if err != nil || n == nil || n.Stage != stageWritten {
+		return false
+	}
+	now, err := keptsettings.NotedNow(service)
+	return err == nil && !now
 }
 
 func (h windowsHost) readNotes() (*notes, error) {

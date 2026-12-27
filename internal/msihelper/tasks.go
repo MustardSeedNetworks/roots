@@ -26,7 +26,11 @@ type task struct {
 const (
 	everyNight = `<CalendarTrigger><StartBoundary>2024-01-01T03:00:00</StartBoundary>` +
 		`<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>`
-	afterStart = `<BootTrigger><Delay>PT2M</Delay></BootTrigger>`
+	// afterStart also comes every five minutes from then on, without an end. That is a
+	// trigger of its own, because a new task's would wait for the next start of the computer.
+	afterStart = `<BootTrigger><Delay>PT2M</Delay></BootTrigger>` +
+		`<TimeTrigger><Repetition><Interval>PT5M</Interval></Repetition>` +
+		`<StartBoundary>2024-01-01T00:00:00</StartBoundary></TimeTrigger>`
 )
 
 func (p Product) tasks() []task {

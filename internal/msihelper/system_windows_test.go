@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -45,6 +46,16 @@ func TestTheScheduledTasks(t *testing.T) {
 		definition, err := schtasks("/Query", "/TN", task, "/XML")
 		if err != nil {
 			t.Fatal(err)
+		}
+		if task == s.BootTask {
+			for _, want := range []string{"<TimeTrigger>", "<Interval>PT5M</Interval>", "<MultipleInstancesPolicy>IgnoreNew<"} {
+				if !strings.Contains(definition, want) {
+					t.Errorf("%s has no %q:\n%s", task, want, definition)
+				}
+			}
+			if strings.Contains(definition, "<Duration>") {
+				t.Errorf("the repeated run ends some day:\n%s", definition)
+			}
 		}
 		for _, want := range []string{trigger, "<UserId>S-1-5-18</UserId>", "<RunLevel>HighestAvailable</RunLevel>",
 			"<DisallowStartIfOnBatteries>false<", "<StopIfGoingOnBatteries>false<", `cmd.exe</Command>`, program + ".old.json"} {
@@ -88,6 +99,59 @@ func TestTheScheduledTasks(t *testing.T) {
 	for _, task := range s.tasks() {
 		if exists, err := s.taskExists(task.name); exists || err != nil {
 			t.Errorf("%s is still there: %t, %v", task.name, exists, err)
+		}
+	}
+}
+
+// The scheduler starts the run again and again without a restart of the computer, also once
+// an upgrade has registered the task anew.
+func TestTheRunAfterAStartComesAgain(t *testing.T) {
+	dir := trustedDir(t) // needs the same rights
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := inSystem("cmd.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := t.TempDir()
+	if strings.Contains(runs, " ") {
+		t.Skipf("the task cannot name %s", runs)
+	}
+	boot := task{
+		name: filepath.Base(dir) + " after start", args: "update " + runs,
+		trigger: strings.Replace(afterStart, "PT5M", "PT1M", 1), // the shortest there is
+	}
+	definition, err := boot.definition(cmd, program, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, system := filepath.Join(dir, "task.xml"), thisComputer{}
+	if err = os.WriteFile(file, definition, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := system.deleteTask(boot.name); err != nil {
+			t.Error(err)
+		}
+	})
+	count := func() int {
+		entries, err := os.ReadDir(runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	for _, when := range []string{"installed", "upgraded"} {
+		if err = system.createTask(boot.name, file); err != nil {
+			t.Fatal(err)
+		}
+		before := count()
+		for until := time.Now().Add(150 * time.Second); count() < before+2; time.Sleep(time.Second) {
+			if time.Now().After(until) {
+				t.Fatalf("%s: it ran %d times in two and a half minutes, want at least two", when, count()-before)
+			}
 		}
 	}
 }

@@ -34,6 +34,8 @@ const (
 	notedAccess = "O:BAG:SYD:P(A;;KA;;;SY)(A;;KA;;;BA)"
 	// stoppedKey has a value for each service that [LeaveStopped] named.
 	stoppedKey = "ServiceStopped"
+	// notedNowKey has a value for each service that [Note] noted since the computer started.
+	notedNowKey = "ServiceKeptNow"
 	// volatile keys are gone when the computer starts again. x/sys has no name for it.
 	volatile = 1
 	// keyWrites are the rights that change a key, or who may.
@@ -273,7 +275,15 @@ func cannotTell(service string, err error) error {
 
 // Note keeps data, the settings of service while its installer replaces it, and is
 // on the disk when it returns.
-func Note(service string, data []byte) error { return keep(notedKey, notedAccess, service, data) }
+func Note(service string, data []byte) error {
+	if err := untilRestart(notedNowKey, service); err != nil {
+		return err
+	}
+	return keep(notedKey, notedAccess, service, data)
+}
+
+// NotedNow is whether [Note] was called for service since the computer started.
+func NotedNow(service string) (bool, error) { return sinceStart(notedNowKey, service) }
 
 // keep sets the value of service in one of the vendor's keys.
 func keep(in, access, service string, data []byte) error {
@@ -381,13 +391,17 @@ func open(in string, access uint32) (registry.Key, error) {
 
 // LeaveStopped records, until the computer starts again, that service is stopped
 // because somebody wanted that. Windows only knows that it has not run yet.
-func LeaveStopped(service string) error {
+func LeaveStopped(service string) error { return untilRestart(stoppedKey, service) }
+
+// untilRestart sets a value for service in one of the vendor's keys that go when the
+// computer starts again.
+func untilRestart(in, service string) error {
 	vendor, err := openVendorKey()
 	if err != nil {
 		return err
 	}
 	defer vendor.Close()
-	key, err := createKey(vendor, stoppedKey, keyAccess, volatile)
+	key, err := createKey(vendor, in, keyAccess, volatile)
 	if err != nil {
 		return err
 	}
@@ -395,8 +409,11 @@ func LeaveStopped(service string) error {
 }
 
 // LeftStopped is whether [LeaveStopped] recorded service.
-func LeftStopped(service string) (bool, error) {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+stoppedKey,
+func LeftStopped(service string) (bool, error) { return sinceStart(stoppedKey, service) }
+
+// sinceStart is whether [untilRestart] has set the value.
+func sinceStart(in, service string) (bool, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+in,
 		registry.QUERY_VALUE|windows.READ_CONTROL|registry.WOW64_64KEY)
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil

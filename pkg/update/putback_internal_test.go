@@ -29,6 +29,8 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "this is a test, which has no version")
 		os.Exit(1)
 	}
+	// Tests of other packages install and upgrade at the same time.
+	askInstaller, leftUpgrade = nil, nil
 	// Thousands of small writes, and what they are for shows only after a power cut:
 	// scripts/test-update-kill.sh. The tests on small disks need them.
 	if os.Getenv("UPDATE_TEST_FLUSH") == "" {

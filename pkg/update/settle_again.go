@@ -104,11 +104,13 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 		s.Tries, s.Last, s.Stop = 0, time.Time{}, note.Began
 	}
 	toDo := u.unfinished() || exists(u.stoppedNote()) || u.leftToStart() || c.downWithoutRecord(ctx)
+	inUse := toDo && c.inUse() // an upgrade by hand is settled while the service runs
+	toDo = toDo || leftUpgrade != nil && leftUpgrade(c.Product.WindowsService)
 	switch {
 	case first:
 	case !toDo && s.Tries == 0:
 		return true
-	case toDo && (!s.due(time.Now()) || c.inUse()):
+	case toDo && (!s.due(time.Now()) || inUse):
 		return true
 	}
 	if running, runErr := u.updateRunning(); runErr == nil && running {
@@ -123,7 +125,7 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 		s.Tries, s.Last = 0, time.Time{}
 	}
 	if err = u.saveSettling(s); err != nil {
-		return c.unrecorded(ctx, err, toDo)
+		return c.unrecorded(ctx, err, inUse)
 	}
 	return !toDo && !first
 }
@@ -132,12 +134,12 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 // counted. Each then looks like the first since the boot and tries at once, which also ends
 // it soon after there is room. That it was said is not on the disk either, so it is said
 // once an hour, by the clock.
-func (c CLI) unrecorded(ctx context.Context, why error, toDo bool) bool {
+func (c CLI) unrecorded(ctx context.Context, why error, inUse bool) bool {
 	if onceAnHour() {
 		c.Log.WarnContext(ctx, "the runs that look for an unfinished update cannot be counted, so each of them does all "+
 			"its work, every few minutes", "event", "update.settling_not_recorded", "error", why)
 	}
-	return toDo && c.inUse()
+	return inUse
 }
 
 // onceAnHour is true for one of an hour's repeated runs, by the clock.
