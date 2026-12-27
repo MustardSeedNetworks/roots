@@ -5,6 +5,7 @@ package update
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -86,7 +87,8 @@ func (msiPackage) Local(code string) (bool, error) {
 	}
 	product, _, _ := msiProc("MsiQueryProductStateW").Call(uintptr(unsafe.Pointer(codePtr)))
 	feature, _, _ := msiProc("MsiQueryFeatureStateW").Call(uintptr(unsafe.Pointer(codePtr)), uintptr(unsafe.Pointer(featurePtr)))
-	return int32(product) == msiStateDefault && int32(feature) == msiStateLocal, nil
+	// An INSTALLSTATE has 32 bits, and what the rest of the register holds is undefined.
+	return product&math.MaxUint32 == msiStateDefault && feature&math.MaxUint32 == msiStateLocal, nil
 }
 
 // Working looks for the mutex that Windows Installer has while it changes the computer.

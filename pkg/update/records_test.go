@@ -560,6 +560,7 @@ func TestARefusedRollbackStartsNothingOnMixedData(t *testing.T) {
 			if err := errors.Join(os.RemoveAll(filepath.Join(dir, "previous")), os.RemoveAll(filepath.Join(dir, "next"))); err != nil {
 				t.Error(err)
 			}
+			f.updater.Method = struct{ update.Method }{f.method} // nobody can tell what is installed
 		},
 		"the service does not stop": func(f *fixture) { f.method.failStop = f.method.stops + 1 },
 	} {
