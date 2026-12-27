@@ -670,3 +670,22 @@ func TestAnUpdateThatNeverGetsItsTurnHasNotBegun(t *testing.T) {
 		})
 	}
 }
+
+// staysDown is neverItsTurn with a service that does not start again.
+type staysDown struct{ neverItsTurn }
+
+func (staysDown) Start(context.Context) error { return errors.New("it does not start") }
+
+func TestAServiceThatStaysDownIsNoUpdateThatWaits(t *testing.T) {
+	f := beforeUpdate(t)
+	t.Cleanup(update.Installing(func() bool { return false }))
+	askForInstall(t, f, update.TriggerRequest)
+	f.updater.Method = staysDown{neverItsTurn{f.method}}
+	if err := update.RunScheduled(t.Context(), f.updater); err == nil {
+		t.Error("the run succeeds")
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil || st.Outcome != update.OutcomeUnsettled || !strings.Contains(st.Error, "it does not start") {
+		t.Errorf("status = %+v, %v", st, err)
+	}
+}

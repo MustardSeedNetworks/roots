@@ -576,7 +576,13 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	if err = u.install(ctx, u.Method.Apply, next, to); errors.Is(err, errInstallerAtWork) {
 		// Somebody was quicker after the last look, and no package was changed.
 		takeBack()
-		return "", errors.Join(fmt.Errorf("%w: %w", errNotBegun, err), u.abandon(ctx, work), u.keepRequest())
+		if back := u.abandon(ctx, work); back != nil {
+			return "", errors.Join(err, back)
+		}
+		if lost := u.keepRequest(); lost != nil {
+			return "", errors.Join(err, lost)
+		}
+		return "", fmt.Errorf("%w: %w", errNotBegun, err)
 	}
 	if err != nil {
 		return "", u.undoFailed(ctx, log, work, previous, a, err, failed())
