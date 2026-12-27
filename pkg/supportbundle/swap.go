@@ -14,9 +14,9 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
-// Swap replaces a set of live files as one change. [Swap.Write] stages each
-// new file beside the one it replaces and [Swap.Remove] marks one for
-// deletion; nothing live changes until [Swap.Commit], which moves every
+// Replacement replaces a set of live files as one change. [Replacement.Write] stages each
+// new file beside the one it replaces and [Replacement.Remove] marks one for
+// deletion; nothing live changes until [Replacement.Commit], which moves every
 // original aside, installs the staged files by rename and, if any step fails,
 // puts every original back. A restore that fails therefore leaves the files
 // exactly as they were, apart from the commit's own renames being undone. One
@@ -30,9 +30,9 @@ import (
 // [SideFile] recognises, so a product that lists a directory to back it up or
 // to decide what a restore removes skips them.
 //
-// Make one with [NewSwap]. Defer [Swap.Abort], which removes whatever was
+// Make one with [NewReplacement]. Defer [Replacement.Abort], which removes whatever was
 // staged and does nothing once Commit has run.
-type Swap struct {
+type Replacement struct {
 	home    string // where the commit's record goes
 	items   []*swapItem
 	created []createdDir
@@ -54,7 +54,7 @@ type createdDir struct {
 	name string
 }
 
-// NewSwap starts a swap that keeps the record of its commit in dir, after ending
+// NewReplacement starts a swap that keeps the record of its commit in dir, after ending
 // one there that was cut off ([Recover]). dir has to exist when the swap commits,
 // and every later start and restore has to name it too: it is the directory
 // whose instance lock the caller holds, since taking that lock calls Recover.
@@ -64,11 +64,11 @@ type createdDir struct {
 //
 // On Windows a product calls [securedir.OwnFilesAsAdministrators] first, so that
 // the service trusts a record that an administrator's command left.
-func NewSwap(dir string) (*Swap, error) {
+func NewReplacement(dir string) (*Replacement, error) {
 	if err := finishEarlier(dir); err != nil {
 		return nil, err
 	}
-	return &Swap{home: dir}, nil
+	return &Replacement{home: dir}, nil
 }
 
 // Write stages body as the new content of name under dir, with mode as its
@@ -82,7 +82,7 @@ func NewSwap(dir string) (*Swap, error) {
 // destination are removed first; if the destination is missing and an
 // original set aside by an interrupted commit is still there, Write refuses
 // and names it rather than lose it.
-func (s *Swap) Write(dir *os.Root, name string, body io.Reader, mode fs.FileMode) error {
+func (s *Replacement) Write(dir *os.Root, name string, body io.Reader, mode fs.FileMode) error {
 	if mode&^fs.ModePerm != 0 {
 		return fmt.Errorf("supportbundle: mode %v for %s is not plain permission bits", mode, name)
 	}
@@ -91,20 +91,20 @@ func (s *Swap) Write(dir *os.Root, name string, body io.Reader, mode fs.FileMode
 	})
 }
 
-// WriteKey is [Swap.Write] for a private key only the service may read. On
+// WriteKey is [Replacement.Write] for a private key only the service may read. On
 // Windows the staged file is created with that access control
 // ([securedir.CreateKey]), so the key is never in dir under the directory's
 // own; a service that finds a wider one refuses the key. trust is what the
 // service checks its directory with. An elevated administrator can replace a
 // key they cannot read, and a failed Commit puts it back as it was.
-func (s *Swap) WriteKey(dir *os.Root, name string, body io.Reader, trust securedir.Options) error {
+func (s *Replacement) WriteKey(dir *os.Root, name string, body io.Reader, trust securedir.Options) error {
 	return s.stage(dir, name, body, 0o600, func(staged string) (*os.File, error) {
 		return securedir.CreateKey(dir, staged, trust)
 	})
 }
 
 // stage is Write with the staged file created by create.
-func (s *Swap) stage(
+func (s *Replacement) stage(
 	dir *os.Root, name string, body io.Reader, mode fs.FileMode, create func(staged string) (*os.File, error),
 ) error {
 	if err := s.admit(dir, name); err != nil {
@@ -134,8 +134,8 @@ func (s *Swap) stage(
 }
 
 // Remove marks name under dir for deletion at commit, under the same checks
-// as [Swap.Write]. A name that does not exist is not an error.
-func (s *Swap) Remove(dir *os.Root, name string) error {
+// as [Replacement.Write]. A name that does not exist is not an error.
+func (s *Replacement) Remove(dir *os.Root, name string) error {
 	if err := s.admit(dir, name); err != nil {
 		return err
 	}
@@ -165,7 +165,7 @@ var databaseLogs = []string{"-wal", "-shm", "-journal"}
 // name, except the files that the swap writes: a log from the backup holds rows
 // that its database lacks. It comes after every Write, and fails for a database
 // that the swap does not write, whose log holds rows of its own.
-func (s *Swap) RemoveDatabaseLogs(dir *os.Root, name string) error {
+func (s *Replacement) RemoveDatabaseLogs(dir *os.Root, name string) error {
 	if !s.writes(dir, name) {
 		return fmt.Errorf("supportbundle: the swap does not write %s, whose logs were to be removed", name)
 	}
@@ -182,7 +182,7 @@ func (s *Swap) RemoveDatabaseLogs(dir *os.Root, name string) error {
 
 // writes goes by the exact name. Where another case is another file, one does not
 // stand for the other; where it is not, admit refuses the second.
-func (s *Swap) writes(dir *os.Root, name string) bool {
+func (s *Replacement) writes(dir *os.Root, name string) bool {
 	return slices.ContainsFunc(s.items, func(it *swapItem) bool {
 		return it.dir == dir && it.name == name && it.staged != ""
 	})
@@ -191,7 +191,7 @@ func (s *Swap) writes(dir *os.Root, name string) bool {
 // admit refuses a call after Commit or Abort, an unsafe name (a side file
 // included), and a second change to the same file. It also lets an elevated
 // administrator move and remove files that are kept from Administrators.
-func (s *Swap) admit(dir *os.Root, name string) error {
+func (s *Replacement) admit(dir *os.Root, name string) error {
 	if s.done {
 		return errors.New("supportbundle: swap already committed or aborted")
 	}
@@ -209,13 +209,13 @@ func (s *Swap) admit(dir *os.Root, name string) error {
 // rollback itself is joined to it, with the name an original was left under,
 // and the next [Recover] tries again. Once Commit returns, the swap is finished
 // either way.
-func (s *Swap) Commit() error {
+func (s *Replacement) Commit() error {
 	if s.done {
 		return errors.New("supportbundle: swap already committed or aborted")
 	}
 	defer s.Abort()
 	if s.home == "" {
-		return errors.New("supportbundle: the swap was not made with NewSwap")
+		return errors.New("supportbundle: the swap was not made with NewReplacement")
 	}
 	if err := s.checkAgain(); err != nil {
 		return err
@@ -253,7 +253,7 @@ func (s *Swap) Commit() error {
 
 // checkAgain catches a link planted, or a file replaced, while the swap was being
 // staged, before the first rename.
-func (s *Swap) checkAgain() error {
+func (s *Replacement) checkAgain() error {
 	for _, it := range s.items {
 		own, err := rootOwner(it.dir)
 		if err == nil {
@@ -277,7 +277,7 @@ func (s *Swap) checkAgain() error {
 
 // Abort removes every staged file and every directory Write created that is
 // still empty. It does nothing after Commit, and is safe to call twice.
-func (s *Swap) Abort() {
+func (s *Replacement) Abort() {
 	if s.done {
 		return
 	}
@@ -296,7 +296,7 @@ func (s *Swap) Abort() {
 // owned by own, and refuses an existing one that is a link, not a directory,
 // or owned by anyone else. Each is created by one Mkdir through dir, so none
 // of them can be redirected.
-func (s *Swap) makeParents(dir *os.Root, name string, own owner) error {
+func (s *Replacement) makeParents(dir *os.Root, name string, own owner) error {
 	parts := strings.Split(name, "/")
 	for i := 1; i < len(parts); i++ {
 		parent := strings.Join(parts[:i], "/")

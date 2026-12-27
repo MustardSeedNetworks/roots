@@ -73,10 +73,10 @@ type Entry struct {
 // Read checks each entry of the gzipped tar r against the rules in the
 // package documentation and against lim, then passes it to fn, in archive
 // order. fn decides what the member is: a manifest to read, a file to stage
-// with [Swap.Write], or, by returning an error wrapping [ErrArchive], a member
+// with [Replacement.Write], or, by returning an error wrapping [ErrArchive], a member
 // the product never writes. The first error stops the read.
 //
-// Read itself writes nothing, so a product that stages through a [Swap] and
+// Read itself writes nothing, so a product that stages through a [Replacement] and
 // commits only after Read returns nil changes nothing live for an archive
 // that is refused partway through or ends early.
 func Read(r io.Reader, lim Limits, fn func(Entry) error) error {

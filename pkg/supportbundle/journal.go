@@ -61,7 +61,7 @@ type recordFile struct {
 // stamp tells the original of a file from the new one, wherever they are: a
 // rename changes neither part.
 //
-// It relies on a staged file having the time it was written. If [Swap.Write] took
+// It relies on a staged file having the time it was written. If [Replacement.Write] took
 // over the time from the backup, a second restore of the same backup would find
 // its new files to be the originals, and report that they have disappeared.
 type stamp struct {
@@ -419,7 +419,7 @@ func exists(dir *os.Root, name string) (bool, error) {
 // beside a restored database, so nothing may open, create or copy any of them
 // first. If Recover fails, a later call goes on where it stopped.
 //
-// dir is what [NewSwap] was given. [instance.Acquire] calls Recover, so only a
+// dir is what [NewReplacement] was given. [instance.Acquire] calls Recover, so only a
 // product whose swap has another directory than its lock calls it itself, when
 // nothing else can be working in dir.
 //
@@ -620,7 +620,7 @@ func openRecorded(where string) (*os.Root, error) {
 	return dir, nil
 }
 
-// checkRecorded refuses a file that [Swap.Write] and [Swap.Remove] would refuse,
+// checkRecorded refuses a file that [Replacement.Write] and [Replacement.Remove] would refuse,
 // and side files that are not its own.
 func (it *swapItem) checkRecorded() error {
 	if err := checkName(it.name); err != nil {

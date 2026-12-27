@@ -128,9 +128,9 @@ func openRoot(t *testing.T, dir string) *os.Root {
 	return root
 }
 
-func newSwap(t *testing.T, dir string) *supportbundle.Swap {
+func newSwap(t *testing.T, dir string) *supportbundle.Replacement {
 	t.Helper()
-	swap, err := supportbundle.NewSwap(dir)
+	swap, err := supportbundle.NewReplacement(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func skipWithoutSymlinks(t *testing.T) {
 // restore is the shape every product's restore takes: read the archive into a
 // swap staged under root, then commit only if the whole archive was good.
 func restore(archive []byte, root *os.Root, remove []string) error {
-	swap, err := supportbundle.NewSwap(root.Name())
+	swap, err := supportbundle.NewReplacement(root.Name())
 	if err != nil {
 		return err
 	}

@@ -76,7 +76,7 @@ func restoreAll(t *testing.T, dir string) error {
 		defer func() { _ = root.Close() }()
 		roots[name] = root
 	}
-	swap, err := NewSwap(filepath.Join(dir, "config"))
+	swap, err := NewReplacement(filepath.Join(dir, "config"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,8 +276,8 @@ func TestRecoverRefusesADamagedRecord(t *testing.T) {
 	if err := Unfinished(dir); !errors.Is(err, ErrUnfinished) {
 		t.Errorf("Unfinished = %v, want ErrUnfinished", err)
 	}
-	if _, err := NewSwap(dir); !errors.Is(err, ErrUnfinished) {
-		t.Errorf("NewSwap = %v, want ErrUnfinished", err)
+	if _, err := NewReplacement(dir); !errors.Is(err, ErrUnfinished) {
+		t.Errorf("NewReplacement = %v, want ErrUnfinished", err)
 	}
 }
 
@@ -317,7 +317,7 @@ func TestRemoveDatabaseLogsKeepsTheBackupsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	swap, err := NewSwap(dir)
+	swap, err := NewReplacement(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestRemoveDatabaseLogsNeedsTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	swap, err := NewSwap(root.Name())
+	swap, err := NewReplacement(root.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func TestRemoveDatabaseLogsRefusesAnotherCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	swap, err := NewSwap(root.Name())
+	swap, err := NewReplacement(root.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,13 +528,13 @@ func TestALeftoverStopsOnlyTheNextRestore(t *testing.T) {
 		t.Errorf("Recover = %v, and the files are whole", err)
 	}
 	clean := filepath.Join(dir, recordClean)
-	if _, err = NewSwap(dir); !errors.Is(err, errLeftover) || !strings.Contains(err.Error(), clean) {
-		t.Errorf("NewSwap = %v, want a refusal that names %s", err, clean)
+	if _, err = NewReplacement(dir); !errors.Is(err, errLeftover) || !strings.Contains(err.Error(), clean) {
+		t.Errorf("NewReplacement = %v, want a refusal that names %s", err, clean)
 	}
 	if err = root.WriteFile(recordClean, whole, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	swap, err := NewSwap(dir)
+	swap, err := NewReplacement(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

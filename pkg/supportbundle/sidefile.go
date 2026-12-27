@@ -27,7 +27,7 @@ func sideName(name, tag string) string {
 	return path.Join(path.Dir(name), "."+path.Base(name)+"."+tag+"-"+rand.Text())
 }
 
-// SideFile reports whether the last element of name is a file of a [Swap]'s own:
+// SideFile reports whether the last element of name is a file of a [Replacement]'s own:
 // a staged file, an original set aside during a commit, or a commit's record. A
 // product skips these when it lists a directory to back it up or to decide what a
 // restore removes, and an archive entry may never be one.
