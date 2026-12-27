@@ -100,7 +100,7 @@ var steps = map[string]step{
 	"UndoService":     onService(undo),
 	"UndoResumed":     onService(undoResumed),
 	"ForgetService":   onService(forget),
-	"DiscardSettings": onService(discard),
+	"DiscardSettings": both(onService(discard), inSetup(dropRequest)),
 
 	"FindProgram": inSetup(find),
 	"CheckUpdate": inSetup(checkUpdate),
@@ -127,6 +127,11 @@ func onService(do func(h host, out io.Writer) error) step {
 	return func(p Product, out io.Writer) error {
 		return withHost(p.Service, func(h host) error { return do(h, out) })
 	}
+}
+
+// both does the second also if the first one fails.
+func both(first, second step) step {
+	return func(p Product, out io.Writer) error { return errors.Join(first(p, out), second(p, out)) }
 }
 
 func inSetup(do func(s setup) error) step {
