@@ -84,6 +84,25 @@ func (u *Updater) forgetStop(ctx context.Context) {
 	}
 }
 
+// downOnPurpose is whether somebody else has stopped the service, which then stays so. One
+// that an earlier run of the updater has stopped is not that, and still down if this run
+// could not start it at its beginning.
+func (u *Updater) downOnPurpose(ctx context.Context) (bool, error) {
+	down, err := u.Method.Down(ctx)
+	if err != nil || !down {
+		return false, err
+	}
+	if u.leftToStart() {
+		return false, nil
+	}
+	note, err := u.readStopNote()
+	if err != nil {
+		return true, ignoreMissing(err)
+	}
+	used, err := u.lastHeld()
+	return used.After(note.At), err
+}
+
 // startLeftStopped starts a service that an updater which was ended had stopped, and reports
 // whether it did. An update that is unfinished or has lost its record, and
 // [Updater.clearDisposable], see to their service themselves. Nothing is started

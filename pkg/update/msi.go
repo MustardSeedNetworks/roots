@@ -177,7 +177,7 @@ func (m msiMethod) install(ctx context.Context, path string, replace bool) error
 	moved := rename(aside, m.exe)
 	if errors.Is(err, errInstallerAtWork) {
 		if moved == nil {
-			return err
+			return err // the record of the program does no harm, and tidyPrograms ends it
 		}
 		err = errors.New(err.Error()) // without its program the service cannot go on
 	}

@@ -518,7 +518,7 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	interruptible := ctx
 	ctx = context.WithoutCancel(ctx)
 
-	if u.down, err = u.Method.Down(ctx); err != nil {
+	if u.down, err = u.downOnPurpose(ctx); err != nil {
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	a := attempt{From: from, To: to, Down: u.down, Restart: !u.down}
@@ -574,15 +574,8 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	}
 	failed := u.markLog(ctx)
 	if err = u.install(ctx, u.Method.Apply, next, to); errors.Is(err, errInstallerAtWork) {
-		// Somebody was quicker after the last look, and no package was changed.
 		takeBack()
-		if back := u.abandon(ctx, work); back != nil {
-			return "", errors.Join(err, back)
-		}
-		if lost := u.keepRequest(); lost != nil {
-			return "", errors.Join(err, lost)
-		}
-		return "", fmt.Errorf("%w: %w", errNotBegun, err)
+		return "", u.notItsTurn(ctx, work, err)
 	}
 	if err != nil {
 		return "", u.undoFailed(ctx, log, work, previous, a, err, failed())
@@ -691,6 +684,30 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 	default:
 		return err
 	}
+}
+
+// notItsTurn ends an update that Windows Installer turned away with busy, because another
+// installation began right after the last look. No package was changed, so what was asked for
+// waits. It is kept, and the status says so, before the service is started, so that a run
+// that is ended here loses nothing. If any of this fails, the update has failed.
+func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error {
+	notBegun := fmt.Errorf("%w: %w", errNotBegun, busy)
+	// The folder is needed no more, and without this the next run would settle the update.
+	err := renameDurably(filepath.Join(work, attemptName), filepath.Join(work, disposableName))
+	if err == nil {
+		err = syncDirs(work)
+	}
+	if err == nil {
+		err = u.keepRequest()
+	}
+	if err == nil {
+		err = SaveStatus(u.DataDir, StatusFor(time.Now(), u.Running, "", notBegun))
+	}
+	u.step()
+	if err = errors.Join(err, u.abandon(ctx, work)); err != nil {
+		return fmt.Errorf("%w. The update is not tried again by itself, so ask for it again: %w", busy, err)
+	}
+	return notBegun
 }
 
 // abandon ends an update that has changed nothing. Its folder stays until the service

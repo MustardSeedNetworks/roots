@@ -685,7 +685,101 @@ func TestAServiceThatStaysDownIsNoUpdateThatWaits(t *testing.T) {
 		t.Error("the run succeeds")
 	}
 	st, _, err := update.LoadStatus(f.dataDir)
-	if err != nil || st.Outcome != update.OutcomeUnsettled || !strings.Contains(st.Error, "it does not start") {
+	if err != nil || st.Outcome != update.OutcomeFailed || !strings.Contains(st.Error, "it does not start") ||
+		!strings.Contains(st.Error, "ask for it again") {
 		t.Errorf("status = %+v, %v", st, err)
+	}
+	if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+		t.Errorf("the request is still there: %t, %v", found, err)
+	}
+}
+
+// A run can be ended while it puts back what was asked for. The next one starts the service,
+// and the request is there and waits.
+func TestAnUpdateThatIsEndedAsItWaitsKeepsTheRequest(t *testing.T) {
+	f := beforeUpdate(t)
+	t.Cleanup(update.Installing(func() bool { return false }))
+	askForInstall(t, f, update.TriggerRequest)
+	f.updater.Method = neverItsTurn{f.method}
+	kept := func() bool {
+		st, _, err := update.LoadStatus(f.dataDir)
+		_, found, reqErr := update.PendingRequest(f.dataDir)
+		return err == nil && reqErr == nil && found && st.Outcome == update.OutcomePackagesBusy
+	}
+	if !cutAt(t, f.updater, func() {
+		if kept() {
+			panic(powerCut{})
+		}
+	}) {
+		t.Fatal("the run was not ended there")
+	}
+	if got := strings.Join(f.method.calls, " "); got != "stop" {
+		t.Fatalf("calls %q", got)
+	}
+	f.updater.Method, f.method.calls, f.method.down = f.method, nil, true
+	if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+		t.Errorf("the next run = %v", err)
+	}
+	if got := strings.Join(f.method.calls, " "); f.read(t, "installed") != "v0.29.0" || !strings.HasPrefix(got, "start ") || !strings.HasSuffix(got, " start") {
+		t.Errorf("%s is installed after %q", f.read(t, "installed"), got)
+	}
+}
+
+// Without the request nothing goes on by itself, and the status must not say so.
+func TestAnUpdateThatCannotKeepTheRequestHasFailed(t *testing.T) {
+	f := beforeUpdate(t)
+	t.Cleanup(update.Installing(func() bool { return false }))
+	askForInstall(t, f, update.TriggerRequest)
+	f.updater.Method = blocked{neverItsTurn{f.method}, t}
+	if err := update.RunScheduled(t.Context(), f.updater); err == nil {
+		t.Error("the run succeeds")
+	}
+	st, _, err := update.LoadStatus(f.dataDir)
+	if err != nil || st.Outcome != update.OutcomeFailed || !strings.Contains(st.Error, "ask for it again") {
+		t.Errorf("status = %+v, %v", st, err)
+	}
+	if got := strings.Join(f.method.calls, " "); got != "stop start" {
+		t.Errorf("calls %q, want the service started again", got)
+	}
+}
+
+// blocked is neverItsTurn with a folder where the request would be written.
+type blocked struct {
+	neverItsTurn
+	t *testing.T
+}
+
+func (m blocked) Apply(ctx context.Context, path string) error {
+	if err := os.MkdirAll(filepath.Join(m.dataDir, update.RequestName, "in the way"), 0o700); err != nil {
+		m.t.Error(err)
+	}
+	return m.neverItsTurn.Apply(ctx, path)
+}
+
+// An installer that is at work as a run begins keeps it from starting a service that an
+// earlier run had stopped. If it ends before the update begins, the service is down, and
+// nobody has stopped it on purpose.
+func TestAnUpdateStartsAServiceThatAnEarlierRunHadStopped(t *testing.T) {
+	f := beforeUpdate(t)
+	askForInstall(t, f, update.TriggerRequest)
+	step := func() {
+		if slices.Contains(f.method.calls, "stop") {
+			panic(powerCut{})
+		}
+	}
+	f.updater.Method = steppedMethod{f.method, step}
+	if !cutAt(t, f.updater, step) || f.unfinished() {
+		t.Fatal("the run was not ended right after the stop")
+	}
+	f.updater.Method = f.method
+	askForInstall(t, f, update.TriggerRequest)
+	looks := 0
+	t.Cleanup(update.Installing(func() bool { looks++; return looks == 1 }))
+	f.method.calls, f.method.down = nil, true
+	if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+		t.Errorf("Run = %v", err)
+	}
+	if got := f.method.calls; f.read(t, "installed") != "v0.29.0" || got[len(got)-1] != "start" {
+		t.Errorf("%s is installed after %v", f.read(t, "installed"), got)
 	}
 }

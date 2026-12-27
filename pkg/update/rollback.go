@@ -554,7 +554,7 @@ func (u *Updater) prepareRevert(
 	}
 	log.InfoContext(ctx, "rollback started", "event", "update.revert_started")
 	if !u.revertCutShort() {
-		if u.down, err = u.Method.Down(ctx); err != nil {
+		if u.down, err = u.downOnPurpose(ctx); err != nil {
 			return "", "", err
 		}
 		if err = writeAsked(dir, u.down); err != nil {

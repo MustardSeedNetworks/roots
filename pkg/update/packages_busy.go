@@ -133,7 +133,8 @@ func (u *Updater) dropAnswered() error {
 }
 
 // keepRequest puts back what dropAnswered has removed, for an update that was not begun
-// after all. A newer request stays. Writing it starts nothing on Windows.
+// after all. A newer request stays: the service, which writes them, is still stopped, so none
+// comes between the look and the write. Writing it starts nothing on Windows.
 func (u *Updater) keepRequest() error {
 	if u.answers == nil {
 		return nil

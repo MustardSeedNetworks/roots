@@ -25,7 +25,7 @@ var (
 
 // afterBoot is how long the repeated runs leave a computer that has just started alone. The
 // packages have the first one come then. After a shutdown with fast startup they do not
-// wait: the services were not stopped, as after waking up.
+// wait: the services go on in the state they were in.
 const afterBoot = 2 * time.Minute
 
 // installerAtWork is [errInstallerAtWork] or nil. If Windows cannot say, nobody is. The

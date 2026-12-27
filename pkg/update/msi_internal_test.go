@@ -464,6 +464,28 @@ func TestMSIThatNeverGetsItsTurn(t *testing.T) {
 	}
 }
 
+// The other installation can be one of the same product. Then its program is there, and its
+// package is on record.
+func TestMSIThatNeverGetsItsTurnBesideItsOwnProduct(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := msiFixture(t, fakeInstaller{})
+		m.installer = changingInstaller{lists: &[][]string{{}, {"{ONE}"}, {"{TWO}"}}}
+		m.run = func(context.Context, string, ...string) ([]byte, error) {
+			if err := os.WriteFile(m.exe, []byte("theirs"), 0o600); err != nil {
+				t.Error(err)
+			}
+			return nil, exitError(t, msiInstallAlreadyRunning)
+		}
+		err := m.Apply(t.Context(), fakeMSIPath)
+		if !errors.Is(err, errInstallerAtWork) || !errors.Is(err, errEarlierUndone) {
+			t.Errorf("Apply = %v", err)
+		}
+		if installedExe(t, m) != "theirs" {
+			t.Errorf("the program is %q", installedExe(t, m))
+		}
+	})
+}
+
 // Without its program the service cannot be started again, so that is no update that waits.
 func TestMSIThatNeverGetsItsTurnAndLosesTheProgram(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

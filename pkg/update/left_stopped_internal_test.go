@@ -133,6 +133,49 @@ func TestARepeatedRunStartsTheServiceThatAnEndedUpdaterHadStopped(t *testing.T) 
 	}
 }
 
+// What the updater has stopped itself has to run again after an update or a rollback. A
+// rollback leaves the note only, and an update without room for the note its folder.
+func TestWhoHasStoppedTheService(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before func(t *testing.T, c CLI, u *Updater, m *managed)
+		want   bool
+	}{
+		"it runs": {before: func(*testing.T, CLI, *Updater, *managed) {}},
+		"an administrator": {before: func(_ *testing.T, _ CLI, _ *Updater, m *managed) {
+			m.down = true
+		}, want: true},
+		"an earlier run": {before: func(t *testing.T, _ CLI, u *Updater, _ *managed) {
+			if err := u.stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"an earlier run, and then somebody else": {before: func(t *testing.T, c CLI, u *Updater, _ *managed) {
+			if err := u.stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			useData(t, c)
+		}, want: true},
+		"an earlier update without the note": {before: func(t *testing.T, _ CLI, u *Updater, m *managed) {
+			m.down = true
+			work, err := u.stagingDir(attempt{From: "1.2.0", To: "9.9.9"})
+			if err == nil {
+				err = markDisposable(work, attempt{From: "1.2.0", To: "9.9.9", Restart: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, u, m := stoppable(t)
+			tt.before(t, c, u, m)
+			if got, err := u.downOnPurpose(t.Context()); err != nil || got != tt.want {
+				t.Errorf("stopped on purpose: %t, %v; want %t", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // A stop can have disabled the service. Whatever takes the note away has to undo that:
 // nothing looks at the service again afterwards.
 func TestAServiceIsNotLeftDisabledWithoutANote(t *testing.T) {

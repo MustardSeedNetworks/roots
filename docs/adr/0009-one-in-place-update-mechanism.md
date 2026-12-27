@@ -466,17 +466,22 @@ that a restart removes. A later run with nothing to finish only reads and says n
   nothing on Windows, so the repeated run also starts the updater's own task then. With
   updates switched off that task installs nothing. If an installer begins right after
   the second look, Windows Installer turns the updater's away. After five minutes of
-  that the service is started again, nothing has changed, and the request waits too. Not
-  covered is an installer that begins after the first look: clearing up, and starting a
-  service that an earlier run has left stopped, can then run beside it.
+  that the request is written back and the service is started again; nothing has
+  changed, and the request waits too. The service is what writes requests, and it is
+  still stopped then, so no newer one is written over. If the request cannot be written
+  back or the service does not start, the update has failed, and the status says to ask
+  again. Not covered is an installer that begins after the first look: clearing up, and
+  starting a service that an earlier run has left stopped, can then run beside it.
 - **The repeated run on Windows.** The task has two triggers: two minutes after a start
   of the computer, and every five minutes without an end. The second is there because a
   task that a package registers anew would otherwise come again only after the next
   start. It also comes during the first two minutes, and then ends at once. After a
-  shutdown with fast startup it does not wait. Microsoft says that session 0, in which
-  the services run, is saved then and not ended, so they go on as after waking up.
-  Should the service manager not answer yet, the run fails and the next one tries. A run
-  that Windows would start beside another one of the task is left out.
+  shutdown with fast startup it does not wait. According to
+  [Microsoft](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states),
+  services are not started again after such a shutdown but go on in the state they were
+  in. We conclude that the run does no harm then; that was not tried. Should the service
+  manager not answer yet, the run fails and the next one tries. A run that Windows would
+  start beside another one of the task is left out.
 - **An upgrade by hand that was cut off.** A run finishes the last step of one only if
   the computer has started since. Until then somebody may have set the service
   themselves. The installer notes that in a key which goes with a restart. The run looks
