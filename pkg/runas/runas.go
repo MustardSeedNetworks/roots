@@ -47,6 +47,9 @@ var (
 // owner of what the path leads to: that account could put a link to anyone's
 // directory there. OwnerOf refuses dirs that lead to different accounts.
 //
+// An account the system does not know, such as a bare number in a container, gets
+// its directory's group, whatever group that is. OwnerOf refuses it if that is root's.
+//
 // The process also gets the account's groups and home directory, no TMPDIR, and
 // a umask that keeps others from writing. PATH stays the caller's.
 //
