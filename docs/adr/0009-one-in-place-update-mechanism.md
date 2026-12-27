@@ -644,6 +644,13 @@ the product's.
 | macOS | the receipt is of the version, and each file has its size and checksum | none |
 | Windows Installer | one entry, of the version, and its program is installed on this computer; nothing is being installed or undone | the files are not compared: no question for that leaves them unchanged |
 
+Windows Installer takes the old entry away at the start and writes the new one as its last
+step before it ends, when the files are there and the service has been started. Seen on
+Windows with the published packages of Seed and Trellis. Cut off before that there is no
+entry; cut off right after it, four times of four, the program and the service were whole,
+and five minutes later too. Its own marks of an installation under way (`InProgress`, the
+rollback scripts) were gone after the cut, or never there, so they are not asked.
+
 macOS writes the receipt after the package's script has ended, so an installation that
 was cut off has the old one or none. rpm has both releases on record until the new one's
 script and the removal of the old one are done. What it runs after that (`%posttrans`)
