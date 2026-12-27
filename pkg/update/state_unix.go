@@ -19,7 +19,11 @@ const openNonblock = syscall.O_NONBLOCK
 
 // ShareWithDataDir gives path the owner of the data directory.
 func ShareWithDataDir(path, dataDir string) error {
-	info, err := os.Lstat(dataDir)
+	folder, err := RealDataDir(dataDir)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(folder)
 	if err != nil {
 		return err
 	}

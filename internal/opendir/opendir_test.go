@@ -35,7 +35,7 @@ func TestOpen(t *testing.T) {
 	if err = errors.Join(root.WriteFile("file", nil, 0o600), root.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Open(filepath.Join(base, "dir", "file")); !errors.Is(err, errNotDirectory) {
+	if _, err = Open(filepath.Join(base, "dir", "file")); !errors.Is(err, ErrNotDirectory) {
 		t.Errorf("a file: %v", err)
 	}
 	if _, err = Open(filepath.Join(base, "none")); !errors.Is(err, os.ErrNotExist) {
@@ -71,8 +71,8 @@ func TestSwappedDirectoryIsRefused(t *testing.T) {
 		if err := os.Symlink("sibling", filepath.Join(base, "link")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := In(parent, "link"); !errors.Is(err, errNotDirectory) {
-			t.Errorf("got %v, want errNotDirectory", err)
+		if _, err := In(parent, "link"); !errors.Is(err, ErrNotDirectory) {
+			t.Errorf("got %v, want ErrNotDirectory", err)
 		}
 	})
 }

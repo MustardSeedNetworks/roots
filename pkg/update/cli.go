@@ -120,6 +120,8 @@ type CLI struct {
 
 	// installing is that an installer was at work when this run began.
 	installing bool
+	// link is [Updater.link].
+	link string
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
 	// startUpdater replaces [Starter.Start] in tests.
@@ -170,7 +172,22 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if args.Unfinished {
 		return inTime(ctx, c.sayWhatIsUnfinished)
 	}
-	if err := c.ensureDataDir(); err != nil {
+	// Before anything is written to a folder that the unfinished update is not of.
+	if _, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); errors.Is(err, errOtherFolder) {
+		return err
+	}
+	folder, err := RealDataDir(c.DataDir)
+	if err != nil {
+		return err
+	}
+	if c.LockDir == c.DataDir {
+		c.LockDir = folder
+	}
+	if folder != c.DataDir {
+		c.link = c.DataDir
+	}
+	c.DataDir = folder
+	if err = c.ensureDataDir(); err != nil {
 		return err
 	}
 	if aside {
@@ -785,6 +802,7 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 		Method:       method,
 		packageLocks: locks,
 		DataDir:      c.DataDir,
+		link:         c.link,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,
 		LockDir:      c.LockDir,

@@ -12,20 +12,36 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/MustardSeedNetworks/roots/internal/winpath"
+	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
 func ownerOf([]string) error { return nil }
 
 func controllerOf(string) (string, error) { return "", nil }
 
-// openFile opens the file itself, never what a link in its place leads to, and
-// then asks the handle where it is: a link anywhere in the path leads elsewhere.
-// Everything is judged by the handle, so nothing can change in between.
+// openFile looks at the links only where one is in the way: securedir also checks who
+// controls the folders above, which a file without a link does not need.
 func openFile(path string) (*os.File, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
+	file, err := openAt(path, full)
+	if !errors.Is(err, ErrNotServiceFile) {
+		return file, err
+	}
+	target, linkErr := securedir.Canonical(full, securedir.Options{})
+	if linkErr != nil {
+		return nil, errors.Join(err, linkErr)
+	}
+	return openAt(path, target)
+}
+
+// openAt opens the file itself, never what a link in its place leads to, and then
+// asks the handle where it is: a link anywhere in the path leads elsewhere.
+// Everything is judged by the handle, so nothing can change in between. Errors name
+// path, as the caller did.
+func openAt(path, full string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(full)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}

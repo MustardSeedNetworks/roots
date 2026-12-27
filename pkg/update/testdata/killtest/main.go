@@ -55,7 +55,8 @@ const (
 	saved = "saved"
 	// cutAt is written by the script and says after which change to the updater's records
 	// the host is to be cut off, and with "named" after it that the names are on the disk
-	// by then. The update stops there and makes cutNow. Both go with the boot.
+	// by then. The update stops there and makes cutNow. Both go with the boot. With
+	// "untouched" instead of a number it stops when it has begun and installed nothing yet.
 	cutAt  = "/run/widget-cut-at"
 	cutNow = "/run/widget-cut-now"
 	// patient is written by the script and makes the update wait long for the new release to
@@ -289,6 +290,13 @@ func stopToBeCut() func() {
 		return nil
 	}
 	number, how, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	if number == "untouched" {
+		return func() {
+			if begun, _ := filepath.Glob("/var/lib/.widget-update-*/attempt.json"); len(begun) > 0 {
+				waitForCut()
+			}
+		}
+	}
 	left, err := strconv.Atoi(number)
 	if err != nil {
 		panic(err)
@@ -305,11 +313,15 @@ func stopToBeCut() func() {
 		if how == "named" {
 			commitNames()
 		}
-		if err = os.WriteFile(cutNow, nil, 0o600); err != nil {
-			panic(err)
-		}
-		time.Sleep(time.Hour)
+		waitForCut()
 	}
+}
+
+func waitForCut() {
+	if err := os.WriteFile(cutNow, nil, 0o600); err != nil {
+		panic(err)
+	}
+	time.Sleep(time.Hour)
 }
 
 // commitNames flushes a file of its own. ext4 then puts all names on the disk that were

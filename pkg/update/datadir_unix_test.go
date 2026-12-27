@@ -23,6 +23,11 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
+	if os.Geteuid() == 0 { // root's own is followed
+		if err := os.Lchown(link, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := update.SaveRequest(real, update.Request{Action: update.ActionInstall, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "admin"}); err != nil {
 		t.Fatal(err)
 	}

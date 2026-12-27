@@ -26,50 +26,61 @@ func (m packageOnly) Apply(ctx context.Context, _ string) error {
 	return update.ApplyPackage(ctx, m.exe, m.file)
 }
 
-// The other installation begins after the last look, and Windows Installer itself turns the
-// updater's away.
-func TestAnUpdateThatWindowsInstallerTurnsAwayHasNotBegun(t *testing.T) {
+// The other installation begins while the service is stopped, and the last look sees it, so
+// that no package command runs. Or it begins after that, and Windows Installer itself turns
+// the updater's away.
+func TestAnUpdateThatMeetsAnotherInstallationHasNotBegun(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("needs an administrator")
 	}
-	f := beforeUpdate(t)
-	exe := filepath.Join(t.TempDir(), "widget.exe")
-	writeFile(t, exe, "old")
-	file := windowstest.SlowPackage(t)
-	t.Cleanup(update.RealInstaller())
-	askForInstall(t, f, update.TriggerRequest)
-	f.updater.Method = packageOnly{f.method, exe, file}
-	var ended <-chan error
-	update.SetAfterStep(f.updater, func() {
-		if ended == nil && slices.Contains(f.method.calls, "stop") {
-			ended = windowstest.InstallSlowly(t, file)
-		}
-	})
-	if err := update.RunScheduled(t.Context(), f.updater); err != nil {
-		t.Errorf("Run = %v", err)
-	}
-	if ended == nil {
-		t.Fatal("no other installation was started")
-	}
-	select {
-	case err := <-ended:
-		t.Fatalf("the other installation had ended already, so this test shows nothing: %v", err)
-	default:
-	}
-	if got := strings.Join(f.method.calls, " "); got != "stop start" {
-		t.Errorf("calls %q, want the service stopped and started", got)
-	}
-	st, _, err := update.LoadStatus(f.dataDir)
-	if err != nil || st.Outcome != update.OutcomePackagesBusy || !strings.Contains(st.Error, "1618") {
-		t.Errorf("status = %+v, %v", st, err)
-	}
-	if _, found, err := update.PendingRequest(f.dataDir); err != nil || !found {
-		t.Errorf("the request is there: %t, %v", found, err)
-	}
-	if got, err := os.ReadFile(exe); err != nil || string(got) != "old" || f.unfinished() {
-		t.Errorf("the program is %q, %v; unfinished: %t", got, err, f.unfinished())
-	}
-	if err = <-ended; err != nil {
-		t.Errorf("the other installation: %v", err)
+	for name, tc := range map[string]struct {
+		begins     func(f *fixture) bool
+		turnedAway bool
+	}{
+		"seen by the last look": {begins: func(f *fixture) bool { return slices.Contains(f.method.calls, "stop") }},
+		"after it":              {begins: func(f *fixture) bool { return f.unfinished() && !f.untouched() }, turnedAway: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := beforeUpdate(t)
+			exe := filepath.Join(t.TempDir(), "widget.exe")
+			writeFile(t, exe, "old")
+			file := windowstest.SlowPackage(t)
+			t.Cleanup(update.RealInstaller())
+			askForInstall(t, f, update.TriggerRequest)
+			f.updater.Method = packageOnly{f.method, exe, file}
+			var ended <-chan error
+			update.SetAfterStep(f.updater, func() {
+				if ended == nil && tc.begins(f) {
+					ended = windowstest.InstallSlowly(t, file)
+				}
+			})
+			if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+				t.Errorf("Run = %v", err)
+			}
+			if ended == nil {
+				t.Fatal("no other installation was started")
+			}
+			select {
+			case err := <-ended:
+				t.Fatalf("the other installation had ended already, so this test shows nothing: %v", err)
+			default:
+			}
+			if got := strings.Join(f.method.calls, " "); got != "stop start" {
+				t.Errorf("calls %q, want the service stopped and started", got)
+			}
+			st, _, err := update.LoadStatus(f.dataDir)
+			if err != nil || st.Outcome != update.OutcomePackagesBusy || strings.Contains(st.Error, "1618") != tc.turnedAway {
+				t.Errorf("status = %+v, %v", st, err)
+			}
+			if _, found, err := update.PendingRequest(f.dataDir); err != nil || !found {
+				t.Errorf("the request is there: %t, %v", found, err)
+			}
+			if got, err := os.ReadFile(exe); err != nil || string(got) != "old" || f.unfinished() {
+				t.Errorf("the program is %q, %v; unfinished: %t", got, err, f.unfinished())
+			}
+			if err = <-ended; err != nil {
+				t.Errorf("the other installation: %v", err)
+			}
+		})
 	}
 }

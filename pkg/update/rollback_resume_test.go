@@ -352,6 +352,19 @@ func (f *fixture) onceBegun() {
 	}
 }
 
+// onceInstalling is one once the installation has begun too, so that the attempt can be undone.
+func (f *fixture) onceInstalling() {
+	if f.unfinished() && !f.untouched() {
+		panic(powerCut{})
+	}
+}
+
+// untouched reports that the update that is not finished has installed nothing.
+func (f *fixture) untouched() bool {
+	marks, _ := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), ".widget-update-*", "untouched.json"))
+	return len(marks) > 0
+}
+
 // assertSecondRun runs the updater again after a cut, as the release the cut
 // left installed.
 func assertSecondRun(t *testing.T, f *fixture, step int, install bool, unhealthy string) {
@@ -760,7 +773,7 @@ func TestASlowReleaseIsNotStoppedWhenItsUpdateIsSettled(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
-			if !cutAt(t, f.updater, f.onceBegun) {
+			if !cutAt(t, f.updater, f.onceInstalling) {
 				t.Fatal("the update was not cut short")
 			}
 			synctest.Test(t, func(t *testing.T) {

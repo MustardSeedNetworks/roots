@@ -144,6 +144,8 @@ type Updater struct {
 	BeforeForward func(ctx context.Context, older, restored, prepared string) error
 	// place is where the update keeps its own files ([Updater.findPlace]).
 	place string
+	// link is the path that DataDir was given as, when that is a link.
+	link string
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
@@ -539,9 +541,6 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		err = u.holdDataRoom(ctx)
 	}
 	if err == nil {
-		err = writePrivate(filepath.Join(work, installingName), struct{}{})
-	}
-	if err == nil {
 		err = u.writeMark(to)
 	}
 	if err != nil {
@@ -549,6 +548,17 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
 	}
 	failed := u.markLog(ctx)
+	// The package command fails while another program changes packages, or waits for minutes on
+	// Windows, and the mark is gone by then.
+	if err = u.packagesHeld(ctx); err != nil {
+		takeBack()
+		return "", u.notItsTurn(ctx, work, err)
+	}
+	if err = markInstalling(work); err != nil {
+		takeBack()
+		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
+	}
+	u.step()
 	if err = u.install(ctx, u.Method.Apply, next, to); errors.Is(err, errInstallerAtWork) {
 		takeBack()
 		return "", u.notItsTurn(ctx, work, err)
@@ -662,10 +672,10 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 	}
 }
 
-// notItsTurn ends an update that Windows Installer turned away with busy, because another
-// installation began right after the last look. No package was changed, so what was asked for
-// waits. It is kept, and the status says so, before the service is started, so that a run
-// that is ended here loses nothing. If any of this fails, the update has failed.
+// notItsTurn ends an update because of busy: another program began to change packages after
+// the last look. No package was changed, so what was asked for waits. It is kept, and the
+// status says so, before the service is started, so that a run that is ended here loses
+// nothing. If any of this fails, the update has failed.
 func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error {
 	notBegun := fmt.Errorf("%w: %w", errNotBegun, busy)
 	// The folder is needed no more, and without this the next run would settle the update.

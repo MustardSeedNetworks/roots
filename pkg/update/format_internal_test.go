@@ -56,6 +56,7 @@ var firstForm = map[string]struct {
 		undoRoom{Version: "1.1.0", Place: "/var/lib", Copy: 1, Held: 2},
 		`{"version":"1.1.0","place":"/var/lib","copy":1,"held":2}`,
 	},
+	folderName:     {dataFolder{Path: "/var/lib/widget"}, `{"path":"/var/lib/widget"}`},
 	noRoomName:     {noRoom{Version: "1.1.0", Need: 3}, `{"version":"1.1.0","need":3}`},
 	noDataRoomName: {noRoom{Version: "1.1.0", Need: 3}, `{"version":"1.1.0","need":3}`},
 	roomAskedName:  {roomAsked{Start: "one"}, `{"start":"one"}`},

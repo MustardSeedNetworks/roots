@@ -166,6 +166,9 @@ func TestAReleaseInstalledDuringAnUndoingLosesNothing(t *testing.T) {
 				if !f.unfinished() || update.CheckState(f.updater.Product, f.dataDir) != nil {
 					continue // a service that starts here saves nothing
 				}
+				if f.untouched() {
+					continue // TestAReleaseInstalledAfterACutBeforeTheInstallationStays
+				}
 				f.installByHand(t, "0.29.0", "saved by hand")
 				f.healthy = func(version string) bool { return version == "0.28.0" || tc.healthy }
 				_, err := f.updater.Run(t.Context())

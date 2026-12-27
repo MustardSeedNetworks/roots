@@ -17,6 +17,16 @@ If the service refuses to start and says that an update was cut off while it was
 replacing the data, that is the same case. Run the command, then start the
 service.
 
+Don't move the data folder, put a link in its place, or change such a link until
+`<product> update --unfinished` says that nothing is left to finish. The command can't
+always notice such a change. Where it does, it changes nothing and says what to put
+back. Do that, then run the command again.
+
+Moving the data folder behind a link also ends the way back to the release before.
+The next update keeps a new one. Once `--unfinished` says that nothing is left, you
+can delete the folders named `.<product>-update-` and some letters beside the old
+place. Keep `.<product>-update-replaced-data`: it holds data that was replaced.
+
 ## If that command cannot run
 
 The new release's program may not run at all, and then it cannot settle
