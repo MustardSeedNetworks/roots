@@ -33,6 +33,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -116,6 +117,12 @@ type Manager struct {
 	tokens  *setupcode.Manager
 	trigger string
 	trust   securedir.Options
+	ttl     time.Duration
+
+	mu sync.Mutex
+	// asked is when the trigger was removed for a token that has not been
+	// issued yet, or zero.
+	asked time.Time
 }
 
 // New prepares dir, creating it private when missing and refusing it unless it
@@ -132,7 +139,7 @@ func New(dir string, ttl time.Duration, opts Options) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("recovery: %w", err)
 	}
-	return &Manager{tokens: tokens, trigger: filepath.Join(canonical, TriggerName), trust: opts.Trust}, nil
+	return &Manager{tokens: tokens, trigger: filepath.Join(canonical, TriggerName), trust: opts.Trust, ttl: ttl}, nil
 }
 
 // TriggerPath is the file the operator creates to request a token.
@@ -143,37 +150,57 @@ func (m *Manager) TriggerPath() string { return m.trigger }
 // Poll reports a token only on the request that issued it.
 func (m *Manager) Outstanding() (setupcode.Issued, bool) { return m.tokens.Outstanding() }
 
-// Poll looks for the trigger. When it is there, Poll removes it and issues a
-// token, so one request opens one window; the operator creates the trigger again
-// for another. It returns the new token's location, or false when there was
-// no trigger. A token that is still valid is left alone and reported with
+// Poll looks for the trigger. When it is there, Poll removes it and then issues
+// a token, so one request opens one window; the operator creates the trigger
+// again for another. It returns the new token's location, or false when there
+// was no trigger. A token that is still valid is left alone and reported with
 // false, so polling never invalidates a token the operator is reading. Cheap
 // enough to call on every login-page request.
 //
-// A trigger that is a link, or that sits in a directory securedir does not
-// trust, is an error and is left in place.
+// A trigger that is a link, that cannot be removed, or that sits in a directory
+// securedir does not trust, is an error, is left in place and gives no token.
+// If the token cannot be written once the trigger is gone, later polls try
+// again for as long as a token would live, and return the error until then.
 func (m *Manager) Poll() (setupcode.Issued, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if _, live := m.tokens.Outstanding(); live {
 		return setupcode.Issued{}, false, nil
 	}
-	f, err := securedir.OpenFile(m.trigger, os.O_RDONLY, m.trust)
-	if errors.Is(err, fs.ErrNotExist) {
-		return setupcode.Issued{}, false, nil
-	}
+	taken, err := m.takeTrigger()
 	if err != nil {
-		return setupcode.Issued{}, false, fmt.Errorf("recovery: trigger: %w", err)
+		return setupcode.Issued{}, false, err
 	}
-	if err = f.Close(); err != nil {
-		return setupcode.Issued{}, false, fmt.Errorf("recovery: close trigger: %w", err)
+	if taken {
+		m.asked = time.Now()
+	}
+	if m.asked.IsZero() || time.Since(m.asked) >= m.ttl {
+		return setupcode.Issued{}, false, nil
 	}
 	issued, err := m.tokens.Issue()
 	if err != nil {
 		return setupcode.Issued{}, false, fmt.Errorf("recovery: %w", err)
 	}
-	if err = os.Remove(m.trigger); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return issued, true, fmt.Errorf("recovery: remove trigger: %w", err)
-	}
+	m.asked = time.Time{}
 	return issued, true, nil
+}
+
+// takeTrigger removes the trigger and reports whether there was one.
+func (m *Manager) takeTrigger() (bool, error) {
+	f, err := securedir.OpenFile(m.trigger, os.O_RDONLY, m.trust)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("recovery: trigger: %w", err)
+	}
+	if err = f.Close(); err != nil {
+		return false, fmt.Errorf("recovery: close trigger: %w", err)
+	}
+	if err = os.Remove(m.trigger); err != nil {
+		return false, fmt.Errorf("recovery: remove trigger: %w", err)
+	}
+	return true, nil
 }
 
 // Recover checks token and, if it is the outstanding one, calls apply. The
