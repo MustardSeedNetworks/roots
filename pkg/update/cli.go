@@ -308,7 +308,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	if c.unfinished() || c.downWithoutRecord(ctx) {
 		return c.waited(ctx, c.settle(ctx))
 	}
-	if err := c.dropOverdue(ctx); err != nil {
+	if err := c.dropOverdue(ctx, true); err != nil {
 		return err
 	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
@@ -400,7 +400,7 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
-		if err := errors.Join(c.dropOverdue(ctx), c.raiseWaiting(ctx)); err != nil {
+		if err := errors.Join(c.dropOverdue(ctx, false), c.raiseWaiting(ctx)); err != nil {
 			return err
 		}
 		if err := c.startLeftStopped(ctx); err != nil {

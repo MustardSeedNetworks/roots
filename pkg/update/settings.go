@@ -364,7 +364,9 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 	return raise(dataDir, req)
 }
 
-// raise writes the waiting request req again, unless another one has replaced it.
+// raise writes the waiting request req again, unless another one has replaced it. The service
+// holds no lock of the updater's, so one that is answered between the look and the save comes
+// back. The next run then finds nothing newer, or tries that release once more.
 func raise(dataDir string, req Request) (Request, bool, error) {
 	if now, still, err := PendingRequest(dataDir); err != nil || !still || !now.same(req) {
 		return Request{}, false, err

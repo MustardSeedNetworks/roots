@@ -5,6 +5,7 @@
 package update_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -415,6 +416,8 @@ func TestARequestIsNotTooLateDuringItsUpdate(t *testing.T) {
 	}
 }
 
+// A computer without a clock of its own starts with an old time, which is set later. The run
+// at its start must not take a request for one from the future.
 func TestARequestFromTheFutureDoesNotWaitForEver(t *testing.T) {
 	lock := holdPackages(t)
 	f, c := besidePackages(t, lock)
@@ -424,11 +427,36 @@ func TestARequestFromTheFutureDoesNotWaitForEver(t *testing.T) {
 		t.Fatal(err)
 	}
 	older(t, f, -time.Hour)
-	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+	for _, run := range []update.Args{{Settle: true}, {Scheduled: true}} {
+		if err := c.RunPrivileged(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		if _, found, err := update.PendingRequest(f.dataDir); err != nil || found != run.Settle {
+			t.Errorf("after %+v it waits: %v, %v", run, found, err)
+		}
+	}
+}
+
+// What stands in the place of the updater's lock stops no run, as without a request.
+func TestAnOverdueRequestStopsNoRunWithoutTheLock(t *testing.T) {
+	lock := holdPackages(t)
+	f, c := besidePackages(t, lock)
+	askForInstall(t, f, update.TriggerRequest)
+	lock.held = true
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
-		t.Errorf("it still waits: %v, %v", found, err)
+	older(t, f, 25*time.Hour)
+	inPlace := filepath.Join(filepath.Dir(f.dataDir), ".widget-updating", "lock")
+	if err := errors.Join(os.Remove(inPlace), os.Mkdir(inPlace, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+		t.Errorf("the run at the start of the computer = %v", err)
+	}
+	lock.held = false
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil || f.read(t, "installed") != "v0.29.0" {
+		t.Errorf("the scheduled run = %v, installed: %s", err, f.read(t, "installed"))
 	}
 }
 

@@ -95,7 +95,7 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 		_ = os.Remove(filepath.Join(u.runningDir(), waitingName)) // somebody else has finished it
 	}
 	_, over := c.hasWaited(ctx)
-	if _, overdue := c.overdue(); (over || overdue) && !u.unfinished() {
+	if _, overdue := c.overdue(false); (over || overdue) && !u.unfinished() {
 		return false
 	}
 	s, first := u.loadSettling(boot)
