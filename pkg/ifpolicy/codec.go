@@ -15,6 +15,12 @@
 // reconciles entries. [Names] is the codec for a product that approves bare
 // interface names; NIAC supplies its own direct/access/trunk grammar.
 //
+// The file has no format number. A line that is no entry makes the whole file
+// [ErrMalformed]: it approves nothing and no edit changes it. A later grammar that
+// an older release would misread therefore begins with a line that has a control
+// character in it, such as a tab between two words, which no grammar takes for an
+// interface. A space is not enough, because names on Windows have spaces.
+//
 // Mechanism only. The file's path, the helper's socket and service account,
 // the routes, audit events and every user-facing sentence stay in the product.
 package ifpolicy

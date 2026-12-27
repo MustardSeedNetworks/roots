@@ -496,6 +496,22 @@ func TestNamesFile(t *testing.T) {
 	assertFile(t, file.Path, "eth0\neth1\n")
 }
 
+// The way out for a later grammar, see the package's description.
+func TestALineWithAControlCharacterRefusesTheFile(t *testing.T) {
+	const later = "format\t2\neth0\n"
+	file := ifpolicy.File[string]{Path: writeFile(t, later, 0o600), Trust: trustSelf(), Codec: ifpolicy.Names{}}
+	if names, err := file.Load(); !errors.Is(err, ifpolicy.ErrMalformed) || len(names) != 0 {
+		t.Errorf("Load = %q, %v; want nothing and ErrMalformed", names, err)
+	}
+	if _, err := file.Add("eth1"); !errors.Is(err, ifpolicy.ErrMalformed) {
+		t.Errorf("Add = %v, want ErrMalformed", err)
+	}
+	if _, err := file.Remove("eth0"); !errors.Is(err, ifpolicy.ErrMalformed) {
+		t.Errorf("Remove = %v, want ErrMalformed", err)
+	}
+	assertFile(t, file.Path, later)
+}
+
 func formatAll(entries []mode) []string {
 	var out []string
 	for _, entry := range entries {
