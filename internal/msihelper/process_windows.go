@@ -115,7 +115,9 @@ func inUse(path string) bool {
 
 // isStarted asks for the right to write, which Windows refuses while a program runs from
 // the file or is being started from it. Reading alone is never refused then. Everything
-// is shared, so that this look does not stand in anybody's way.
+// is shared, but whoever starts the program in the instant of the look is told that the file
+// is in use, because Windows wants nobody to have it open for writing then. The look has to
+// stay: nothing else shows a copy that is just being started, and it would run on.
 func isStarted(path string) bool {
 	err := tryOpen(path, windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
