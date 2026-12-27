@@ -132,7 +132,11 @@ func (u *Updater) stagingDir(a attempt) (string, error) {
 	if err := makePrivateDir(dir, u.DataDirTrust); err != nil {
 		return "", fmt.Errorf("create the staging directory: %w", err)
 	}
-	if err := markDisposable(dir, a); err != nil {
+	err := markDisposable(dir, a)
+	if err == nil && u.link != "" {
+		err = u.recordFolder(dir)
+	}
+	if err != nil {
 		return "", errors.Join(fmt.Errorf("mark the staging directory: %w", err), removeDisposable(dir, u.DataDirTrust))
 	}
 	return dir, nil
@@ -537,6 +541,9 @@ func (u *Updater) prepareRevert(
 	// One that was cut short has the service stopped already and its copies made,
 	// and only finishing it starts the service again.
 	if !u.revertCutShort() {
+		if err = u.checkPointFolder(); err != nil {
+			return "", "", refusedError{why: err.Error(), cause: ErrRollbackRefused}
+		}
 		// The operator's update choice survives the rollback, so it must be one
 		// the restored release can read.
 		if _, err = LoadSettings(u.DataDir); err != nil {

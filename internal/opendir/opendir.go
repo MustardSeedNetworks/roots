@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 )
 
-var (
-	errNotDirectory = errors.New("it is a link or not a directory")
-	errReplaced     = errors.New("it was replaced while it was opened")
-)
+// ErrNotDirectory refuses anything that is not a directory, a link to one included.
+var ErrNotDirectory = errors.New("it is a link or not a directory")
+
+var errReplaced = errors.New("it was replaced while it was opened")
 
 // Open opens the directory at path through the one it is in ([In]).
 func Open(path string) (*os.Root, error) {
@@ -38,7 +38,7 @@ func in(parent *os.Root, name string, between func()) (*os.Root, error) {
 	}
 	path := filepath.Join(parent.Name(), name)
 	if !listed.IsDir() {
-		return nil, fmt.Errorf("refusing %s: %w", path, errNotDirectory)
+		return nil, fmt.Errorf("refusing %s: %w", path, ErrNotDirectory)
 	}
 	between()
 	root, err := parent.OpenRoot(name)

@@ -324,6 +324,66 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 	}
 }
 
+// Behind a link the folder is on record too. If that cannot be read, the data may be another
+// folder's, so the run touches nothing. The reason holds the line that repairs the file, and
+// with it the run goes on.
+func TestADamagedRecordBehindALink(t *testing.T) {
+	for course, begin := range courses {
+		t.Run(course, func(t *testing.T) {
+			t.Parallel()
+			for stop := 1; ; stop++ {
+				f := behind(begin(t))
+				if !f.cutAfter(t, stop) {
+					return
+				}
+				var where []string
+				for name := range f.records(t) {
+					if filepath.Base(name) == folderRecord {
+						where = append(where, name)
+					}
+				}
+				err := f.again(t)
+				whole, wrong := f.ended(t)
+				if len(wrong) > 0 {
+					t.Errorf("step %d, nothing damaged: %s, %q: %v", stop, whole, wrong, err)
+				}
+				for _, name := range where {
+					for _, how := range []string{"empty", "half", "zeros"} {
+						t.Run(fmt.Sprintf("%d, %s %s", stop, name, how), func(t *testing.T) {
+							f := behind(begin(t))
+							f.cutAfter(t, stop)
+							f.settlesOnceRepaired(t, f.records(t)[name], how, whole)
+						})
+					}
+				}
+			}
+		})
+	}
+}
+
+func (f *fixture) settlesOnceRepaired(t *testing.T, path, how, whole string) {
+	t.Helper()
+	damage(t, path, how)
+	before := len(f.method.calls)
+	err := f.again(t)
+	if err != nil && strings.Contains(err.Error(), path) {
+		if calls := f.method.calls[before:]; len(calls) > 0 {
+			t.Errorf("%v, and yet it did %v", err, calls)
+		}
+		if errors.Is(err, update.ErrRollbackRefused) { // it had not begun
+			whole = "0.29.0"
+		} else if !f.unfinished() {
+			t.Errorf("%v, and it does not count as unfinished", err)
+		}
+		_, line, _ := strings.Cut(err.Error(), "\n")
+		writeFile(t, path, line)
+		err = f.again(t)
+	}
+	if release, wrong := f.ended(t); release != whole || len(wrong) > 0 {
+		t.Errorf("%s is left and not %s, %q: %v", release, whole, wrong, err)
+	}
+}
+
 // workFolder is the folder of the run that was cut off.
 func (f *fixture) workFolder(t *testing.T) string {
 	t.Helper()

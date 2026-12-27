@@ -144,6 +144,8 @@ type Updater struct {
 	BeforeForward func(ctx context.Context, older, restored, prepared string) error
 	// place is where the update keeps its own files ([Updater.findPlace]).
 	place string
+	// link is the path that DataDir was given as, when that is a link.
+	link string
 	// request is an install asked for in this process. It is not saved: the
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.

@@ -57,7 +57,11 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 		dirs = []string{u.DataDir}
 	}
 	for _, dir := range dirs {
-		if err := verifyLive(ctx, verify, dir); err != nil {
+		dir, err := RealDataDir(dir)
+		if err == nil {
+			err = verifyLive(ctx, verify, dir)
+		}
+		if err != nil {
 			if !refused(err) {
 				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
 			}

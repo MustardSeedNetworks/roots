@@ -172,11 +172,11 @@ else
 	latest() { echo "$1" >"$work/releases/latest"; }
 fi
 
-target=none delay=0 change=
+target=none delay=0 linked='' change=
 fail() {
 	echo "FAIL ($kind, target $target, killed after ${change:-${delay}s}): $*" >&2
 	run journalctl --no-pager -n 40 >&2 || true
-	run bash -c 'ls -la /var/lib/ /var/lib/.widget* 2>/dev/null' >&2 || true
+	run bash -c 'ls -la /var/lib/ /var/lib/.widget* /srv/data/ /srv/data/.widget* 2>/dev/null' >&2 || true
 	exit 1
 }
 wait_up() {
@@ -189,9 +189,11 @@ wait_up() {
 	return 1
 }
 
-# start_host boots a fresh host with 1.0.0 installed on its own state.
+# start_host boots a fresh host with 1.0.0 installed on its own state. With $linked that is
+# in a folder elsewhere, and root's link leads there.
 start_host() {
 	host_fresh || fail "the host did not boot"
+	[[ -z $linked ]] || run bash -c 'mkdir -p /srv/data/widget && ln -s /srv/data/widget /var/lib/widget'
 	run bash -c 'for i in $(seq 40); do mkdir -p /var/lib/widget/part$i; echo 1 >/var/lib/widget/part$i/schema; echo loose >/var/lib/widget/part$i/access; done'
 	run bash -c "$([[ $kind == deb ]] && echo 'dpkg -i /opt/releases/v1.0.0/*.deb' || echo 'rpm -U /opt/releases/v1.0.0/*.rpm') >/dev/null 2>&1"
 	[[ $(serving) == 1.0.0 ]] || fail "1.0.0 did not come up"
@@ -236,7 +238,7 @@ check_settled() {
 	[[ $version == [12].0.0 ]] || fail "$version is running"
 	[[ $schemas == "${version%%.*}" ]] || fail "$version runs on state of schema $schemas"
 	[[ $package == "$want" ]] || fail "the package manager says '$package', want '$want'"
-	leftover=$(run bash -c 'ls -d /var/lib/.widget-update-*/attempt.json 2>/dev/null || true')
+	leftover=$(run bash -c 'ls -d /var/lib/.widget-update-*/attempt.json /srv/data/.widget-update-*/attempt.json 2>/dev/null || true')
 	[[ -z $leftover ]] || fail "an attempt is still open: $leftover"
 }
 
@@ -278,6 +280,21 @@ for ((n = 0; n < kills; n++)); do
 	echo "ok: to $target, killed after ${delay}s, settled on $version"
 done
 echo "$kind on a ${HOST:-container}: $((ended_old + ended_new)) of $kills kills, $ended_old settled on the old release and $ended_new on the new one"
+
+# --- the data folder is an administrator's link ----------------------------------
+linked=yes
+for delay in 1.20 3.20 5.20; do
+	ours || continue
+	target=3.0.0
+	start_host
+	cut_update
+	run /usr/bin/widget update >"$work/settle.log" 2>&1 || { cat "$work/settle.log" >&2 && fail "the updater could not settle it behind the link"; }
+	check_settled
+	[[ $(run readlink /var/lib/widget) == /srv/data/widget ]] || fail "the link is not what it was"
+	[[ $version == 1.0.0 ]] || fail "$version is running, and $target never serves"
+	echo "ok: behind a link, killed after ${delay}s, settled on $version"
+done
+linked=
 
 # --- a rollback, with access rules that were tightened since the update -------
 # No release may come up on the older rules, whenever the host comes back.

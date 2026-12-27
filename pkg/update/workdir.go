@@ -16,12 +16,30 @@ import (
 // the state. They are kept where only root can change what is there, which is
 // not always beside the data directory.
 
-// findPlace settles which directory both are kept in, u.place. Nothing that asks
-// for either may run before it.
+// findPlace settles which directory holds the state, u.DataDir, and which one both
+// are kept in, u.place. Nothing that asks for any of them may run before it.
 func (u *Updater) findPlace() error {
+	folder, err := RealDataDir(u.DataDir)
+	if err != nil {
+		return err
+	}
+	if u.LockDir == u.DataDir {
+		u.LockDir = folder
+	}
+	if folder != u.DataDir {
+		u.link = u.DataDir
+	}
+	u.DataDir = folder
 	place, err := workPlace(u.DataDir)
 	if err != nil {
 		return fmt.Errorf("find a place for the update's files: %w", err)
+	}
+	found, err := u.checkUnfinished(place)
+	if err == nil && !found {
+		err = u.checkBesideLink(place)
+	}
+	if err != nil {
+		return err
 	}
 	kept, err := keptsettings.Folder(u.Product.WindowsService)
 	if err != nil {

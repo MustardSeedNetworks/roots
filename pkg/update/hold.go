@@ -51,6 +51,7 @@ func CheckFinished(p Product, dataDir string, trust securedir.Options) error {
 
 // serviceSeesUpdate reports what an update leaves in the data directory while it is not
 // over. The status alone would not do: it says "failed" once finishing an update has.
+// One that cannot be read says nothing, and then the files alone count.
 func serviceSeesUpdate(dataDir string) bool {
 	last, _, err := LoadStatus(dataDir)
 	return updateFiles(dataDir) || err == nil && last.Outcome == OutcomeUnsettled

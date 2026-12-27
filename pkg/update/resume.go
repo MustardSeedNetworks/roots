@@ -325,7 +325,7 @@ func (u *Updater) cutShortUpdate() (work string, a attempt, found bool) {
 // first: such a run has, whatever the mode is and with no request waiting.
 func Unfinished(product Product, dataDir string, trust securedir.Options) bool {
 	u, err := lookAt(product, dataDir, "", trust)
-	return err == nil && u.unfinished()
+	return errors.Is(err, errOtherFolder) || err == nil && u.unfinished()
 }
 
 // lookAt is an Updater that only answers what earlier runs left behind. running
