@@ -38,6 +38,8 @@ type fakeSystem struct {
 	updating uint32 // which of them is the product's update
 	unread   int    // how often a program's arguments cannot be read yet
 	held     bool   // whether the program's file is, until one is ended
+	ended    bool   // whether one was
+	refused  bool   // whether a look could have kept the next one from starting
 	busy     int    // how often a file is still in use
 	events   []string
 	others   []entry // the versions that are installed
@@ -75,13 +77,16 @@ func (f *fakeSystem) isUpdate(p process) (bool, error) {
 
 func (f *fakeSystem) versions(string) ([]entry, error) { return f.others, f.fails("versions") }
 
-func (f *fakeSystem) isStarted(string) bool { return f.held }
+func (f *fakeSystem) isStarted(string) bool {
+	f.refused = f.refused || f.ended && len(f.starters) > 0
+	return f.held
+}
 
 func (f *fakeSystem) kill(p process) error {
 	if err := f.fails("kill"); err != nil || p.id == f.stays {
 		return errBroken
 	}
-	f.looks, f.held = 0, false
+	f.looks, f.held, f.ended = 0, false, true
 	f.programs = slices.DeleteFunc(f.programs, func(other process) bool { return other == p })
 	if len(f.starters) > 0 && f.late == 0 {
 		f.programs, f.starters = append(f.programs, f.starters[0]), f.starters[1:]
