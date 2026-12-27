@@ -72,8 +72,10 @@ func openHost(name string, do func(windowsHost) error) error {
 	return do(windowsHost{name: name, svc: service})
 }
 
-// stepPatience is longer than [SettleLeft] can take.
-const stepPatience = 3 * time.Minute
+// stepPatience is longer than [SettleLeft] can take, which is 4:15 minutes at most:
+// startTimeout, twice stopTimeout if somebody has set a restart since, endTimeout, and
+// twice the 30 seconds for the lock on how the service starts.
+const stepPatience = 5 * time.Minute
 
 // inUpgrade runs a step of the installer once [SettleLeft] is done, which does not begin
 // while Windows Installer is at work. An installation never fails because of that wait.
