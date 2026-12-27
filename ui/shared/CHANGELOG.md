@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.17.0...ui-shared-v0.18.0) (2026-12-27)
+
+
+### Features
+
+* **ui-shared:** keep the Storybook run's page at one size ([#987](https://github.com/MustardSeedNetworks/roots/issues/987)) ([f18dad7](https://github.com/MustardSeedNetworks/roots/commit/f18dad7e92f39c0a54ba0402877ae5e8f920a5bf))
+
 ## [0.17.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.16.0...ui-shared-v0.17.0) (2026-12-26)
 
 

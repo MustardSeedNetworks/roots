@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.27.1...auth-ui-v0.28.0) (2026-12-27)
+
+
+### Features
+
+* **apierr:** let a finding name its text by code ([#988](https://github.com/MustardSeedNetworks/roots/issues/988)) ([aa8c351](https://github.com/MustardSeedNetworks/roots/commit/aa8c351de59aed44ea0c22692c7d3eb67a1c5ed2))
+
 ## [0.27.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.27.0...auth-ui-v0.27.1) (2026-12-26)
 
 
