@@ -230,6 +230,9 @@ func TestStopProgramsLooksAgain(t *testing.T) {
 					t.Errorf("err %v, still running %v, took %s", err, f.programs, took)
 				}
 			})
+			if f.refused {
+				t.Error("it looked at the file when the next copy could be starting")
+			}
 			said := out.String()
 			for line := range strings.Lines(said) {
 				if tt.says == "" && !strings.HasPrefix(line, "Ending ") {

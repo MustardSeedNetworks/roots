@@ -224,7 +224,8 @@ func stopPrograms(s setup) error {
 			s.say("Which programs are running could not be read: %v", err)
 			return nil
 		}
-		starting := len(running) == 0 && s.isStarted(program)
+		// Not once one was ended: the look could keep the next copy from starting.
+		starting := !endedAny && len(running) == 0 && s.isStarted(program)
 		var unclear []process
 		for _, p := range running {
 			update, err := s.isUpdate(p)
