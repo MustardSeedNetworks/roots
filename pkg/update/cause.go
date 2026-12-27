@@ -17,7 +17,8 @@ const (
 	CauseStartLimit Cause = "start_limit"
 	// CauseStartSilent is one that was starting and did not get on.
 	CauseStartSilent Cause = "start_silent"
-	// CauseCutShort is an update that was cut off before the new release was on, or one
+	// CauseCutShort is an update that was cut off before the new release was on, also twice
+	// before the installation began, after which it has to be asked for again, or one
 	// that Windows did not install because it first undid an earlier one that was cut off.
 	CauseCutShort Cause = "cut_short"
 	// CauseNoRoom is one that refused to change the data, because undoing that would
@@ -90,7 +91,7 @@ func causeOf(err error) Cause {
 		return CauseStartLimit
 	case errors.Is(err, errStartSilent):
 		return CauseStartSilent
-	case errors.Is(err, errEarlierUndone):
+	case errors.Is(err, errEarlierUndone), errors.Is(err, errTooManyTries):
 		return CauseCutShort
 	case errors.Is(err, errPackagesTooLong):
 		return CausePackagesBusy

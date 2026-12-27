@@ -734,16 +734,16 @@ func TestAServiceThatStaysDownIsNoUpdateThatWaits(t *testing.T) {
 	}
 }
 
-// A run can be ended at each step of putting back what was asked for. The next one starts the
-// service, and the request is there once it was written.
+// A run can be ended at each step of putting back what was asked for. The next one installs it,
+// or settles the attempt while that is on record, and says so.
 func TestAnUpdateThatIsEndedAsItWaitsKeepsTheRequest(t *testing.T) {
 	for name, tc := range map[string]struct {
-		request bool
-		outcome update.Outcome
+		onRecord bool
+		outcome  update.Outcome
 	}{
-		"before the request": {outcome: update.OutcomeUnsettled},
-		"before the status":  {request: true, outcome: update.OutcomeUnsettled},
-		"before the start":   {request: true, outcome: update.OutcomePackagesBusy},
+		"on record":         {onRecord: true, outcome: update.OutcomeUnsettled},
+		"before the status": {outcome: update.OutcomeUnsettled},
+		"before the start":  {outcome: update.OutcomePackagesBusy},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := beforeUpdate(t)
@@ -757,18 +757,26 @@ func TestAnUpdateThatIsEndedAsItWaitsKeepsTheRequest(t *testing.T) {
 				if err = errors.Join(err, reqErr); err != nil {
 					t.Error(err)
 				}
-				if turnedAway && found == tc.request && st.Outcome == tc.outcome {
+				if turnedAway && found && f.unfinished() == tc.onRecord && st.Outcome == tc.outcome {
 					panic(powerCut{})
 				}
 			}) {
 				t.Fatal("the run was not ended there")
 			}
-			if got := strings.Join(f.method.calls, " "); got != "stop" || f.unfinished() {
-				t.Fatalf("calls %q, unfinished: %t", got, f.unfinished())
+			if got := strings.Join(f.method.calls, " "); got != "stop" {
+				t.Fatalf("calls %q", got)
 			}
 			f.updater.Method, f.method.calls, f.method.down = f.method, nil, true
 			f.method.onStart = func() { f.method.down = false }
-			if err := update.RunScheduled(t.Context(), f.updater); err != nil {
+			err := update.RunScheduled(t.Context(), f.updater)
+			if tc.onRecord {
+				st, _, statusErr := update.LoadStatus(f.dataDir)
+				if statusErr != nil || st.Outcome != update.OutcomeRolledBack || st.Cause != update.CauseCutShort || f.method.down || f.unfinished() {
+					t.Errorf("the next run = %v, status %+v, %v; the service is down: %t", err, st, statusErr, f.method.down)
+				}
+				return
+			}
+			if err != nil {
 				t.Errorf("the next run = %v", err)
 			}
 			if got := strings.Join(f.method.calls, " "); f.read(t, "installed") != "v0.29.0" || !strings.HasPrefix(got, "start ") || !strings.HasSuffix(got, " start") {
