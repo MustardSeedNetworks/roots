@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
 
 // ErrServiceDir reports a directory that the Windows service would refuse to
@@ -35,8 +36,12 @@ const (
 
 // checkServiceDirs refuses what the service refuses when it starts, while the
 // service still runs. Only a Windows service judges its directories. Without one,
-// Windows still cannot go back to data with a link in it.
+// Windows still cannot go back to data with a link in it. A restore that was cut
+// off is refused everywhere: the copy to go back to would hold files of two states.
 func (u *Updater) checkServiceDirs(ctx context.Context) error {
+	if err := supportbundle.Unfinished(u.DataDir); err != nil {
+		return err
+	}
 	verify := u.verifyDir
 	if verify == nil {
 		if runtime.GOOS != "windows" {

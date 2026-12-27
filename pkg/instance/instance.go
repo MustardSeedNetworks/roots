@@ -32,6 +32,7 @@ import (
 	"unicode"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
 
 // LockFileName is the lock file's name inside the data directory.
@@ -178,6 +179,10 @@ var ErrReleased = errors.New("instance lock already released")
 // Taken by root on a directory another account owns, the lock file it creates
 // is given to that account.
 //
+// A restore into dir that was cut off is ended before Acquire returns
+// ([supportbundle.Recover]). If that fails, so does Acquire: files can be missing
+// then, and the caller must not open its data or create any.
+//
 // Callers take the lock before binding a listener, so the port is not known
 // yet; call Publish once it is.
 func Acquire(dir string) (*Lock, error) { return acquire(dir, acquirePatience) }
@@ -213,6 +218,9 @@ func acquire(dir string, patience time.Duration) (*Lock, error) {
 	writeErr := lock.write(Info{PID: os.Getpid()})
 	if writeErr == nil {
 		writeErr = handToService(root)
+	}
+	if writeErr == nil {
+		writeErr = supportbundle.Recover(dir)
 	}
 	if writeErr != nil {
 		_ = unlock(file)
@@ -289,6 +297,10 @@ func openLockFile(root *os.Root, flag int) (*os.File, error) {
 // Publish records where the holder ended up listening and the fingerprint of the
 // certificate it serves there. The +1..+9 fallback means that is not known at
 // Acquire time and can settle more than once, so Publish is repeatable.
+//
+// The fingerprint is that of the start. A certificate renewed while the holder
+// runs is not in it, so it is for asking a service that has just started, as an
+// update does, and never for the certificate that is served now.
 func (l *Lock) Publish(addr netip.AddrPort, certificate string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

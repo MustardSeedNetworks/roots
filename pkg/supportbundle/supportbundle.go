@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package supportbundle writes and restores the gzipped tar archives a product
-// hands to an operator: a backup of its state, which [Read] and [Swap] put
+// hands to an operator: a backup of its state, which [Read] and [Replacement] put
 // back, and a support bundle, whose every member passes the redactor on the
 // way in.
 //
@@ -16,7 +16,7 @@
 // devices and directory entries are refused, not skipped. Entry count, entry
 // size and total size are capped before a byte is copied. Every write goes
 // through an [os.Root], so nothing lands outside the directory it was meant
-// for, and nothing live changes until [Swap.Commit], which moves each
+// for, and nothing live changes until [Replacement.Commit], which moves each
 // original aside and puts it back if any step fails.
 package supportbundle
 

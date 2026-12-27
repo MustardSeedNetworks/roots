@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
+	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
 
 // A second Acquire on the same data directory must fail, and the error must
@@ -271,6 +272,34 @@ func TestAcquireCreatesDataDir(t *testing.T) {
 
 	if _, statErr := os.Stat(filepath.Join(dir, instance.LockFileName)); statErr != nil {
 		t.Fatalf("lock file after Acquire: %v", statErr)
+	}
+}
+
+// A restore that was cut off is finished before anyone holds the lock, and one
+// that cannot be leaves the lock free for the next try.
+func TestAcquireFinishesARestore(t *testing.T) {
+	const random = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	dir := t.TempDir()
+	write := func(name, content string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".app.db.restore-"+random, "new")
+	write(".restore-install", "{")
+	for range 2 {
+		if _, err := instance.Acquire(dir); !errors.Is(err, supportbundle.ErrUnfinished) {
+			t.Fatalf("Acquire = %v, want ErrUnfinished", err)
+		}
+	}
+	write(".restore-install", `{"dirs":["."],"files":[{"dir":0,"name":"app.db","staged":".app.db.restore-`+random+`","aside":""}]}`)
+	lock, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	if data, readErr := os.ReadFile(filepath.Join(dir, "app.db")); readErr != nil || string(data) != "new" {
+		t.Errorf("app.db = %q (%v), want the restored one", data, readErr)
 	}
 }
 

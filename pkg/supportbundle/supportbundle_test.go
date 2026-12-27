@@ -128,6 +128,15 @@ func openRoot(t *testing.T, dir string) *os.Root {
 	return root
 }
 
+func newSwap(t *testing.T, dir string) *supportbundle.Replacement {
+	t.Helper()
+	swap, err := supportbundle.NewReplacement(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return swap
+}
+
 func skipWithoutSymlinks(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -138,9 +147,12 @@ func skipWithoutSymlinks(t *testing.T) {
 // restore is the shape every product's restore takes: read the archive into a
 // swap staged under root, then commit only if the whole archive was good.
 func restore(archive []byte, root *os.Root, remove []string) error {
-	var swap supportbundle.Swap
+	swap, err := supportbundle.NewReplacement(root.Name())
+	if err != nil {
+		return err
+	}
 	defer swap.Abort()
-	err := supportbundle.Read(bytes.NewReader(archive), testLimits, func(e supportbundle.Entry) error {
+	err = supportbundle.Read(bytes.NewReader(archive), testLimits, func(e supportbundle.Entry) error {
 		return swap.Write(root, e.Name, e.Body, 0o600)
 	})
 	if err != nil {
