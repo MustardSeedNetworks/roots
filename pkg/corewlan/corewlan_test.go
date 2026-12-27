@@ -2,6 +2,7 @@ package corewlan_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/MustardSeedNetworks/roots/pkg/corewlan"
@@ -63,6 +64,18 @@ func TestDecodeScan(t *testing.T) {
 			name:    "authorized but no networks",
 			payload: `{"authorized":true,"networks":[]}`,
 			want:    []corewlan.Network{},
+		},
+		{
+			name:    "failed scan is an error, not empty results",
+			payload: `{"authorized":true,"error":"Device or resource busy"}`,
+			wantErr: corewlan.ErrScanFailed,
+		},
+		{
+			// The grant is what a caller can act on, and callers pick another
+			// process for the scan by this error.
+			name:    "failed scan without the grant asks for the grant",
+			payload: `{"authorized":false,"error":"Operation not permitted"}`,
+			wantErr: corewlan.ErrLocationDenied,
 		},
 		{
 			name:    "malformed payload",
@@ -176,5 +189,14 @@ func TestAuthorizationString(t *testing.T) {
 		if got := tc.auth.String(); got != tc.want {
 			t.Errorf("Authorization(%d).String() = %q, want %q", tc.auth, got, tc.want)
 		}
+	}
+}
+
+func TestDecodeScanKeepsTheReasonOfAFailedScan(t *testing.T) {
+	t.Parallel()
+
+	_, err := corewlan.DecodeScan([]byte(`{"authorized":true,"error":"Device or resource busy"}`))
+	if err == nil || !strings.Contains(err.Error(), "Device or resource busy") {
+		t.Fatalf("DecodeScan() error = %v, want CoreWLAN's reason in it", err)
 	}
 }

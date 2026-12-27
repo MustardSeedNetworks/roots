@@ -2,8 +2,9 @@
 #define MSN_COREWLAN_BRIDGE_H
 
 // cw_scan performs a Wi-Fi scan and returns a malloc'd JSON string that the
-// caller owns and must release with cw_free. Returns NULL when the host has no
-// Wi-Fi interface.
+// caller owns and must release with cw_free. A scan that CoreWLAN could not make
+// carries "error" instead of "networks". Returns NULL when the host has no Wi-Fi
+// interface.
 char *cw_scan(void);
 
 // cw_current returns the current association as a malloc'd JSON string in the
