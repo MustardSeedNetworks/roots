@@ -418,9 +418,20 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	return printErr
 }
 
+// settleLeftUpgrade does nothing while another run is under way, like clearDisposable.
 func (c CLI) settleLeftUpgrade(ctx context.Context) {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return
+	}
+	u.LockDir = c.LockDir
+	ended, err := u.holdRunning()
+	if err != nil {
+		return
+	}
+	defer ended()
 	var said strings.Builder
-	err := settleLeftUpgrade(c.Product.WindowsService, &said)
+	err = settleLeftUpgrade(c.Product.WindowsService, &said)
 	if err != nil {
 		c.Log.WarnContext(ctx, "an upgrade was cut off, and how the service was set before could not be put back",
 			"event", "update.upgrade_not_settled", "error", err)

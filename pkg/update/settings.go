@@ -477,15 +477,16 @@ func (st Status) hasCause() bool {
 
 // CutShort reports an attempt that started and never ended, by a power failure
 // say. The product then tells the operator to run `<product> update`, which
-// finishes it before anything else.
+// finishes it before anything else. One that is [Status.Waiting] goes on by itself.
 func (st Status) CutShort(now time.Time) bool {
-	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
+	_, waits := st.Waiting()
+	return st.Outcome == OutcomeUnsettled && !waits && now.Sub(st.At) > settleGrace
 }
 
 // Waiting reports why an update or a rollback is not finished yet although it goes on by
 // itself. Another program is changing packages, which can keep the service down, and that the
 // update was cut short is part of the text. Or it is undone, and Windows may still start the
-// service, which was stopped before. Ask this before [Status.CutShort].
+// service, which was stopped before.
 func (st Status) Waiting() (why string, ok bool) {
 	return st.Error, st.Outcome == OutcomeUnsettled && st.Error != ""
 }

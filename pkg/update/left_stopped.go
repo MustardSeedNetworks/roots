@@ -219,11 +219,11 @@ func (u *Updater) startLater(err error) error {
 }
 
 // errMayStart is a service that was down before an undoing and may not stay so.
-var errMayStart = errors.New("Windows may still start the service after its last failure. Stop it again if it runs")
+var errMayStart = errors.New("the service may still be started by Windows after its last failure. Stop it again if it runs")
 
 // stopAgain ends an undoing: a service that was down before stays down. The release
-// that is back had to start to show that it runs. What it returns is for the status, and
-// changes nothing about the undoing.
+// that is back had to start to show that it runs. What it returns changes nothing about
+// the undoing, and is for the status. It goes first there: the cause can be too long.
 func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 	if !u.down {
 		return nil
@@ -235,7 +235,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
 				". To run the service, start it after that")
 		})
-		defer h.say(before)
+		defer func() { h.say(before) }()
 		stop = h.stopForGood
 	}
 	if err := stop(ctx); err != nil {

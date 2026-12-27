@@ -125,7 +125,9 @@ var stepsWithFound = map[string]func(p Product, s system, found string) error{
 
 func onService(do func(h host, out io.Writer) error) step {
 	return func(p Product, out io.Writer) error {
-		return withHost(p.Service, func(h host) error { return do(h, out) })
+		return inUpgrade(p.Service, out, func() error {
+			return withHost(p.Service, func(h host) error { return do(h, out) })
+		})
 	}
 }
 

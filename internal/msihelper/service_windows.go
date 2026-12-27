@@ -72,42 +72,47 @@ func openHost(name string, do func(windowsHost) error) error {
 	return do(windowsHost{name: name, svc: service})
 }
 
+// stepPatience is longer than [SettleLeft] can take.
+const stepPatience = 3 * time.Minute
+
+// inUpgrade runs a step of the installer once [SettleLeft] is done, which does not begin
+// while Windows Installer is at work. An installation never fails because of that wait.
+func inUpgrade(service string, out io.Writer, step func() error) error {
+	ran, err := servicestop.Upgrading(service, stepPatience, step)
+	if ran {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "An update may still be setting how the service was before. Going on without waiting for it: %v\n", err)
+	return step()
+}
+
 // SettleLeft is the last step of an upgrade that was cut off just before it, for the
 // updater's run after the computer has started. Until somebody runs the installer again,
 // a service that did not run before starts with the computer and has no recovery.
 func SettleLeft(service string, out io.Writer) error {
-	return withHost(service, func(h host) error {
-		n, err := h.readNotes()
-		if err != nil || n == nil || n.Stage != stageWritten {
+	return settleLeft(service, func(h host) error { return settle(h, out) })
+}
+
+// settleLeft leaves everything to an installer that is at work: it goes by the notes, and
+// settles the service itself. The service is opened under the lock, because an installer
+// makes it anew.
+func settleLeft(service string, settle func(host) error) error {
+	ran, err := servicestop.Upgrading(service, 0, func() error {
+		if runs, err := servicestop.InstallerRuns(); err != nil || runs {
 			return err
 		}
-		left := leftHost{h}
-		if err = left.alone(); err == nil {
-			err = settle(left, out)
-		}
-		if errors.Is(err, servicestop.ErrInstallerRuns) {
-			return nil // it goes by the notes, and settles the service itself
-		}
-		return err
+		return withHost(service, func(h host) error {
+			n, err := h.readNotes()
+			if err != nil || n == nil || n.Stage != stageWritten {
+				return err
+			}
+			return settle(h)
+		})
 	})
-}
-
-// leftHost is a host that an installer can take over at any time, with its notes.
-type leftHost struct{ host }
-
-func (h leftHost) alone() error {
-	runs, err := servicestop.InstallerRuns()
-	if err == nil && runs {
-		err = servicestop.ErrInstallerRuns
+	if !ran && errors.Is(err, servicestop.ErrBusy) {
+		return nil
 	}
 	return err
-}
-
-func (h leftHost) writeNotes(n notes) error {
-	if err := h.alone(); err != nil {
-		return err
-	}
-	return h.host.writeNotes(n)
 }
 
 func (h windowsHost) readNotes() (*notes, error) {

@@ -283,7 +283,7 @@ func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
 func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
 	for _, planned := range []error{nil, errMayStart, errors.New("access denied")} {
 		c, _, m := stoppable(t)
-		m.down, m.planned, m.fail = true, planned, errors.New("the package is refused")
+		m.down, m.planned, m.fail = true, planned, errors.New(strings.Repeat("the package is refused. ", 100))
 		build := c.updater
 		c.updater = func(ctx context.Context, source string) (*Updater, error) {
 			u, err := build(ctx, source)

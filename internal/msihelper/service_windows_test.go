@@ -499,6 +499,71 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 	}
 }
 
+// slowlyStopped is a service whose stop takes until the installer is done, if that goes on
+// meanwhile.
+type slowlyStopped struct {
+	host
+
+	stopping chan<- struct{}
+	upgraded <-chan struct{}
+}
+
+func (h slowlyStopped) stop() error {
+	close(h.stopping)
+	select {
+	case <-h.upgraded:
+	case <-time.After(5 * time.Second):
+	}
+	return h.host.stop()
+}
+
+// The installer has the same package again, for which it makes no new service.
+func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
+	name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
+	onHost(t, name, windowsHost.stop)
+	step := func(do func(host, io.Writer) error) {
+		t.Helper()
+		if err := onService(do)(Product{Service: name}, t.Output()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(keep)
+	step(write)
+	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
+
+	stopping, upgraded, settled := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		settled <- settleLeft(name, func(h host) error {
+			return settle(slowlyStopped{h, stopping, upgraded}, t.Output())
+		})
+	}()
+	select {
+	case <-stopping:
+	case err := <-settled:
+		t.Fatalf("the end of the cut one did not come to its stop: %v", err)
+	}
+	step(keep)
+	step(write)
+	onHost(t, name, windowsHost.start)
+	close(upgraded)
+	if err := <-settled; err != nil {
+		t.Errorf("the end of the cut one: %v", err)
+	}
+	restarts(t, name, 0)
+	onHost(t, name, func(h windowsHost) error {
+		config, configErr := h.svc.Config()
+		status, statusErr := h.svc.Query()
+		if config.StartType != mgr.StartAutomatic || status.State != svc.Running {
+			t.Errorf("after the installer's start the service has start type %d and state %d", config.StartType, status.State)
+		}
+		return errors.Join(configErr, statusErr)
+	})
+	step(settle)
+	step(forget)
+	restarts(t, name, time.Second)
+	noNotes(t, name)
+}
+
 // crash ends the service's process, and Windows plans a restart after that.
 func crash(t *testing.T, name string) {
 	t.Helper()
