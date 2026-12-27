@@ -284,6 +284,40 @@ func TestARequestMadeDuringTheDownloadStays(t *testing.T) {
 	}
 }
 
+// The service raises the request whenever one of its runs ends, which can be at any time. It
+// is still the request that this update answers, and must not bring the release once more.
+func TestARequestThatIsRaisedDuringItsUpdateIsAnswered(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		for _, works := range []bool{false, true} {
+			t.Run(fmt.Sprintf("after the stop %v, the release works %v", late, works), func(t *testing.T) {
+				f, c := besidePackages(t, holdPackages(t))
+				f.healthy = func(version string) bool { return works || version != "0.29.0" }
+				askForInstall(t, f, update.TriggerRequest)
+				asked, _, err := update.PendingRequest(f.dataDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				asked.AskedAt, asked.RequestedAt = asked.RequestedAt, asked.RequestedAt.Add(time.Minute)
+				raised := false
+				f.updater.Method = steppedMethod{f.method, func() {}}
+				update.SetAfterStep(f.updater, func() {
+					if raised || slices.Contains(f.method.calls, "stop") != late {
+						return
+					}
+					raised = true
+					if saveErr := update.SaveRequest(f.dataDir, asked); saveErr != nil {
+						t.Error(saveErr)
+					}
+				})
+				err = c.RunPrivileged(t.Context(), update.Args{Scheduled: true})
+				if _, found, reqErr := update.PendingRequest(f.dataDir); !raised || (err == nil) != works || reqErr != nil || found {
+					t.Errorf("Run = %v; raised: %v, and the request still waits: %v, %v", err, raised, found, reqErr)
+				}
+			})
+		}
+	}
+}
+
 // Cut off right after the undoing of a release that failed, the request must not install
 // that release again.
 func TestARequestIsTakenBeforeTheServiceIsStopped(t *testing.T) {
@@ -365,11 +399,11 @@ func TestARequestIsNotTooLateDuringItsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	older(t, f, 25*time.Hour)
-	unlock, err := update.NewRunGuard(f.dataDir).Acquire()
+	ended, err := update.HoldRunning(f.updater)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer unlock()
+	defer ended()
 	if err = c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -378,6 +412,23 @@ func TestARequestIsNotTooLateDuringItsUpdate(t *testing.T) {
 	}
 	if st, _, _ := update.LoadStatus(f.dataDir); st.Outcome != update.OutcomePackagesBusy {
 		t.Errorf("status = %+v", st)
+	}
+}
+
+func TestARequestFromTheFutureDoesNotWaitForEver(t *testing.T) {
+	lock := holdPackages(t)
+	f, c := besidePackages(t, lock)
+	askForInstall(t, f, update.TriggerRequest)
+	lock.held = true
+	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil {
+		t.Fatal(err)
+	}
+	older(t, f, -time.Hour)
+	if err := c.RunPrivileged(t.Context(), update.Args{Settle: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
+		t.Errorf("it still waits: %v, %v", found, err)
 	}
 }
 

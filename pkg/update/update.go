@@ -301,6 +301,8 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	installed, err := u.answer(ctx, base)
+	// Also one that was ended from outside: its status says that it failed, and an update that
+	// then installed by itself would contradict that.
 	if !errors.Is(err, errNotBegun) {
 		err = errors.Join(err, u.dropAnswered())
 	}
