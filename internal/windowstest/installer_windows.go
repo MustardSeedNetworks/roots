@@ -3,10 +3,14 @@
 package windowstest
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // slowPackage makes a package that installs nothing and takes 25 seconds for that.
@@ -36,9 +40,11 @@ $about.Persist()
 $db.Commit()
 `
 
-// SlowPackage is the path of a new [slowPackage].
+// SlowPackage is the path of a new [slowPackage]. Windows runs one installation at a time,
+// so a test in another process that asks for one waits here until t has ended.
 func SlowPackage(t testing.TB) (file string) {
 	t.Helper()
+	waitForTurn(t)
 	file = filepath.Join(t.TempDir(), "slow.msi")
 	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
 	build.Env = append(build.Environ(), "SLOW_MSI="+file)
@@ -46,6 +52,24 @@ func SlowPackage(t testing.TB) (file string) {
 		t.Fatalf("make the package: %v\n%s", err, out)
 	}
 	return file
+}
+
+func waitForTurn(t testing.TB) {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(filepath.Join(os.TempDir(), "roots-windows-installer-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(5 * time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		turn, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err == nil {
+			t.Cleanup(func() { _ = windows.CloseHandle(turn) })
+			return
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || time.Now().After(until) {
+			t.Fatalf("wait for another test that installs a package: %v", err)
+		}
+	}
 }
 
 // InstallSlowly returns when Windows Installer is in the middle of a [SlowPackage].

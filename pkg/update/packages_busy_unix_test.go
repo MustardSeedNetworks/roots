@@ -405,52 +405,9 @@ func TestARunThatWaitsStartsNothingOnDataInDoubt(t *testing.T) {
 	}
 }
 
-// A release that somebody installs over an unfinished update or rollback can itself be half
-// installed while another program holds the package manager.
 func TestALaterReleaseWaitsForThePackageManagerToo(t *testing.T) {
 	lock := holdPackages(t)
-	for name, start := range map[string]func(*testing.T) *fixture{"update": failingUpdate, "rollback": askedToRollBack} {
-		t.Run(name, func(t *testing.T) {
-			waited := 0
-			for at := 1; ; at++ {
-				lock.held = false
-				f := start(t)
-				update.SetPackageLocks(f.updater, lock.locks)
-				count := 0
-				step := func() {
-					if count++; count == at {
-						panic(powerCut{})
-					}
-				}
-				f.updater.Method = steppedMethod{f.method, step}
-				if !cutAt(t, f.updater, step) {
-					break
-				}
-				if !f.unfinished() {
-					continue
-				}
-				f.updater.Method, f.updater.Running = f.method, "0.30.0"
-				f.updater.Source = fakeSource{latest: "v0.30.0"}
-				healthy := 0
-				f.updater.Health = func(context.Context, string) error { healthy++; return nil }
-				saved, calls := f.read(t, "widget.db"), len(f.method.calls)
-				lock.held = true
-				_, err := f.updater.Run(t.Context())
-				if did := f.method.calls[calls:]; err == nil || !strings.Contains(err.Error(), "It goes on by itself") ||
-					strings.Contains(err.Error(), "saved until then") || len(did) != 0 || healthy != 0 || !f.unfinished() || f.read(t, "widget.db") != saved {
-					t.Fatalf("step %d: Run = %v, unfinished: %v, looked %d times, and it did %v", at, err, f.unfinished(), healthy, did)
-				}
-				waited++
-				lock.held = false
-				if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || f.unfinished() {
-					t.Fatalf("step %d: once the lock is free, Run = %v, unfinished: %v", at, err, f.unfinished())
-				}
-			}
-			if waited == 0 {
-				t.Error("no run had to wait, so this shows nothing")
-			}
-		})
-	}
+	laterReleaseWaits(t, func(f *fixture) { update.SetPackageLocks(f.updater, lock.locks) }, func(held bool) { lock.held = held })
 }
 
 // A rollback that has not begun is refused before the service is stopped.

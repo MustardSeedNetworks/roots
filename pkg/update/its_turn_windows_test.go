@@ -4,11 +4,13 @@ package update_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 
@@ -82,5 +84,42 @@ func TestAnUpdateThatMeetsAnotherInstallationHasNotBegun(t *testing.T) {
 				t.Errorf("the other installation: %v", err)
 			}
 		})
+	}
+}
+
+// The same with a real installation, which is over before the next run settles the update.
+func TestALaterReleaseWaitsForARealInstallation(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs an administrator")
+	}
+	file := windowstest.SlowPackage(t)
+	t.Cleanup(update.RealInstaller())
+	f := failingUpdate(t)
+	if !cutAt(t, f.updater, f.onceBegun) {
+		t.Fatal("the update was not cut short")
+	}
+	f.updater.Running, f.updater.Source = "0.30.0", fakeSource{latest: "v0.30.0"}
+	f.updater.Health = func(context.Context, string) error { return nil }
+	calls := len(f.method.calls)
+	ended := windowstest.InstallSlowly(t, file)
+	_, err := f.updater.Run(t.Context())
+	select {
+	case err = <-ended:
+		t.Fatalf("the other installation had ended already, so this test shows nothing: %v", err)
+	default:
+	}
+	if did := f.method.calls[calls:]; err == nil || !strings.Contains(err.Error(), "It goes on by itself") || len(did) != 0 || !f.unfinished() {
+		t.Errorf("Run = %v, unfinished: %t, and it did %v", err, f.unfinished(), did)
+	}
+	if err = <-ended; err != nil {
+		t.Errorf("the other installation: %v", err)
+	}
+	for until := time.Now().Add(time.Minute); ; time.Sleep(time.Second) { // Windows Installer lingers a moment
+		if _, err = f.updater.Run(t.Context()); errors.Is(err, update.ErrSuperseded) || time.Now().After(until) {
+			break
+		}
+	}
+	if !errors.Is(err, update.ErrSuperseded) || f.unfinished() {
+		t.Errorf("after the installation: Run = %v, unfinished: %t", err, f.unfinished())
 	}
 }
