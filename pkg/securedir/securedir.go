@@ -55,6 +55,10 @@ var (
 	// or an ACE of a type this package does not understand. A path that has to be
 	// a regular file and is none is refused with it too.
 	ErrUnsafeAccess = errors.New("securedir: access is not restricted to trusted principals")
+
+	// ErrNotReadable means that the account a program is to run as may not read it, or that
+	// an entry refuses that to somebody, whose group the account could be in.
+	ErrNotReadable = errors.New("securedir: the account may not read and start the program")
 )
 
 // SecondName explains a refused file with more than one hard link. A backup made
@@ -114,6 +118,8 @@ type trustSet struct {
 	extras []string
 	// uids are the unix owners trusted beside root and the effective user.
 	uids map[int]struct{}
+	// also, when set, is asked about a principal that is not in trusted.
+	also func(sid string) bool
 }
 
 func newTrustSet(opts Options) (trustSet, error) {
@@ -148,7 +154,7 @@ func newTrustSet(opts Options) (trustSet, error) {
 
 func (s trustSet) has(sid string) bool {
 	_, ok := s.trusted[sid]
-	return ok
+	return ok || s.also != nil && s.also(sid)
 }
 
 // validSID accepts "S-1-<authority>-<sub>[-<sub>...]" with every component a

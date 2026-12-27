@@ -200,6 +200,50 @@ func (s trustSet) checkParent(d descriptor) error {
 	return s.checkDACL(d, maskParentRemove, true)
 }
 
+// checkProgram is the check for a program, a library beside it and the folder that
+// holds them. Grants that only new files in the folder would inherit do not count: only
+// who is trusted here can put one there.
+func (s trustSet) checkProgram(d descriptor) error {
+	if err := s.checkOwner(d); err != nil {
+		return err
+	}
+	return s.checkDACL(d, maskModify, true)
+}
+
+// maskRun is what an account needs to start a program and to load its libraries:
+// FILE_GENERIC_READ and FILE_GENERIC_EXECUTE.
+const maskRun = 0x001200a9
+
+// everyAccount are the groups each account is in, a service's too.
+var everyAccount = []string{"S-1-1-0", "S-1-5-11", "S-1-5-32-545"} // Everyone, Authenticated Users, Users
+
+// mayRun reports whether the account sid can read and start an object, counting what is
+// granted to the account itself and to everyAccount. refused says that an entry refuses that
+// to somebody. Whoever it names, the account could be in that group, and an added grant
+// would come before an inherited refusal and undo it.
+func mayRun(d descriptor, sid string) (may, refused bool) {
+	if !d.hasDACL {
+		return true, false
+	}
+	var granted uint32
+	for _, e := range d.aces {
+		if e.flags&aceInheritOnly != 0 {
+			continue
+		}
+		switch classify(e.typ) {
+		case aceGrant:
+			if e.sid == sid || slices.Contains(everyAccount, e.sid) {
+				granted |= normalizeMask(e.mask)
+			}
+		case aceDeny, aceUnknown:
+			if normalizeMask(e.mask)&maskRun != 0 {
+				return false, true
+			}
+		}
+	}
+	return granted&maskRun == maskRun, false
+}
+
 // normalizeMask replaces GENERIC_ALL and GENERIC_WRITE with the concrete rights
 // they stand for.
 func normalizeMask(mask uint32) uint32 {

@@ -145,6 +145,49 @@ func TestCheckParent(t *testing.T) {
 	})
 }
 
+func TestCheckProgram(t *testing.T) {
+	anAdministrator := someUser + "9"
+	check := func(s trustSet, d descriptor) error {
+		s.also = func(sid string) bool { return sid == anAdministrator }
+		return s.checkProgram(d)
+	}
+	programFiles := "D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)(A;OICIIO;GA;;;CO)"
+	runCases(t, check, []policyCase{
+		{name: "below Program Files", sddl: "O:SY" + programFiles},
+		{name: "an administrator's account installed it", sddl: "O:" + anAdministrator + programFiles + "(A;;FA;;;" + anAdministrator + ")"},
+		{name: "another user owns it", sddl: "O:" + someUser + programFiles, want: ErrUntrustedOwner},
+		{name: "another user may change it", sddl: "O:SY" + programFiles + "(A;;FA;;;" + someUser + ")", want: ErrUnsafeAccess},
+		{name: "Users add a file", sddl: "O:SY" + programFiles + "(A;;0x2;;;BU)", want: ErrUnsafeAccess},
+		{name: "NULL DACL", sddl: "O:SYD:NO_ACCESS_CONTROL", want: ErrUnsafeAccess},
+	})
+}
+
+func TestMayRun(t *testing.T) {
+	const localService = "S-1-5-19"
+	administrators := "O:BAD:(A;;FA;;;SY)(A;;FA;;;BA)"
+	for name, c := range map[string]struct {
+		sddl         string
+		may, refused bool
+	}{
+		"administrators only":     {sddl: administrators},
+		"the account itself":      {sddl: administrators + "(A;;0x1200a9;;;" + localService + ")", may: true},
+		"Users":                   {sddl: administrators + "(A;;0x1200a9;;;BU)", may: true},
+		"in two parts":            {sddl: administrators + "(A;;0x120089;;;WD)(A;;0x20;;;" + localService + ")", may: true},
+		"read, but not start":     {sddl: administrators + "(A;;0x120089;;;BU)"},
+		"only for new files":      {sddl: administrators + "(A;OICIIO;0x1200a9;;;BU)"},
+		"another account":         {sddl: administrators + "(A;;0x1200a9;;;" + someUser + ")"},
+		"another group refused":   {sddl: administrators + "(D;ID;0x1;;;S-1-5-6)(A;;0x1200a9;;;BU)", refused: true},
+		"refused for new files":   {sddl: administrators + "(D;OICIIO;0x1;;;S-1-5-6)(A;;0x1200a9;;;BU)", may: true},
+		"writing refused":         {sddl: administrators + "(D;;0x2;;;S-1-5-6)(A;;0x1200a9;;;BU)", may: true},
+		"refused, though granted": {sddl: administrators + "(D;;0x1;;;BU)(A;;0x1200a9;;;" + localService + ")", refused: true},
+		"everything for everyone": {sddl: "O:BAD:NO_ACCESS_CONTROL", may: true},
+	} {
+		if may, refused := mayRun(parseSDDL(t, c.sddl), localService); may != c.may || refused != c.refused {
+			t.Errorf("%s: mayRun = %t, %t; want %t, %t", name, may, refused, c.may, c.refused)
+		}
+	}
+}
+
 func TestNewTrustSetValidatesSIDs(t *testing.T) {
 	for _, bad := range []string{"", "BA", "S-1-5", "S-1-5-x", "S-2-5-18", "S-1-5-18)(A;;FA;;;WD", "S-1-5--1", "S-1-5-+18", "S-1-5-99999999999"} {
 		if _, err := newTrustSet(Options{ExtraTrustedSIDs: []string{bad}}); err == nil {
