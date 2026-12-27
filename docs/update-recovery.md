@@ -62,9 +62,12 @@ sudo test -f "$old" &&
 old=$(sudo find /var/lib -maxdepth 4 \
   -path '*/.<product>-update-*/<version>/*.rpm' -user root -type f)
 sudo test -f "$old" &&
-  sudo rpm -U --oldpackage --replacepkgs "$old" &&
+  sudo rpm -U --oldpackage --replacepkgs --define '_pkgverify_level digest' "$old" &&
   sudo <product> update
 ```
+
+The update verified this package before it kept it. It has no signature of rpm's own
+kind, which some systems ask for, and `--define` leaves that out for this one command.
 
 **macOS**, as the user who runs the product: `~` must be your own home. In a root
 shell (`sudo -i`) it is root's.
@@ -198,6 +201,6 @@ that is needed, keeps the release you have just installed, and says so.
 
 ```sh
 sudo dpkg -i <newer package>.deb      # Debian and Ubuntu
-sudo rpm -U <newer package>.rpm       # Fedora and RHEL
+sudo dnf install ./<newer package>.rpm # Fedora and RHEL
 sudo <product> update
 ```
