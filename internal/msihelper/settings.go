@@ -63,27 +63,9 @@ func (v value) number() uint32 {
 type serviceState struct {
 	Settings settings  `json:"settings"`
 	Start    startType `json:"start"`
-	// Running is what [shouldRun] says.
+	// Running is whether it has to run after an upgrade. One that somebody has stopped stays
+	// stopped, also if it starts with the computer. One that has failed would run by now.
 	Running bool `json:"running"`
-}
-
-// neverStarted is Windows' exit code for a service that has not run since the
-// computer started.
-const neverStarted = 1077
-
-// shouldRun is whether a service has to run after an upgrade. One that somebody
-// stopped stays stopped, also one that starts with the computer. But one whose
-// state cannot be read, that an upgrade has stopped for this, that
-// ended with an error, or that waits for its delayed start would run by now. A failed
-// upgrade that left the service stopped made a new one, so leftStopped says that.
-func shouldRun(readable, stopped, updating, leftStopped bool, exitCode uint32, start startType) bool {
-	switch {
-	case !readable || !stopped || updating:
-		return true
-	case exitCode == neverStarted:
-		return start == startAuto && !leftStopped
-	}
-	return exitCode != 0
 }
 
 // stage says how far an upgrade came with the notes.
