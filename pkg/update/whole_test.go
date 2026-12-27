@@ -282,6 +282,40 @@ func TestARefusedPackageLeavesTheReleaseRunning(t *testing.T) {
 	}
 }
 
+// Windows Installer also counts as at work for a moment while its service starts or stops by
+// itself. A question at just that moment leaves it unfinished, and the next run ends it.
+func TestAnInstallerThatIsBusyOnceOnlyDelaysTheEnd(t *testing.T) {
+	refused := errors.New("the package does not verify")
+	for name, tc := range map[string]struct {
+		start func(*testing.T) *fixture
+		runs  string
+	}{"update": {beforeUpdate, "0.28.0"}, "rollback": {askedToRollBack, "0.29.0"}} {
+		t.Run(name, func(t *testing.T) {
+			f := tc.start(t)
+			before := f.read(t, "widget.db")
+			f.method.calls, f.method.refuses = nil, refused
+			asked := false
+			defer update.Installing(func() bool {
+				if asked || strings.Count(strings.Join(f.method.calls, " "), "refuse") < 2 {
+					return false
+				}
+				asked = true // after the package to go back to
+				return true
+			})()
+			if _, err := f.updater.Run(t.Context()); err == nil || !asked || !f.unfinished() {
+				t.Fatalf("Run = %v, asked right after the package: %v, unfinished: %v", err, asked, f.unfinished())
+			}
+			_, err := f.updater.Run(t.Context())
+			if f.unfinished() || !strings.HasSuffix(strings.Join(f.method.calls, " "), "start") {
+				t.Errorf("the next run = %v, unfinished: %v; calls %v", err, f.unfinished(), f.method.calls)
+			}
+			if got := f.read(t, "widget.db"); got != before || f.read(t, "installed") != "v"+tc.runs {
+				t.Errorf("widget.db = %q, was %q; %s is installed", got, before, f.read(t, "installed"))
+			}
+		})
+	}
+}
+
 // The same for a run that goes on with what was cut short, whichever release is there by
 // then. Only an installation that is not complete keeps it open.
 func TestARefusedPackageEndsWhatWasCutShort(t *testing.T) {

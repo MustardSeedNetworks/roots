@@ -46,8 +46,9 @@ type installer interface {
 	// Local reports whether a product and the program in it are installed on this
 	// computer, not only offered or on record.
 	Local(code string) (bool, error)
-	// Working reports whether Windows Installer is changing a program, any one. If Windows
-	// cannot say, that is an error here, and nothing counts as installed completely.
+	// Working reports whether Windows Installer is changing a program. That can be one that
+	// has nothing to do with the product. If Windows cannot say, that is an error here, and
+	// nothing counts as installed completely.
 	Working() (bool, error)
 }
 
