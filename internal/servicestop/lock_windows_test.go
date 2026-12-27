@@ -91,7 +91,7 @@ func TestAProgramThatWasEndedDoesNotKeepTheLock(t *testing.T) {
 	}
 	name := fmt.Sprintf("RootsLockAbandoned%d", os.Getpid())
 	// Or the mutex would go with the program that was ended.
-	handle, err := openLock(name)
+	handle, err := openLock("start-" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

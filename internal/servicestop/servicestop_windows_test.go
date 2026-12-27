@@ -213,7 +213,7 @@ func TestForGoodWithin(t *testing.T) {
 	t.Run("started by hand again and again", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			// Each start counts as one after which Windows can plan a restart.
-			began, process, up := time.Now(), uint32(1), false
+			began, process, up := time.Now(), uint32(1), true
 			next := began.Add(20 * time.Second)
 			s := taking{look: func() svc.Status {
 				if time.Now().After(next) {
@@ -227,7 +227,7 @@ func TestForGoodWithin(t *testing.T) {
 			err := stopper{service: s, patience: 10 * time.Minute, say: func(string) {}, started: func(uint32) (time.Time, error) {
 				return time.Now(), nil
 			}}.stop(t.Context(), timeout, delay)
-			if took := time.Since(began); process < 20 || !errors.Is(err, ErrMayRestart) && err != nil || took > 10*time.Minute+timeout {
+			if took := time.Since(began); process < 20 || !errors.Is(err, ErrMayRestart) || took < 10*time.Minute || took > 10*time.Minute+timeout {
 				t.Errorf("%v after %s and %d starts", err, took, process-1)
 			}
 		})
@@ -237,7 +237,9 @@ func TestForGoodWithin(t *testing.T) {
 		after          [][]svc.Status
 		want           error
 	}{
-		"the restart comes":     {time.Hour, delay, [][]svc.Status{append(slices.Repeat([]svc.Status{refusing}, 1000), running(2)), {running(2), stopped}}, nil},
+		// It counts as a new start, after which another can be planned.
+		"the restart comes": {time.Hour, 1000*pollInterval + delay,
+			[][]svc.Status{append(slices.Repeat([]svc.Status{refusing}, 1000), running(2)), {running(2), stopped}}, nil},
 		"no restart comes":      {time.Hour, delay, [][]svc.Status{{refusing}}, nil},
 		"longer than is waited": {time.Minute, time.Minute, [][]svc.Status{{refusing}}, ErrMayRestart},
 	} {
