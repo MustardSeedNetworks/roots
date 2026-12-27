@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 )
@@ -101,10 +100,10 @@ func stateSize(dataDir string, leaveOut []string) (uint64, error) {
 		if err != nil {
 			return err
 		}
-		if slices.Contains(leaveOut, name) && d.IsDir() {
+		if named(leaveOut, name) && d.IsDir() {
 			return fs.SkipDir
 		}
-		if name == dataHeldName || slices.Contains(leaveOut, name) || !d.Type().IsRegular() {
+		if name == dataHeldName || named(leaveOut, name) || !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()

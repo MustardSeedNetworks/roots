@@ -274,3 +274,28 @@ func read(t *testing.T, root *os.Root, name string) string {
 	}
 	return string(raw)
 }
+
+func TestOriginalOfAFileThatWasSetAside(t *testing.T) {
+	t.Parallel()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for range 3 { // the later ones get a number, if they are set aside in the same second
+		if err = root.WriteFile("a.json", []byte("damaged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		aside, asideErr := fileformat.SetAside(root, "a.json")
+		if asideErr != nil || aside == "a.json" || fileformat.Original(aside) != "a.json" {
+			t.Errorf("Original(%q) = %q, %v", aside, fileformat.Original(aside), asideErr)
+		}
+	}
+	for _, other := range []string{
+		"a.json", "a.json.unread-", "a.json.unread-mine", "a.json.unread-20261227T080000Z.old", "a.json.unread-20261227", "a.json-20261227T080000Z",
+	} {
+		if got := fileformat.Original(other); got != other {
+			t.Errorf("Original(%q) = %q", other, got)
+		}
+	}
+}

@@ -331,6 +331,10 @@ file is too coarse for, `Updater.AfterRestore` changes the older state, with the
 newer one to read, before it goes live.
 One of them can be a link that the operator made, such as to another disk. The link
 stays, for an update and for a rollback. What it leads to is neither copied nor replaced.
+A copy that was set aside because the file could not be read, `<name>.unread-<time>`, is
+treated like the file it comes from. A name that only looks similar is not. So an undoing
+or a rollback that replaces the file moves its copy too, to
+`.<product>-update-replaced-data`. What is there stays until the updater next replaces data.
 
 **Older state goes live in one step (2026-12-22).** The host starts the service
 again after a power failure, whatever the verb was doing. So the older state is

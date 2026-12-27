@@ -26,7 +26,9 @@
 // product's instance lock, or a lock of the file's own.
 //
 // A file that was set aside is the product's data like the original, with the same
-// secrets in it. Only a person removes it.
+// secrets in it, and the product never removes it. Undoing an update or rolling it back
+// moves it with the original to the data that was replaced, which the updater keeps until
+// it next replaces data.
 package fileformat
 
 import (
@@ -37,6 +39,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
+	"regexp"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
@@ -54,6 +57,18 @@ var (
 
 // UnreadMark is in the name of every file that was set aside, before the time.
 const UnreadMark = ".unread-"
+
+// setAside is what [freeName] adds to a name.
+var setAside = regexp.MustCompile(`\.unread-\d{8}T\d{6}Z(-\d+)?$`)
+
+// Original is the name of the file that name was set aside from, and name itself if it was
+// not. It takes one ending off: nothing sets such a file aside again.
+func Original(name string) string {
+	if at := setAside.FindStringIndex(name); at != nil {
+		return name[:at[0]]
+	}
+	return name
+}
 
 const (
 	defaultField      = "format"
