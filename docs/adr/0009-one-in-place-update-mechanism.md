@@ -467,7 +467,7 @@ that a restart removes. A later run with nothing to finish only reads and says n
   there is one try at most each time the lock is given back. The repeated runs are minutes
   apart, so they stay far from the limit at which systemd stops watching for requests
   (five starts in ten seconds, unless the unit says otherwise). The updater removes the
-  request only after the second look, so a newer request is never overwritten. After such
+  request only once the attempt is on record, so a newer request is never overwritten. After such
   a wait it is also written again if a run by hand was in the way in between.
   What an administrator asked for waits 24 hours at most, counted from when it was asked,
   and is then dropped with the cause `packages_busy`. On macOS, which has no
@@ -590,7 +590,9 @@ direction.
 operator had stopped: nothing else shows that the new release runs, and the packages
 start it anyway. If the update is undone, or stops before it has changed anything, the
 service ends up stopped, as it was. The same goes for a rollback. One that has failed
-does not count as stopped. An automatic run that nobody asked for leaves a stopped or
+does not count as stopped. Windows says the same of a service that a failed upgrade has put
+back stopped as of one that it is still to start, so the installer notes the first until the
+next start of the computer, and the updater goes by that note. An automatic run that nobody asked for leaves a stopped or
 disabled service alone, installs nothing, and says so in the log only; finishing an
 update that was cut off is no such run. A service that is disabled, or masked under systemd, cannot
 be started, so nothing is downloaded or replaced, and the message says how to enable it. Before
@@ -629,6 +631,21 @@ resolves the newest release from the saved source and verifies it exactly as a
 scheduled run does, and only a newer release is installed. A request left after
 checking was turned off is dropped, so turning checking off really stops the
 calls.
+
+**A run that is ended before the attempt is on record (2026-12-27).** What an administrator
+asked to install stays in the data directory until then, so a run that is ended while it
+copies the data leaves it waiting. The repeated run then starts the updater for it, and where there is
+none the nightly run takes it. From the record on, the outcome of the attempt answers it.
+Each run notes in the updater's own directory that it begins with the request, before it stops
+the service. After two that were ended, the third drops the request with the cause
+`cut_short` and says to ask again, or the service could be stopped for the copy again and
+again. An update by hand is not counted. An automatic request goes before the service is stopped: the
+next night's run comes anyway, and it has the hold for a release that was cut short twice. An
+update that Windows Installer turned away writes its request back before it gives up the
+attempt. A run that is ended between the two leaves both, and the next one settles the
+attempt: the status then says that the update was rolled back because it was cut short. The copy to go back to leaves the answered request
+out, or going back would install the same release once more. If the count cannot be written, the
+request is removed before the service is stopped.
 
 **An automatic install that a run blocks waits as a request too**, so it does
 not wait a day for the timer. Its `trigger` is `automatic`, an administrator's

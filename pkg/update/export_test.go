@@ -27,6 +27,9 @@ func WorkPlace(dataDir string) (string, error) { return workPlace(dataDir) }
 // ErrInstallerAtWork is a package that never got its turn.
 var ErrInstallerAtWork = errInstallerAtWork
 
+// SetRequest makes the run by u one that somebody asked for on the command line.
+func SetRequest(u *Updater, req Request) { u.request = &req }
+
 // Installing has Windows Installer at work whenever at says so.
 func Installing(at func() bool) (done func()) {
 	askInstaller = func() (bool, error) { return at(), nil }

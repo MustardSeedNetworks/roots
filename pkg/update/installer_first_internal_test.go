@@ -139,6 +139,45 @@ func TestACutUpgradeByHandIsLookedForAgain(t *testing.T) {
 	}
 }
 
+// The run that had begun with the request was ended, and so was the one that a repeated run
+// starts for it.
+func TestARequestWhoseRunWasEndedStartsTheUpdater(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+	c, _, logged := testCLI(t, dataDir)
+	started := 0
+	c.updater = func(context.Context, string) (*Updater, error) {
+		return &Updater{
+			Product: c.Product, Verifier: plainInstall{}, Source: latestSource{tag: "v1.3.0"}, Method: plainInstall{},
+			DataDir: dataDir, LockDir: dataDir, DataDirTrust: c.DataDirTrust, Running: c.Running,
+		}, nil
+	}
+	c.startUpdater = func(context.Context) error { started++; return nil }
+	installing(t, func() bool { return false })
+	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "admin"}
+	if err := SaveRequest(dataDir, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.raiseWaiting(t.Context()); err != nil || started != 0 {
+		t.Fatalf("no run has begun with it: %v, started %d times", err, started)
+	}
+	u, err := lookAt(c.Product, dataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.answers = &req
+	if err = u.countTry(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.raiseWaiting(t.Context()); err != nil || started != 1 {
+		t.Errorf("after the run was ended: %v, started %d times\n%s", err, started, logged)
+	}
+	// Raising it changes its time, and it is still the one that is counted.
+	if now, found, err := PendingRequest(dataDir); err != nil || !found || u.tries(now) != 1 {
+		t.Errorf("the request is %+v, %t, %v, begun %d times", now, found, err, u.tries(now))
+	}
+}
+
 // Windows tells nobody that the request was written.
 func TestARequestThatWaitedForAnInstallerStartsTheUpdater(t *testing.T) {
 	for name, tc := range map[string]struct {

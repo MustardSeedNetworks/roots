@@ -319,6 +319,10 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	// versions mixed, or a release that does not start. Whatever was asked
 	// for, it is finished first.
 	unfinished, lost := u.unfinished(), u.downWithoutRecord(ctx)
+	if u.request == nil && peekErr == nil && waiting && !unfinished && len(lost) == 0 && !u.mixed() && u.tries(pending) >= maxTries {
+		u.answers = &pending // the end of the run drops it
+		return "", errTooManyTries
+	}
 	// An unreadable request is left for TakeRequest under the lock, which
 	// removes it and reports why.
 	// What an update left in the data directory without its folder is cleared away under
@@ -484,7 +488,7 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	// The last look on purpose: after it the service is stopped, and then the package
 	// manager's own answer decides.
 	if err = u.mayBegin(ctx); err == nil {
-		err = u.dropAnswered()
+		err = u.countTry(ctx)
 	}
 	if err != nil {
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
@@ -526,12 +530,18 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		}
 	})
 	u.onWait = nil
+	if err == nil {
+		err = u.leaveOutAnswered(state)
+	}
 	if err != nil {
 		takeBack()
 		return "", errors.Join(err, u.abandon(ctx, work))
 	}
 	log.InfoContext(ctx, "state copied", "event", "update.state_copied", "copy", state)
 	if err = u.markAttempt(work, a); err == nil {
+		err = u.dropAnswered() // from here on a later run settles the attempt, and says so
+	}
+	if err == nil {
 		err = u.saveService(work)
 	}
 	if err == nil {
@@ -678,14 +688,15 @@ func (u *Updater) checkStopped(ctx context.Context) error {
 // nothing. If any of this fails, the update has failed.
 func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error {
 	notBegun := fmt.Errorf("%w: %w", errNotBegun, busy)
+	// While the attempt is on record, a run that is ended here has a status that says so.
+	err := u.keepRequest()
+	u.step()
 	// The folder is needed no more, and without this the next run would settle the update.
-	err := renameDurably(filepath.Join(work, attemptName), filepath.Join(work, disposableName))
+	if err == nil {
+		err = renameDurably(filepath.Join(work, attemptName), filepath.Join(work, disposableName))
+	}
 	if err == nil {
 		err = syncDirs(work)
-	}
-	u.step()
-	if err == nil {
-		err = u.keepRequest()
 	}
 	u.step()
 	if err == nil {

@@ -129,7 +129,11 @@ func (u *Updater) dropAnswered() error {
 	if u.answers == nil {
 		return nil
 	}
-	return dropRequest(u.DataDir, *u.answers)
+	// In this order: a run that is ended in between must not leave the request without its count.
+	if err := dropRequest(u.DataDir, *u.answers); err != nil {
+		return err
+	}
+	return u.forgetTries()
 }
 
 // keepRequest puts back what dropAnswered has removed, for an update that was not begun
@@ -148,17 +152,23 @@ func (u *Updater) keepRequest() error {
 }
 
 // hasWaited is a request to install that has waited for the package manager and need not any
-// more. It may have waited for a run too, for example of an update by hand, after which no
-// service raises it. On macOS, where nothing says that packages change, there is never one, so
-// its uninstaller, which runs this, starts nothing.
+// more, or that a run had begun and was ended ([Updater.countTry]). It may have waited for a
+// run too, for example of an update by hand, after which no service raises it. On macOS, where
+// nothing says that packages change, there is never one, so its uninstaller, which runs this,
+// starts nothing.
 func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
-	st, found, err := LoadStatus(c.DataDir)
-	if err != nil || !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
-		return Request{}, false
-	}
-	req, found, err = PendingRequest(c.DataDir)
+	req, found, err := PendingRequest(c.DataDir)
 	if err != nil || !found || req.Action != ActionInstall {
 		return Request{}, false
+	}
+	st, found, err := LoadStatus(c.DataDir)
+	if err != nil {
+		return Request{}, false
+	}
+	if !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
+		if u, lookErr := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); lookErr != nil || u.tries(req) == 0 {
+			return Request{}, false
+		}
 	}
 	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
 		return Request{}, false
