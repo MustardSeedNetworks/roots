@@ -227,7 +227,8 @@ func TestOnlyTheUpdateGoesOnRunning(t *testing.T) {
 
 // Windows' own command line starts the second copy when the first has been ended. The
 // step comes while the first is still starting: from a new file that takes a moment, in
-// which the file is in use and no program can be seen.
+// which the file is in use and no program can be seen. Waiting for that moment can keep
+// the first copy from starting. The command line says so then, and it is done again.
 func TestTheNextCopyOfACommandLineIsEndedToo(t *testing.T) {
 	s, program := installedProgram(t)
 	image, err := os.ReadFile(program)
@@ -239,7 +240,7 @@ func TestTheNextCopyOfACommandLineIsEndedToo(t *testing.T) {
 	if err = os.WriteFile(commands, []byte("@echo off\r\n"+line+line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for range newFiles {
+	for done, refused := 0, 0; done < newFiles; {
 		if err = securedir.WriteFile(program, append(image, rand.Text()...), securedir.Options{}); err != nil {
 			t.Fatal(err)
 		}
@@ -247,12 +248,18 @@ func TestTheNextCopyOfACommandLineIsEndedToo(t *testing.T) {
 		s.out = &out
 		cmd := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", commands)
 		cmd.Env = append(os.Environ(), answerEnv+"=hangs")
+		said, err := os.Create(filepath.Join(t.TempDir(), "said"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer said.Close()
+		cmd.Stdout, cmd.Stderr = said, said
 		if err = cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		done := make(chan struct{})
+		over := make(chan struct{})
 		go func() {
-			defer close(done)
+			defer close(over)
 			_ = cmd.Wait() // its copies are ended, so this is an error
 		}()
 		for end := time.Now().Add(10 * time.Second); !isStarted(program); time.Sleep(time.Millisecond) {
@@ -264,13 +271,24 @@ func TestTheNextCopyOfACommandLineIsEndedToo(t *testing.T) {
 			t.Fatal(err)
 		}
 		select {
-		case <-done:
+		case <-over:
 		case <-time.After(10 * time.Second):
 			t.Fatalf("the command line is still running. The step says:\n%s", &out)
 		}
-		if ended := strings.Count(out.String(), "Ending "); ended != 2 || inUse(program) {
-			t.Fatalf("in use: %t. The step says:\n%s", inUse(program), &out)
+		why, err := os.ReadFile(said.Name())
+		if err != nil {
+			t.Fatal(err)
 		}
+		ended := strings.Count(out.String(), "Ending ")
+		if ended == 1 && len(why) > 0 && refused < 5 && !inUse(program) {
+			refused++
+			t.Logf("a copy was not started: %s", why)
+			continue
+		}
+		if ended != 2 || inUse(program) {
+			t.Fatalf("in use: %t. The step says:\n%s\nThe command line says:\n%s", inUse(program), &out, why)
+		}
+		done++
 	}
 }
 
