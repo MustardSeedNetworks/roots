@@ -22,8 +22,11 @@ func TestAnInstallerSetsTheStartTypeWhileAnUpdaterDisables(t *testing.T) {
 		var both sync.WaitGroup
 		for _, do := range []func(h host) error{
 			func(h host) error {
-				// The updater takes a while until it writes, so this one begins later and later.
-				time.Sleep(time.Duration(round%40) * 500 * time.Microsecond)
+				// At once it is mostly the first. The updater takes a while until it writes, so
+				// every other time this one begins later and later.
+				if round%2 == 1 {
+					time.Sleep(time.Duration(round%40) * 500 * time.Microsecond)
+				}
 				return h.setStart(startAuto)
 			},
 			func(h host) error { _, err := servicestop.Disable(h.(windowsHost).svc, false); return err },

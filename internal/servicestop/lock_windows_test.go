@@ -5,6 +5,7 @@ package servicestop
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -83,26 +84,44 @@ func TestAMutexOfSomebodyElseStopsNoUpdate(t *testing.T) {
 
 // Whoever is ended in the middle must not keep the next one out.
 func TestAProgramThatWasEndedDoesNotKeepTheLock(t *testing.T) {
+	const takes = "SERVICESTOP_TEST_TAKES"
+	if name := os.Getenv(takes); name != "" {
+		_ = locked(name, func() error { os.Exit(0); return nil })
+		t.Fatal("it did not get the lock")
+	}
 	name := fmt.Sprintf("RootsLockAbandoned%d", os.Getpid())
-	handles, failed := make(chan windows.Handle, 1), make(chan error, 1)
-	go func() {
-		runtime.LockOSThread() // and never unlocked, so the thread ends with this function
-		handle, err := openLock(name)
-		if handle != 0 {
-			_, err = windows.WaitForSingleObject(handle, windows.INFINITE)
-		}
-		handles <- handle
-		failed <- err
-	}()
-	handle := <-handles
-	if err := <-failed; err != nil {
+	// Or the mutex would go with the program that was ended.
+	handle, err := openLock(name)
+	if err != nil {
 		t.Fatal(err)
 	}
-	began, ran := time.Now(), false
-	if err := locked(name, func() error { ran = true; return nil }); err != nil || !ran {
-		t.Errorf("after %s: %v", time.Since(began), err)
+	defer func() { _ = windows.CloseHandle(handle) }()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := windows.CloseHandle(handle); err != nil {
-		t.Error(err)
+	child := exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), takes+"="+name)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	event, err := windows.WaitForSingleObject(handle, 0)
+	if err != nil || event != windows.WAIT_ABANDONED {
+		t.Fatalf("the lock is not one of a program that was ended: %#x, %v", event, err)
+	}
+	if err = windows.ReleaseMutex(handle); err != nil {
+		t.Fatal(err)
+	}
+
+	child = exec.CommandContext(t.Context(), exe, "-test.run=^"+t.Name()+"$")
+	child.Env = append(os.Environ(), takes+"="+name)
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	ran := false
+	if err = locked(name, func() error { ran = true; return nil }); err != nil || !ran {
+		t.Errorf("after that the lock is not to be had: %v", err)
 	}
 }
