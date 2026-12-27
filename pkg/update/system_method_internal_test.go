@@ -71,6 +71,8 @@ func TestExtrasAreAskedOfTheSystemsMethodOnly(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("%d files, %v", len(files), err)
 	}
+	// That one is the product's to answer, and wholeTeller only shows there that nothing hides it.
+	products := strings.NewReplacer("u.Method.(OwnPart)", "", "unwrapped := u.Method.(wholeTeller)", "")
 	asked := regexp.MustCompile(`\.Method\.\(|HasService\(\w+\.Method\)`)
 	extras := 0
 	for _, name := range files {
@@ -82,7 +84,7 @@ func TestExtrasAreAskedOfTheSystemsMethodOnly(t *testing.T) {
 			t.Fatal(readErr)
 		}
 		extras += strings.Count(string(source), "systemMethod().(")
-		for _, found := range asked.FindAllString(string(source), -1) {
+		for _, found := range asked.FindAllString(products.Replace(string(source)), -1) {
 			t.Errorf("%s: %s asks a method that a product may have wrapped; ask systemMethod()", name, found)
 		}
 	}

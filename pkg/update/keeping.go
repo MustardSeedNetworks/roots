@@ -69,8 +69,8 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, dir s
 		_, err = u.held()
 		u.asideUnusable(ctx, holdName, err)
 		// A rollback asks for both packages before it touches anything.
-		if _, lost := u.verifyKept(filepath.Join(dir, a.To), a.To); lost != nil && u.notRepaired != "" {
-			err = errors.New(u.notRepaired)
+		if _, lost := u.verifyKept(filepath.Join(dir, a.To), a.To); lost != nil && u.notRepaired[a.To] != "" {
+			err = errors.New(u.notRepaired[a.To])
 		} else {
 			err = u.moveToPoint(dir, point)
 		}

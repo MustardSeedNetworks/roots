@@ -528,7 +528,7 @@ func (u *Updater) goForward(
 	if !moved {
 		return errors.Join(mayRun, errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
-	return errors.Join(mayRun, fmt.Errorf("%s failed and %s %s%s%s: %w", attempt, running, u.backText(), where, u.checkedText(), cause),
+	return errors.Join(mayRun, fmt.Errorf("%s failed and %s %s%s%s: %w", attempt, running, u.backText(running), where, u.checkedText(running), cause),
 		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 

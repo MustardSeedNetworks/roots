@@ -49,7 +49,10 @@ func TestARefusedUpdateEndsUnderTheReleaseInstalledByHand(t *testing.T) {
 				t.Fatalf("Run = %q, %v, unfinished = %v, with %q", got, err, f.unfinished(), f.read(t, "widget.db"))
 			}
 			st := update.StatusFor(time.Now(), tc.installed, got, err)
-			want := "the update to 0.29.0 did not finish; " + tc.installed + " is installed and running, and your data are unchanged"
+			want := "the update to 0.29.0 did not finish; " + tc.installed + " is installed and running, and the update did not change your data"
+			if tc.installed == "0.29.0" {
+				want = "the update to 0.29.0 was cut short, and 0.29.0 has been installed since; the update did not change your data"
+			}
 			if tc.ran {
 				if err.Error() == want || f.keptData("widget.db") != "saved by 0.29.0" {
 					t.Errorf("Run = %v, and %q is kept", err, f.keptData("widget.db"))
@@ -74,6 +77,7 @@ func TestSameDataSeesEveryDifference(t *testing.T) {
 	}{
 		"nothing":                 {func(*testing.T, string) {}, true},
 		"what the updater writes": {func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "update-status.json"), "{}") }, true},
+		"a file of the product":   {func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "update-plan.json"), "{}") }, false},
 		"what stays":              {func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "token"), "new") }, true},
 		"the settings":            {func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "update.json"), "off") }, false},
 		"the same name below":     {func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, "sub", "update-x"), "new") }, false},

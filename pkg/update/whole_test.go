@@ -209,6 +209,33 @@ func TestTheInstallationIsAskedForAgainAtThePackageStep(t *testing.T) {
 	}
 }
 
+// Why the older release was only checked is not said of the newer one, whose package goes on.
+func TestAnOutcomeSaysOfTheRightReleaseThatItWasChecked(t *testing.T) {
+	f := askedToRollBack(t)
+	cutWhen(t, f, func() bool {
+		raw, _ := os.ReadFile(filepath.Join(f.dataDir, update.LiveName)) // there is none before
+		return strings.Contains(string(raw), "older")
+	})
+	if err := os.RemoveAll(filepath.Join(rollbackDir(f), "previous")); err != nil {
+		t.Fatal(err)
+	}
+	f.byHand(t, "0.28.0")
+	times, broken := 0, errors.New("the package manager does not answer")
+	f.updater.Method = slowToTell{f.method, func(times int) error {
+		if times > 1 {
+			return broken
+		}
+		return nil
+	}, &times}
+	_, err := f.updater.Run(t.Context())
+	if !errors.Is(err, broken) || !strings.Contains(err.Error(), "failed and 0.29.0 was restored") || strings.Contains(err.Error(), "not repaired") {
+		t.Errorf("Run = %v", err)
+	}
+	if f.unfinished() || f.method.record != "v0.29.0" {
+		t.Errorf("unfinished = %v, and %s is installed", f.unfinished(), f.method.record)
+	}
+}
+
 // A package that is there and does not verify is told apart: somebody may have changed it.
 func TestADamagedPackageIsNamedAsSuch(t *testing.T) {
 	f := failingUpdate(t)

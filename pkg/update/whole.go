@@ -57,7 +57,7 @@ func (u *Updater) toPutOn(ctx context.Context, dir, version string) (string, err
 	} else if err != nil {
 		return "", &noPackageError{version: version, kept: kept, reason: err, untold: errors.Is(err, errUntold)}
 	}
-	u.notRepaired = kept
+	u.notRepaired[version] = kept
 	u.log().WarnContext(ctx, "the kept package cannot be used, and the installation is complete without it",
 		"event", "update.checked_not_repaired", "version", version, "error", unusable)
 	return alreadyOn, nil
@@ -104,8 +104,13 @@ func (u *Updater) whole(ctx context.Context, version string) error {
 // it runs on.
 func (u *Updater) putOn(version string, apply func(context.Context, string) error) func(context.Context, string) error {
 	return func(ctx context.Context, artifact string) error {
+		u.notFollowed = nil // which was about the release before
 		if artifact == alreadyOn {
-			return u.whole(ctx, version)
+			err := u.whole(ctx, version)
+			if err == nil {
+				u.doOwnPart(ctx, artifact, version)
+			}
+			return err
 		}
 		refused := apply(ctx, artifact)
 		if refused == nil {
@@ -114,27 +119,55 @@ func (u *Updater) putOn(version string, apply func(context.Context, string) erro
 		if err := u.whole(ctx, version); err != nil {
 			return refused // which is why version is not there
 		}
-		u.notRepaired = fmt.Sprintf("the package manager did not install the kept package of %s (%v)", version, refused)
+		u.notRepaired[version] = fmt.Sprintf("the package manager did not install the kept package of %s (%v)", version, refused)
 		u.log().WarnContext(ctx, "the kept package was not installed, and the installation is complete without it",
 			"event", "update.checked_not_repaired", "version", version, "error", refused)
+		u.doOwnPart(ctx, artifact, version)
 		return nil
 	}
 }
 
-// backText says what became of the release that an update or a rollback goes back to.
-func (u *Updater) backText() string {
-	if u.notRepaired == "" {
+// OwnPart is a [Method] around the system's ([CLI.Extend]) that puts more on than the package
+// of the program. If only the package manager was asked about that package, neither Apply nor
+// Reapply has got to the rest.
+type OwnPart interface {
+	// WithoutPackage does that rest for version, which is installed completely. path is the
+	// kept package that was refused, or empty if it cannot be used. It can be called again
+	// after a cut. The error says what does not belong to version afterwards. It is added to
+	// the outcome as what [CLI.Extend] returns is, and changes nothing else.
+	WithoutPackage(ctx context.Context, path, version string) error
+}
+
+// doOwnPart has a product's own method do its part of a step that was left out.
+func (u *Updater) doOwnPart(ctx context.Context, path, version string) {
+	if u.system == nil {
+		return
+	}
+	own, ok := u.Method.(OwnPart)
+	if _, unwrapped := u.Method.(wholeTeller); !ok && unwrapped {
+		return // there is nothing around it
+	}
+	if !ok {
+		u.notFollowed = fmt.Errorf("nobody has looked whether what else belongs to %s is installed", version)
+		return
+	}
+	u.notFollowed = own.WithoutPackage(ctx, path, version)
+}
+
+// backText says what became of version, which an update or a rollback goes back to.
+func (u *Updater) backText(version string) string {
+	if u.notRepaired[version] == "" {
 		return "was restored"
 	}
 	return "is still running"
 }
 
-// checkedText is what an outcome adds if the installation was not repaired.
-func (u *Updater) checkedText() string {
-	if u.notRepaired == "" {
+// checkedText is what an outcome adds if the installation of version was not repaired.
+func (u *Updater) checkedText(version string) string {
+	if u.notRepaired[version] == "" {
 		return ""
 	}
-	return " (its installation was checked and not repaired, because " + u.notRepaired + ")"
+	return " (its installation was checked and not repaired, because " + u.notRepaired[version] + ")"
 }
 
 // byHand is the way out for an administrator: which release to install. to is the newer one

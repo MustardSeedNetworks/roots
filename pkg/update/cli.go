@@ -115,7 +115,8 @@ type CLI struct {
 	// that follows the binary's: it wraps the Verifier and Method of the
 	// Updater built for this run. What it returns is called when the run ends
 	// and reports what the addition could not do. That never fails the update;
-	// it is logged and saved as the outcome's detail.
+	// it is logged and saved as the outcome's detail. A Method that puts more on than the
+	// binary's package is an [OwnPart] as well.
 	Extend func(ctx context.Context, u *Updater) func() error
 
 	// installing is that an installer was at work when this run began.
@@ -755,7 +756,7 @@ func (c CLI) runUpdater(
 		finish = c.Extend(ctx, updater)
 	}
 	installed, err = updater.Run(ctx)
-	return installed, errors.Join(finish(), updater.noWayBack), err
+	return installed, errors.Join(finish(), updater.noWayBack, updater.notFollowed), err
 }
 
 func (c CLI) build(ctx context.Context, source string) (*Updater, error) {

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // An undoing that was cut short, or whose package was refused, may have replaced data that
@@ -23,7 +22,10 @@ import (
 type unfinishedError struct{ from, to, running string }
 
 func (e *unfinishedError) Error() string {
-	return fmt.Sprintf("the update to %s did not finish; %s is installed and running, and your data are unchanged", e.to, e.running)
+	if e.running == e.to {
+		return fmt.Sprintf("the update to %s was cut short, and %s has been installed since; the update did not change your data", e.to, e.to)
+	}
+	return fmt.Sprintf("the update to %s did not finish; %s is installed and running, and the update did not change your data", e.to, e.running)
 }
 
 func (*unfinishedError) Unwrap() error { return ErrSuperseded }
@@ -53,7 +55,7 @@ func sameData(one, other string, stays []string) (bool, error) {
 		return false, err
 	}
 	defer b.Close()
-	skip := func(name string) bool { return strings.HasPrefix(name, "update-") || slices.Contains(stays, name) }
+	skip := func(name string) bool { return isOwnFile(name) || slices.Contains(stays, name) }
 	inA, err := entriesOf(a, skip)
 	if err != nil {
 		return false, err

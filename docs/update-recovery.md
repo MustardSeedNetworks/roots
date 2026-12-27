@@ -205,6 +205,12 @@ one over the one you have, with its package from the product's releases page, an
 command again. Do not uninstall anything and do not touch the hidden directory: your data
 from before the update are in it, and the command puts them back if they are needed.
 
+On a Mac, install the later of the two releases. An older package can leave the newer app
+in place, and then the installation never counts as complete.
+
+On Fedora and RHEL, a timer or service that is new in the release can stay off if the
+installation was cut off at its very end. The next update turns it on.
+
 ## If that command runs and fails
 
 If the message names a process, the product was started by hand and still works with the

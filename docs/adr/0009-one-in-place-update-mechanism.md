@@ -649,7 +649,15 @@ step before it ends, when the files are there and the service has been started. 
 Windows with the published packages of Seed and Trellis. Cut off before that there is no
 entry; cut off right after it, four times of four, the program and the service were whole,
 and five minutes later too. Its own marks of an installation under way (`InProgress`, the
-rollback scripts) were gone after the cut, or never there, so they are not asked.
+rollback scripts) were gone after the cut, or never there, so they are not asked. Nor are
+the product's tasks, the certificate's trust and the firewall rule (`Parts`): the package
+sets them before it writes the entry.
+
+A product's own method can put a second package on after the program's. If the step is left
+out, that part is still done (`OwnPart`), because the second package has its own file and
+its own record, and can be in order when the first is not. What it cannot bring along is
+named in the outcome. It never makes the program count as not whole, and a method around
+the system's without that part is named as well.
 
 macOS writes the receipt after the package's script has ended, so an installation that
 was cut off has the old one or none. rpm has both releases on record until the new one's
@@ -662,7 +670,8 @@ while another program changes packages nothing is asked. A Windows installation 
 
 An administrator can also install a release by hand while an update is open. If its undoing
 had put the data back and what it replaced was the same, file by file, the next run says
-that the update did not finish, which release runs, and that the data are unchanged. The
+that the update did not finish, which release runs, and that the update did not change the data.
+Both copies are read in full for that, which takes as long as making one of them. The
 status names the release that runs and no failure, and nothing is set aside. If the two
 differ, or cannot be compared, the replaced data are kept and named as before.
 
@@ -670,8 +679,9 @@ If the installation is not whole, or the data are of two versions, the attempt s
 and the status says which release to install by hand. Nothing is downloaded: settling
 works without the network. Installing the release from before the update is enough,
 because its data copy is put back without its package then, and that copy stays until the
-release has come up on it. A rollback only needs the package of the release it goes to. If
-the other one is gone, it goes on, and says that the newer release cannot be put back.
+release has come up on it. A new rollback asks for both packages before it changes
+anything. One that was cut off goes on with that of the release it goes to alone. If the
+other one is gone, it goes on, and says that the newer release cannot be put back.
 
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
