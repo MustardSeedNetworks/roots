@@ -277,7 +277,7 @@ func TestALeftServiceIsNotStartedWithAnotherProgram(t *testing.T) {
 func TestAWaitingRunSaysThatTheServiceCouldNotBeStarted(t *testing.T) {
 	_, u, m := stoppable(t)
 	m.failing = func() {}
-	if err := u.packagesWait(t.Context(), errPackagesBusy, true); err == nil || !strings.Contains(err.Error(), "The service is down") {
+	if err := u.packagesWait(t.Context(), errPackagesBusy, true, false); err == nil || !strings.Contains(err.Error(), "The service is down") {
 		t.Errorf("it says %v", err)
 	}
 }

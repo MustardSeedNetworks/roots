@@ -441,16 +441,17 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	// left on data of two versions only if it is the later one: undoing the
 	// attempt gives that data back whole.
 	neither := running != a.To && running != a.From && !u.mixed()
-	if Newer(running, a.To) || neither || back && running == a.To {
-		return "", u.endAttempt(ctx, log, work, running, a)
-	}
+	later := Newer(running, a.To) || neither || back && running == a.To
 
 	if busy := u.packagesHeld(ctx); busy != nil {
 		// Undoing puts the older data back before the older release, so no cut leaves that one on
 		// newer data. Somebody who installed it by hand has started it on them.
-		return "", u.packagesWait(ctx, busy, running == a.From)
+		return "", u.packagesWait(ctx, busy, !later && running == a.From, later)
 	}
 	sayWaiting(ctx, log, u.DataDir, "")
+	if later {
+		return "", u.endAttempt(ctx, log, work, running, a)
+	}
 	switch {
 	case u.mixed():
 	case running == a.To && u.comesUp(ctx, log, a.To):

@@ -246,6 +246,10 @@ func TestARepeatedRunWaitsForThePackageManager(t *testing.T) {
 					!strings.Contains(why, "within 5 minutes") || !up() && !strings.Contains(why, "it stays so until then")) {
 					t.Errorf("step %d: the service runs: %v, and the status is %+v, %v", at, up(), st, err)
 				}
+				if why, says := st.Waiting(); tt.late == 0 && says && up() && update.CheckState(f.updater.Product, f.dataDir) == nil &&
+					!strings.Contains(why, "saved until then") {
+					t.Errorf("step %d: the service runs, and the status does not say where what is saved goes: %s", at, why)
+				}
 				hand := tt.hand && !up() && startByHand(t, f, c.Running)
 				if hand {
 					byHand++
@@ -401,6 +405,54 @@ func TestARunThatWaitsStartsNothingOnDataInDoubt(t *testing.T) {
 	}
 }
 
+// A release that somebody installs over an unfinished update or rollback can itself be half
+// installed while another program holds the package manager.
+func TestALaterReleaseWaitsForThePackageManagerToo(t *testing.T) {
+	lock := holdPackages(t)
+	for name, start := range map[string]func(*testing.T) *fixture{"update": failingUpdate, "rollback": askedToRollBack} {
+		t.Run(name, func(t *testing.T) {
+			waited := 0
+			for at := 1; ; at++ {
+				lock.held = false
+				f := start(t)
+				update.SetPackageLocks(f.updater, lock.locks)
+				count := 0
+				step := func() {
+					if count++; count == at {
+						panic(powerCut{})
+					}
+				}
+				f.updater.Method = steppedMethod{f.method, step}
+				if !cutAt(t, f.updater, step) {
+					break
+				}
+				if !f.unfinished() {
+					continue
+				}
+				f.updater.Method, f.updater.Running = f.method, "0.30.0"
+				f.updater.Source = fakeSource{latest: "v0.30.0"}
+				healthy := 0
+				f.updater.Health = func(context.Context, string) error { healthy++; return nil }
+				saved, calls := f.read(t, "widget.db"), len(f.method.calls)
+				lock.held = true
+				_, err := f.updater.Run(t.Context())
+				if did := f.method.calls[calls:]; err == nil || !strings.Contains(err.Error(), "It goes on by itself") ||
+					strings.Contains(err.Error(), "saved until then") || len(did) != 0 || healthy != 0 || !f.unfinished() || f.read(t, "widget.db") != saved {
+					t.Fatalf("step %d: Run = %v, unfinished: %v, looked %d times, and it did %v", at, err, f.unfinished(), healthy, did)
+				}
+				waited++
+				lock.held = false
+				if _, err = f.updater.Run(t.Context()); !errors.Is(err, update.ErrSuperseded) || f.unfinished() {
+					t.Fatalf("step %d: once the lock is free, Run = %v, unfinished: %v", at, err, f.unfinished())
+				}
+			}
+			if waited == 0 {
+				t.Error("no run had to wait, so this shows nothing")
+			}
+		})
+	}
+}
+
 // A rollback that has not begun is refused before the service is stopped.
 func TestARollbackIsRefusedWhilePackagesChange(t *testing.T) {
 	lock := holdPackages(t)
@@ -470,7 +522,12 @@ func TestAProgramThatWasReplacedMeanwhileIsNotStarted(t *testing.T) {
 					lock.held = true
 					replace()
 				}
+				var logged strings.Builder
+				f.updater.Log = slog.New(slog.NewTextHandler(&logged, nil))
 				_, err := f.updater.Run(t.Context())
+				if strings.Contains(logged.String(), "update.program_replaced") != replaced {
+					t.Errorf("the log: %s", &logged)
+				}
 				last := f.method.calls[len(f.method.calls)-1]
 				if err == nil || !f.unfinished() || (last == "start") == replaced ||
 					replaced != strings.Contains(err.Error(), "the installed program was replaced meanwhile") {

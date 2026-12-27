@@ -219,9 +219,15 @@ func (c CLI) raiseWaiting(ctx context.Context) error {
 // data, the service is started: that needs no package. The other one is not: its package may
 // be half installed, and nobody would undo the update if it does not work. A [LiveName] that
 // cannot be read does not say what the data are.
-func (u *Updater) packagesWait(ctx context.Context, busy error, own bool) error {
+//
+// later says that somebody has installed the release since. What it saves stays in use. If the
+// service runs otherwise, what it saves can be replaced when this goes on.
+func (u *Updater) packagesWait(ctx context.Context, busy error, own, later bool) error {
 	const stays = "If the service is stopped, it stays so until then, because "
-	stopped, startErr := "", error(nil)
+	stopped, startErr, kept := "", error(nil), ""
+	if !later && !u.mixed() {
+		kept = ". What is saved until then may end up only in " + u.replacedDir()
+	}
 	switch {
 	case u.down:
 	case u.mixed() || u.liveUnread():
@@ -230,13 +236,14 @@ func (u *Updater) packagesWait(ctx context.Context, busy error, own bool) error 
 		stopped = stays + "the installed release, " + strings.TrimPrefix(u.Running, "v") + ", is not known to work with its data. "
 	case u.programReplaced():
 		stopped = stays + programChanged + ". "
+		u.sayReplaced(ctx)
 	default:
 		if startErr = u.Method.Start(ctx); startErr != nil {
 			stopped = "The service is down, because it could not be started. "
 		}
 	}
-	return errors.Join(fmt.Errorf("%w: %w. %sIt goes on by itself, within %d minutes of the other program's end",
-		errPackagesWait, busy, stopped, int(settleEvery.Minutes())), startErr)
+	return errors.Join(fmt.Errorf("%w: %w. %sIt goes on by itself, within %d minutes of the other program's end%s",
+		errPackagesWait, busy, stopped, int(settleEvery.Minutes()), kept), startErr)
 }
 
 const programChanged = "the installed program was replaced meanwhile"
@@ -263,10 +270,16 @@ func (u *Updater) programReplaced() bool {
 	return err != nil || nowErr != nil || !os.SameFile(mine, now)
 }
 
+func (u *Updater) sayReplaced(ctx context.Context) {
+	u.log().WarnContext(ctx, "the service was not started, because "+programChanged,
+		"event", "update.program_replaced", "running", u.Running)
+}
+
 // startUnrepaired starts the release that this run has seen healthy and has stopped for its
 // package, which could not go on because of err.
 func (u *Updater) startUnrepaired(ctx context.Context, err error) error {
 	if errors.Is(err, errPackagesBusy) && u.programReplaced() {
+		u.sayReplaced(ctx)
 		return errors.Join(err, errors.New("the service stays stopped until that program has ended, because "+programChanged))
 	}
 	if startErr := u.Method.Start(ctx); startErr != nil {
