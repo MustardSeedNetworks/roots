@@ -309,6 +309,8 @@ func TestAReaderOfTheProgramIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
+
 func setOwner(t *testing.T, path, sid string) {
 	t.Helper()
 	if out, err := exec.CommandContext(t.Context(), "icacls", path, "/setowner", "*"+sid, "/L").CombinedOutput(); err != nil {
@@ -317,7 +319,6 @@ func setOwner(t *testing.T, path, sid string) {
 }
 
 func TestThePurgeGoesByTheOwner(t *testing.T) {
-	const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
 	s, _, _, elsewhere := purgeTest(t)
 	foreign := makeDir(t, filepath.Dir(s.data), "."+s.updater()+"-rollback")
 	setOwner(t, foreign, users)
@@ -388,5 +389,23 @@ func TestAFileOfTheUpdatersThatIsHeldIsReported(t *testing.T) {
 	}
 	if left := mustFind(t, s).Left; !strings.HasPrefix(left["PurgeUpdater"], foreign+" could not be removed") || strings.Contains(left["PurgeUpdater"], "rmdir") {
 		t.Errorf("left %v", left)
+	}
+}
+
+func TestTheRequestGoesFromDataThatAnAdministratorMoved(t *testing.T) {
+	s, _, _ := setupTest(t)
+	makeDir(t, s.data)
+	waits := requestIn(t, filepath.Dir(s.data), "elsewhere")
+	link(t, filepath.Dir(waits), filepath.Join(s.data, "data"))
+	setOwner(t, filepath.Join(s.data, "data"), administrators)
+	if err := dropRequest(s); err != nil || isThere(waits) || !isThere(filepath.Join(s.data, "data", "file")) || len(mustFind(t, s).Left) != 0 {
+		t.Errorf("dropRequest = %v, there %t, left %v", err, isThere(waits), mustFind(t, s).Left)
+	}
+	// The disk with the data is not there.
+	if err := os.RemoveAll(filepath.Dir(waits)); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropRequest(s); err != nil || !strings.Contains(mustFind(t, s).Left["DiscardSettings"], filepath.Dir(waits)+", which is not there") {
+		t.Errorf("without the disk: %v, left %v", err, mustFind(t, s).Left)
 	}
 }
