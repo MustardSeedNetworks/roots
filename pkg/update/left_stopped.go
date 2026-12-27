@@ -228,7 +228,8 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
 	if h, ok := u.Method.(holder); ok {
 		h.say(func(line string) {
 			log.InfoContext(ctx, line, "event", "update.stop_waits")
-			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line)
+			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
+				". To run the service, start it after that")
 		})
 		stop = h.stopForGood
 	}

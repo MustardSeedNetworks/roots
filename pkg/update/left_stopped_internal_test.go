@@ -25,7 +25,8 @@ type managed struct {
 	held        bool
 	notReleased error
 	saying      func(string)
-	forGood     bool // the last stop was one that is not followed by a disabling
+	planned     error // what the last stop ends with
+	forGood     bool  // the last stop was one that is not followed by a disabling
 	at          func()
 	// failing is called by a start that fails, if there is one.
 	failing func()
@@ -65,7 +66,7 @@ func (m *managed) stopForGood(context.Context) error {
 	if m.saying != nil {
 		m.saying("Waiting up to 300 s")
 	}
-	return nil
+	return m.planned
 }
 
 func (*managed) tidy() error { return nil }
@@ -266,8 +267,27 @@ func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
 			t.Errorf("down before: %v; now: %v, for good: %v", down, m.down, m.forGood)
 		}
 		st, _, err := LoadStatus(u.DataDir)
-		if why, waits := st.Waiting(); err != nil || waits != down || down && !strings.HasSuffix(why, "Waiting up to 300 s") {
+		if why, waits := st.Waiting(); err != nil || waits != down || down && !strings.HasSuffix(why, "Waiting up to 300 s. To run the service, start it after that") {
 			t.Errorf("down before: %v; the status says %q, %v", down, why, err)
+		}
+	}
+}
+
+// The wait for a restart is over when the run is, whatever came of it.
+func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
+	for _, planned := range []error{nil, errors.New("Windows may still restart it")} {
+		c, _, m := stoppable(t)
+		m.down, m.planned, m.fail = true, planned, errors.New("the package is refused")
+		build := c.updater
+		c.updater = func(ctx context.Context, source string) (*Updater, error) {
+			u, err := build(ctx, source)
+			u.Source, u.Verifier, u.Health = latestSource{tag: "v1.3.0"}, plainInstall{}, c.DaemonHealth
+			return u, err
+		}
+		err := c.Run(t.Context(), Args{})
+		st, _, loadErr := LoadStatus(c.DataDir)
+		if why, waits := st.Waiting(); !errors.Is(err, ErrRolledBack) || loadErr != nil || !m.forGood || waits || st.Outcome != OutcomeRolledBack {
+			t.Errorf("Run = %v; stopped for good: %v; the status is %+v, %q, %v", err, m.forGood, st, why, loadErr)
 		}
 	}
 }
