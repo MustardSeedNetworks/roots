@@ -41,6 +41,11 @@ var (
 	// reading.
 	ErrScanAborted = errors.New("nl80211: scan aborted")
 
+	// ErrOtherScan means another program was scanning, so [Client.TriggerScan] waited
+	// for that scan instead of starting its own. It may have covered few channels, and
+	// may have asked for one network only.
+	ErrOtherScan = errors.New("nl80211: another program was scanning")
+
 	// ErrNoSuchDevice means the radio does not have the monitor interface or
 	// P2P device a change names, exactly as the caller described it. Nothing
 	// was changed.
@@ -72,6 +77,7 @@ const (
 	attrIftype         = 5
 	attrWiphyBands     = 22
 	attrWiphyFreq      = 38
+	attrScanFreqs      = 44
 	attrScanSSIDs      = 45
 	attrBSS            = 47
 	attrWdev           = 153
@@ -248,30 +254,39 @@ func (b *BSS) decode(ad *netlink.AttributeDecoder) error {
 }
 
 // scanDone reports whether a message on the scan multicast group ends the
-// scan on interface ifindex, and with what result. Notifications for other
-// interfaces, and the group's other commands, are not.
-func scanDone(m genetlink.Message, ifindex uint32) (bool, error) {
+// scan on interface ifindex, on which channels, and with what result.
+// Notifications for other interfaces, and the group's other commands, do not.
+func scanDone(m genetlink.Message, ifindex uint32) ([]uint32, bool, error) {
 	if m.Header.Command != cmdNewScanResults && m.Header.Command != cmdScanAborted {
-		return false, nil
+		return nil, false, nil
 	}
 	ad, err := netlink.NewAttributeDecoder(m.Data)
 	if err != nil {
-		return false, fmt.Errorf("nl80211: decode scan notification: %w", err)
+		return nil, false, fmt.Errorf("nl80211: decode scan notification: %w", err)
 	}
 	var index uint32
+	var freqs []uint32
 	for ad.Next() {
-		if ad.Type() == attrIfindex {
+		switch ad.Type() {
+		case attrIfindex:
 			index = ad.Uint32()
+		case attrScanFreqs:
+			ad.Nested(func(list *netlink.AttributeDecoder) error {
+				for list.Next() {
+					freqs = append(freqs, list.Uint32())
+				}
+				return nil
+			})
 		}
 	}
 	if err := ad.Err(); err != nil {
-		return false, fmt.Errorf("nl80211: decode scan notification: %w", err)
+		return nil, false, fmt.Errorf("nl80211: decode scan notification: %w", err)
 	}
 	if index != ifindex {
-		return false, nil
+		return nil, false, nil
 	}
 	if m.Header.Command == cmdScanAborted {
-		return true, ErrScanAborted
+		return nil, true, ErrScanAborted
 	}
-	return true, nil
+	return freqs, true, nil
 }

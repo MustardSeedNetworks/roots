@@ -31,6 +31,7 @@ func TestConstantsMatchKernel(t *testing.T) {
 		{"ATTR_IFINDEX", attrIfindex, unix.NL80211_ATTR_IFINDEX},
 		{"ATTR_IFNAME", attrIfname, unix.NL80211_ATTR_IFNAME},
 		{"ATTR_IFTYPE", attrIftype, unix.NL80211_ATTR_IFTYPE},
+		{"ATTR_SCAN_FREQUENCIES", attrScanFreqs, unix.NL80211_ATTR_SCAN_FREQUENCIES},
 		{"ATTR_SCAN_SSIDS", attrScanSSIDs, unix.NL80211_ATTR_SCAN_SSIDS},
 		{"ATTR_BSS", attrBSS, unix.NL80211_ATTR_BSS},
 		{"ATTR_WDEV", attrWdev, unix.NL80211_ATTR_WDEV},

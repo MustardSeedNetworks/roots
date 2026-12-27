@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -251,25 +252,29 @@ func TestInterfaces(t *testing.T) {
 }
 
 func TestTriggerScan(t *testing.T) {
-	ours := notification(t, cmdNewScanResults, testIfindex)
+	ours := notification(t, cmdNewScanResults, testIfindex, 2412, 5180)
 	tests := []struct {
 		name    string
 		reply   func(genetlink.Message) ([]genetlink.Message, error)
 		notes   [][]genetlink.Message
+		want    []uint32
 		wantErr error
 	}{
 		{
 			name:  "waits for this interface's results",
 			reply: ack,
 			notes: [][]genetlink.Message{
-				{notification(t, cmdTriggerScan, testIfindex), notification(t, cmdNewScanResults, 9)},
+				{notification(t, cmdTriggerScan, testIfindex), notification(t, cmdNewScanResults, 9, 2437)},
 				{ours},
 			},
+			want: []uint32{2412, 5180},
 		},
 		{
-			name:  "another scan is running",
-			reply: func(genetlink.Message) ([]genetlink.Message, error) { return nil, syscall.EBUSY },
-			notes: [][]genetlink.Message{{ours}},
+			name:    "another scan is running",
+			reply:   func(genetlink.Message) ([]genetlink.Message, error) { return nil, syscall.EBUSY },
+			notes:   [][]genetlink.Message{{ours}},
+			want:    []uint32{2412, 5180},
+			wantErr: ErrOtherScan,
 		},
 		{
 			name:    "kernel aborts",
@@ -302,8 +307,11 @@ func TestTriggerScan(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
-			err := testClient(cmd, listener).TriggerScan(ctx, testIfindex)
+			freqs, err := testClient(cmd, listener).TriggerScan(ctx, testIfindex)
 			assertErr(t, err, tt.wantErr)
+			if !slices.Equal(freqs, tt.want) {
+				t.Errorf("channels = %v, want %v", freqs, tt.want)
+			}
 			if !listener.isClosed() || len(listener.joined) != 1 || listener.joined[0] != testGroupID {
 				t.Errorf("listener closed %v, joined %v", listener.isClosed(), listener.joined)
 			}
@@ -352,27 +360,32 @@ func TestTriggerScanSubscription(t *testing.T) {
 	t.Run("no scan group", func(t *testing.T) {
 		c := testClient(&fakeConn{reply: ack}, &fakeConn{})
 		c.family.Groups = nil
-		assertErr(t, c.TriggerScan(context.Background(), testIfindex), errAny)
+		_, err := c.TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errAny)
 	})
 	t.Run("subscription socket fails", func(t *testing.T) {
 		c := testClient(&fakeConn{reply: ack}, nil)
 		c.dial = func() (genlConn, error) { return nil, errDial }
-		assertErr(t, c.TriggerScan(context.Background(), testIfindex), errDial)
+		_, err := c.TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errDial)
 	})
 	t.Run("join fails", func(t *testing.T) {
 		listener := &fakeConn{joinErr: errJoin}
-		assertErr(t, testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex), errJoin)
+		_, err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errJoin)
 		if !listener.isClosed() {
 			t.Error("listener left open")
 		}
 	})
 	t.Run("command deadline fails", func(t *testing.T) {
 		c := testClient(&fakeConn{reply: ack, setErr: errDeadline}, &fakeConn{})
-		assertErr(t, c.TriggerScan(context.Background(), testIfindex), errDeadline)
+		_, err := c.TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errDeadline)
 	})
 	t.Run("listener deadline fails", func(t *testing.T) {
 		c := testClient(&fakeConn{reply: ack}, &fakeConn{setErr: errDeadline})
-		assertErr(t, c.TriggerScan(context.Background(), testIfindex), errDeadline)
+		_, err := c.TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errDeadline)
 	})
 }
 
@@ -380,18 +393,19 @@ func TestTriggerScanWait(t *testing.T) {
 	errRecv := errors.New("socket closed")
 	t.Run("socket deadline passes", func(t *testing.T) {
 		listener := &fakeConn{recvErr: os.ErrDeadlineExceeded}
-		err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex)
+		_, err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex)
 		assertErr(t, err, os.ErrDeadlineExceeded)
 	})
 	t.Run("receive fails", func(t *testing.T) {
 		listener := &fakeConn{recvErr: errRecv}
-		assertErr(t, testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex), errRecv)
+		_, err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(context.Background(), testIfindex)
+		assertErr(t, err, errRecv)
 	})
 	t.Run("context deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
 		listener := &fakeConn{}
-		err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(ctx, testIfindex)
+		_, err := testClient(&fakeConn{reply: ack}, listener).TriggerScan(ctx, testIfindex)
 		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Fatalf("error = %v, want a deadline", err)
 		}
@@ -399,14 +413,15 @@ func TestTriggerScanWait(t *testing.T) {
 	t.Run("cancelled while waiting", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		time.AfterFunc(20*time.Millisecond, cancel)
-		err := testClient(&fakeConn{reply: ack}, &fakeConn{}).TriggerScan(ctx, testIfindex)
+		_, err := testClient(&fakeConn{reply: ack}, &fakeConn{}).TriggerScan(ctx, testIfindex)
 		assertErr(t, err, context.Canceled)
 	})
 	t.Run("cancelled before the trigger", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		cmd := &fakeConn{reply: func(genetlink.Message) ([]genetlink.Message, error) { return nil, os.ErrDeadlineExceeded }}
-		assertErr(t, testClient(cmd, &fakeConn{}).TriggerScan(ctx, testIfindex), context.Canceled)
+		_, err := testClient(cmd, &fakeConn{}).TriggerScan(ctx, testIfindex)
+		assertErr(t, err, context.Canceled)
 	})
 }
 
