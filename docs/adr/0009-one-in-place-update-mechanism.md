@@ -618,6 +618,37 @@ hand are in [update-recovery.md](../update-recovery.md).
 A host only recovers when the verb runs, so each product's trigger also fires
 once after a boot.
 
+**When the kept package cannot be used (2026-12-27).** It can be gone, or no longer
+verify. Then an update that was cut off could never be settled, and it blocked every
+later one. So the package manager is asked whether it had finished (`Whole`). If it says
+so, and the installed program answers with that version, there is nothing to repair.
+Only the package step is left out. The service is stopped and started, the data are
+handled and every mark is written as if the package had gone on, and the release has to
+come up. The outcome says that the installation was checked and not repaired, and why.
+It is asked again right before the place of the package step.
+
+| Installed as | Counts as whole | Differences that do not count |
+|---|---|---|
+| deb | `install ok installed` (or `hold`) and the version; `dpkg --verify` names nothing | configuration files; documents that were left out |
+| rpm | one entry, of the version; `rpm -V` names nothing | configuration files; the capabilities of the program (`P`), which the package's script sets; the mode (`M`) of `/var/lib/<unit>` and `/var/log/<unit>`, which systemd sets |
+| macOS | the receipt is of the version, and each file has its size and checksum | none |
+
+macOS writes the receipt after the package's script has ended, so an installation that
+was cut off has the old one or none. rpm has both releases on record until the new one's
+script and the removal of the old one are done. What it runs after that (`%posttrans`)
+leaves no trace. Seed and Trellis enable their units there, so a unit that is new in that
+release can stay off until the next update. The service itself is always started. A
+command that fails, was cut off or says something unknown never counts as whole, and
+while another program changes packages nothing is asked. A Windows installation from the
+`.zip` has no record, so there it stays open.
+
+If the installation is not whole, or the data are of two versions, the attempt stays open
+and the status says which release to install by hand. Nothing is downloaded: settling
+works without the network. Installing the release from before the update is enough,
+because its data copy is put back without its package then, and that copy stays until the
+release has come up on it. A rollback only needs the package of the release it goes to. If
+the other one is gone, it goes on, and says that the newer release cannot be put back.
+
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
 verb run by a root-owned timer, as in stem. The daemon does two unprivileged

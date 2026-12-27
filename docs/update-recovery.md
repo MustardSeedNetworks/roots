@@ -197,6 +197,14 @@ new release that has run and changed the data. `pkg/update/updatetest` runs the
 Windows removal and installation against each product's own MSI, without looking
 for the package or settling.
 
+## If the package the update kept is gone
+
+The command does not need it if the installed release is complete and runs. Otherwise the
+message says that the update cannot be settled, and which release to install. Install that
+one over the one you have, with its package from the product's releases page, and run the
+command again. Do not uninstall anything and do not touch the hidden directory: your data
+from before the update are in it, and the command puts them back if they are needed.
+
 ## If that command runs and fails
 
 If the message names a process, the product was started by hand and still works with the

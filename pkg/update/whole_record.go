@@ -19,8 +19,8 @@ var verifyLine = regexp.MustCompile(`^(?:([SM5DLUGTP.?]{9})|(missing)) +(?:([a-z
 
 // changedFiles is an error if out names a file of a package that is not as the package
 // brought it. Configuration (c) is the administrator's to change, and the ghosts of rpm (g)
-// are not the package's own. allowed are the differences that do not count.
-func changedFiles(out, allowed string) error {
+// are not the package's own. allowed has, by path, the differences that do not count.
+func changedFiles(out string, allowed map[string]string) error {
 	for line := range strings.Lines(out) {
 		if line = strings.TrimSpace(line); line == "" {
 			continue
@@ -35,21 +35,11 @@ func changedFiles(out, allowed string) error {
 		case found[2] != "" && strings.HasPrefix(path, "/usr/share/doc/"): // an administrator can leave these out
 		case found[2] != "":
 			return fmt.Errorf("%s is missing", path)
-		case strings.Trim(differs, "."+allowed) != "":
+		case strings.Trim(differs, "."+allowed[path]) != "":
 			return fmt.Errorf("%s is not as the package brought it (%s)", path, differs)
 		}
 	}
 	return nil
-}
-
-// verify runs a command that lists what differs. Its exit status says little: dpkg's is 0
-// with a changed file, and rpm's 1 with a difference that belongs there.
-func (s systemd) verify(ctx context.Context, allowed string, args ...string) error {
-	out, err := s.run(ctx, "env", append([]string{"LC_ALL=C"}, args...)...)
-	if err != nil && strings.TrimSpace(string(out)) == "" {
-		return err
-	}
-	return changedFiles(string(out), allowed)
 }
 
 // Whole asks dpkg. A package whose script was cut off is half-configured, and one whose
@@ -64,14 +54,17 @@ func (m debMethod) Whole(ctx context.Context, version string) error {
 	if strings.Replace(have, "hold ", "install ", 1) != "install ok installed "+version {
 		return fmt.Errorf("dpkg has it on record as %q", have)
 	}
-	return m.verify(ctx, "", "dpkg", "--verify", m.unit)
+	// Its exit status is 0 with a changed file too.
+	if out, err = m.run(ctx, "env", "LC_ALL=C", "dpkg", "--verify", m.unit); err != nil {
+		return err
+	}
+	return changedFiles(string(out), nil)
 }
 
 // Whole asks rpm. An upgrade that was cut off has both releases on record until the script of
-// the new one and the removal of the old one are done. What may differ on a healthy
-// installation is what the package's scripts and the service set: the capabilities of the
-// program (P), and the rights and the owner (M, U, G) and with them the time (T) of the
-// data and log folders. A program that cannot be run for that does not say its version.
+// the new one and the removal of the old one are done. Two things differ on a healthy
+// installation, because the package's script and systemd set them: the capabilities of the
+// program (P), and the mode (M) of the service's data and log folders.
 func (m rpmMethod) Whole(ctx context.Context, version string) error {
 	out, err := m.run(ctx, "env", "LC_ALL=C", "rpm", "-q", "--qf", "%{VERSION} ", m.unit)
 	if err != nil {
@@ -80,7 +73,16 @@ func (m rpmMethod) Whole(ctx context.Context, version string) error {
 	if have := strings.TrimSpace(string(out)); have != version {
 		return fmt.Errorf("rpm has %q on record", have)
 	}
-	return m.verify(ctx, "MUGTP", "rpm", "-V", m.unit)
+	out, err = m.run(ctx, "env", "LC_ALL=C", "rpm", "-V", m.unit)
+	// 1 is a difference. Anything else is an rpm that did not get to the end of its list.
+	if err != nil {
+		if ended, ok := errors.AsType[exitCoder](err); !ok || ended.ExitCode() != 1 || len(bytes.TrimSpace(out)) == 0 {
+			return err
+		}
+	}
+	return changedFiles(string(out), map[string]string{
+		m.exe: "P", "/var/lib/" + m.unit: "M", "/var/log/" + m.unit: "M",
+	})
 }
 
 // Whole compares every file of the package with the receipt, which has its size and its

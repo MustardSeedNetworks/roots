@@ -104,7 +104,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 			return debMethod{systemd{run: run, unit: p.Name}}, nil
 		}
 		if _, err := run(ctx, "rpm", "-qf", exe); err == nil {
-			return rpmMethod{systemd{run: run, unit: p.Name}}, nil
+			return rpmMethod{systemd: systemd{run: run, unit: p.Name}, exe: exe}, nil
 		}
 		return nil, fmt.Errorf("%w: neither dpkg nor rpm owns %s", ErrUnsupportedInstall, exe)
 	case "darwin":
@@ -244,7 +244,11 @@ func (m debMethod) Reapply(ctx context.Context, path string) error {
 	return m.Apply(ctx, path)
 }
 
-type rpmMethod struct{ systemd }
+type rpmMethod struct {
+	systemd
+
+	exe string // the installed program
+}
 
 func (rpmMethod) Name() string { return "rpm" }
 

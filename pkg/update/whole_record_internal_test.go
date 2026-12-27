@@ -4,17 +4,29 @@ package update
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-var errExit1 = errors.New("exit status 1")
+// exit is a command that ended with this status; -1 is one that was killed.
+type exit int
+
+func (e exit) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exit) ExitCode() int { return int(e) }
+
+const errExit1 = exit(1)
 
 // answers is a package manager that answers each command with what is under its last words.
 func answers(t *testing.T, said map[string]string, failing ...string) Runner {
+	t.Helper()
+	return answersEnding(t, errExit1, said, failing...)
+}
+
+// answersEnding has the failing commands end with status.
+func answersEnding(t *testing.T, status exit, said map[string]string, failing ...string) Runner {
 	t.Helper()
 	return func(_ context.Context, name string, args ...string) ([]byte, error) {
 		command := strings.TrimPrefix(name+" "+strings.Join(args, " "), "env LC_ALL=C ")
@@ -24,7 +36,7 @@ func answers(t *testing.T, said map[string]string, failing ...string) Runner {
 			}
 			for _, fails := range failing {
 				if fails == prefix {
-					return []byte(out), errExit1
+					return []byte(out), status
 				}
 			}
 			return []byte(out), nil
@@ -82,18 +94,38 @@ func TestRpmIsWholeByItsRecord(t *testing.T) {
 		"one that cannot be read": {
 			record: "1.3.0 ", verify: "..?......    /usr/bin/widget\n", failing: []string{"rpm -V"},
 		},
-		"missing program": {record: "1.3.0 ", verify: healthy + "missing     /usr/lib/widget/helper\n", failing: []string{"rpm -V"}},
-		"not on record":   {record: "package widget is not installed\n", failing: []string{"rpm -q"}},
-		"cannot verify":   {record: "1.3.0 ", failing: []string{"rpm -V"}},
-		"not understood":  {record: "1.3.0 ", verify: "error: rpmdb: something new\n", failing: []string{"rpm -V"}},
+		"changed mode of the program": {record: "1.3.0 ", verify: ".M.......    /usr/bin/widget\n", failing: []string{"rpm -V"}},
+		"changed mode elsewhere": {
+			record: "1.3.0 ", verify: ".M.......    /usr/lib/systemd/system/widget.service\n", failing: []string{"rpm -V"},
+		},
+		"changed owner of the data": {record: "1.3.0 ", verify: ".M...U...    /var/lib/widget\n", failing: []string{"rpm -V"}},
+		"capabilities elsewhere":    {record: "1.3.0 ", verify: "........P    /usr/lib/widget/helper\n", failing: []string{"rpm -V"}},
+		"missing program":           {record: "1.3.0 ", verify: healthy + "missing     /usr/lib/widget/helper\n", failing: []string{"rpm -V"}},
+		"not on record":             {record: "package widget is not installed\n", failing: []string{"rpm -q"}},
+		"cannot verify":             {record: "1.3.0 ", failing: []string{"rpm -V"}},
+		"not understood":            {record: "1.3.0 ", verify: "error: rpmdb: something new\n", failing: []string{"rpm -V"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := answers(t, map[string]string{"rpm -q": tc.record, "rpm -V": tc.verify}, tc.failing...)
-			err := rpmMethod{systemd{run: run, unit: "widget"}}.Whole(t.Context(), "1.3.0")
+			err := rpmMethod{systemd: systemd{run: run, unit: "widget"}, exe: "/usr/bin/widget"}.Whole(t.Context(), "1.3.0")
 			if (err == nil) != tc.whole {
 				t.Errorf("Whole = %v, want whole %v", err, tc.whole)
 			}
 		})
+	}
+}
+
+// A list that was cut off has not said everything.
+func TestAListThatWasCutOffIsNoAnswer(t *testing.T) {
+	run := answersEnding(t, -1, map[string]string{
+		"dpkg-query": "install ok installed 1.3.0", "dpkg --verify": "",
+		"rpm -q": "1.3.0 ", "rpm -V": "........P    /usr/bin/widget\n",
+	}, "dpkg --verify", "rpm -V")
+	host := systemd{run: run, unit: "widget"}
+	for _, method := range []wholeTeller{debMethod{host}, rpmMethod{systemd: host, exe: "/usr/bin/widget"}} {
+		if err := method.Whole(t.Context(), "1.3.0"); err == nil {
+			t.Errorf("%T takes an unfinished list for a whole installation", method)
+		}
 	}
 }
 
