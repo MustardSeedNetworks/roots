@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.83.0](https://github.com/MustardSeedNetworks/roots/compare/v0.82.0...v0.83.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **supportbundle:** supportbundle.Swap is now Replacement, and NewReplacement(dir) makes one. dir is the directory whose instance lock the caller holds. A product whose restore uses another directory calls Recover(dir) before it opens the data in it.
+
+### Bug Fixes
+
+* **supportbundle:** finish a restore that was cut off ([#992](https://github.com/MustardSeedNetworks/roots/issues/992)) ([d6596ef](https://github.com/MustardSeedNetworks/roots/commit/d6596efa86497f15e95154469f24784ff05465aa))
+* **update:** keep Windows from starting the service in an upgrade ([#990](https://github.com/MustardSeedNetworks/roots/issues/990)) ([d73f193](https://github.com/MustardSeedNetworks/roots/commit/d73f193858529c3093b17ca6d6a8ac602ab1edab))
+
 ## [0.82.0](https://github.com/MustardSeedNetworks/roots/compare/v0.81.0...v0.82.0) (2026-12-27)
 
 
