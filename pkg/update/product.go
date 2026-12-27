@@ -103,7 +103,8 @@ func checkKept(names []string) error {
 // ownFiles are what the updater writes in the data directory itself, beside the settings.
 var ownFiles = []string{
 	RequestName, StatusName, RollbackName, UndoneName, UndoneLogName, MixedName, LiveName,
-	unansweredName, undoingName, answeredName, dataHeldName, undoRoomName, noRoomName, roomAskedName,
+	unansweredName, undoingName, answeredName, dataHeldName, undoRoomName, noRoomName, noDataRoomName,
+	roomAskedName,
 }
 
 // isOwnFile reports whether name is one of ownFiles, or one that could not be read and was
