@@ -203,3 +203,6 @@ var TakeSame = takeSame
 
 // CheckNoLinks is what refuses a link where there is no Windows service.
 func CheckNoLinks(u *Updater) error { return u.checkNoLinks() }
+
+// SameData is sameData.
+func SameData(one, other string, stays []string) (bool, error) { return sameData(one, other, stays) }

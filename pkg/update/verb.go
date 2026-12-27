@@ -85,6 +85,10 @@ func Due(dataDir string, setupComplete func() (bool, error)) (trigger Trigger, s
 // or an older one on a rollback request, so the versions tell them apart.
 func StatusFor(at time.Time, running, installed string, err error) Status {
 	st := Status{At: at.UTC(), From: running, To: installed, Outcome: OutcomeInstalled}
+	if ended, ok := errors.AsType[*unfinishedError](err); ok {
+		st.From, st.To = ended.from, ended.running
+		return st
+	}
 	switch {
 	case err == nil && installed != "" && Newer(running, installed):
 		st.Outcome = OutcomeReverted

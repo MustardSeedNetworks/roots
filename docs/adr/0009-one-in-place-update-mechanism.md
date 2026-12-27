@@ -653,6 +653,12 @@ command that fails, was cut off or says something unknown never counts as whole,
 while another program changes packages nothing is asked. A Windows installation from the
 `.zip` has no record, so there it stays open.
 
+An administrator can also install a release by hand while an update is open. If its undoing
+had put the data back and what it replaced was the same, file by file, the next run says
+that the update did not finish, which release runs, and that the data are unchanged. The
+status names the release that runs and no failure, and nothing is set aside. If the two
+differ, or cannot be compared, the replaced data are kept and named as before.
+
 If the installation is not whole, or the data are of two versions, the attempt stays open
 and the status says which release to install by hand. Nothing is downloaded: settling
 works without the network. Installing the release from before the update is enough,

@@ -498,8 +498,12 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", u.notReinstalled(a, err, a.To, "")
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
-		where, moved := u.keepReplaced(ctx, log, work, a.To)
-		where += u.sinceServed(where)
+		same := older && u.replacedTheSame(work)
+		where, moved := "", true
+		if !same {
+			where, moved = u.keepReplaced(ctx, log, work, a.To)
+			where += u.sinceServed(where)
+		}
 		if !moved {
 			return "", errAsideFailed(a.To+" is installed", work)
 		}
@@ -508,6 +512,9 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		if err := u.installed(ctx, log, work, a); err != nil || !older {
 			return a.To, err
+		}
+		if same {
+			return "", &unfinishedError{from: a.From, to: a.To, running: running}
 		}
 		return "", olderDataError{to: a.To, from: a.From, where: where}
 	case running == a.From && (back || never || u.comesUp(ctx, log, a.From)):
@@ -624,6 +631,10 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
+	if restored && u.replacedTheSame(work) {
+		return superseded(&unfinishedError{from: a.From, to: a.To, running: running}, work,
+			u.unmarkLive(), u.endWork(ctx, log, work, running, true))
+	}
 	where, moved := u.keepBefore(ctx, log, work, a, running, restored)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
