@@ -399,7 +399,9 @@ that a restart removes. A later run with nothing to finish only reads and says n
   `Global\MustardSeedNetworks-start-<service>`. The record says whether an installer
   disabled the service, and the installer takes over what the updater has disabled. The
   updater does not enable or start such a service while Windows Installer is at work,
-  whichever package that installs, and leaves its note for its next run.
+  whichever package that installs. It waits up to two minutes for the end of that, and
+  otherwise leaves its note for its next run. Not covered yet is a service that the
+  installer did not have to disable: an updater run can stop or start it in the middle.
 
 - **Another program changes packages.** With dpkg or rpm locked, what was cut short
   cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that

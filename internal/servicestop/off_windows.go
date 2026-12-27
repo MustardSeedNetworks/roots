@@ -74,26 +74,37 @@ func Held(s *mgr.Service) (*keptsettings.Start, error) {
 	return start, nil
 }
 
+// SetStart sets how the service starts, for good, and ends the record of a [Disable].
+func SetStart(s *mgr.Service, start uint32) error {
+	return locked(s.Name, func() error {
+		if err := setStart(s, start); err != nil {
+			return err
+		}
+		return keptsettings.DropHeldOff(s.Name)
+	})
+}
+
 // Release undoes [Disable], and does nothing without one. What an installer has disabled
-// stays so while it works, which is [ErrInstallerRuns].
-func Release(s *mgr.Service) error { return release(s, true, installerRuns) }
-
-// Tidy ends the record of a service that is not disabled any more, because somebody has
-// set its start type or a [Release] was cut off. A service that they disable later is off
-// because of them. Every run of the updater or the installer begins with it.
-func Tidy(s *mgr.Service) error { return release(s, false, installerRuns) }
-
-func release(s *mgr.Service, enable bool, busy func() (bool, error)) error {
-	for until := time.Now().Add(installerPatience); ; time.Sleep(pollInterval) {
-		err := locked(s.Name, func() error { return releaseNow(s, enable, busy) })
+// stays so while Windows Installer works. Release waits up to patience for the end of
+// that, and is [ErrInstallerRuns] then.
+func Release(s *mgr.Service, patience time.Duration) error {
+	for until := time.Now().Add(patience); ; time.Sleep(pollInterval) {
+		err := locked(s.Name, func() error { return release(s, true) })
 		if !errors.Is(err, ErrInstallerRuns) || time.Now().After(until) {
 			return err
 		}
 	}
 }
 
-// releaseNow drops the record last, so that whatever fails is done again.
-func releaseNow(s *mgr.Service, enable bool, busy func() (bool, error)) error {
+// Tidy ends the record of a service that is not disabled any more, because somebody has
+// set its start type or a [Release] was cut off. A service that they disable later is off
+// because of them. Every run of the updater or the installer begins with it.
+func Tidy(s *mgr.Service) error {
+	return locked(s.Name, func() error { return release(s, false) })
+}
+
+// release drops the record last, so that whatever fails is done again. The caller has the lock.
+func release(s *mgr.Service, enable bool) error {
 	start, err := keptsettings.HeldOff(s.Name)
 	if err != nil || start == nil {
 		return err
@@ -108,7 +119,7 @@ func releaseNow(s *mgr.Service, enable bool, busy func() (bool, error)) error {
 			return nil
 		}
 		if start.Installer {
-			if runs, err := busy(); err != nil || runs {
+			if runs, err := installerRuns(); err != nil || runs {
 				return cmp.Or(err, ErrInstallerRuns)
 			}
 		}

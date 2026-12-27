@@ -156,7 +156,7 @@ func (s Service) StopReason() (string, error) {
 			}()
 		}
 		if held != nil && State(st.State) == Stopped {
-			text = heldOff
+			text = heldOff(held.Installer)
 			return nil
 		}
 		code, own := ownExitCode(st)
@@ -176,8 +176,16 @@ func (s Service) StopReason() (string, error) {
 	return text, err
 }
 
-const heldOff = "An upgrade has disabled the service until it is done. " +
-	"If no upgrade is running any more, it was cut off: run the update or the installer again to finish it"
+// heldOff names who can finish the upgrade. What an installer has begun only an installer
+// ends: the updater does nothing as long as there is no newer version.
+func heldOff(installer bool) string {
+	again := "run the update again, or the installer if that does not help"
+	if installer {
+		again = "run the installer again"
+	}
+	return "An upgrade has disabled the service until it is done. " +
+		"If no upgrade is running any more, it was cut off: " + again
+}
 
 // ownExitCode is the code the service itself ended with, unless Windows has one of
 // its own for it, as after a crash or before the first start.
@@ -206,6 +214,7 @@ func (s Service) Uninstall() error {
 			return fmt.Errorf("winservice: removed service %s: %w", s.Name, err)
 		}
 		_ = eventlog.Remove(s.Name)
+		// Without the lock for how it starts: nobody can disable a service that is removed.
 		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name))
 	})
 	if errors.Is(err, ErrNotInstalled) {

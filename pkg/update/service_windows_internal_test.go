@@ -84,7 +84,7 @@ func controllerFor(h *fakeHandle) *scmService {
 			h.was, h.startType = &was, mgr.StartDisabled
 			return true, nil
 		},
-		release: func(serviceHandle) error {
+		release: func(serviceHandle, time.Duration) error {
 			if h.was != nil {
 				h.startType, h.was = *h.was, nil
 			}

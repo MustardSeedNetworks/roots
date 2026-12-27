@@ -12,12 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	lockTimeout = 30 * time.Second
-	// installerPatience is for Windows Installer to say that it is done, which can be a
-	// moment after the installer that the updater waited for has ended.
-	installerPatience = 10 * time.Second
-)
+const lockTimeout = 30 * time.Second
 
 // ErrInstallerRuns is an installer that has the service disabled and is not done.
 var ErrInstallerRuns = errors.New("an installer has disabled the service, and Windows Installer is at work")
