@@ -285,7 +285,7 @@ func TestMSIAfterItsOwnInstallationWasCutOff(t *testing.T) {
 		m, calls := msiFixture(t, fakeInstaller{}, msiRun{exit: msiInstallSuspended}, msiRun{exit: msiInstallSuspended})
 		service := &watchedService{exe: m.exe, running: true}
 		m.service = service
-		u := &Updater{Method: m, GOARCH: "amd64", Verifier: anyPackage{}}
+		u := &Updater{Method: m, GOARCH: "amd64", Verifier: anyPackage{}, place: t.TempDir()}
 		err := u.reinstall(t.Context(), t.TempDir(), "1.3.0", m.Apply)
 		if err == nil || !strings.Contains(err.Error(), "1604") || len(*calls) != 2 {
 			t.Errorf("reinstall = %v after %q", err, *calls)

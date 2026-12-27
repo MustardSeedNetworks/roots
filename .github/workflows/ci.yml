@@ -346,8 +346,8 @@ jobs:
       # The external _test packages pull the darwin implementations into
       # linked test binaries, so this covers both. The tests are pure decoding,
       # so the runner needs no radio and no Location Services or Bluetooth grant.
-      # pkg/update has taken over 5 of the 10 minutes go test gives a package.
-      - run: go test -race -timeout 20m ./...
+      # Most tests of pkg/update cannot share a process, so more processes make it faster.
+      - run: go run ./scripts/testparts -parts 3 -split ./pkg/update go test -race ./...
       # macos-latest is arm64; products importing roots still ship a
       # darwin/amd64 slice. Xcode carries both, so link that one too.
       - name: Link darwin/amd64
@@ -387,8 +387,8 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
-      # pkg/update cuts every step off once, and each one writes access rules.
-      - run: go test -race -timeout 20m ./...
+      # Most tests of pkg/update cannot share a process, so more processes make it faster.
+      - run: go run ./scripts/testparts -parts 3 -split ./pkg/update go test -race ./...
         env:
           # pkg/truststore adds and removes throwaway certificates in this
           # runner's own root store, and checks that it is as it was.
