@@ -10,23 +10,18 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/MustardSeedNetworks/roots/internal/heldfile"
 )
 
-const (
-	renamePatience = 5 * time.Second
-	renamePause    = 50 * time.Millisecond
-)
+// renamePatience is longer than what a save waits: a restore that gives up has to put
+// everything back.
+const renamePatience = 5 * time.Second
 
 // rename waits for a file that something else has open for a moment, as a virus
-// scanner does with a new one. Windows reports that in two ways.
+// scanner does with a new one.
 func rename(dir *os.Root, from, to string) error {
-	for deadline := time.Now().Add(renamePatience); ; time.Sleep(renamePause) {
-		err := dir.Rename(from, to)
-		held := errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
-		if !held || time.Now().After(deadline) {
-			return err
-		}
-	}
+	return heldfile.Wait(renamePatience, func() error { return dir.Rename(from, to) })
 }
 
 // syncDir puts the names in a directory on the disk, as a rename that is written

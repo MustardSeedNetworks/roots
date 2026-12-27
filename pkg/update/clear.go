@@ -207,7 +207,7 @@ func removeDisposable(dir string, trust securedir.Options) error {
 }
 
 func emptyDisposable(folder *os.Root) error {
-	if err := folder.Rename(attemptName, disposableName); err != nil {
+	if err := patiently(func() error { return folder.Rename(attemptName, disposableName) }); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err // the attempt's mark would go with the rest
 		}

@@ -3,18 +3,16 @@
 package update
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/MustardSeedNetworks/roots/internal/heldfile"
 )
 
-const (
-	renamePatience = 5 * time.Second
-	renamePause    = 50 * time.Millisecond
-)
+const renamePatience = 5 * time.Second
 
 // rename is [os.Rename] for a host where something else opens a new file for a
 // moment, as a virus scanner does. Windows refuses the rename for as long as
@@ -46,24 +44,11 @@ const dirsFlush = false
 
 func retryRename(from, to string, move func(from, to string) error) error {
 	err := patiently(func() error { return move(from, to) })
-	if inUse(err) {
+	if heldfile.Held(err) {
 		return fmt.Errorf("%s stayed in use, or closed to this account, for %s: %w", from, renamePatience, err)
 	}
 	return err
 }
 
-func inUse(err error) bool {
-	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
-}
-
 // patiently repeats change while something else has the file open.
-func patiently(change func() error) error {
-	deadline := time.Now().Add(renamePatience)
-	for {
-		err := change()
-		if !inUse(err) || time.Now().After(deadline) {
-			return err
-		}
-		time.Sleep(renamePause)
-	}
-}
+func patiently(change func() error) error { return heldfile.Wait(renamePatience, change) }

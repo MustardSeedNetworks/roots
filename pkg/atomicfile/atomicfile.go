@@ -4,7 +4,7 @@
 // sees either the old contents or the new, never a truncated mix: the data
 // goes to a scratch file in the same directory, is synced, and is renamed over
 // the target, and the directory is synced so the rename itself survives a
-// power cut.
+// power cut. On Windows it waits a moment for a program that has the old file open.
 //
 // It is for files outside a private directory (a product's config, a state
 // file under an operator-chosen data directory). A file in a directory that
@@ -29,6 +29,7 @@ import (
 	"syscall"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/heldfile"
 )
 
 // WriteFile replaces path with data, created with perm. A symlinked path is
@@ -82,7 +83,7 @@ func ReplaceIn(root *os.Root, name, scratch string, data []byte, perm os.FileMod
 	if err != nil {
 		return errors.Join(fmt.Errorf("atomicfile: write %s: %w", name, err), f.Close(), root.Remove(scratch))
 	}
-	if err = root.Rename(scratch, filepath.Join(dir, base)); err != nil {
+	if err = Rename(root, scratch, filepath.Join(dir, base)); err != nil {
 		return errors.Join(fmt.Errorf("atomicfile: replace %s: %w", name, err), f.Close(), root.Remove(scratch))
 	}
 	// Windows cannot flush a directory, and NTFS keeps a file's name with the file.
@@ -93,6 +94,12 @@ func ReplaceIn(root *os.Root, name, scratch string, data []byte, perm os.FileMod
 		return fmt.Errorf("atomicfile: write out the name %s: %w", name, err)
 	}
 	return SyncDir(root, dir)
+}
+
+// Rename is root's Rename for a target that may be in use. Windows refuses to replace a
+// file that something else has open, so this tries again for about two seconds.
+func Rename(root *os.Root, from, to string) error {
+	return heldfile.Wait(heldfile.Moment, func() error { return root.Rename(from, to) })
 }
 
 func fill(f *os.File, data []byte, perm os.FileMode) error {
