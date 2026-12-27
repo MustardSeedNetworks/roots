@@ -51,27 +51,24 @@ func WithoutAdministratorsRights(t *testing.T, prepare func() string, run func(p
 	}
 }
 
-// usersDir is a temporary directory that this process's user may use without an
-// administrator's rights. The one that the tests run in can be for administrators only.
+// usersDir is a temporary directory in the user's profile, which they can use without
+// an administrator's rights, and so can they each directory above it. The one that the
+// tests run in, or one above that, can be for administrators only.
 func usersDir(t *testing.T) string {
 	t.Helper()
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	profile, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + user.User.Sid.String() + ")")
+	dir, err := os.MkdirTemp(profile, "securedirtest-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dacl, _, err := descriptor.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err = windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
-		t.Fatalf("let %s use %s: %v", user.User.Sid, dir, err)
-	}
+	t.Cleanup(func() {
+		if removeErr := os.RemoveAll(dir); removeErr != nil {
+			t.Error(removeErr)
+		}
+	})
 	return dir
 }
 
