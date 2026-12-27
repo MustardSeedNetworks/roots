@@ -30,10 +30,14 @@ jobs:
       - name: Test
         if: always()
         run: go test -count=3 -race -v -run 'Wait|GivesUp|WhileTheFileIsRead|Save' ./internal/heldfile ./pkg/atomicfile ./pkg/securedir
+      - name: The whole packages
+        if: always()
+        run: go test -count=1 -race ./internal/heldfile ./pkg/atomicfile ./pkg/securedir
       - name: Without the waiting, as before
         if: always()
         run: |
           $file = 'internal/heldfile/heldfile.go'
+          $PSNativeCommandUseErrorActionPreference = $false
           $code = Get-Content -Raw $file
           Set-Content $file $code.Replace('return wait(limit, change, Held)', 'return wait(limit, change, func(error) bool { return false })')
           go test -count=1 -v -run 'WaitsForAReader|WhileTheFileIsRead|WaitForAReader' ./pkg/atomicfile ./pkg/securedir
@@ -41,6 +45,3 @@ jobs:
           Set-Content -NoNewline $file $code
           if ($before -eq 0) { throw 'these tests pass without the waiting, so they show nothing' }
           exit 0
-      - name: The whole packages
-        if: always()
-        run: go test -count=1 -race ./internal/heldfile ./pkg/atomicfile ./pkg/securedir

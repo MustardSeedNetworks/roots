@@ -49,3 +49,29 @@ func TestSavesWaitForAReader(t *testing.T) {
 		})
 	}
 }
+
+// A file that [OpenFile] reads is replaced at once, and the reader keeps what it opened.
+func TestWriteFileDoesNotWaitForOpenFile(t *testing.T) {
+	dir, opts := filepath.Join(t.TempDir(), "data"), userOpts(t)
+	if err := Ensure(dir, opts); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings.json")
+	if err := WriteFile(path, []byte("old"), opts); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenFile(path, os.O_RDONLY, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err = WriteFile(path, []byte("new"), opts); err != nil {
+		t.Fatal(err)
+	}
+	if got, readErr := io.ReadAll(reader); readErr != nil || string(got) != "old" {
+		t.Errorf("the reader has %q, %v", got, readErr)
+	}
+	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != "new" {
+		t.Errorf("read %q, %v", got, readErr)
+	}
+}

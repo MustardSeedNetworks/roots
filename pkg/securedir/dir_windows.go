@@ -627,34 +627,43 @@ func verifyDir(dir string, trust trustSet) error {
 // x/sys/windows does not define. RootDirectory makes FileName relative to a
 // directory handle instead of a full path.
 type fileRenameInformation struct {
-	ReplaceIfExists byte
-	RootDirectory   windows.Handle
-	FileNameLength  uint32
-	FileName        [1]uint16
+	Flags          uint32
+	RootDirectory  windows.Handle
+	FileNameLength uint32
+	FileName       [1]uint16
 }
 
+// fileRenameInformationEx is the class that reads all of the flags. x/sys/windows does
+// not define it either.
+const fileRenameInformationEx = 65
+
 // renameInto renames the open file to name inside dir, replacing any existing
-// file, relative to the dir handle.
+// file, relative to the dir handle. A reader that shares the old file for deletion, as
+// [OpenFile] and [os.Root] do, keeps what it has open and is not in the way.
 func renameInto(file windows.Handle, dir windows.Handle, name string) error {
 	units := utf16.Encode([]rune(name))
 	size := int(unsafe.Offsetof(fileRenameInformation{}.FileName)) + 2*len(units)
 	buf := make([]byte, max(size, int(unsafe.Sizeof(fileRenameInformation{}))))
 	info := (*fileRenameInformation)(unsafe.Pointer(&buf[0]))
-	info.ReplaceIfExists = 1
 	info.RootDirectory = dir
 	info.FileNameLength = uint32(2 * len(units) & 0xffff)
 	copy(unsafe.Slice(&info.FileName[0], len(units)), units)
 
-	var iosb windows.IO_STATUS_BLOCK
-	status := windows.NtSetInformationFile(file, &iosb, &buf[0], uint32(len(buf)&0xffff), windows.FileRenameInformation)
-	if status != nil {
-		var ntStatus windows.NTStatus
-		if errors.As(status, &ntStatus) {
-			return ntStatus.Errno()
-		}
-		return status
+	rename := func(class, flags uint32) error {
+		info.Flags = flags
+		var iosb windows.IO_STATUS_BLOCK
+		return windows.NtSetInformationFile(file, &iosb, &buf[0], uint32(len(buf)&0xffff), class)
 	}
-	return nil
+	if rename(fileRenameInformationEx, windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS) == nil {
+		return nil
+	}
+	// Not every file system has the first one.
+	status := rename(windows.FileRenameInformation, windows.FILE_RENAME_REPLACE_IF_EXISTS)
+	var ntStatus windows.NTStatus
+	if errors.As(status, &ntStatus) {
+		return ntStatus.Errno()
+	}
+	return status
 }
 
 func writeFile(path string, data []byte, trust trustSet) error {
@@ -809,8 +818,12 @@ func openFile(path string, flag int, trust trustSet) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	share := uint32(shareNoDelete)
+	if access == windows.GENERIC_READ {
+		share |= windows.FILE_SHARE_DELETE // or [WriteFile] could not replace it meanwhile
+	}
 	// READ_CONTROL and FILE_READ_ATTRIBUTES are what the checks below need.
-	handle, err := ntOpen(c.leaf.handle, base, access|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, shareNoDelete, disposition, windows.FILE_NON_DIRECTORY_FILE, sd)
+	handle, err := ntOpen(c.leaf.handle, base, access|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, share, disposition, windows.FILE_NON_DIRECTORY_FILE, sd)
 	if err != nil {
 		return nil, notAFile(c.leaf.handle, base, path, err)
 	}

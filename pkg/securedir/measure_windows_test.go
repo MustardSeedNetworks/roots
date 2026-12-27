@@ -6,29 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
-
-// renameOverReaders is renameInto with the flags of FILE_RENAME_INFORMATION_EX: the new
-// name does not wait for the handles that are open on the old file.
-func renameOverReaders(file, dir windows.Handle, name string) error {
-	units, err := windows.UTF16FromString(name)
-	if err != nil {
-		return err
-	}
-	units = units[:len(units)-1]
-	buf := make([]byte, int(unsafe.Offsetof(fileRenameInformation{}.FileName))+2*len(units)+8)
-	info := (*fileRenameInformation)(unsafe.Pointer(&buf[0]))
-	*(*uint32)(unsafe.Pointer(&buf[0])) = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
-	info.RootDirectory = dir
-	info.FileNameLength = uint32(2 * len(units))
-	copy(unsafe.Slice(&info.FileName[0], len(units)), units)
-	const fileRenameInformationEx = 65
-	var iosb windows.IO_STATUS_BLOCK
-	return windows.NtSetInformationFile(file, &iosb, &buf[0], uint32(len(buf)), fileRenameInformationEx)
-}
 
 // TestMeasureRenames prints which way to open a file keeps which rename from replacing it.
 func TestMeasureRenames(t *testing.T) {
@@ -76,8 +56,7 @@ func TestMeasureRenames(t *testing.T) {
 			defer root.Close()
 			return root.Rename(from, to)
 		},
-		"securedir today":             byHandle(renameInto),
-		"securedir with the new flag": byHandle(renameOverReaders),
+		"securedir": byHandle(renameInto),
 	}
 	for how, open := range readers {
 		for which, rename := range renames {
