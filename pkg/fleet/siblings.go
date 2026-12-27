@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // SiblingsPath is where every product serves [Directory.Handler].
@@ -145,8 +148,9 @@ func (d *Directory) findOn(ctx context.Context, p Product, hosts []string) (Inst
 // Handler serves GET [SiblingsPath]: {"siblings": [Instance...]} for the
 // address the request arrived on. It does no authentication of its own; a
 // product registers it behind its session check (any role), so a network peer
-// without a session cannot learn what else is installed.
-func (d *Directory) Handler() http.Handler {
+// without a session cannot learn what else is installed. The switcher keeps its
+// last answer when a lookup fails and says nothing, so logger is where the cause is.
+func (d *Directory) Handler(logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -155,7 +159,7 @@ func (d *Directory) Handler() http.Handler {
 		}
 		addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 		if !ok {
-			http.Error(w, "Local address unknown", http.StatusInternalServerError)
+			apierr.Write(w, r, logger, errors.New("fleet: the request has no local address"))
 			return
 		}
 		siblings := []Instance{}
@@ -164,7 +168,9 @@ func (d *Directory) Handler() http.Handler {
 		if host, _, err := net.SplitHostPort(addr.String()); err == nil && checkHost(host) == nil {
 			found, err := d.Siblings(r.Context(), host)
 			if err != nil {
-				http.Error(w, "Sibling discovery failed", http.StatusServiceUnavailable)
+				apierr.Write(w, r, logger, apierr.Wrap(err, apierr.Unavailable,
+					"The other products on this computer could not be looked up.",
+					"Try again. If it keeps failing, this product's log has the cause."))
 				return
 			}
 			siblings = found
