@@ -468,12 +468,13 @@ that a restart removes. A later run with nothing to finish only reads and says n
   the second look, Windows Installer turns the updater's away. After five minutes of
   that the request is written back and the service is started again; nothing has
   changed, and the request waits too. No newer request is written over: the service,
-  which writes an administrator's, is still stopped then, and a scheduled run, which can
-  keep an automatic update as a request, ends before that while another run is under
-  way. If the request cannot be written back or the service does not start, the update
-  has failed, and the status says to ask again. Not covered is an installer that begins
-  after the first look: clearing up, and starting a service that an earlier run has left
-  stopped, can then run beside it.
+  which writes an administrator's, is normally still stopped then, and a scheduled run,
+  which can keep an automatic update as a request, ends before that while another run is
+  under way. Only if the other installer has started the service itself, a request made
+  in the same few milliseconds could be. If the request cannot be written back or the
+  service does not start, the update has failed, and the status says to ask again. Not
+  covered is an installer that begins after the first look: clearing up, and starting a
+  service that an earlier run has left stopped, can then run beside it.
 - **The repeated run on Windows.** The task has two triggers: two minutes after a start
   of the computer, and every five minutes without an end. The second is there because a
   task that a package registers anew would otherwise come again only after the next

@@ -697,9 +697,11 @@ func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error
 	if err == nil {
 		err = syncDirs(work)
 	}
+	u.step()
 	if err == nil {
 		err = u.keepRequest()
 	}
+	u.step()
 	if err == nil {
 		err = SaveStatus(u.DataDir, StatusFor(time.Now(), u.Running, "", notBegun))
 	}

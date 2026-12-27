@@ -155,6 +155,38 @@ func TestWhoHasStoppedTheService(t *testing.T) {
 			}
 			useData(t, c)
 		}, want: true},
+		"an earlier run, and the data were used just then": {before: func(t *testing.T, c CLI, u *Updater, _ *managed) {
+			if err := u.stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			useData(t, c)
+			used, err := u.lastHeld()
+			if err == nil {
+				err = writePrivate(u.stoppedNote(), stoppedNote{Began: used, At: used})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a note that cannot be read": {before: func(t *testing.T, _ CLI, u *Updater, _ *managed) {
+			if err := u.stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(u.stoppedNote(), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, want: true},
+		"an earlier update, and then somebody else": {before: func(t *testing.T, c CLI, u *Updater, m *managed) {
+			m.down = true
+			work, err := u.stagingDir(attempt{From: "1.2.0", To: "9.9.9"})
+			if err == nil {
+				err = markDisposable(work, attempt{From: "1.2.0", To: "9.9.9", Restart: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			useData(t, c)
+		}, want: true},
 		"an earlier update without the note": {before: func(t *testing.T, _ CLI, u *Updater, m *managed) {
 			m.down = true
 			work, err := u.stagingDir(attempt{From: "1.2.0", To: "9.9.9"})
