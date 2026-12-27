@@ -22,10 +22,10 @@ const (
 	msiInstallAlreadyRunning  = 1618
 )
 
-const (
-	msiBusyPoll    = 10 * time.Second
-	msiBusyTimeout = 5 * time.Minute
-)
+const msiBusyPoll = 10 * time.Second
+
+// msiBusyTimeout is a variable for a test with a real installation.
+var msiBusyTimeout = 5 * time.Minute
 
 // installer is the Windows Installer as the update uses it.
 type installer interface {

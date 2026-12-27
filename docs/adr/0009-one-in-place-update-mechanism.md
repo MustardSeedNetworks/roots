@@ -466,7 +466,9 @@ that a restart removes. A later run with nothing to finish only reads and says n
   nothing on Windows, so the repeated run also starts the updater's own task then. With
   updates switched off that task installs nothing. If an installer begins right after
   the second look, Windows Installer turns the updater's away. After five minutes of
-  that the service is started again, nothing has changed, and the request waits too.
+  that the service is started again, nothing has changed, and the request waits too. Not
+  covered is an installer that begins after the first look: clearing up, and starting a
+  service that an earlier run has left stopped, can then run beside it.
 - **The repeated run on Windows.** The task has two triggers: two minutes after a start
   of the computer, and every five minutes without an end. The second is there because a
   task that a package registers anew would otherwise come again only after the next

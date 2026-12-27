@@ -25,7 +25,7 @@ func TestTheEndOfACutUpgradeWaitsForAnInstaller(t *testing.T) {
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
 	restarted(t, name)
 
-	ended := windowstest.InstallSlowly(t)
+	ended := windowstest.InstallSlowly(t, windowstest.SlowPackage(t))
 	if err := SettleLeft(name, t.Output()); err != nil {
 		t.Error(err)
 	}
@@ -69,7 +69,7 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		return err
 	}
 
-	ended := windowstest.InstallSlowly(t)
+	ended := windowstest.InstallSlowly(t, windowstest.SlowPackage(t))
 
 	// What the updater has disabled is its own, whatever else is installed meanwhile.
 	disable(false)

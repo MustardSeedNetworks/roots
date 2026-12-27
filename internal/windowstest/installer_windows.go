@@ -36,15 +36,21 @@ $about.Persist()
 $db.Commit()
 `
 
-// InstallSlowly returns when Windows Installer is in the middle of [slowPackage].
-func InstallSlowly(t testing.TB) (ended <-chan error) {
+// SlowPackage is the path of a new [slowPackage].
+func SlowPackage(t testing.TB) (file string) {
 	t.Helper()
-	file := filepath.Join(t.TempDir(), "slow.msi")
+	file = filepath.Join(t.TempDir(), "slow.msi")
 	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
 	build.Env = append(build.Environ(), "SLOW_MSI="+file)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("make the package: %v\n%s", err, out)
 	}
+	return file
+}
+
+// InstallSlowly returns when Windows Installer is in the middle of a [SlowPackage].
+func InstallSlowly(t testing.TB, file string) (ended <-chan error) {
+	t.Helper()
 	install := exec.CommandContext(t.Context(), "msiexec.exe", "/i", file, "/qn")
 	if err := install.Start(); err != nil {
 		t.Fatal(err)

@@ -22,7 +22,7 @@ func TestACutUpdateWaitsForARealInstaller(t *testing.T) {
 	askInstaller = windowsInstaller
 	t.Cleanup(func() { askInstaller = nil })
 
-	ended := windowstest.InstallSlowly(t)
+	ended := windowstest.InstallSlowly(t, windowstest.SlowPackage(t))
 	err := c.Run(t.Context(), Args{Settle: true})
 	select {
 	case endErr := <-ended:
