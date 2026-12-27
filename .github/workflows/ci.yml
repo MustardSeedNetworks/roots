@@ -586,29 +586,33 @@ jobs:
     permissions:
       security-events: read
 
-  workflow-lint:
-    name: Workflow Lint
+  # Secret scan, opaque errors, actionlint, zizmor and CI conformance in one job:
+  # apart, each waited for its own runner (.github#536). The secret scan covers only
+  # the commits this run tests, so one unmerged branch with a finding cannot fail
+  # every other PR.
+  short-checks:
+    name: Short Checks
+    runs-on: ubuntu-latest
     needs: [changes]
-    if: needs.changes.outputs.ci_infra == 'true'
+    timeout-minutes: 10
     permissions:
       contents: read
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-workflow-lint.yml@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The secret scan reads the history.
+          fetch-depth: 0
 
-  ci-conformance:
-    name: CI Conformance
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
-    permissions:
-      contents: read
-      id-token: write
-
-  # The fleet's secret scan (.github gitleaks.yml, G-66). It scans only the
-  # commits this run tests, so one unmerged branch with a finding cannot fail
-  # every other PR. Always runs: a secret can land in any file.
-  gitleaks:
-    name: Gitleaks
-    permissions:
-      contents: read
-    uses: MustardSeedNetworks/.github/.github/workflows/gitleaks.yml@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+      # Opaque errors are reported, not refused: the check cannot tell a parser's
+      # fallback, or an error that the caller's writer logs, from a lost cause.
+      - name: Fleet checks
+        uses: MustardSeedNetworks/.github/.github/actions/short-checks@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+        with:
+          ui-dir: ui
+          go-dir: pkg
+          strict-errors: 'false'
+          workflow-lint: ${{ needs.changes.outputs.ci_infra }}
 
   # A release PR queued behind a releasable commit merges with a stale
   # changelog: v0.65.3 shipped F-96 without one (support plan G-69).
@@ -649,12 +653,10 @@ jobs:
       - security
       - lint
       - lint-cross
-      - gitleaks
+      - short-checks
       - license-check
       - dependency-review
       - codeql-alert-gate
-      - workflow-lint
-      - ci-conformance
       - release-pr-freshness
     if: always()
     steps:
