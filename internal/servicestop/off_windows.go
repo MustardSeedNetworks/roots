@@ -129,7 +129,7 @@ func release(s *mgr.Service, enable bool) error {
 			return nil
 		}
 		if start.Installer {
-			if runs, err := installerRuns(); err != nil || runs {
+			if runs, err := InstallerRuns(); err != nil || runs {
 				return cmp.Or(err, ErrInstallerRuns)
 			}
 		}

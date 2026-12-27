@@ -72,10 +72,10 @@ func administrators(mutex windows.Handle) bool {
 	return err == nil && owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }
 
-// installerRuns is whether Windows Installer is changing a program, any one. It takes no
+// InstallerRuns is whether Windows Installer is changing a program, any one. It takes no
 // request to stop then, by which Microsoft's page on the _MSIExecute mutex tells it. Unlike
 // a look at the mutex, that is never in the way of an installer that is just starting.
-func installerRuns() (runs bool, err error) {
+func InstallerRuns() (runs bool, err error) {
 	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
 		return false, fmt.Errorf("connect to the service manager: %w", err)

@@ -299,6 +299,7 @@ func settle(h host, out io.Writer) error {
 	if err = h.setStart(n.Start, n.Settings.delayed()); err != nil {
 		return fmt.Errorf("set how the service starts, as it was before: %w", err)
 	}
+	_, _ = fmt.Fprintln(out, "The service starts as before the upgrade")
 	return setStage(h, *n, stageSettled)
 }
 

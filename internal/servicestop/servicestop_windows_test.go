@@ -5,6 +5,7 @@ package servicestop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -195,7 +196,7 @@ func TestForGood(t *testing.T) {
 					return refusing
 				})}
 			err := s.stop(t.Context(), timeout, delay)
-			if !errors.Is(err, errMayRestart) || time.Since(began) > timeout+time.Second {
+			if !errors.Is(err, ErrMayRestart) || time.Since(began) > timeout+time.Second {
 				t.Errorf("%v after %s", err, time.Since(began))
 			}
 			if len(said) != 1 || !strings.Contains(said[0], "Waiting up to 5 s") {
@@ -209,6 +210,28 @@ func TestForGood(t *testing.T) {
 func TestForGoodWithin(t *testing.T) {
 	t.Parallel()
 	const delay, timeout = 5 * time.Minute, 30 * time.Second
+	t.Run("started by hand again and again", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// Each start counts as one after which Windows can plan a restart.
+			began, process, up := time.Now(), uint32(1), false
+			next := began.Add(20 * time.Second)
+			s := taking{look: func() svc.Status {
+				if time.Now().After(next) {
+					process, up, next = process+1, true, time.Now().Add(20*time.Second)
+				}
+				if up {
+					return running(process)
+				}
+				return stopped
+			}, stop: func() { up = false }}
+			err := stopper{service: s, patience: 10 * time.Minute, say: func(string) {}, started: func(uint32) (time.Time, error) {
+				return time.Now(), nil
+			}}.stop(t.Context(), timeout, delay)
+			if took := time.Since(began); process < 20 || !errors.Is(err, ErrMayRestart) && err != nil || took > 10*time.Minute+timeout {
+				t.Errorf("%v after %s and %d starts", err, took, process-1)
+			}
+		})
+	})
 	for name, tc := range map[string]struct {
 		patience, took time.Duration
 		after          [][]svc.Status
@@ -216,13 +239,17 @@ func TestForGoodWithin(t *testing.T) {
 	}{
 		"the restart comes":     {time.Hour, delay, [][]svc.Status{append(slices.Repeat([]svc.Status{refusing}, 1000), running(2)), {running(2), stopped}}, nil},
 		"no restart comes":      {time.Hour, delay, [][]svc.Status{{refusing}}, nil},
-		"longer than is waited": {time.Minute, time.Minute, [][]svc.Status{{refusing}}, errMayRestart},
+		"longer than is waited": {time.Minute, time.Minute, [][]svc.Status{{refusing}}, ErrMayRestart},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
 				s := &scripted{t: t, after: tc.after, delay: delay}
-				err := ForGoodWithin(t.Context(), s, timeout, tc.patience, func(string) {})
+				said := ""
+				err := ForGoodWithin(t.Context(), s, timeout, tc.patience, func(line string) { said = line })
+				if up := min(delay+lateRestart, tc.patience); !strings.Contains(said, fmt.Sprintf("up to %d s", seconds(up))) {
+					t.Errorf("said %q, want up to %d s", said, seconds(up))
+				}
 				if took := time.Since(began); !errors.Is(err, tc.want) || took < tc.took || took > tc.took+2*time.Second {
 					t.Errorf("%v after %s, want %v after %s", err, took, tc.want, tc.took)
 				}
@@ -293,6 +320,16 @@ func TestForUpgrade(t *testing.T) {
 		})
 	}
 }
+
+// taking is a service that stops at once.
+type taking struct {
+	look func() svc.Status
+	stop func()
+}
+
+func (s taking) Query() (svc.Status, error)                   { return s.look(), nil }
+func (s taking) Control(svc.Cmd) (svc.Status, error)          { s.stop(); return svc.Status{}, nil }
+func (taking) RecoveryActions() ([]mgr.RecoveryAction, error) { return nil, nil }
 
 // looking is a service that takes no stop.
 type looking func() svc.Status

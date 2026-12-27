@@ -393,9 +393,11 @@ func TestAStoppedServiceThatFailsDuringTheUpgradeStaysStopped(t *testing.T) {
 			remove(t, name)
 			register(t, name, startAuto)
 			runStep(t, name, write)
+			restarts(t, name, 0)
 			onHost(t, name, windowsHost.start)
 			crash(t, name)
 			runStep(t, name, settle)
+			restarts(t, name, delay)
 			after := stateOf(t, name)
 			if !after.Settings.equal(before.Settings) || after.Start != before.Start {
 				t.Errorf("before %+v\nafter %+v", before, after)
@@ -411,8 +413,32 @@ func TestAStoppedServiceThatFailsDuringTheUpgradeStaysStopped(t *testing.T) {
 			}
 			runStep(t, name, forget)
 			noNotes(t, name)
+			startsAgain(t, name, delay)
 		})
 	}
+}
+
+// restarts checks what the service manager itself does after a failure, which goes by its
+// own copy of the settings. A delay of 0 is no restart.
+func restarts(t *testing.T, name string, delay time.Duration) {
+	t.Helper()
+	onHost(t, name, func(h windowsHost) error {
+		actions, err := h.svc.RecoveryActions()
+		if got := len(actions) > 0 && actions[0] == (mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: delay}); got != (delay > 0) {
+			t.Errorf("the service manager's recovery actions = %+v, want a restart after %s", actions, delay)
+		}
+		return err
+	})
+}
+
+// startsAgain checks that Windows does start the service again after a failure.
+func startsAgain(t *testing.T, name string, delay time.Duration) {
+	t.Helper()
+	onHost(t, name, windowsHost.start)
+	crash(t, name)
+	onHost(t, name, func(h windowsHost) error {
+		return h.wait(delay+5*time.Second, func(now svc.State) (bool, error) { return now == svc.Running, nil })
+	})
 }
 
 // The recovery of one that did not run is off until its end. If the computer stops before
@@ -439,6 +465,14 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 			runStep(t, name, undo)
 			runStep(t, name, forget)
 		},
+		"without another installer": func(t *testing.T, name string) {
+			for range 2 {
+				if err := SettleLeft(name, t.Output()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runStep(t, name, forget)
+		},
 	} {
 		t.Run(title, func(t *testing.T) {
 			name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
@@ -452,8 +486,11 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 			if _, set := stateOf(t, name).Settings[recovery]; set {
 				t.Fatal("the recovery is on already, so this test shows nothing")
 			}
-			onHost(t, name, windowsHost.stop) // the computer stops here, before settle
-			finish(t, name)
+			if title != "without another installer" { // for that one it runs, as after a start of the computer
+				onHost(t, name, windowsHost.stop)
+			}
+			finish(t, name) // the computer stopped before settle
+			restarts(t, name, time.Second)
 			if after := stateOf(t, name); !same(before, after) {
 				t.Errorf("before %+v\nafter %+v", before, after)
 			}

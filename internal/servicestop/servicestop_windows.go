@@ -40,8 +40,8 @@ func Now(ctx context.Context, s Service, timeout time.Duration) error {
 	return stopper{service: s, started: processStart}.stop(ctx, timeout, 0)
 }
 
-// errMayRestart is a stopped service that Windows can still start again after a failure.
-var errMayRestart = errors.New("the service is stopped, and Windows may restart it after a failure")
+// ErrMayRestart is a stopped service that Windows can still start again after a failure.
+var ErrMayRestart = errors.New("the service is stopped, and Windows may restart it after a failure")
 
 // ForGood is [Now], and waits until no restart is planned any more, which it stops as
 // well. It takes longer by the delay of the recovery if the service was started less than
@@ -50,7 +50,7 @@ var errMayRestart = errors.New("the service is stopped, and Windows may restart 
 // no error when the time is up.
 func ForGood(ctx context.Context, s Service, timeout time.Duration) error {
 	err := ForGoodWithin(ctx, s, timeout, timeout, func(string) {})
-	if errors.Is(err, errMayRestart) {
+	if errors.Is(err, ErrMayRestart) {
 		return nil
 	}
 	return err
@@ -152,10 +152,10 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 			}
 			if s.upgrade == nil {
 				if time.Since(began) > s.patience {
-					return fmt.Errorf("%w in up to %d s", errMayRestart, seconds(left))
+					return fmt.Errorf("%w in up to %d s", ErrMayRestart, seconds(left))
 				}
 				if first {
-					s.say(waiting(left))
+					s.say(waiting(min(left, time.Until(began.Add(s.patience)))))
 				}
 				deadline = time.Now().Add(timeout) // for the stop after the next restart
 			} else {

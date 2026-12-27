@@ -391,6 +391,7 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
+		c.settleLeftUpgrade(ctx)
 		if err := c.startLeftStopped(ctx); err != nil {
 			return err
 		}
@@ -415,6 +416,18 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	c.Log.WarnContext(ctx, "an update that was cut off is undone", "event", "update.settled", "outcome", err)
 	_, printErr := fmt.Fprintln(c.Out, err)
 	return printErr
+}
+
+func (c CLI) settleLeftUpgrade(ctx context.Context) {
+	var said strings.Builder
+	err := settleLeftUpgrade(c.Product.WindowsService, &said)
+	if err != nil {
+		c.Log.WarnContext(ctx, "an upgrade was cut off, and how the service was set before could not be put back",
+			"event", "update.upgrade_not_settled", "error", err)
+	} else if said.Len() > 0 {
+		c.Log.InfoContext(ctx, "an upgrade was cut off; the service is set as it was before",
+			"event", "update.upgrade_settled", "detail", strings.TrimSpace(said.String()))
+	}
 }
 
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It

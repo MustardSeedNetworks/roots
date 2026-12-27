@@ -101,7 +101,7 @@ func (*entriesService) HeldOff() (bool, error)                  { return false, 
 func (*entriesService) Tidy() error                             { return nil }
 func (*entriesService) Release(context.Context) error           { return nil }
 func (s *entriesService) StopForGood(ctx context.Context) error { return s.Stop(ctx) }
-func (*entriesService) Say(func(string))                        {}
+func (*entriesService) Say(func(string)) func(string)           { return nil }
 func (s *entriesService) Environment() []string                 { return s.saved }
 func (s *entriesService) Resume(environment []string)           { s.saved = environment }
 

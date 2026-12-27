@@ -218,27 +218,36 @@ func (u *Updater) startLater(err error) error {
 	return errors.Join(err, markErr)
 }
 
+// errMayStart is a service that was down before an undoing and may not stay so.
+var errMayStart = errors.New("Windows may still start the service after its last failure. Stop it again if it runs")
+
 // stopAgain ends an undoing: a service that was down before stays down. The release
-// that is back had to start to show that it runs.
-func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
+// that is back had to start to show that it runs. What it returns is for the status, and
+// changes nothing about the undoing.
+func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 	if !u.down {
-		return
+		return nil
 	}
 	stop := u.Method.Stop
 	if h, ok := u.Method.(holder); ok {
-		h.say(func(line string) {
+		before := h.say(func(line string) {
 			log.InfoContext(ctx, line, "event", "update.stop_waits")
 			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
 				". To run the service, start it after that")
 		})
+		defer h.say(before)
 		stop = h.stopForGood
 	}
 	if err := stop(ctx); err != nil {
 		log.WarnContext(ctx, "the service was stopped before, and may not stay stopped now",
 			"event", "update.stop_failed", "error", err)
-		return
+		if errors.Is(err, errMayStart) {
+			return err
+		}
+		return fmt.Errorf("the service was stopped before, and could not be stopped again: %w", err)
 	}
 	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
+	return nil
 }
 
 // loadAgain ends every run that stopped the service, or found it stopped by one

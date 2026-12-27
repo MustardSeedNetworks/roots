@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/MustardSeedNetworks/roots/internal/msihelper"
 	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 )
 
@@ -82,6 +84,14 @@ func newServiceController(name string) serviceController {
 		tidy: func(h serviceHandle) error { return servicestop.Tidy(h.(*mgr.Service)) },
 		say:  func(string) {},
 	}
+}
+
+// settleLeftUpgrade ends an upgrade by hand that was cut off before its last step.
+func settleLeftUpgrade(service string, out io.Writer) error {
+	if service == "" {
+		return nil
+	}
+	return msihelper.SettleLeft(service, out)
 }
 
 func openService(name string) (serviceHandle, func(), error) {
@@ -194,7 +204,9 @@ func (c *scmService) Release(ctx context.Context) error {
 // is for when nothing is replaced any more, so the service need not be disabled for that.
 func (c *scmService) StopForGood(ctx context.Context) error {
 	return c.with(func(h serviceHandle) error {
-		if err := servicestop.ForGoodWithin(ctx, h, serviceStateTimeout, restartPatience, c.say); err != nil {
+		if err := servicestop.ForGoodWithin(ctx, h, serviceStateTimeout, restartPatience, c.say); errors.Is(err, servicestop.ErrMayRestart) {
+			return errMayStart
+		} else if err != nil {
 			return fmt.Errorf("service %s: %w", c.name, err)
 		}
 		return nil
@@ -224,7 +236,10 @@ func (c *scmService) with(do func(serviceHandle) error) error {
 	return do(handle)
 }
 
-func (c *scmService) Say(say func(string)) { c.say = say }
+func (c *scmService) Say(say func(string)) (before func(string)) {
+	before, c.say = c.say, say
+	return before
+}
 
 func (c *scmService) disabled() error {
 	return disabledError(c.name, "sc.exe config "+c.name+" start= auto")

@@ -71,7 +71,11 @@ func (m *managed) stopForGood(context.Context) error {
 
 func (*managed) tidy() error { return nil }
 
-func (m *managed) say(say func(string)) { m.saying = say }
+func (m *managed) say(say func(string)) func(string) {
+	before := m.saying
+	m.saying = say
+	return before
+}
 
 func (m *managed) Down(context.Context) (bool, error) {
 	if m.disabled {
@@ -262,7 +266,9 @@ func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
 		if err := SaveStatus(u.DataDir, Status{At: time.Now().UTC(), Outcome: OutcomeUnsettled, From: "1.2.0", To: "1.1.0"}); err != nil {
 			t.Fatal(err)
 		}
-		u.stopAgain(t.Context(), slog.New(slog.DiscardHandler))
+		if err := u.stopAgain(t.Context(), slog.New(slog.DiscardHandler)); err != nil || m.saying != nil {
+			t.Errorf("stopAgain = %v, and later stops are told to it: %v", err, m.saying != nil)
+		}
 		if m.down != down || m.forGood != down {
 			t.Errorf("down before: %v; now: %v, for good: %v", down, m.down, m.forGood)
 		}
@@ -275,7 +281,7 @@ func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
 
 // The wait for a restart is over when the run is, whatever came of it.
 func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
-	for _, planned := range []error{nil, errors.New("Windows may still restart it")} {
+	for _, planned := range []error{nil, errMayStart, errors.New("access denied")} {
 		c, _, m := stoppable(t)
 		m.down, m.planned, m.fail = true, planned, errors.New("the package is refused")
 		build := c.updater
@@ -286,7 +292,8 @@ func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
 		}
 		err := c.Run(t.Context(), Args{})
 		st, _, loadErr := LoadStatus(c.DataDir)
-		if why, waits := st.Waiting(); !errors.Is(err, ErrRolledBack) || loadErr != nil || !m.forGood || waits || st.Outcome != OutcomeRolledBack {
+		if why, waits := st.Waiting(); !errors.Is(err, ErrRolledBack) || loadErr != nil || !m.forGood || waits || st.Outcome != OutcomeRolledBack ||
+			planned != nil && !strings.Contains(st.Error, planned.Error()) {
 			t.Errorf("Run = %v; stopped for good: %v; the status is %+v, %q, %v", err, m.forGood, st, why, loadErr)
 		}
 	}

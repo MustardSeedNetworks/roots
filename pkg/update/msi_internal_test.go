@@ -352,7 +352,7 @@ func (*watchedService) HeldOff() (bool, error)                  { return false, 
 func (*watchedService) Tidy() error                             { return nil }
 func (*watchedService) Release(context.Context) error           { return nil }
 func (s *watchedService) StopForGood(ctx context.Context) error { return s.Stop(ctx) }
-func (*watchedService) Say(func(string))                        {}
+func (*watchedService) Say(func(string)) func(string)           { return nil }
 
 type anyPackage struct{ Fetcher }
 

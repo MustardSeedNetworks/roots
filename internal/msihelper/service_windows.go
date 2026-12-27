@@ -72,6 +72,44 @@ func openHost(name string, do func(windowsHost) error) error {
 	return do(windowsHost{name: name, svc: service})
 }
 
+// SettleLeft is the last step of an upgrade that was cut off just before it, for the
+// updater's run after the computer has started. Until somebody runs the installer again,
+// a service that did not run before starts with the computer and has no recovery.
+func SettleLeft(service string, out io.Writer) error {
+	return withHost(service, func(h host) error {
+		n, err := h.readNotes()
+		if err != nil || n == nil || n.Stage != stageWritten {
+			return err
+		}
+		left := leftHost{h}
+		if err = left.alone(); err == nil {
+			err = settle(left, out)
+		}
+		if errors.Is(err, servicestop.ErrInstallerRuns) {
+			return nil // it goes by the notes, and settles the service itself
+		}
+		return err
+	})
+}
+
+// leftHost is a host that an installer can take over at any time, with its notes.
+type leftHost struct{ host }
+
+func (h leftHost) alone() error {
+	runs, err := servicestop.InstallerRuns()
+	if err == nil && runs {
+		err = servicestop.ErrInstallerRuns
+	}
+	return err
+}
+
+func (h leftHost) writeNotes(n notes) error {
+	if err := h.alone(); err != nil {
+		return err
+	}
+	return h.host.writeNotes(n)
+}
+
 func (h windowsHost) readNotes() (*notes, error) {
 	data, err := keptsettings.Noted(h.name)
 	if err == nil && data == nil {

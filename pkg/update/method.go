@@ -414,7 +414,7 @@ type serviceController interface {
 	StopForGood(ctx context.Context) error
 	Tidy() error
 	// Say gives the service a place for a line about what its stop waits for.
-	Say(func(string))
+	Say(func(string)) (before func(string))
 	// Environment is what the service had at the first Stop.
 	Environment() []string
 	// Resume says that an earlier process stopped the service, so there has to
@@ -489,7 +489,8 @@ type holder interface {
 	stopForGood(ctx context.Context) error
 	// tidy forgets the disabling if somebody has set the start type since.
 	tidy() error
-	say(func(string))
+	// say sets who hears what a stop waits for, and returns who did.
+	say(func(string)) (before func(string))
 }
 
 func (m windowsMethod) heldOff() (bool, error) {
@@ -520,10 +521,11 @@ func (m windowsMethod) tidy() error {
 	return m.service.Tidy()
 }
 
-func (m windowsMethod) say(say func(string)) {
-	if m.service != nil {
-		m.service.Say(say)
+func (m windowsMethod) say(say func(string)) (before func(string)) {
+	if m.service == nil {
+		return nil
 	}
+	return m.service.Say(say)
 }
 
 // serviceKeeper is a [Method] that puts back what a package drops from the
