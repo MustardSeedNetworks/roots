@@ -469,7 +469,7 @@ func TestDarwinALaterReleaseIsLoaded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, "0.28.0", "v0.29.0")
-			if !cutAt(t, f.updater, f.onceBegun) {
+			if !cutAt(t, f.updater, f.onceInstalling) {
 				t.Fatal("the update was not cut short")
 			}
 			writeFile(t, filepath.Join(f.dataDir, update.MixedName), "{}")

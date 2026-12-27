@@ -468,6 +468,36 @@ if [[ ${HOST:-container} == vm ]]; then
 	done
 fi
 
+# --- before anything is installed -----------------------------------------------
+# The service runs on after the cut and saves. When the update is settled, the service does
+# not come up until its package is put on again. The copy from before is the older one then.
+saved_after_the_cut() {
+	target=3.0.0 change="before the installation"
+	start_host
+	run bash -c 'echo untouched >/run/widget-cut-at'
+	latest "v$target"
+	run systemd-run -q --unit widget-update /usr/bin/widget update
+	reached '[ -e /run/widget-cut-now ]' 600 || fail "the update did not stop before the installation"
+	run bash -c '[ -e /var/lib/.widget-update-*/untouched.json ]' || fail "the mark is not there"
+	run sync
+	host_cut
+	host_start
+	wait_up || fail "the host did not boot again"
+	latest v1.0.0
+	[[ $(serving) == 1.0.0 ]] || fail "1.0.0 does not serve after the cut"
+	run bash -c 'echo since >/var/lib/widget/part1/note
+		sed -i s,^ExecStart=.*,ExecStart=/bin/false, /usr/lib/systemd/system/widget.service
+		systemctl daemon-reload; systemctl stop widget; sync'
+	settle || { cat "$work/settle.log" >&2 && fail "the updater could not settle it"; }
+	check_settled
+	[[ $version == 1.0.0 ]] || fail "$version is running"
+	[[ $(run cat /var/lib/widget/part1/note) == since ]] ||
+		{ cat "$work/settle.log" >&2 && fail "DATA LOST: what 1.0.0 saved after the cut is not live"; }
+	change=
+	echo "ok: cut off before the installation, and what was saved since is live"
+}
+if ours; then saved_after_the_cut; fi
+
 # --- only the updater is ended --------------------------------------------------
 # The host keeps running, and nobody does anything. The run that comes again every few
 # minutes, here seconds, has to bring the service back. With nothing to do it leaves no

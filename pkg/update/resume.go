@@ -39,6 +39,9 @@ const (
 	// installingName says that the installation of the new release has begun, so that it
 	// may have run on the data.
 	installingName = "installing.json"
+	// untouchedName says that nothing is installed yet. It goes once installingName is there.
+	// Releases that made neither file cannot be told from one that is cut off before both.
+	untouchedName = "untouched.json"
 	// serviceName holds the service's environment, which can hold secrets: the
 	// directory it is in is private to administrators.
 	serviceName = keptsettings.FileName
@@ -251,6 +254,9 @@ func (u *Updater) stagingPrefix() string { return "." + u.Product.Name + "-updat
 // markAttempt starts a, whose folder is work. From here until the mark is removed,
 // a later run settles the update.
 func (u *Updater) markAttempt(work string, a attempt) error {
+	if err := writePrivate(filepath.Join(work, untouchedName), struct{}{}); err != nil {
+		return err
+	}
 	// The files under work are on the disk; make sure their names are.
 	if err := syncDirs(work, filepath.Join(work, a.From), filepath.Join(work, a.To), filepath.Dir(work)); err != nil {
 		return err
@@ -265,6 +271,21 @@ func (u *Updater) markAttempt(work string, a attempt) error {
 	}
 	u.step()
 	return u.saveUnsettled(a.From, a.To)
+}
+
+// markInstalling says that the installation of the new release begins.
+func markInstalling(work string) error {
+	if err := writePrivate(filepath.Join(work, installingName), struct{}{}); err != nil {
+		return err
+	}
+	err := patiently(func() error { return os.Remove(filepath.Join(work, untouchedName)) })
+	return errors.Join(err, syncDirs(work))
+}
+
+// untouched reports that the update in work was cut off before it installed anything. The
+// data has only been saved to since, if at all, so the copy in work is the older one.
+func untouched(work string) bool {
+	return exists(filepath.Join(work, untouchedName)) && !exists(filepath.Join(work, installingName))
 }
 
 // saveUnsettled tells the daemon, which cannot see the staging directory, that
@@ -437,11 +458,15 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	if err := u.settleMark(running == a.To); err != nil {
 		return "", err
 	}
+	if untouched(work) && u.mixed() {
+		// Another update was replacing the data, in a place that they were in meanwhile.
+		return "", u.mixedWithoutFolder()
+	}
 	// Someone put any of these on by hand. A release that is neither of the two is
 	// left on data of two versions only if it is the later one: undoing the
 	// attempt gives that data back whole.
 	neither := running != a.To && running != a.From && !u.mixed()
-	later := Newer(running, a.To) || neither || back && running == a.To
+	later := Newer(running, a.To) || neither || back && running == a.To || untouched(work) && running != a.From
 
 	if busy := u.packagesHeld(ctx); busy != nil {
 		// Undoing puts the older data back before the older release, so no cut leaves that one on
@@ -449,6 +474,17 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		return "", u.packagesWait(ctx, busy, !later && running == a.From, later)
 	}
 	sayWaiting(ctx, log, u.DataDir, "")
+	// The update had installed nothing, so the copy in work is the older data and never goes
+	// back. If the program doesn't say its version, the package from before goes on again.
+	never := untouched(work)
+	if never && running == a.From {
+		if installed, err := u.installedVersion(ctx); err == nil {
+			running = installed
+		}
+	}
+	if never && running != a.From {
+		return "", u.endUntouched(ctx, log, work, running, a)
+	}
 	if later {
 		return "", u.endAttempt(ctx, log, work, running, a)
 	}
@@ -471,13 +507,18 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return a.To, err
 		}
 		return "", olderDataError{to: a.To, from: a.From, where: where}
-	case running == a.From && (back || u.comesUp(ctx, log, a.From)):
+	case running == a.From && (back || never || u.comesUp(ctx, log, a.From)):
 		// The service has been saving since: the state copy is the older one. If it
-		// is not up, its package goes on again, and that is all there is to try.
+		// is not up, its package goes on again, and that is all there is to try. So it is
+		// if the update had installed nothing, whether it comes up or not.
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
-			return "", fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
+			err = fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
 				"its data is left as it is, and the copy from before the update is in %s",
 				a.To, a.From, err, u.beforeIn(work))
+			if never {
+				err = u.cutOff(a.To, err)
+			}
+			return "", err
 		}
 		u.tellUndone(ctx)
 		if err := u.flushInstalled(); err != nil {
@@ -530,6 +571,21 @@ func (u *Updater) installedVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return reportedVersion(ctx, exe)
+}
+
+// endUntouched ends an attempt that installed nothing, under running, which was installed
+// since. That one and its data have nothing to do with it.
+func (u *Updater) endUntouched(ctx context.Context, log *slog.Logger, work, running string, a attempt) error {
+	if err := u.dropRoom(work); err != nil {
+		return err
+	}
+	if err := u.startAgain(ctx); err != nil {
+		return fmt.Errorf("the update to %s was cut short; start the service: %w", a.To, err)
+	}
+	u.forgetPassed(ctx, running)
+	u.tellUndone(ctx)
+	return superseded(fmt.Errorf("the update to %s was cut short before it began; %w: %s", a.To, ErrSuperseded, running),
+		work, u.unmarkLive(), u.endWork(ctx, log, work, running, true))
 }
 
 // endAttempt ends an attempt under running, which someone installed since.

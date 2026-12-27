@@ -58,7 +58,7 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"}); err != nil {
+	if err = errors.Join(u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"}), markInstalling(work)); err != nil {
 		t.Fatal(err)
 	}
 	return work

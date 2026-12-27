@@ -476,3 +476,50 @@ func older(t *testing.T, f *fixture, by time.Duration) {
 		t.Fatal(err)
 	}
 }
+
+// Another program begins to change packages while the service is stopped for the update. The
+// package command isn't run: it would fail, or wait for minutes on Windows. A cut in the
+// meantime finds the attempt with its mark.
+func TestAProgramThatChangesPackagesMeanwhileIsNotWaitedFor(t *testing.T) {
+	lock := holdPackages(t)
+	for at := 1; ; at++ {
+		lock.held = false
+		f, _ := besidePackages(t, lock)
+		askForInstall(t, f, update.TriggerRequest)
+		steps := 0
+		cut := cutAt(t, f.updater, func() {
+			if lock.held = lock.held || f.unfinished(); lock.held {
+				if steps++; steps == at {
+					panic(powerCut{})
+				}
+			}
+		})
+		if slices.Contains(f.method.calls, "apply v0.29.0") {
+			t.Fatalf("step %d: it did %v", at, f.method.calls)
+		}
+		if !cut {
+			st, _, err := update.LoadStatus(f.dataDir)
+			if err != nil || st.Outcome != update.OutcomePackagesBusy || f.unfinished() || f.method.calls[len(f.method.calls)-1] != "start" {
+				t.Errorf("status %+v, %v, unfinished: %v, and it did %v", st, err, f.unfinished(), f.method.calls)
+			}
+			if _, found, err := update.PendingRequest(f.dataDir); err != nil || !found {
+				t.Errorf("the request is gone: %v", err)
+			}
+			if at < 3 {
+				t.Errorf("only %d steps were cut", at-1)
+			}
+			return
+		}
+		if !f.unfinished() {
+			continue
+		}
+		lock.held = false
+		f.method.calls = nil
+		f.healthy = func(string) bool { return slices.Contains(f.method.calls, "reapply v0.28.0") }
+		writeFile(t, filepath.Join(f.dataDir, "widget.db"), "saved since")
+		settle(t, f)
+		if got := f.read(t, "installed") + " " + f.read(t, "widget.db"); got != "v0.28.0 saved since" {
+			t.Errorf("step %d: there is %q", at, got)
+		}
+	}
+}

@@ -448,14 +448,17 @@ func TestACutHoldsAReleaseThatMayHaveBeenOn(t *testing.T) {
 		},
 		"it had begun to serve": func(t *testing.T, f *fixture) {
 			cutWithoutService(t, f)
+			removeMark(t, f)
 			writeFile(t, filepath.Join(f.workFolder(t), "served.json"), "{}")
 		},
 		"the installed program does not answer": func(t *testing.T, f *fixture) {
 			cutWithoutService(t, f)
+			removeMark(t, f)
 			update.SetInstalled(f.updater, func() (string, error) { return "", errors.New("it does not run") })
 		},
 		"another program is installed than the one that runs": func(t *testing.T, f *fixture) {
 			cutWithoutService(t, f)
+			removeMark(t, f)
 			update.SetInstalled(f.updater, func() (string, error) { return "0.29.0", nil })
 		},
 	} {
