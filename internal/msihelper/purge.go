@@ -56,8 +56,7 @@ func purgeUpdater(s setup) error {
 	if err != nil {
 		return allStay(err)
 	}
-	name := regexp.QuoteMeta(s.updater())
-	theirs := regexp.MustCompile(`(?i)^(\.` + name + `-(rollback|moving|updating|update-.+|taken-.+)|\.\.` + name + `-taken-\w+\.tmp-\w+)$`)
+	theirs := s.updatersNames()
 	var left []string
 	end := time.Now().Add(purgeTimeout)
 	for _, entry := range entries {
@@ -89,6 +88,12 @@ func onlyAdministratorsChange(dir string) error {
 	return err
 }
 
+// updatersNames matches the names of what the updater makes beside the data.
+func (p Product) updatersNames() *regexp.Regexp {
+	name := regexp.QuoteMeta(p.updater())
+	return regexp.MustCompile(`(?i)^(\.` + name + `-(rollback|moving|updating|update-.+|taken-.+)|\.\.` + name + `-taken-\w+\.tmp-\w+)$`)
+}
+
 // updater is the product's name in what the updater makes.
 func (p Product) updater() string { return strings.TrimSuffix(p.Program, filepath.Ext(p.Program)) }
 
@@ -104,8 +109,7 @@ func purgeData(s setup) error {
 		return s.leave("PurgeData", leftAlone(s.data, err))
 	}
 	if !strings.EqualFold(real, s.data) {
-		return s.leave("PurgeData", fmt.Sprintf("%s was not removed, because it leads to %s. "+
-			"The data is there, and an administrator has to delete it there by hand", s.data, real))
+		return s.leave("PurgeData", fmt.Sprintf("%s was not removed, because it leads to %s. %s", s.data, real, s.stillIn(real)))
 	}
 	if err = onlyAdministratorsChange(s.data); errors.Is(err, securedir.ErrUntrustedOwner) {
 		return s.leave("PurgeData", fmt.Sprintf("%s belongs to %s, so it was left. "+
@@ -113,6 +117,7 @@ func purgeData(s setup) error {
 	} else if err != nil && !errors.Is(err, securedir.ErrUnsafeAccess) {
 		return s.leave("PurgeData", leftAlone(s.data, err))
 	}
+	behind := s.behindLink(filepath.Join(s.data, "data"))
 	program, programErr := s.program()
 	if programErr != nil {
 		s.say("Only programs in the data folder are ended: %v", programErr)
@@ -127,9 +132,43 @@ func purgeData(s setup) error {
 	}
 	defer root.Close()
 	if err = s.remove(root, filepath.Base(s.data), time.Now().Add(purgeTimeout)); err != nil {
-		return s.leave("PurgeData", notRemoved(s.data, err))
+		return s.leave("PurgeData", strings.TrimSpace(notRemoved(s.data, err)+"\n"+behind))
 	}
-	return s.leave("PurgeData", "")
+	return s.leave("PurgeData", behind)
+}
+
+// behindLink says where the data stay if the folder that some products keep them in is a
+// link, and "" if it is none. The purge takes the link and leaves what it leads to.
+func (s setup) behindLink(folder string) string {
+	target, err := os.Readlink(folder)
+	if err != nil {
+		return ""
+	}
+	real, err := securedir.Canonical(folder, securedir.Options{})
+	if err != nil { // somebody else may have made it, and it can lead to anything
+		return fmt.Sprintf("%s led to %s, which was not removed (%v). It can hold data of the product. "+
+			"An administrator should look at what is in it before deleting it", folder, target, err)
+	}
+	return fmt.Sprintf("%s led to %s. %s", folder, real, s.stillIn(real))
+}
+
+// stillIn says what stays in dir, which a link led to, and beside it.
+func (s setup) stillIn(dir string) string {
+	text := "The data are still there, and an administrator has to delete them there by hand"
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil {
+		return fmt.Sprintf("%s. So are the updater's copies, folders beside it whose names begin with .%s-, if there are any (%v)", text, s.updater(), err)
+	}
+	var copies []string
+	for _, entry := range entries {
+		if s.updatersNames().MatchString(entry.Name()) {
+			copies = append(copies, filepath.Join(filepath.Dir(dir), entry.Name()))
+		}
+	}
+	if len(copies) > 0 {
+		text += ", with the updater's copies of them: " + strings.Join(copies, ", ")
+	}
+	return text
 }
 
 // remove tries until end. It follows no link: it goes by the folder that root holds

@@ -409,3 +409,25 @@ func TestTheRequestGoesFromDataThatAnAdministratorMoved(t *testing.T) {
 		t.Errorf("without the disk: %v, left %v", err, mustFind(t, s).Left)
 	}
 }
+
+func TestPurgeDataNamesWhereALinkLed(t *testing.T) {
+	s, _, _, elsewhere := purgeTest(t)
+	below := filepath.Join(makeDir(t, s.data), "data")
+	kept := makeDir(t, filepath.Dir(elsewhere), "."+s.updater()+"-rollback")
+	purge := func(owner string) string {
+		t.Helper()
+		makeDir(t, s.data)
+		link(t, elsewhere, below)
+		setOwner(t, below, owner)
+		if err := purgeData(s); err != nil || isThere(s.data) || !isThere(filepath.Join(elsewhere, "file")) || !isThere(kept) {
+			t.Fatalf("err %v, there %t, the copy there %t", err, isThere(s.data), isThere(kept))
+		}
+		return mustFind(t, s).Left["PurgeData"]
+	}
+	if left := purge(administrators); !strings.HasPrefix(left, below+" led to "+elsewhere+". The data are still there") || !strings.HasSuffix(left, kept) {
+		t.Errorf("an administrator's link: left %q", left)
+	}
+	if left := purge(users); !strings.HasPrefix(left, below+" led to "+elsewhere) || !strings.Contains(left, "should look at what is in it") {
+		t.Errorf("somebody else's link: left %q", left)
+	}
+}
