@@ -183,6 +183,8 @@ type Updater struct {
 	// noWayBack is why the update that this run installed or finished cannot be taken
 	// back, or nil.
 	noWayBack error
+	// notRepaired is why the installation that something was settled under was only checked.
+	notRepaired string
 	// answered records that a release answered in this run.
 	answered bool
 	// unkept says that no copy of the data that is replaced could be made.
@@ -245,7 +247,7 @@ func (u *Updater) log() *slog.Logger {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	u.to, u.noWayBack = "", nil
+	u.to, u.noWayBack, u.notRepaired = "", nil, ""
 	installed, err := u.run(ctx)
 	if err != nil && u.to != "" {
 		err = &attemptError{error: err, to: u.to}
@@ -642,7 +644,7 @@ func (u *Updater) undoFailed(
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
 	where, moved := u.keepReplaced(ctx, log, work, a.To)
-	where += u.sinceServed(where)
+	where += u.sinceServed(where) + u.checkedText()
 	outcome := fmt.Errorf("%w: update to %s failed and %s was restored%s: %w", ErrRolledBack, a.To, a.From, where, cause)
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))

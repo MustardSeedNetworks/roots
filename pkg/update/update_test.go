@@ -50,7 +50,10 @@ type fakeFetcher struct{ refuse map[string]bool }
 
 func (f fakeFetcher) Verify(tag, dir, asset string) error {
 	got, err := os.ReadFile(filepath.Join(dir, asset))
-	if err != nil || f.refuse[tag] || string(got) != tag {
+	if err != nil {
+		return fmt.Errorf("%w: %w", release.ErrVerification, err)
+	}
+	if f.refuse[tag] || string(got) != tag {
 		return release.ErrVerification
 	}
 	return nil
@@ -124,6 +127,20 @@ func (m *fakeMethod) Apply(_ context.Context, path string) error {
 }
 
 func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.install("reapply", path) }
+
+// Whole tells what the package manager has on record.
+func (m *fakeMethod) Whole(_ context.Context, version string) error {
+	installed, err := os.ReadFile(filepath.Join(m.dataDir, "installed"))
+	switch {
+	case err != nil:
+		return err
+	case m.halfInstalled:
+		return errors.New("it is half installed")
+	case string(installed) != "v"+version:
+		return fmt.Errorf("%s is installed", installed)
+	}
+	return nil
+}
 
 func (m *fakeMethod) Stop(context.Context) error {
 	m.stops++

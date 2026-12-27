@@ -112,7 +112,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 			return nil, fmt.Errorf("%w: the macOS install runs %s, not %s", ErrUnsupportedInstall, p.DarwinBinary, exe)
 		}
 		return darwinMethod{
-			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
+			run: run, name: p.Name, exe: exe, target: "system/" + p.LaunchdLabel,
 			plist: daemonFile(p.LaunchdLabel), log: p.ServiceLog,
 		}, nil
 	case "windows":
@@ -285,9 +285,12 @@ func (m rpmMethod) Reapply(ctx context.Context, path string) error {
 type darwinMethod struct {
 	run    Runner
 	name   string
+	exe    string
 	target string
 	plist  string
 	log    string
+	// root is where the files of the package are, for tests.
+	root string
 }
 
 func (darwinMethod) Name() string { return "macos" }

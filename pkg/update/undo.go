@@ -67,7 +67,7 @@ func (u *Updater) goBack(ctx context.Context, log *slog.Logger, work, previous s
 			return err
 		}
 		u.step()
-		return u.marked(log, reinstalled, u.Method.Reapply)(ctx, artifact)
+		return u.marked(log, reinstalled, u.putOn(a.From, u.Method.Reapply))(ctx, artifact)
 	}, previous, filepath.Join(work, stateName), a.From, u.adapt(ctx, current))
 }
 

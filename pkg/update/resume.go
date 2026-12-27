@@ -388,14 +388,17 @@ func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string)
 func (u *Updater) reinstall(
 	ctx context.Context, work, version string, apply func(context.Context, string) error,
 ) error {
-	artifact, err := u.verifyKept(filepath.Join(work, version), version)
+	artifact, err := u.toPutOn(ctx, filepath.Join(work, version), version)
+	if errors.Is(err, errPackagesBusy) {
+		return u.packagesWait(ctx, err, true, false) // the caller has seen it run on these data
+	}
 	if err != nil {
 		return err
 	}
 	if err = u.stop(ctx); err != nil {
 		return fmt.Errorf("stop the service: %w", err)
 	}
-	if err = u.install(ctx, apply, artifact, version); err != nil {
+	if err = u.install(ctx, u.putOn(version, apply), artifact, version); err != nil {
 		// This program and this data belong together, so it runs on without the repair.
 		return u.startUnrepaired(ctx, fmt.Errorf("repair the installation of %s: %w", version, err))
 	}
@@ -492,7 +495,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	case u.mixed():
 	case running == a.To && u.comesUp(ctx, log, a.To):
 		if err := u.reinstall(ctx, work, a.To, u.Method.Apply); err != nil {
-			return "", err
+			return "", u.notReinstalled(a, err, a.To, "")
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
 		where, moved := u.keepReplaced(ctx, log, work, a.To)
@@ -512,10 +515,8 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		// is not up, its package goes on again, and that is all there is to try. So it is
 		// if the update had installed nothing, whether it comes up or not.
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
-			err = fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
-				"its data is left as it is, and the copy from before the update is in %s",
-				a.To, a.From, err, u.beforeIn(work))
-			if never {
+			err = u.notReinstalled(a, err, a.From, "; its data is left as it is, and the copy from before the update is in "+u.beforeIn(work))
+			if never && !errors.Is(err, errPackagesWait) {
 				err = u.cutOff(a.To, err)
 			}
 			return "", err
@@ -527,18 +528,34 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepBefore(ctx, log, work, a, a.To, exists(filepath.Join(work, restoredName)))
 		mayRun := u.stopAgain(ctx, log)
 		return "", errors.Join(mayRun,
-			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
+			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s%s", ErrRolledBack, a.To, a.From, where, u.checkedText())),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}
-	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
+	previous, err := u.toPutOn(ctx, filepath.Join(work, a.From), a.From)
 	if err != nil {
-		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
+		if missing, ok := errors.AsType[*noPackageError](err); ok {
+			return "", missing.cannotUndo(a.To, u.mixed())
+		}
+		return "", u.packagesWait(ctx, err, running == a.From, false)
 	}
 	cause := errUpdateCutShort
 	if u.neverOn(ctx, log, work, a) {
 		cause = &undoneError{error: errUpdateCutShort, cause: CauseCutShort}
 	}
 	return "", u.undoFailed(ctx, log, work, previous, a, cause, nil)
+}
+
+// notReinstalled is why the attempt a stays open although version, one of its releases, is installed.
+func (u *Updater) notReinstalled(a attempt, err error, version, data string) error {
+	missing, ok := errors.AsType[*noPackageError](err)
+	switch {
+	case ok:
+		return fmt.Errorf("the update to %s was cut short and cannot be finished: %w. %s", a.To, missing, missing.byHand(a.To))
+	case version == a.From && !errors.Is(err, errPackagesWait):
+		return fmt.Errorf("the update to %s was cut short, and %s does not come up: %w%s", a.To, version, err, data)
+	default:
+		return err
+	}
 }
 
 // neverOn reports that the update in work was cut off before the new release was on: the

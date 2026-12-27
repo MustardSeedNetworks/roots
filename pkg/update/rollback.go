@@ -261,15 +261,29 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
 	if exists(filepath.Join(dir, forwardName)) {
-		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
-		if err != nil {
-			return "", err
+		next, err := u.toPutOn(ctx, filepath.Join(dir, nextName), point.ReplacedBy)
+		if err == nil {
+			return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
 		}
-		return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errCutShort)
+		if running != point.Version || errors.Is(err, errPackagesBusy) {
+			return "", notRolledBackYet(point, err)
+		}
+		// Somebody has installed the older release, so the rollback goes on after all.
+		return u.repairRevert(context.WithoutCancel(ctx), log, point)
 	}
 	// Without the mark that the data was being replaced, the release itself says it.
 	if running == point.Version && (exists(filepath.Join(dir, stateName+begunSuffix)) || u.liveState() == liveOlder) {
 		return u.repairRevert(context.WithoutCancel(ctx), log, point)
+	}
+	if running == point.ReplacedBy && u.replacedIn(dir) {
+		if _, unusable := u.verifyKept(filepath.Join(dir, previousName), point.Version); unusable != nil {
+			// The older release cannot go on any more, and its data may be live.
+			next, err := u.toPutOn(ctx, filepath.Join(dir, nextName), running)
+			if err != nil {
+				return "", notRolledBackYet(point, err)
+			}
+			return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errors.New(unusableText(point.Version, unusable)))
+		}
 	}
 	cut := u.revertCutShort()
 	previous, next, err := u.prepareRevert(ctx, log, point, running)
@@ -491,7 +505,7 @@ func (u *Updater) goForward(
 			return refused(fmt.Errorf("restore the state copy: %w", err), state)
 		}
 	}
-	if err := u.install(ctx, u.marked(log, nextOn, u.Method.Apply), next, running); err != nil {
+	if err := u.install(ctx, u.marked(log, nextOn, u.putOn(running, u.Method.Apply)), next, running); err != nil {
 		if errors.Is(err, errPackagesBusy) {
 			return unfinishedRollback(point, errors.Join(cause, err))
 		}
@@ -617,25 +631,48 @@ func checkKeptState(dir string) error {
 // its package goes on again; failing that, the rollback failed.
 func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point RollbackPoint) (string, error) {
 	dir := u.rollbackDir()
-	previous, err := u.verifyKept(filepath.Join(dir, previousName), point.Version)
+	previous, err := u.toPutOn(ctx, filepath.Join(dir, previousName), point.Version)
 	if err != nil {
-		return "", err
+		return "", notRolledBackYet(point, err)
 	}
-	next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
-	if err != nil {
-		return "", err
-	}
+	// Only needed if this fails.
+	next, noNext := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
 	if err = u.stop(ctx); err != nil {
 		return "", fmt.Errorf("stop the service: %w", err)
 	}
-	if err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.Method.Reapply), previous, point.Version); err != nil {
+	// Both are data that the older release does not work on.
+	if u.mixed() || u.liveState() == liveNewer {
+		if err = u.olderAgain(ctx, point); err != nil {
+			return "", unfinishedRollback(point, err)
+		}
+	}
+	if err = u.install(ctx, u.marked(log, filepath.Join(dir, previousOnName), u.putOn(point.Version, u.Method.Reapply)), previous, point.Version); err != nil {
 		if errors.Is(err, errPackagesBusy) {
 			return "", unfinishedRollback(point, err)
+		}
+		if noNext != nil {
+			return "", unfinishedRollback(point, fmt.Errorf("%w; %s cannot be restored either, because %s", err, point.ReplacedBy, unusableText(point.ReplacedBy, noNext)))
 		}
 		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
 		return "", u.goForward(ctx, log, point, next, err)
 	}
 	return point.Version, u.finishRevert(ctx, log, point)
+}
+
+// olderAgain puts the older data back for an older release that somebody has installed after
+// the rollback was cut off with other data live. The service is stopped.
+func (u *Updater) olderAgain(ctx context.Context, point RollbackPoint) error {
+	dir := u.rollbackDir()
+	if !u.mixed() {
+		if err := u.shutOut(ctx, false); err != nil {
+			return err
+		}
+		if err := u.keepSince(dir); err != nil {
+			return errors.Join(err, u.giveMarkBack())
+		}
+	}
+	return u.restoreState(ctx, filepath.Join(dir, stateName), point.ReplacedBy, point.Version, liveOlder,
+		u.adapt(ctx, filepath.Join(dir, currentName)))
 }
 
 // finishRevert ends a rollback that worked: the release it replaced is held
@@ -663,7 +700,8 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	err = u.dropPoint(ctx, log, dir, filepath.Join(dir, previousName), point.Version,
 		filepath.Join(dir, previousName), filepath.Join(dir, nextName),
 		filepath.Join(dir, stateName), filepath.Join(dir, stateName+begunSuffix),
-		filepath.Join(dir, askedName), filepath.Join(dir, previousOnName))
+		filepath.Join(dir, askedName), filepath.Join(dir, previousOnName), filepath.Join(dir, forwardName),
+		filepath.Join(dir, forwardStateName), filepath.Join(dir, forwardStateName+begunSuffix))
 	err = errors.Join(err, u.unmarkLive())
 	log.InfoContext(ctx, "rolled back", "event", "update.reverted")
 	return err
