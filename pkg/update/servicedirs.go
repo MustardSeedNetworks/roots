@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/servicefiles"
 	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
 
@@ -25,14 +25,6 @@ var ErrServiceDir = errors.New("the service would not start again on its data, s
 // service. The update or rollback was not begun.
 var ErrLinkInData = errors.New("there is a link in the data directory, which an update on Windows cannot undo, " +
 	"so nothing was changed")
-
-// linkAdvice follows the path of a link.
-const linkAdvice = "Put what the link leads to in its place, or remove the link, then try again."
-
-const (
-	serviceDirTries = 5
-	serviceDirPause = 200 * time.Millisecond
-)
 
 // checkServiceDirs refuses what the service refuses when it starts, while the
 // service still runs. Only a Windows service judges its directories. Without one,
@@ -57,16 +49,12 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 		dirs = []string{u.DataDir}
 	}
 	for _, dir := range dirs {
-		if err := verifyLive(ctx, verify, dir); err != nil {
-			if !refused(err) {
+		if err := servicefiles.CheckLive(ctx, verify, dir); err != nil {
+			if !servicefiles.Refused(err) {
 				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
 			}
 			err = fmt.Errorf("%w: %w", ErrServiceDir, err)
-			advice := securedir.RepairAdvice(err)
-			if errors.Is(err, securedir.ErrReparsePoint) {
-				advice = linkAdvice
-			}
-			if advice != "" {
+			if advice := servicefiles.Advice(err); advice != "" {
 				err = fmt.Errorf("%w\n%s", err, advice)
 			}
 			return err
@@ -96,33 +84,10 @@ func (u *Updater) checkNoLinks() error {
 			}
 			return nil
 		case entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0: // a junction is irregular
-			return fmt.Errorf("%w: %s\n%s", ErrLinkInData, filepath.Join(u.DataDir, filepath.FromSlash(name)), linkAdvice)
+			return fmt.Errorf("%w: %s\n%s", ErrLinkInData, filepath.Join(u.DataDir, filepath.FromSlash(name)), servicefiles.LinkAdvice)
 		}
 		return nil
 	})
-}
-
-// verifyLive is verify for a directory the service is using: a file that goes
-// away during the check, such as a database journal, fails it for no reason.
-func verifyLive(ctx context.Context, verify func(string) error, dir string) error {
-	for try := 1; ; try++ {
-		err := verify(dir)
-		if err == nil || try == serviceDirTries || refused(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
-		case <-time.After(serviceDirPause):
-		}
-	}
-}
-
-// refused reports a verdict on what is in the directory, and not a failure to
-// look at it.
-func refused(err error) bool {
-	return errors.Is(err, securedir.ErrUntrustedOwner) || errors.Is(err, securedir.ErrUnsafeAccess) ||
-		errors.Is(err, securedir.ErrReparsePoint)
 }
 
 // verifyServiceDir judges dir as a service does, which runs as LocalSystem: it

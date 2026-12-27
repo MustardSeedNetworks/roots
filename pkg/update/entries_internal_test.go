@@ -210,7 +210,7 @@ func keepPackage(t *testing.T, u *Updater) {
 	}
 }
 
-const removesOther = "/x " + otherCode + " /qn /norestart REBOOT=ReallySuppress UPGRADINGPRODUCTCODE=" + otherCode
+const removesOther = "/x " + otherCode + " /qn /norestart REBOOT=ReallySuppress UPGRADINGPRODUCTCODE=" + otherCode + " UPDATER=1"
 
 func TestRemoveOtherEntries(t *testing.T) {
 	u, m, host := entriesFixture(t)
@@ -299,7 +299,7 @@ func TestRemovingAnEntryRepairsWhatWentWithIt(t *testing.T) {
 				t.Fatalf("removeOtherEntries = %v", err)
 			}
 			if len(host.calls) != 2 || !strings.HasPrefix(host.calls[1], "/i ") ||
-				!strings.HasSuffix(host.calls[1], tt.wants) || !host.running {
+				!strings.HasSuffix(host.calls[1], tt.wants+" UPDATER=1") || !host.running {
 				t.Errorf("ran %q, and the service runs: %v", host.calls, host.running)
 			}
 		})
@@ -329,7 +329,7 @@ func TestTheRepairLeavesAClosedFirewallClosed(t *testing.T) {
 	if err := u.removeOtherEntries(t.Context(), m, "1.2.0"); err != nil {
 		t.Fatalf("removeOtherEntries = %v", err)
 	}
-	if len(host.calls) != 2 || !strings.HasSuffix(host.calls[1], "FIREWALL=0 TRUSTCERT=1 OPENSETUP=0") {
+	if len(host.calls) != 2 || !strings.HasSuffix(host.calls[1], "FIREWALL=0 TRUSTCERT=1 OPENSETUP=0 UPDATER=1") {
 		t.Errorf("ran %q", host.calls)
 	}
 }

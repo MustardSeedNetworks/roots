@@ -6,7 +6,6 @@ package httpserver_test
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -51,7 +51,7 @@ func TestEnsureCertificateWritesAnOwnerOnlyKey(t *testing.T) {
 	// SYSTEM and the account that wrote the key hold it; Administrators may
 	// read its permissions and nothing else, so an elevated console can verify
 	// the directory without being able to read the key.
-	got := grantedACEs(t, descriptor)
+	got := windowstest.GrantedACEs(t, descriptor)
 	want := []string{
 		"S-1-5-18 0x1f01ff",
 		currentUserSID(t) + " 0x1f01ff",
@@ -61,31 +61,6 @@ func TestEnsureCertificateWritesAnOwnerOnlyKey(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("key DACL grants %v; want exactly %v", got, want)
 	}
-}
-
-// grantedACEs returns each allow ACE as "SID mask", sorted, with any other
-// ACE type reported as-is so it fails the comparison.
-func grantedACEs(t *testing.T, descriptor *windows.SECURITY_DESCRIPTOR) []string {
-	t.Helper()
-	dacl, _, err := descriptor.DACL()
-	if err != nil || dacl == nil {
-		t.Fatalf("read key DACL: %v (nil: %v)", err, dacl == nil)
-	}
-	var aces []string
-	for index := range uint32(dacl.AceCount) {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(dacl, index, &ace); err != nil {
-			t.Fatalf("read ACE %d: %v", index, err)
-		}
-		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		entry := fmt.Sprintf("%s %#x", sid, ace.Mask)
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 {
-			entry = fmt.Sprintf("type %d flags %#x for %s", ace.Header.AceType, ace.Header.AceFlags, entry)
-		}
-		aces = append(aces, entry)
-	}
-	sort.Strings(aces)
-	return aces
 }
 
 // grantedTrustees returns the sorted SIDs the descriptor's DACL grants access
