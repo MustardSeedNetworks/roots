@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { type ApiError, apiErrorFromBody, responseToApiError, toApiError } from '../src/errors.js';
 
@@ -394,6 +395,30 @@ describe('details: one entry per offending input', () => {
       enc({ code: 'config_invalid', details: [{ reason: 'r' }] }),
     );
     expect(toApiError(err).details).toEqual([{ reason: 'r' }]);
+  });
+
+  // The file is what roots' Go package writes; its own test keeps it so.
+  test('reads what the server sends, with the text of each finding that has one', () => {
+    const { body, connect } = JSON.parse(
+      readFileSync(new URL('../../pkg/apierr/testdata/findings.json', import.meta.url), 'utf8'),
+    );
+    const details = [
+      {
+        field: 'vlan',
+        reason: 'must be 1 to 4094, not 5000',
+        text: { code: 'out_of_range', values: { min: 1, max: 4094, value: 5000 } },
+      },
+      { field: 'hostname', reason: 'is required', text: { code: 'required' } },
+      { reason: 'two devices share 10.0.0.1' },
+      { field: 'mtu', reason: 'cannot be read' },
+    ];
+    expect(apiErrorFromBody(422, body).details).toEqual(details);
+    expect(toApiError(connectError(9, body.message, connect)).details).toEqual(details);
+  });
+
+  test('keeps a finding whose text it cannot read, with its reason', () => {
+    const details = [{ reason: 'r', text: { code: 'c', values: { a: null } } }];
+    expect(apiErrorFromBody(400, { message: 'm', details }).details).toEqual([{ reason: 'r' }]);
   });
 });
 

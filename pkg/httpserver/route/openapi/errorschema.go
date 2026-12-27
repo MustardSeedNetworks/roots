@@ -28,6 +28,12 @@ func errorSchema() map[string]any {
 	text["description"] = "Names the message for a client that words it itself: a code for the cause and the values " +
 		"in the sentence. message and hint are always sent in English; show those for a code you do not know. " +
 		"Values are not escaped."
+	details, _ := props["details"].(map[string]any)
+	detail, _ := details["items"].(map[string]any)
+	detailProps, _ := detail["properties"].(map[string]any)
+	reason, _ := detailProps["text"].(map[string]any)
+	reason["description"] = "Names the reason as text names the message. A list that was cut ends with the code " +
+		apierr.TextMoreFindings + " and the number count."
 	return s
 }
 

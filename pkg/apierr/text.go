@@ -3,6 +3,8 @@
 package apierr
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"reflect"
 
@@ -22,6 +24,9 @@ const (
 	TextCSRFMissing      = csrf.CodeMissing
 	TextCSRFExpired      = csrf.CodeExpired
 	TextCSRFInvalid      = csrf.CodeInvalid
+	// TextMoreFindings is the last [Detail] of a list that was cut. Its value
+	// "count", a number, is how many are missing.
+	TextMoreFindings = "more_findings"
 )
 
 // TextCodes returns every text code this package sets, so a product's test can
@@ -31,6 +36,7 @@ func TextCodes() []string {
 	return []string{
 		TextInternalFault, TextMethodNotAllowed, TextOriginRefused,
 		TextCSRFUnavailable, TextCSRFMissing, TextCSRFExpired, TextCSRFInvalid,
+		TextMoreFindings,
 	}
 }
 
@@ -74,6 +80,10 @@ type Text struct {
 // come from another device: it is sent as it is, and whoever shows it escapes it.
 type Values map[string]any
 
+// MaxValues is how many values a [Text] may have. A sentence has room for no
+// more, and an answer needs a limit.
+const MaxValues = 8
+
 // WithText returns a copy of e that also names its text by code.
 func (e *Error) WithText(code string, values Values) *Error {
 	c := *e
@@ -81,27 +91,49 @@ func (e *Error) WithText(code string, values Values) *Error {
 	return &c
 }
 
-// wire is t as it is sent, or nil when it cannot be: without a code, or with a
-// value of another kind. A text with a gap would read worse than the message.
-func (t *Text) wire() *Text {
-	if t == nil || t.Code == "" {
+// Check says why t cannot be sent: it has no code, more than [MaxValues] values, or
+// a value of another kind. That is a mistake in the program, never in what a user
+// typed; pkg/apierr/apierrtest finds it in a product's tests.
+func (t *Text) Check() error {
+	if t.Code == "" {
+		return errors.New("a text without a code")
+	}
+	if n := len(t.Values); n > MaxValues {
+		return fmt.Errorf("text %s has %d values, at most %d are sent", t.Code, n, MaxValues)
+	}
+	for name, value := range t.Values {
+		if _, ok := wireValue(value); !ok {
+			return fmt.Errorf("text %s: value %s is a %T, not a string or a finite number", t.Code, name, value)
+		}
+	}
+	return nil
+}
+
+// Wire is t as it is sent, its strings cut to a length, or nil when it fails
+// [Text.Check]: a text with a gap would read worse than the message. An [Error]
+// does this itself; anything else that sends or stores a Text calls it.
+func (t *Text) Wire() *Text {
+	if t == nil || t.Check() != nil {
 		return nil
 	}
 	values := make(Values, len(t.Values))
 	for name, value := range t.Values {
-		v := reflect.ValueOf(value)
-		switch {
-		case v.Kind() == reflect.String:
-			values[name] = truncate(v.String(), maxDetailReason)
-		case v.CanInt():
-			values[name] = v.Int()
-		case v.CanUint():
-			values[name] = v.Uint()
-		case v.CanFloat() && !math.IsNaN(v.Float()) && !math.IsInf(v.Float(), 0):
-			values[name] = v.Float()
-		default:
-			return nil
-		}
+		values[name], _ = wireValue(value)
 	}
 	return &Text{Code: t.Code, Values: values}
+}
+
+func wireValue(value any) (any, bool) {
+	v := reflect.ValueOf(value)
+	switch {
+	case v.Kind() == reflect.String:
+		return truncate(v.String(), maxDetailReason), true
+	case v.CanInt():
+		return v.Int(), true
+	case v.CanUint():
+		return v.Uint(), true
+	case v.CanFloat() && !math.IsNaN(v.Float()) && !math.IsInf(v.Float(), 0):
+		return v.Float(), true
+	}
+	return nil, false
 }

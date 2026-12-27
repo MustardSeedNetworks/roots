@@ -61,8 +61,10 @@ func TestDetailsAreBounded(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Details) != apierr.MaxDetails+1 || body.Details[apierr.MaxDetails].Reason != "and 7 more" {
-		t.Fatalf("got %d details, last %+v", len(body.Details), body.Details[len(body.Details)-1])
+	last := body.Details[len(body.Details)-1]
+	if len(body.Details) != apierr.MaxDetails+1 || last.Reason != "and 7 more" ||
+		last.Text == nil || last.Text.Code != apierr.TextMoreFindings || last.Text.Values["count"] != float64(7) {
+		t.Fatalf("got %d details, last %+v, its text %+v", len(body.Details), last, last.Text)
 	}
 	if r := body.Details[0].Reason; len(r) > 510 || !strings.HasSuffix(r, "…") {
 		t.Fatalf("a reason was not cut: %d bytes", len(r))

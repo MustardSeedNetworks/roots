@@ -63,11 +63,13 @@ func TestErrorSchemaMatchesTheWire(t *testing.T) {
 	if detail["type"] != "object" || !slices.Equal(detail["required"].([]any), []any{"reason"}) {
 		t.Errorf("details item schema %v", detail)
 	}
-	text := props["text"].(map[string]any)
-	values := text["properties"].(map[string]any)["values"].(map[string]any)
-	if text["type"] != "object" || !slices.Equal(text["required"].([]any), []any{"code"}) ||
-		values["type"] != "object" || values["additionalProperties"] == nil {
-		t.Errorf("text schema %v", text)
+	for where, in := range map[string]any{"error": props["text"], "finding": detail["properties"].(map[string]any)["text"]} {
+		text := in.(map[string]any)
+		values := text["properties"].(map[string]any)["values"].(map[string]any)
+		if text["type"] != "object" || !slices.Equal(text["required"].([]any), []any{"code"}) ||
+			values["type"] != "object" || values["additionalProperties"] == nil || text["description"] == nil {
+			t.Errorf("text schema of the %s %v", where, text)
+		}
 	}
 	if props["retryAfter"].(map[string]any)["type"] != "integer" {
 		t.Errorf("retryAfter schema %v", props["retryAfter"])

@@ -25,6 +25,8 @@ export type ApiErrorCode =
 export interface ApiErrorDetail {
   field?: string;
   reason: string;
+  /** What the reason says, for wording it in the reader's language. */
+  text?: ApiErrorText;
 }
 
 /**
@@ -148,7 +150,7 @@ function codeFromStatus(status: number): ApiErrorCode {
 // bound so a hostile body cannot flood the interface.
 const MAX_DETAILS = 51;
 
-/** Details as the server sent them ({field?, reason}). Anything else is dropped. */
+/** Details as the server sent them ({field?, reason, text?}). Anything else is dropped. */
 function detailsFrom(value: unknown): ApiErrorDetail[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: ApiErrorDetail[] = [];
@@ -157,7 +159,12 @@ function detailsFrom(value: unknown): ApiErrorDetail[] | undefined {
     const reason = text(entry.reason);
     if (reason === undefined) continue;
     const field = text(entry.field);
-    out.push(field === undefined ? { reason } : { field, reason });
+    const named = namedText(entry.text);
+    out.push({
+      ...(field === undefined ? {} : { field }),
+      reason,
+      ...(named === undefined ? {} : { text: named }),
+    });
   }
   return out.length > 0 ? out : undefined;
 }

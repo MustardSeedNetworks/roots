@@ -147,8 +147,13 @@ type Error struct {
 // Detail is one finding behind a failure: the input at fault, when there is
 // one, and why it is refused, in the operator's terms.
 type Detail struct {
-	Field  string `json:"field,omitempty"`
+	// Field is a path into the input, as the client sent it. It is the same in
+	// every language.
+	Field string `json:"field,omitempty"`
+	// Reason is in English and always sent.
 	Reason string `json:"reason"`
+	// Text names Reason for a client that words it itself. Optional.
+	Text *Text `json:"text,omitempty"`
 }
 
 // MaxDetails bounds the findings one failure carries, and maxDetailReason the
@@ -220,24 +225,50 @@ func (e *Error) Error() string {
 	return b.String()
 }
 
-// boundedDetails is details cut to [MaxDetails] entries and each reason to
-// maxDetailReason bytes (at a rune boundary), with a last entry saying how
-// many more there were.
+// boundedDetails is details as they are sent: cut to [MaxDetails] entries and
+// each reason to maxDetailReason bytes (at a rune boundary), with a last entry
+// saying how many more there were.
 func boundedDetails(details []Detail) []Detail {
+	return firstDetails(details, min(len(details), MaxDetails))
+}
+
+// firstDetails is the first n of details as they are sent, and the last entry
+// for the others.
+func firstDetails(details []Detail, n int) []Detail {
 	if len(details) == 0 {
 		return nil
 	}
-	n := min(len(details), MaxDetails)
 	out := make([]Detail, 0, n+1)
 	for _, d := range details[:n] {
 		d.Reason = truncate(d.Reason, maxDetailReason)
 		d.Field = truncate(d.Field, maxDetailReason)
+		d.Text = d.Text.Wire()
 		out = append(out, d)
 	}
 	if extra := len(details) - n; extra > 0 {
-		out = append(out, Detail{Reason: fmt.Sprintf("and %d more", extra)})
+		out = append(out, Detail{
+			Reason: fmt.Sprintf("and %d more", extra),
+			Text:   &Text{Code: TextMoreFindings, Values: Values{"count": extra}},
+		})
 	}
 	return out
+}
+
+// loggedDetails is what the log says about details: each text code once, and how
+// many texts cannot be sent. Reasons, values and fields stay out: a client typed
+// them, and one can be somebody's name.
+func loggedDetails(details []Detail) (codes []string, unsent int) {
+	seen := map[string]bool{}
+	for _, d := range details {
+		switch {
+		case d.Text == nil:
+		case d.Text.Check() != nil:
+			unsent++
+		default:
+			seen[d.Text.Code] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), unsent
 }
 
 func truncate(s string, limit int) string {
