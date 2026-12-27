@@ -45,8 +45,9 @@ type swapItem struct {
 	staged  string // the staged file; empty for a removal
 	aside   string // where the original goes during Commit; empty without one
 	existed bool
-	// original describes the file that was there when Commit began.
-	original stamp
+	// original describes the file that was there when Commit began, and fresh the
+	// staged one.
+	original, fresh stamp
 }
 
 type createdDir struct {
@@ -267,7 +268,10 @@ func (s *Replacement) checkAgain() error {
 		}
 		if it.existed {
 			it.aside = sideName(it.name, asideTag)
-			if it.original, _, err = stampOf(it.dir, it.name); err != nil {
+			if it.original, _, err = stampOf(it.dir, it.name); err == nil && it.staged != "" {
+				it.fresh, _, err = stampOf(it.dir, it.staged)
+			}
+			if err != nil {
 				return fmt.Errorf("supportbundle: inspect %s: %w", it.name, err)
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The restore of a product whose configuration and database lie in two
@@ -33,6 +34,7 @@ const (
 	envKillAt   = "SUPPORTBUNDLE_KILL_AT"
 	envFailAt   = "SUPPORTBUNDLE_FAIL_AT"
 	envRecovery = "SUPPORTBUNDLE_RECOVER"
+	envTimes    = "SUPPORTBUNDLE_OWN_TIMES" // each file keeps the time it was written
 )
 
 // TestKillChild is the process that TestKillAtEveryStep ends.
@@ -90,7 +92,22 @@ func restoreAll(t *testing.T, dir string) error {
 	if err = swap.RemoveDatabaseLogs(roots["data"], "app.db"); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv(envTimes) == "" {
+		setOneTime(t, dir)
+	}
 	return swap.Commit()
+}
+
+// setOneTime gives every file under dir the same time. A new file and its original
+// have the same size here too, so nothing of that tells them apart.
+func setOneTime(t *testing.T, dir string) {
+	t.Helper()
+	when := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for name := range filesUnder(t, dir) {
+		if err := os.Chtimes(filepath.Join(dir, filepath.FromSlash(name)), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // runKilled runs TestKillChild and reports whether it was ended at killAt.
@@ -142,13 +159,20 @@ func newInstall(t *testing.T) string {
 // goes through or fails and is undone. What ends it next is itself ended after
 // every change it makes, and then runs once more. The files are then all old or
 // all new, with nothing beside them. This shows what a killed process leaves, not
-// what a disk loses that had not written its cache.
+// what a disk loses that had not written its cache. All files have the same size and
+// time, and it has to work as well where the files' numbers are not known.
 func TestKillAtEveryStep(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name   string
-		failAt int
-	}{{"goes through", 0}, {"fails at its last rename", 9}} {
+		name     string
+		failAt   int
+		numbered bool
+	}{
+		{"goes through", 0, true},
+		{"fails at its last rename", 9, true},
+		{"goes through, without numbers", 0, false},
+		{"fails at its last rename, without numbers", 9, false},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fail := envFailAt + "=" + strconv.Itoa(tt.failAt)
@@ -160,6 +184,9 @@ func TestKillAtEveryStep(t *testing.T) {
 				for second := 1; ; second++ {
 					again := newInstall(t)
 					runKilled(t, again, first, fail)
+					if !tt.numbered {
+						forgetNumbers(t, filepath.Join(again, "config"))
+					}
 					killed := runKilled(t, again, second, envRecovery+"=1")
 					if err := Recover(filepath.Join(again, "config")); err != nil {
 						t.Fatalf("cut at %d and %d: %v", first, second, err)
@@ -200,6 +227,37 @@ func recordOf(t *testing.T, dir string, doc record) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// forgetNumbers takes the files' numbers out of the record in dir, if there is one,
+// and returns it. So it looks where the system does not give them.
+func forgetNumbers(t *testing.T, dir string) record {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	var doc record
+	for _, name := range recordNames {
+		data, err := root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = json.Unmarshal(data, &doc)
+		}
+		for i := range doc.Files {
+			doc.Files[i].Original.ID, doc.Files[i].New.ID = 0, 0
+		}
+		if err == nil {
+			data, err = json.Marshal(doc)
+		}
+		if err = errors.Join(err, root.WriteFile(name, data, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return doc
 }
 
 const random26 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -354,40 +412,135 @@ func TestRecoverWhenAFileHasGone(t *testing.T) {
 	}
 	live := func(name string) bool { return name == filepath.Join("config", "app.json") }
 	for name, tt := range map[string]struct {
-		killAt int
-		gone   func(string) bool
-		want   map[string]string
+		killAt  int
+		gone    func(string) bool
+		touched bool // the one that is left has another time since
+		want    map[string]string
 	}{
-		"the new one, before its original went aside":   {recorded, side(stagedTag), filesBefore},
-		"the new one, after its original went aside":    {wentAside, side(stagedTag), filesBefore},
-		"the new one, after it was installed":           {installed, live, filesBefore},
-		"the original, after its new one was installed": {installed, side(asideTag), filesAfter},
+		"the new one, before its original went aside":               {recorded, side(stagedTag), false, filesBefore},
+		"the new one, before its original went aside, touched":      {recorded, side(stagedTag), true, filesBefore},
+		"the new one, after its original went aside":                {wentAside, side(stagedTag), false, filesBefore},
+		"the new one, after it was installed":                       {installed, live, false, filesBefore},
+		"the original, after its new one was installed":             {installed, side(asideTag), false, filesAfter},
+		"the original, after its new one was installed and touched": {installed, side(asideTag), true, filesAfter},
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			dir := newInstall(t)
-			if !runKilled(t, dir, tt.killAt) {
-				t.Fatal("the restore was not cut off")
-			}
-			removed := 0
-			for file := range filesUnder(t, dir) {
-				if tt.gone(filepath.FromSlash(file)) {
-					removed++
-					if err := os.Remove(filepath.Join(dir, file)); err != nil {
+		for times, env := range map[string]string{"one time": "", "own times": envTimes + "=1"} {
+			t.Run(name+", "+times, func(t *testing.T) {
+				t.Parallel()
+				dir := newInstall(t)
+				if !runKilled(t, dir, tt.killAt, env) {
+					t.Fatal("the restore was not cut off")
+				}
+				removed := 0
+				for file := range filesUnder(t, dir) {
+					if tt.gone(filepath.FromSlash(file)) {
+						removed++
+						if err := os.Remove(filepath.Join(dir, file)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if removed != 1 {
+					t.Fatalf("%d files taken away, want 1 of %v", removed, filesUnder(t, dir))
+				}
+				if tt.touched {
+					now := time.Now()
+					if err := os.Chtimes(filepath.Join(dir, "config", "app.json"), now, now); err != nil {
 						t.Fatal(err)
 					}
 				}
-			}
-			if removed != 1 {
-				t.Fatalf("%d files taken away, want 1 of %v", removed, filesUnder(t, dir))
-			}
-			if err := Recover(filepath.Join(dir, "config")); err != nil {
+				if err := Recover(filepath.Join(dir, "config")); err != nil {
+					t.Fatal(err)
+				}
+				if got := filesUnder(t, dir); !maps.Equal(got, tt.want) {
+					t.Errorf("after the start = %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+// Without the files' numbers, two that look the same cannot be told apart. Once one
+// of them has gone, the other is neither used nor removed.
+func TestRecoverRefusesAFileItCannotTell(t *testing.T) {
+	dir := newInstall(t)
+	if !runKilled(t, dir, 1) {
+		t.Fatal("the restore was not cut off")
+	}
+	config := filepath.Join(dir, "config")
+	for _, file := range forgetNumbers(t, config).Files {
+		if file.Dir == 0 && file.Name == "app.json" {
+			if err := os.Remove(filepath.Join(config, file.Staged)); err != nil {
 				t.Fatal(err)
 			}
-			if got := filesUnder(t, dir); !maps.Equal(got, tt.want) {
-				t.Errorf("after the start = %v, want %v", got, tt.want)
-			}
-		})
+		}
+	}
+	before := filesUnder(t, dir)
+	for range 2 {
+		err := Recover(config)
+		if !errors.Is(err, ErrUnfinished) || !errors.Is(err, errCannotTell) {
+			t.Fatalf("Recover = %v, want a refusal", err)
+		}
+		assertGiveUpAdvice(t, err, filepath.Join(config, recordInstall))
+		if after := filesUnder(t, dir); !maps.Equal(after, before) {
+			t.Errorf("the refusal changed the files to %v", after)
+		}
+	}
+}
+
+// assertGiveUpAdvice looks for the record's own path, and that the service comes last.
+func assertGiveUpAdvice(t *testing.T, err error, path string) {
+	t.Helper()
+	if _, statErr := os.Lstat(path); statErr != nil {
+		t.Errorf("the record it should name: %v", statErr)
+	}
+	want := "Delete " + path + ", then restore a backup, and only then start the service"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("Recover = %v, want the advice %q", err, want)
+	}
+}
+
+// A record that a later start could not read is refused while nothing has changed.
+func TestARestoreWithTooLongARecordDoesNotBegin(t *testing.T) {
+	allowed := maxRecordBytes
+	t.Cleanup(func() { maxRecordBytes = allowed })
+	maxRecordBytes = 200
+	dir := newInstall(t)
+	if err := restoreAll(t, dir); err == nil || !strings.Contains(err.Error(), "more than the 200 allowed") {
+		t.Errorf("Commit = %v, want a refusal", err)
+	}
+	if got := filesUnder(t, dir); !maps.Equal(got, filesBefore) {
+		t.Errorf("the refusal left %v, want %v", got, filesBefore)
+	}
+}
+
+func TestIsNew(t *testing.T) {
+	original, fresh := stamp{Size: 3, ModTime: 10, ID: 1}, stamp{Size: 3, ModTime: 20, ID: 2}
+	twin := stamp{Size: 3, ModTime: 10, ID: 2}
+	with := func(s stamp, id uint64) stamp { s.ID = id; return s }
+	at := func(s stamp, modTime int64) stamp { s.ModTime = modTime; return s }
+	for name, tt := range map[string]struct {
+		found, fresh stamp
+		want         bool
+		err          error
+	}{
+		"the original":                           {original, fresh, false, nil},
+		"the new one":                            {fresh, fresh, true, nil},
+		"the original of two that look alike":    {original, twin, false, nil},
+		"the new one of two that look alike":     {twin, twin, true, nil},
+		"the original, touched":                  {at(original, 30), fresh, false, nil},
+		"the new one, touched":                   {at(fresh, 30), fresh, true, nil},
+		"the original, numbered anew":            {with(original, 7), fresh, false, nil},
+		"the new one, numbered anew":             {with(fresh, 7), fresh, true, nil},
+		"the original, with the new one's":       {with(original, 2), fresh, false, errCannotTell},
+		"the new one, with the original's":       {with(fresh, 1), fresh, false, errCannotTell},
+		"two that look alike, numbered anew":     {with(original, 7), twin, false, errCannotTell},
+		"another file":                           {stamp{Size: 9, ModTime: 9, ID: 9}, fresh, false, errCannotTell},
+		"the original, where no file is counted": {with(original, 0), fresh, false, nil},
+	} {
+		if got, err := isNew(tt.found, original, tt.fresh); got != tt.want || !errors.Is(err, tt.err) {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
 	}
 }
 
@@ -418,9 +571,11 @@ func TestRecoverKeepsEveryCopyWhenNeitherWayIsLeft(t *testing.T) {
 	}
 	before := copies()
 	for range 2 {
-		if err := Recover(filepath.Join(dir, "config")); !errors.Is(err, ErrUnfinished) || !errors.Is(err, errOriginalGone) {
+		err := Recover(filepath.Join(dir, "config"))
+		if !errors.Is(err, ErrUnfinished) || !errors.Is(err, errOriginalGone) {
 			t.Fatalf("Recover = %v, want a refusal that names the file", err)
 		}
+		assertGiveUpAdvice(t, err, filepath.Join(dir, "config", recordUndo))
 		if after := copies(); !slices.Equal(after, before) {
 			t.Errorf("the copies are %v, and were %v", after, before)
 		}
