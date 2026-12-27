@@ -25,4 +25,4 @@ permissions:
 
 jobs:
   link-check:
-    uses: MustardSeedNetworks/.github/.github/workflows/docs-link-check.yml@6f5bdc6946a16439c7b0636255857c6c3efc0880 # v1.42.0
+    uses: MustardSeedNetworks/.github/.github/workflows/docs-link-check.yml@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
