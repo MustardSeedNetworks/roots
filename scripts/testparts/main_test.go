@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestThePartsAreTheWholeList(t *testing.T) {
@@ -53,6 +54,19 @@ func TestEveryTestStartsOnce(t *testing.T) {
 	}
 	if err := onceEach(append(started, started...), []string{"TestOne"}); err == nil || !strings.Contains(err.Error(), "TestOne ran 2 times") {
 		t.Errorf("a test in two parts: %v", err)
+	}
+}
+
+func TestWhatSkippedIsNamed(t *testing.T) {
+	out := []byte("=== RUN   TestOne\n--- SKIP: TestOne (0.00s)\n    x_test.go:9: needs root\n" +
+		"=== RUN   TestTwo\n=== RUN   TestTwo/a_case\n--- PASS: TestTwo (0.10s)\n    --- SKIP: TestTwo/a_case (0.00s)\n" +
+		"=== RUN   TestThree\n--- SKIP: TestThree (0.00s)\nPASS\n")
+	got := summary(1, startedIn(out), skippedIn(out), 9*time.Second)
+	if want := "part 1: 1 tests ok, 2 skipped: TestOne, TestThree, 9 s"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got, want := summary(2, []string{"TestOne"}, nil, 0), "part 2: 1 tests ok, 0 s"; got != want {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 

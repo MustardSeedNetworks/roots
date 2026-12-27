@@ -188,9 +188,30 @@ func runPart(cmd *exec.Cmd, number int) ([]string, error) {
 		fmt.Println(text.String())
 		return startedIn(out), fmt.Errorf("part %d: %w", number, err)
 	}
-	started := startedIn(out)
-	fmt.Printf("part %d: %d tests ok, %.0f s\n", number, len(started), time.Since(start).Seconds())
+	started, skipped := startedIn(out), skippedIn(out)
+	fmt.Println(summary(number, started, skipped, time.Since(start)))
 	return started, nil
+}
+
+// summary is all that is printed of a part that passed, so it names what did not run.
+func summary(number int, started, skipped []string, took time.Duration) string {
+	line := fmt.Sprintf("part %d: %d tests ok", number, len(started)-len(skipped))
+	if len(skipped) > 0 {
+		line += fmt.Sprintf(", %d skipped: %s", len(skipped), strings.Join(skipped, ", "))
+	}
+	return line + fmt.Sprintf(", %.0f s", took.Seconds())
+}
+
+// skippedIn returns the tests that skipped, without their cases.
+func skippedIn(out []byte) []string {
+	var tests []string
+	for line := range strings.Lines(string(out)) {
+		if rest, ok := strings.CutPrefix(line, "--- SKIP: "); ok {
+			name, _, _ := strings.Cut(rest, " ")
+			tests = append(tests, name)
+		}
+	}
+	return tests
 }
 
 // startedIn returns the tests that the output of -test.v names a start of.
