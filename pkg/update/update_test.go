@@ -5,6 +5,7 @@ package update_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -608,5 +609,64 @@ func TestAnUpdateDoesNotStopTheServiceDuringAnInstallation(t *testing.T) {
 	}
 	if left := f.leftovers(t); !atWork || len(f.method.calls) != 0 || len(left) != 0 {
 		t.Errorf("calls %v, left %v; want neither", f.method.calls, left)
+	}
+}
+
+// neverItsTurn is a package manager that another installation keeps busy.
+type neverItsTurn struct{ *fakeMethod }
+
+func (m neverItsTurn) Apply(context.Context, string) error { return update.ErrInstallerAtWork }
+
+// Somebody can start an installation right after the last look, too. Then the update has
+// not begun, and what was asked for is still wanted.
+func TestAnUpdateThatNeverGetsItsTurnHasNotBegun(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("asked again %t", newer), func(t *testing.T) {
+			f := beforeUpdate(t)
+			t.Cleanup(update.Installing(func() bool { return false }))
+			before := f.read(t, "auth/account")
+			askForInstall(t, f, update.TriggerRequest)
+			asked, _, err := update.PendingRequest(f.dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.updater.Method = neverItsTurn{f.method}
+			if newer {
+				update.SetAfterStep(f.updater, func() {
+					if slices.Contains(f.method.calls, "stop") && asked.By == "admin" {
+						asked.By = "somebody else"
+						if err := update.SaveRequest(f.dataDir, asked); err != nil {
+							t.Error(err)
+						}
+					}
+				})
+			}
+			if err = update.RunScheduled(t.Context(), f.updater); err != nil {
+				t.Errorf("Run = %v", err)
+			}
+			if got := strings.Join(f.method.calls, " "); got != "stop start" {
+				t.Errorf("calls %q, want the service stopped and started", got)
+			}
+			if left := f.leftovers(t); len(left) != 0 || f.unfinished() || f.read(t, "auth/account") != before {
+				t.Errorf("left %v, unfinished: %t", left, f.unfinished())
+			}
+			if undone, held := f.updater.HeldBack(); held {
+				t.Errorf("the release is held for it: %+v", undone)
+			}
+			st, _, err := update.LoadStatus(f.dataDir)
+			if err != nil || st.Outcome != update.OutcomePackagesBusy || !strings.Contains(st.Error, "Windows Installer is at work") {
+				t.Errorf("status = %+v, %v", st, err)
+			}
+			got, found, err := update.PendingRequest(f.dataDir)
+			if err != nil || !found || got.By != asked.By || !got.RequestedAt.Equal(asked.RequestedAt) {
+				t.Errorf("the request is %+v, %t, %v; want %+v", got, found, err, asked)
+			}
+
+			f.updater.Method, f.method.calls = f.method, nil
+			update.SetAfterStep(f.updater, nil)
+			if err = update.RunScheduled(t.Context(), f.updater); err != nil || f.read(t, "installed") != "v0.29.0" {
+				t.Errorf("the next run = %v, and %s is installed", err, f.read(t, "installed"))
+			}
+		})
 	}
 }

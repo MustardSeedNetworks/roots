@@ -132,6 +132,18 @@ func (u *Updater) dropAnswered() error {
 	return dropRequest(u.DataDir, *u.answers)
 }
 
+// keepRequest puts back what dropAnswered has removed, for an update that was not begun
+// after all. A newer request stays. Writing it starts nothing on Windows.
+func (u *Updater) keepRequest() error {
+	if u.answers == nil {
+		return nil
+	}
+	if _, found, err := PendingRequest(u.DataDir); err != nil || found {
+		return err
+	}
+	return SaveRequest(u.DataDir, *u.answers)
+}
+
 // hasWaited is a request to install that has waited for the package manager and need not any
 // more. It may have waited for a run too, for example of an update by hand, after which no
 // service raises it. On macOS, where nothing says that packages change, there is never one, so

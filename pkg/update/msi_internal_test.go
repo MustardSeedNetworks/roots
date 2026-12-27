@@ -435,6 +435,56 @@ func TestMSIWaitsForAnotherInstallation(t *testing.T) {
 	})
 }
 
+// Another installation can hold Windows Installer for longer than the updater waits.
+func TestMSIThatNeverGetsItsTurn(t *testing.T) {
+	busy := slices.Repeat([]msiRun{{exit: msiInstallAlreadyRunning}}, int(msiBusyTimeout/msiBusyPoll)+3)
+	for name, tc := range map[string]struct {
+		runs     []msiRun
+		install  func(context.Context, msiMethod) error
+		notBegun bool
+	}{
+		"an upgrade":       {busy, func(ctx context.Context, m msiMethod) error { return m.Apply(ctx, fakeMSIPath) }, true},
+		"a replacement":    {busy, func(ctx context.Context, m msiMethod) error { return m.Reapply(ctx, fakeMSIPath) }, true},
+		"after an undoing": {append([]msiRun{{exit: msiInstallSuspended}}, busy...), func(ctx context.Context, m msiMethod) error { return m.Apply(ctx, fakeMSIPath) }, false},
+		"half of it was":   {append([]msiRun{{}}, busy...), func(ctx context.Context, m msiMethod) error { return m.Reapply(ctx, fakeMSIPath) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pkg := fakeInstaller{installed: []string{"{1}"}, properties: map[string]string{"VersionString": "1.2.0"}}
+				m, _ := msiFixture(t, pkg, tc.runs...)
+				err := tc.install(t.Context(), m)
+				if err == nil || errors.Is(err, errInstallerAtWork) != tc.notBegun || !strings.Contains(err.Error(), "1618") {
+					t.Errorf("it ends with %v; want one that has not begun: %t", err, tc.notBegun)
+				}
+				if got, readErr := os.ReadFile(m.exe); readErr != nil || string(got) != "old" {
+					t.Errorf("the program is %q, %v", got, readErr)
+				}
+			})
+		})
+	}
+}
+
+// Without its program the service cannot be started again, so that is no update that waits.
+func TestMSIThatNeverGetsItsTurnAndLosesTheProgram(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pkg := fakeInstaller{installed: []string{"{1}"}, properties: map[string]string{"VersionString": "1.2.0"}}
+		m, _ := msiFixture(t, pkg)
+		m.run = func(context.Context, string, ...string) ([]byte, error) {
+			aside, err := filepath.Glob(m.exe + ".old")
+			for _, path := range aside {
+				err = errors.Join(err, os.Remove(path))
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			return nil, exitError(t, msiInstallAlreadyRunning)
+		}
+		if err := m.Apply(t.Context(), fakeMSIPath); err == nil || errors.Is(err, errInstallerAtWork) || !strings.Contains(err.Error(), "installed no") {
+			t.Errorf("it ends with %v", err)
+		}
+	})
+}
+
 func TestMSIAsset(t *testing.T) {
 	m := msiMethod{windowsMethod: windowsMethod{name: "widget"}}
 	if got, err := m.Asset("1.3.0", "amd64"); err != nil || got != fakeMSIPath {

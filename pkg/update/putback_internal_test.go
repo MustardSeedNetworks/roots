@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 )
@@ -35,6 +36,7 @@ func TestMain(m *testing.M) {
 	// Tests of other packages install and upgrade at the same time.
 	windowsInstaller = askInstaller
 	askInstaller, leftUpgrade = nil, nil
+	sinceBoot = func() time.Duration { return afterBoot }
 	// Thousands of small writes, and what they are for shows only after a power cut:
 	// scripts/test-update-kill.sh. The tests on small disks need them.
 	if os.Getenv("UPDATE_TEST_FLUSH") == "" {

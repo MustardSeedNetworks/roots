@@ -118,6 +118,8 @@ type CLI struct {
 	// it is logged and saved as the outcome's detail.
 	Extend func(ctx context.Context, u *Updater) func() error
 
+	// installing is that an installer was at work when this run began.
+	installing bool
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
 	// startUpdater replaces [Starter.Start] in tests.
@@ -153,7 +155,9 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 		return nil
 	}
 	if !args.Unfinished && !args.ModeSet {
-		if over, err := c.waitsForInstaller(ctx, args, aside); over {
+		busy := c.askInstaller(ctx, args)
+		c.installing = busy != nil
+		if over, err := c.waitsForInstaller(ctx, args, aside, busy); over {
 			return err
 		}
 	}
@@ -172,14 +176,13 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if aside {
 		return c.putBack(ctx, installed, args)
 	}
-	idle := installerAtWork() == nil
-	if exeErr == nil && runtime.GOOS == "windows" && idle {
+	if exeErr == nil && runtime.GOOS == "windows" && !c.installing {
 		c.tidyPrograms(exe)
 	}
 	if args.ModeSet {
 		return c.configure(args)
 	}
-	if idle {
+	if !c.installing {
 		defer c.oneEntry(ctx)
 	}
 	switch {
@@ -469,7 +472,7 @@ func (c CLI) settleLeftUpgrade(ctx context.Context) {
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
 // does nothing while another run or an installer is under way.
 func (c CLI) clearDisposable(ctx context.Context) {
-	if installerAtWork() != nil {
+	if c.installing {
 		return
 	}
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
@@ -728,7 +731,7 @@ func (c CLI) runUpdater(
 		_, _, takeErr := TakeRequest(c.DataDir)
 		return "", nil, errors.Join(err, takeErr)
 	}
-	updater.request = req
+	updater.request, updater.installing = req, c.installing
 	finish := func() error { return nil }
 	if c.Extend != nil {
 		finish = c.Extend(ctx, updater)

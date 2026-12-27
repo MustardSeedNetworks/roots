@@ -16,7 +16,7 @@ func newServiceController(string) serviceController { return nil }
 
 // sinceBoot is only asked where the packages have no other way to keep the repeated run away
 // from the start of the computer.
-func sinceBoot() time.Duration { return afterBoot }
+var sinceBoot = func() time.Duration { return afterBoot }
 
 func settleLeftUpgrade(string, io.Writer) error { return nil }
 

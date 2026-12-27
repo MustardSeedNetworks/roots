@@ -456,20 +456,25 @@ that a restart removes. A later run with nothing to finish only reads and says n
   installation.
   A lock that is taken after the service was stopped still makes the update fail, or wait
   with rpm.
-- **Windows Installer is at work.** It has no lock to look at, and only its own calls wait
-  for each other: the updater's comes after the service is stopped. So an installer of
-  whatever program counts like a held lock for as long as it is at work. A run that finds
-  one ends before it touches anything, and starts no service either, since the installer
-  may be replacing just that program. An installer that never ends so keeps a stopped
-  service down for as long; the status says why. A new update looks at the same two places and waits
-  in the same way (`packages_busy`). Writing the request starts nothing on Windows, so the
-  repeated run also starts the updater's own task then. With updates switched off that
-  task installs nothing.
-- **The repeated run on Windows.** The task has two triggers: two minutes after a start of
-  the computer, and every five minutes without an end. The second is there because a task
-  that a package registers anew would otherwise come again only after the next start. It
-  also comes during the first two minutes, and then ends at once. A run that Windows would
-  start beside another one of the task is left out.
+- **Windows Installer is at work.** It has no lock to look at, and only its own calls
+  wait for each other: the updater's comes after the service is stopped. So an installer
+  of whatever program counts like a held lock for as long as it is at work. A run that
+  finds one ends before it touches anything, and starts no service either, since the
+  installer may be replacing just that program. An installer that never ends so keeps a
+  stopped service down for as long; the status says why. A new update looks at the same
+  two places and waits in the same way (`packages_busy`). Writing the request starts
+  nothing on Windows, so the repeated run also starts the updater's own task then. With
+  updates switched off that task installs nothing. If an installer begins right after
+  the second look, Windows Installer turns the updater's away. After five minutes of
+  that the service is started again, nothing has changed, and the request waits too.
+- **The repeated run on Windows.** The task has two triggers: two minutes after a start
+  of the computer, and every five minutes without an end. The second is there because a
+  task that a package registers anew would otherwise come again only after the next
+  start. It also comes during the first two minutes, and then ends at once. After a
+  shutdown with fast startup it does not wait. Microsoft says that session 0, in which
+  the services run, is saved then and not ended, so they go on as after waking up.
+  Should the service manager not answer yet, the run fails and the next one tries. A run
+  that Windows would start beside another one of the task is left out.
 - **An upgrade by hand that was cut off.** A run finishes the last step of one only if
   the computer has started since. Until then somebody may have set the service
   themselves. The installer notes that in a key which goes with a restart. The run looks

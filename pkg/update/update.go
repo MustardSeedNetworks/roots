@@ -225,6 +225,8 @@ type Updater struct {
 	// packageLocks is what [packageLocker] says. A product can put a Method of its own around
 	// the one that knows it.
 	packageLocks func(ctx context.Context) []string
+	// installing is that an installer was at work when the run of the command began.
+	installing bool
 	// ownProgram is the program this run is made of, also once its file was replaced, and
 	// installedProgram is that file. Tests set them, and otherwise [Updater.programReplaced] does.
 	ownProgram, installedProgram string
@@ -293,7 +295,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
-		if installerAtWork() == nil {
+		if !u.installing {
 			u.tidyUp(ctx, base)
 		}
 	}
@@ -571,7 +573,12 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(fmt.Errorf("record the update: %w", err), u.abandon(ctx, work))
 	}
 	failed := u.markLog(ctx)
-	if err = u.install(ctx, u.Method.Apply, next, to); err != nil {
+	if err = u.install(ctx, u.Method.Apply, next, to); errors.Is(err, errInstallerAtWork) {
+		// Somebody was quicker after the last look, and no package was changed.
+		takeBack()
+		return "", errors.Join(fmt.Errorf("%w: %w", errNotBegun, err), u.abandon(ctx, work), u.keepRequest())
+	}
+	if err != nil {
 		return "", u.undoFailed(ctx, log, work, previous, a, err, failed())
 	}
 	return to, u.installed(ctx, log, work, a)

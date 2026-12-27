@@ -229,3 +229,21 @@ func TestAnUnknownInstallerIsNotSaidAllTheTime(t *testing.T) {
 		}
 	}
 }
+
+// The service manager and everything it starts come first.
+func TestTheRepeatedRunLetsTheComputerStart(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	writeSettingsFile(t, dataDir, `{"mode":"off"}`)
+	c, _, _ := testCLI(t, dataDir)
+	cutOff(t, &c, dataDir, "1.3.0", nil)
+	was, since := sinceBoot, afterBoot-time.Second
+	sinceBoot = func() time.Duration { return since }
+	t.Cleanup(func() { sinceBoot = was })
+	if err := c.Run(t.Context(), Args{Settle: true}); err != nil || !c.unfinished() {
+		t.Errorf("too soon: Run = %v, unfinished: %t", err, c.unfinished())
+	}
+	since = afterBoot
+	if err := c.Run(t.Context(), Args{Settle: true}); err != nil || c.unfinished() {
+		t.Errorf("then: Run = %v, unfinished: %t", err, c.unfinished())
+	}
+}

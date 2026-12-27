@@ -24,7 +24,8 @@ var (
 )
 
 // afterBoot is how long the repeated runs leave a computer that has just started alone. The
-// packages have the first one come then.
+// packages have the first one come then. After a shutdown with fast startup they do not
+// wait: the services were not stopped, as after waking up.
 const afterBoot = 2 * time.Minute
 
 // installerAtWork is [errInstallerAtWork] or nil. If Windows cannot say, nobody is. The
@@ -33,30 +34,33 @@ func installerAtWork() error {
 	if askInstaller == nil {
 		return nil
 	}
-	if runs, _ := askInstaller(); !runs { // [CLI.sayUnknownInstaller] says why
+	if runs, _ := askInstaller(); !runs { // [CLI.askInstaller] logs why
 		return nil
 	}
 	return errInstallerAtWork
 }
 
-// sayUnknownInstaller logs once in a run that Windows cannot say whether an installer is at
-// work, and for the repeated runs once an hour.
-func (c CLI) sayUnknownInstaller(ctx context.Context, args Args) {
-	if askInstaller == nil || args.Settle && !onceAnHour() {
-		return
+// askInstaller is [installerAtWork] for the steps of a run before a new update begins. It
+// logs if Windows cannot say, for the repeated runs once an hour.
+func (c CLI) askInstaller(ctx context.Context, args Args) error {
+	if askInstaller == nil {
+		return nil
 	}
-	if _, err := askInstaller(); err != nil {
+	runs, err := askInstaller()
+	if err != nil && (!args.Settle || onceAnHour()) {
 		c.Log.WarnContext(ctx, "whether Windows Installer is at work is not known", "event", "update.installer_unknown", "error", err)
 	}
+	if !runs {
+		return nil
+	}
+	return errInstallerAtWork
 }
 
 // waitsForInstaller ends a run that has to leave everything as it is, because busy may be
 // replacing just this program: one that only looks for what was cut off, and any with
 // something to finish. A new update goes on, and finds busy itself before it changes
 // anything.
-func (c CLI) waitsForInstaller(ctx context.Context, args Args, aside bool) (over bool, err error) {
-	c.sayUnknownInstaller(ctx, args)
-	busy := installerAtWork()
+func (c CLI) waitsForInstaller(ctx context.Context, args Args, aside bool, busy error) (over bool, err error) {
 	if busy == nil {
 		return false, nil
 	}
