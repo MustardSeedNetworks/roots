@@ -160,6 +160,7 @@ export function RailFooter({
   return (
     <div
       data-testid="rail-footer"
+      data-rail-footer
       data-collapsed={collapsed || undefined}
       className="min-w-0 border-t border-hairline py-3"
     >
@@ -200,6 +201,7 @@ export function RailFooter({
         ) : null}
 
         <div
+          data-rail-actions
           className={cx(
             'flex min-w-0',
             collapsed || drawer ? cx('gap-1', inset) : 'mx-1 gap-0.75',

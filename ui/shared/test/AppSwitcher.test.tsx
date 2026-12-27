@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppSwitcher, type FleetSibling, parseSiblings, siblingURL } from '../src/AppSwitcher.js';
+import { RailFooter } from '../src/RailFooter.js';
 import { expectNoAxeViolations } from '../src/test/a11y.js';
 
 afterEach(() => {
@@ -150,6 +151,96 @@ describe('AppSwitcher', () => {
       expect(button()).toBeNull();
       fireEvent.pointerLeave(screen.getByTestId('rail'));
       expect(button()).toBeTruthy();
+    });
+
+    describe('in the rail footer', () => {
+      const rail = ({ collapsed = false, drawer = false }) => {
+        const action = { label: 'x', onClick: () => {} };
+        const content = (
+          <>
+            <button type="button">Brand</button>
+            <nav>
+              <button type="button">Devices</button>
+            </nav>
+            <RailFooter
+              collapsed={collapsed}
+              variant={drawer ? 'drawer' : 'rail'}
+              apps={{ label: 'apps', load: () => Promise.resolve({ siblings: [stem] }) }}
+              help={{ ...action, label: 'Help' }}
+              settings={{ ...action, label: 'Settings' }}
+              theme={{ ...action, isDark: false }}
+              mark={{ src: 'mark.svg', name: 'x' }}
+              collapse={{ collapseLabel: 'Collapse', expandLabel: 'Expand', onToggle: () => {} }}
+            />
+          </>
+        );
+        return drawer ? (
+          <div role="dialog" aria-label="Menu">
+            {content}
+          </div>
+        ) : (
+          <aside>{content}</aside>
+        );
+      };
+      const shown = () => screen.queryByTestId('rail-apps');
+      /** What a browser reports for a pointer that has not moved since the page loaded. */
+      const restOn = (name: string) => {
+        for (let at: Element | null = named(name); at; at = at.parentElement) {
+          vi.spyOn(at, 'matches').mockImplementation((query) => query === ':hover');
+        }
+      };
+
+      it.each([
+        ['open rail', {}, 'Brand'],
+        ['open rail', {}, 'Devices'],
+        ['phone drawer', { drawer: true }, 'Brand'],
+        ['phone drawer', { drawer: true }, 'Devices'],
+        ['collapsed rail', { collapsed: true }, 'Brand'],
+      ])('%s: shows with the pointer resting on what stays (%o, %s)', async (_, shape, name) => {
+        render(rail(shape));
+        restOn(name);
+        await act(async () => {});
+        expect(shown()).toBeTruthy();
+      });
+
+      it.each([
+        ['open rail', {}, 'Help', 'Devices'],
+        ['phone drawer', { drawer: true }, 'Help', 'Devices'],
+        ['collapsed rail', { collapsed: true }, 'Devices', 'Brand'],
+        ['collapsed rail', { collapsed: true }, 'Expand', 'Brand'],
+      ])('%s: waits until the pointer leaves what moves (%o, %s)', async (_, shape, name, next) => {
+        render(rail(shape));
+        restOn(name);
+        await act(async () => {});
+        expect(shown()).toBeNull();
+        fireEvent.pointerOver(named('Settings'));
+        expect(shown()).toBeNull();
+        fireEvent.pointerOver(named(next));
+        expect(shown()).toBeTruthy();
+      });
+
+      it.each([
+        ['open rail', {}, 'Devices'],
+        ['phone drawer', { drawer: true }, 'Devices'],
+        ['collapsed rail', { collapsed: true }, 'Brand'],
+      ])('%s: waits until the focus leaves what moves (%o)', async (_, shape, next) => {
+        render(rail(shape));
+        act(() => named('Help').focus());
+        await act(async () => {});
+        act(() => named('Settings').focus());
+        expect(shown()).toBeNull();
+        act(() => named(next).focus());
+        expect(shown()).toBeTruthy();
+      });
+
+      it('shows a held answer when the rail opens and the pointer is on a page link', async () => {
+        const { rerender } = render(rail({ collapsed: true }));
+        fireEvent.pointerOver(named('Devices'));
+        await act(async () => {});
+        expect(shown()).toBeNull();
+        rerender(rail({}));
+        expect(shown()).toBeTruthy();
+      });
     });
 
     it('moves nothing while the focus is in the rail', async () => {

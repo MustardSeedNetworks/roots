@@ -442,7 +442,7 @@ describe('RailFooter apps', () => {
         <RailFooter {...full()} apps={{ label: 'apps', load }} />
       </aside>,
     );
-    fireEvent.pointerEnter(screen.getByTestId('rail'));
+    fireEvent.pointerEnter(screen.getByTestId('rail-help'));
     const row = screen.getByTestId('rail-help').closest('div.flex.mx-1');
     const painted = row?.innerHTML;
     await act(async () => answer({ siblings: found }));

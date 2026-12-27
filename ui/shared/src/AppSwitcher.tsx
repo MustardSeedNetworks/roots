@@ -15,7 +15,10 @@
  * push the ones beside it from under the pointer, Sign out among them. So the
  * menu starts with what this browser heard last time, and takes in an answer
  * only while the menu is closed and neither the pointer, a touch nor the focus is
- * in the rail. It asks again when the person comes back to the page, for a product started meanwhile.
+ * where something would move: on the footer's row of buttons, or in a collapsed rail,
+ * where the button makes the footer taller, on the footer and the page links above
+ * it. It asks again when the person comes back to the page, for a product started
+ * meanwhile.
  *
  * `load` is the product's own authenticated GET of {@link SIBLINGS_PATH}: the
  * route needs a session, and only the product knows how it sends one.
@@ -113,6 +116,14 @@ export function parseSiblings(body: unknown): FleetSibling[] {
 /** The desktop rail and the phone drawer, in ui-shared's shell and in a product's own. */
 const RAIL = 'aside, [role="dialog"]';
 
+/** What a button that comes or goes would move: all of the rail, unless RailFooter drew it. */
+function movedBy(rail: HTMLElement, collapsed: boolean): Element[] {
+  const parts = rail.querySelectorAll(
+    collapsed ? 'nav, [data-rail-footer]' : '[data-rail-actions]',
+  );
+  return parts.length > 0 ? [...parts] : [rail];
+}
+
 const HEARD_KEY = 'msn-fleet-siblings';
 const storage = createSafeStorage(() => {});
 
@@ -143,6 +154,7 @@ export function AppSwitcher({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const items = useRef<(HTMLAnchorElement | null)[]>([]);
   const menuOpen = useRef(false);
+  const railCollapsed = useRef(collapsed);
   const settleNow = useRef(() => {});
 
   // An effect event, so a product passing an inline arrow does not refetch on
@@ -153,16 +165,20 @@ export function AppSwitcher({
     // Outside a rail the whole page counts as one, so nothing moves there.
     const rail = placeRef.current?.closest<HTMLElement>(RAIL) ?? document.body;
     let mounted = true;
-    // Unknown until the pointer does something: it may rest in the rail since
-    // before the page loaded, and only `:hover` tells.
-    let pointerInside: boolean | undefined;
+    // What the pointer is on. Unknown until it does something: it may rest there
+    // since before the page loaded, and only `:hover` tells.
+    let under: Node | null | undefined;
     let heard: FleetSibling[] | undefined;
     const settle = () => {
-      const inUse =
-        menuOpen.current ||
-        (pointerInside ?? rail.matches(':hover')) ||
-        rail.contains(document.activeElement);
-      if (mounted && heard && !inUse) {
+      if (!mounted || !heard) {
+        return;
+      }
+      const inUse = movedBy(rail, railCollapsed.current).some(
+        (part) =>
+          (under === undefined ? part.matches(':hover') : part.contains(under)) ||
+          part.contains(document.activeElement),
+      );
+      if (!menuOpen.current && !inUse) {
         setSiblings(heard);
         heard = undefined;
       }
@@ -182,17 +198,20 @@ export function AppSwitcher({
     // On the document, because a pointer that rested in the rail may turn up outside
     // it without having left it.
     const over = (event: PointerEvent) => {
-      pointerInside = event.target instanceof Node && rail.contains(event.target);
+      under = event.target instanceof Node ? event.target : null;
       settle();
     };
     // A touch leaves when it ends.
     const leave = () => {
-      pointerInside = false;
+      under = null;
       settle();
     };
     const blur = (event: FocusEvent) => {
       const next = event.relatedTarget;
-      if (!(next instanceof Node && rail.contains(next))) {
+      const stays =
+        next instanceof Node &&
+        movedBy(rail, railCollapsed.current).some((part) => part.contains(next));
+      if (!stays) {
         settle();
       }
     };
@@ -214,6 +233,11 @@ export function AppSwitcher({
       document.removeEventListener('visibilitychange', back);
     };
   }, []);
+
+  useEffect(() => {
+    railCollapsed.current = collapsed;
+    settleNow.current();
+  }, [collapsed]);
 
   useEffect(() => {
     menuOpen.current = open;
