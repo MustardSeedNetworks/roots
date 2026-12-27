@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.82.0](https://github.com/MustardSeedNetworks/roots/compare/v0.81.0...v0.82.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update:** stop looking for the files of earlier updaters ([#976](https://github.com/MustardSeedNetworks/roots/issues/976))
+
+### Features
+
+* **apierr:** let a finding name its text by code ([#988](https://github.com/MustardSeedNetworks/roots/issues/988)) ([aa8c351](https://github.com/MustardSeedNetworks/roots/commit/aa8c351de59aed44ea0c22692c7d3eb67a1c5ed2))
+* **apierr:** name what the shared request layer refuses ([#984](https://github.com/MustardSeedNetworks/roots/issues/984)) ([80b85bc](https://github.com/MustardSeedNetworks/roots/commit/80b85bc3bb8ae5c73ee6158b2d971d0dd23e78d9))
+* **fileformat:** read and replace files that only the service may change ([#983](https://github.com/MustardSeedNetworks/roots/issues/983)) ([be28789](https://github.com/MustardSeedNetworks/roots/commit/be287895377c5f32313c8227c5774196723c2326))
+* **license:** number the state, and keep one that cannot be used ([#985](https://github.com/MustardSeedNetworks/roots/issues/985)) ([d0c5d79](https://github.com/MustardSeedNetworks/roots/commit/d0c5d795dba4dc71ce5c232d361840f12bbcebc7))
+* **update:** read records of a later format, and keep those that cannot be read ([#977](https://github.com/MustardSeedNetworks/roots/issues/977)) ([ec91c8d](https://github.com/MustardSeedNetworks/roots/commit/ec91c8d69bfd80953e47b20954b0c3432337d764))
+
+
+### Bug Fixes
+
+* **msihelper:** let the notes go with a service that is just being removed ([#981](https://github.com/MustardSeedNetworks/roots/issues/981)) ([a7a6334](https://github.com/MustardSeedNetworks/roots/commit/a7a63344592dcf286145f3f09ab95489fa48c494))
+
+
+### Code Refactoring
+
+* **update:** stop looking for the files of earlier updaters ([#976](https://github.com/MustardSeedNetworks/roots/issues/976)) ([658e983](https://github.com/MustardSeedNetworks/roots/commit/658e9832288ced46a3816f2b6fd4e8cceb371f62))
+
 ## [0.81.0](https://github.com/MustardSeedNetworks/roots/compare/v0.80.0...v0.81.0) (2026-12-26)
 
 
