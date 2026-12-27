@@ -73,8 +73,9 @@ func openHost(name string, do func(windowsHost) error) error {
 }
 
 // stepPatience is longer than [SettleLeft] can take, which is 4:15 minutes at most:
-// startTimeout, twice stopTimeout if somebody has set a restart since, endTimeout, and
-// twice the 30 seconds for the lock on how the service starts.
+// startTimeout, twice stopTimeout, endTimeout, and twice the 30 seconds for the lock on
+// how the service starts. If somebody has set a restart since, however late, the stop waits
+// for one no longer than stopTimeout, and then as long again for the last one to stop.
 const stepPatience = 5 * time.Minute
 
 // inUpgrade runs a step of the installer once [SettleLeft] is done, which does not begin
