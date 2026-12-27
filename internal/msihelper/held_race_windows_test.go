@@ -5,6 +5,7 @@ package msihelper
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/servicestop"
@@ -20,7 +21,11 @@ func TestAnInstallerSetsTheStartTypeWhileAnUpdaterDisables(t *testing.T) {
 		onHost(t, name, func(h windowsHost) error { return h.setStart(startAuto) })
 		var both sync.WaitGroup
 		for _, do := range []func(h host) error{
-			func(h host) error { return h.setStart(startAuto) },
+			func(h host) error {
+				// The updater takes a while until it writes, so this one begins later and later.
+				time.Sleep(time.Duration(round%40) * 500 * time.Microsecond)
+				return h.setStart(startAuto)
+			},
 			func(h host) error { _, err := servicestop.Disable(h.(windowsHost).svc, false); return err },
 		} {
 			both.Go(func() {
@@ -42,5 +47,7 @@ func TestAnInstallerSetsTheStartTypeWhileAnUpdaterDisables(t *testing.T) {
 			t.Fatalf("round %d: disabled %t, record %+v", round, off, record)
 		}
 	}
-	t.Logf("disabled at the end of %d rounds", disabled)
+	if t.Logf("disabled at the end of %d of 200 rounds", disabled); disabled == 0 || disabled == 200 {
+		t.Error("always the same one came last, so this shows nothing")
+	}
 }
