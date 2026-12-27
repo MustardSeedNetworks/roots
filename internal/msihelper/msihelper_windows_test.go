@@ -309,6 +309,8 @@ func TestAReaderOfTheProgramIsNotWaitedFor(t *testing.T) {
 	}
 }
 
+const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
+
 func setOwner(t *testing.T, path, sid string) {
 	t.Helper()
 	if out, err := exec.CommandContext(t.Context(), "icacls", path, "/setowner", "*"+sid, "/L").CombinedOutput(); err != nil {
@@ -317,7 +319,6 @@ func setOwner(t *testing.T, path, sid string) {
 }
 
 func TestThePurgeGoesByTheOwner(t *testing.T) {
-	const administrators, users = "S-1-5-32-544", "S-1-5-32-545"
 	s, _, _, elsewhere := purgeTest(t)
 	foreign := makeDir(t, filepath.Dir(s.data), "."+s.updater()+"-rollback")
 	setOwner(t, foreign, users)
@@ -388,5 +389,45 @@ func TestAFileOfTheUpdatersThatIsHeldIsReported(t *testing.T) {
 	}
 	if left := mustFind(t, s).Left; !strings.HasPrefix(left["PurgeUpdater"], foreign+" could not be removed") || strings.Contains(left["PurgeUpdater"], "rmdir") {
 		t.Errorf("left %v", left)
+	}
+}
+
+func TestTheRequestGoesFromDataThatAnAdministratorMoved(t *testing.T) {
+	s, _, _ := setupTest(t)
+	makeDir(t, s.data)
+	waits := requestIn(t, filepath.Dir(s.data), "elsewhere")
+	link(t, filepath.Dir(waits), filepath.Join(s.data, "data"))
+	setOwner(t, filepath.Join(s.data, "data"), administrators)
+	if err := dropRequest(s); err != nil || isThere(waits) || !isThere(filepath.Join(s.data, "data", "file")) || len(mustFind(t, s).Left) != 0 {
+		t.Errorf("dropRequest = %v, there %t, left %v", err, isThere(waits), mustFind(t, s).Left)
+	}
+	// The disk with the data is not there.
+	if err := os.RemoveAll(filepath.Dir(waits)); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropRequest(s); err != nil || !strings.Contains(mustFind(t, s).Left["DiscardSettings"], filepath.Dir(waits)+", which is not there") {
+		t.Errorf("without the disk: %v, left %v", err, mustFind(t, s).Left)
+	}
+}
+
+func TestPurgeDataNamesWhereALinkLed(t *testing.T) {
+	s, _, _, elsewhere := purgeTest(t)
+	below := filepath.Join(makeDir(t, s.data), "data")
+	kept := makeDir(t, filepath.Dir(elsewhere), "."+s.updater()+"-rollback")
+	purge := func(owner string) string {
+		t.Helper()
+		makeDir(t, s.data)
+		link(t, elsewhere, below)
+		setOwner(t, below, owner)
+		if err := purgeData(s); err != nil || isThere(s.data) || !isThere(filepath.Join(elsewhere, "file")) || !isThere(kept) {
+			t.Fatalf("err %v, there %t, the copy there %t", err, isThere(s.data), isThere(kept))
+		}
+		return mustFind(t, s).Left["PurgeData"]
+	}
+	if left := purge(administrators); !strings.HasPrefix(left, below+" led to "+elsewhere+". The data are still there") || !strings.HasSuffix(left, kept) {
+		t.Errorf("an administrator's link: left %q", left)
+	}
+	if left := purge(users); !strings.HasPrefix(left, below+" led to "+elsewhere) || !strings.Contains(left, "should look at what is in it") {
+		t.Errorf("somebody else's link: left %q", left)
 	}
 }
