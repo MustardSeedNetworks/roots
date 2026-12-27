@@ -4,6 +4,7 @@ package servicestop
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -75,10 +76,14 @@ func Held(s *mgr.Service) (*keptsettings.Start, error) {
 }
 
 // SetStart sets how the service starts, for good, and ends the record of a [Disable].
-func SetStart(s *mgr.Service, start uint32) error {
+// The delay of a service that is not automatic is for when somebody makes it so.
+func SetStart(s *mgr.Service, start uint32, delayed bool) error {
 	return locked(s.Name, func() error {
 		if err := setStart(s, start); err != nil {
 			return err
+		}
+		if err := setDelayed(s, start, delayed); err != nil {
+			return fmt.Errorf("delayed start: %w", err)
 		}
 		return keptsettings.DropHeldOff(s.Name)
 	})
@@ -86,12 +91,17 @@ func SetStart(s *mgr.Service, start uint32) error {
 
 // Release undoes [Disable], and does nothing without one. What an installer has disabled
 // stays so while Windows Installer works. Release waits up to patience for the end of
-// that, and is [ErrInstallerRuns] then.
-func Release(s *mgr.Service, patience time.Duration) error {
-	for until := time.Now().Add(patience); ; time.Sleep(pollInterval) {
+// that, or until ctx ends, and is [ErrInstallerRuns] then. It tries once in any case.
+func Release(ctx context.Context, s *mgr.Service, patience time.Duration) error {
+	for until := time.Now().Add(patience); ; {
 		err := locked(s.Name, func() error { return release(s, true) })
 		if !errors.Is(err, ErrInstallerRuns) || time.Now().After(until) {
 			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", err, ctx.Err())
+		case <-time.After(pollInterval):
 		}
 	}
 }
@@ -119,7 +129,7 @@ func release(s *mgr.Service, enable bool) error {
 			return nil
 		}
 		if start.Installer {
-			if runs, err := installerRuns(); err != nil || runs {
+			if runs, err := InstallerRuns(); err != nil || runs {
 				return cmp.Or(err, ErrInstallerRuns)
 			}
 		}
@@ -129,7 +139,7 @@ func release(s *mgr.Service, enable bool) error {
 		now = start.Type
 	}
 	if now == start.Type && start.Delayed {
-		if err = setDelayed(s, now); err != nil {
+		if err = setDelayed(s, now, true); err != nil {
 			return fmt.Errorf("set that the service starts later, as it did before: %w", err)
 		}
 	}
@@ -161,14 +171,22 @@ func delay(service string) (bool, error) {
 
 // setDelayed is refused by Windows for a service that is not automatic. The delay of
 // one is only kept in the registry, for when somebody makes it so again.
-func setDelayed(s *mgr.Service, start uint32) error {
+func setDelayed(s *mgr.Service, start uint32, on bool) error {
 	if start == mgr.StartAutomatic {
-		info := windows.SERVICE_DELAYED_AUTO_START_INFO{IsDelayedAutoStartUp: 1}
+		var info windows.SERVICE_DELAYED_AUTO_START_INFO
+		if on {
+			info.IsDelayedAutoStartUp = 1
+		}
 		return windows.ChangeServiceConfig2(s.Handle, windows.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (*byte)(unsafe.Pointer(&info)))
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+s.Name, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
-	return errors.Join(key.SetDWordValue(delayedStart, 1), key.Close())
+	if on {
+		err = key.SetDWordValue(delayedStart, 1)
+	} else if err = key.DeleteValue(delayedStart); errors.Is(err, registry.ErrNotExist) {
+		err = nil
+	}
+	return errors.Join(err, key.Close())
 }

@@ -484,8 +484,8 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 			return "", err
 		}
 		where, moved := u.keepBefore(ctx, log, work, a, a.To, exists(filepath.Join(work, restoredName)))
-		u.stopAgain(ctx, log)
-		return "", errors.Join(
+		mayRun := u.stopAgain(ctx, log)
+		return "", errors.Join(mayRun,
 			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}

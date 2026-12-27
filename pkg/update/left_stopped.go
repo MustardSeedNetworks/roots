@@ -73,7 +73,7 @@ func (u *Updater) readStopNote() (note stoppedNote, err error) {
 // the next run. On data of two versions the run that settles those does it.
 func (u *Updater) forgetStop(ctx context.Context) {
 	if h, ok := u.Method.(holder); ok && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			u.log().ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 			return
 		}
@@ -82,6 +82,32 @@ func (u *Updater) forgetStop(ctx context.Context) {
 		u.log().WarnContext(ctx, "the note that the updater had stopped the service could not be removed",
 			"event", "update.stop_note_kept", "error", err)
 	}
+}
+
+// downOnPurpose is whether somebody else has stopped the service. It is stopped again then if
+// the update or the rollback is undone. One that an earlier run of the updater has stopped is
+// not that, and still down if this run could not start it at its beginning. Whatever has taken
+// the instance lock since counts as somebody else, also a backup, a restore, a setup or a
+// support bundle. So does a note that cannot be read.
+func (u *Updater) downOnPurpose(ctx context.Context) (bool, error) {
+	down, err := u.Method.Down(ctx)
+	if err != nil || !down {
+		return false, err
+	}
+	if u.leftToStart() {
+		return false, nil
+	}
+	note, err := u.readStopNote()
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	used, heldErr := u.lastHeld()
+	if err = errors.Join(err, heldErr); err != nil {
+		u.log().WarnContext(ctx, "whether the updater had stopped the service is not known, so it stays stopped",
+			"event", "update.left_stopped_unknown", "error", err)
+		return true, nil
+	}
+	return used.After(note.At), nil
 }
 
 // startLeftStopped starts a service that an updater which was ended had stopped, and reports
@@ -218,18 +244,36 @@ func (u *Updater) startLater(err error) error {
 	return errors.Join(err, markErr)
 }
 
+// errMayStart is a service that was down before an undoing and may not stay so.
+var errMayStart = errors.New("the service may still be started by Windows after its last failure. Stop it again if it runs")
+
 // stopAgain ends an undoing: a service that was down before stays down. The release
-// that is back had to start to show that it runs.
-func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
+// that is back had to start to show that it runs. What it returns changes nothing about
+// the undoing, and is for the status. It goes first there: the cause can be too long.
+func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 	if !u.down {
-		return
+		return nil
 	}
-	if err := u.Method.Stop(ctx); err != nil {
-		log.WarnContext(ctx, "the service was stopped before, and could not be stopped again",
+	stop := u.Method.Stop
+	if h, ok := u.Method.(holder); ok {
+		before := h.say(func(line string) {
+			log.InfoContext(ctx, line, "event", "update.stop_waits")
+			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
+				". To run the service, start it after that")
+		})
+		defer func() { h.say(before) }()
+		stop = h.stopForGood
+	}
+	if err := stop(ctx); err != nil {
+		log.WarnContext(ctx, "the service was stopped before, and may not stay stopped now",
 			"event", "update.stop_failed", "error", err)
-		return
+		if errors.Is(err, errMayStart) {
+			return err
+		}
+		return fmt.Errorf("the service was stopped before, and could not be stopped again: %w", err)
 	}
 	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
+	return nil
 }
 
 // loadAgain ends every run that stopped the service, or found it stopped by one
@@ -241,7 +285,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
 // versions it may not, and the next run that settles those starts it.
 func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	if h, ok := u.Method.(holder); ok && u.stopped && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			log.ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 		}
 	}

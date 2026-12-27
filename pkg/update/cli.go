@@ -118,8 +118,12 @@ type CLI struct {
 	// it is logged and saved as the outcome's detail.
 	Extend func(ctx context.Context, u *Updater) func() error
 
+	// installing is that an installer was at work when this run began.
+	installing bool
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
+	// startUpdater replaces [Starter.Start] in tests.
+	startUpdater func(ctx context.Context) error
 	// updater replaces newUpdater in tests, where no package owns the binary.
 	updater func(ctx context.Context, source string) (*Updater, error)
 }
@@ -147,6 +151,16 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if exeErr == nil && runtime.GOOS == "windows" {
 		installed, aside = movedFrom(exe)
 	}
+	if args.Settle && sinceBoot() < afterBoot {
+		return nil
+	}
+	if !args.Unfinished && !args.ModeSet {
+		busy := c.askInstaller(ctx, args)
+		c.installing = busy != nil
+		if over, err := c.waitsForInstaller(ctx, args, aside, busy); over {
+			return err
+		}
+	}
 	if args.Settle && !aside && c.nothingToSettle(ctx) {
 		return nil
 	}
@@ -162,13 +176,15 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if aside {
 		return c.putBack(ctx, installed, args)
 	}
-	if exeErr == nil && runtime.GOOS == "windows" {
+	if exeErr == nil && runtime.GOOS == "windows" && !c.installing {
 		c.tidyPrograms(exe)
 	}
 	if args.ModeSet {
 		return c.configure(args)
 	}
-	defer c.oneEntry(ctx)
+	if !c.installing {
+		defer c.oneEntry(ctx)
+	}
 	switch {
 	case args.Settle:
 		return c.settleOnly(ctx)
@@ -400,6 +416,7 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
+		c.settleLeftUpgrade(ctx)
 		if err := errors.Join(c.dropOverdue(ctx, false), c.raiseWaiting(ctx)); err != nil {
 			return err
 		}
@@ -429,9 +446,35 @@ func (c CLI) settleOnly(ctx context.Context) error {
 	return printErr
 }
 
+// settleLeftUpgrade does nothing while another run is under way, like clearDisposable.
+func (c CLI) settleLeftUpgrade(ctx context.Context) {
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return
+	}
+	u.LockDir = c.LockDir
+	ended, err := u.holdRunning()
+	if err != nil {
+		return
+	}
+	defer ended()
+	var said strings.Builder
+	err = settleLeftUpgrade(c.Product.WindowsService, &said)
+	if err != nil {
+		c.Log.WarnContext(ctx, "an upgrade was cut off, and how the service was set before could not be put back",
+			"event", "update.upgrade_not_settled", "error", err)
+	} else if said.Len() > 0 {
+		c.Log.InfoContext(ctx, "an upgrade was cut off; the service is set as it was before",
+			"event", "update.upgrade_settled", "detail", strings.TrimSpace(said.String()))
+	}
+}
+
 // clearDisposable is [Updater.clearDisposable] for a run that installs nothing. It
-// does nothing while another run is under way.
+// does nothing while another run or an installer is under way.
 func (c CLI) clearDisposable(ctx context.Context) {
+	if c.installing {
+		return
+	}
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
 		return
@@ -688,7 +731,7 @@ func (c CLI) runUpdater(
 		_, _, takeErr := TakeRequest(c.DataDir)
 		return "", nil, errors.Join(err, takeErr)
 	}
-	updater.request = req
+	updater.request, updater.installing = req, c.installing
 	finish := func() error { return nil }
 	if c.Extend != nil {
 		finish = c.Extend(ctx, updater)

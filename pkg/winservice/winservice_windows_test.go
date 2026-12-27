@@ -827,7 +827,7 @@ func TestTheStatusOfAServiceThatAnUpgradeHasDisabled(t *testing.T) {
 		if got, err := s.StopReason(); err != nil || !strings.HasSuffix(got, want) {
 			t.Errorf("disabled by an upgrade, the installer's %t: %q, %v", installer, got, err)
 		}
-		do(func(h *mgr.Service) error { return servicestop.Release(h, time.Minute) })
+		do(func(h *mgr.Service) error { return servicestop.Release(t.Context(), h, time.Minute) })
 	}
 	// A record that cannot be read is said, and does not take the rest of the status along.
 	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, `SOFTWARE\MustardSeedNetworks\ServiceHeldOff`, registry.SET_VALUE)

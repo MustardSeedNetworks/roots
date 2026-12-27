@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
 func TestARemovalDropsTheUpdateThatWaits(t *testing.T) {
@@ -17,8 +14,8 @@ func TestARemovalDropsTheUpdateThatWaits(t *testing.T) {
 	if err := dropRequest(s); err != nil || len(mustFind(t, s).Left) != 0 {
 		t.Fatalf("without data: %v, left %v", err, mustFind(t, s).Left)
 	}
-	makeDir(t, s.data)
-	if err := update.SaveRequest(s.data, update.Request{Action: update.ActionInstall, Trigger: update.TriggerRequest, By: "admin", RequestedAt: time.Now()}); err != nil {
+	waits := filepath.Join(makeDir(t, s.data), updateRequest)
+	if err := os.WriteFile(waits, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -26,8 +23,8 @@ func TestARemovalDropsTheUpdateThatWaits(t *testing.T) {
 			t.Fatalf("dropRequest = %v, left %v", err, mustFind(t, s).Left)
 		}
 	}
-	if _, found, err := update.PendingRequest(s.data); err != nil || found {
-		t.Errorf("it still waits: %v, %v", found, err)
+	if isThere(waits) {
+		t.Error("it still waits")
 	}
 	if !isThere(filepath.Join(s.data, "file")) {
 		t.Error("the data are gone")

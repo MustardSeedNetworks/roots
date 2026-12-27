@@ -22,10 +22,10 @@ const (
 	msiInstallAlreadyRunning  = 1618
 )
 
-const (
-	msiBusyPoll    = 10 * time.Second
-	msiBusyTimeout = 5 * time.Minute
-)
+const msiBusyPoll = 10 * time.Second
+
+// msiBusyTimeout is a variable for a test with a real installation.
+var msiBusyTimeout = 5 * time.Minute
 
 // installer is the Windows Installer as the update uses it.
 type installer interface {
@@ -142,7 +142,8 @@ func (m msiMethod) Reapply(ctx context.Context, path string) error {
 // install runs the package at path, after removing the installed ones if replace says so.
 // The verb is usually the installed executable, which Windows Installer could
 // only replace at the next restart, so it is moved aside first. It goes back
-// if the package leaves none in its place.
+// if the package leaves none in its place. If another installation held Windows Installer
+// all the time, so that nothing was changed, the error is [errInstallerAtWork].
 //
 // From the move until the package is on there is no program under its name. A
 // record beside it says which one belongs there, and the scheduled tasks put it
@@ -166,12 +167,21 @@ func (m msiMethod) install(ctx context.Context, path string, replace bool) error
 		// Installer has undone it now, and has not begun this one.
 		slog.WarnContext(ctx, "Windows finished undoing an interrupted installation; installing now",
 			"event", "update.interrupted_undone", "package", path)
-		err = run()
+		if err = run(); errors.Is(err, errInstallerAtWork) {
+			err = errors.New(err.Error()) // that undoing has changed something
+		}
 	}
-	if _, statErr := os.Lstat(m.exe); errors.Is(statErr, os.ErrNotExist) {
-		return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), rename(aside, m.exe))
+	if _, statErr := os.Lstat(m.exe); !errors.Is(statErr, os.ErrNotExist) {
+		return err
 	}
-	return err
+	moved := rename(aside, m.exe)
+	if errors.Is(err, errInstallerAtWork) {
+		if moved == nil {
+			return err // the record of the program does no harm, and tidyPrograms ends it
+		}
+		err = errors.New(err.Error()) // without its program the service cannot go on
+	}
+	return errors.Join(err, fmt.Errorf("the package installed no %s", m.exe), moved)
 }
 
 // errEarlierUndone is an install that failed through no fault of its release: Windows
@@ -251,13 +261,29 @@ func (m msiMethod) msiexec(ctx context.Context, msiexec, path string, firewall b
 	if err := m.remove(ctx, msiexec, replaced); err != nil {
 		return err
 	}
-	return m.put(ctx, msiexec, path, firewall, false)
+	err := m.put(ctx, msiexec, path, firewall, false)
+	if len(replaced) == 0 {
+		return notItsTurn(err)
+	}
+	return err
+}
+
+// notItsTurn is [errInstallerAtWork] if another installation held Windows Installer all the
+// time. err is that of the first command, so nothing was changed.
+func notItsTurn(err error) error {
+	if exit, ok := errors.AsType[exitCoder](err); ok && exit.ExitCode() == msiInstallAlreadyRunning {
+		return fmt.Errorf("%w: %w", errInstallerAtWork, err)
+	}
+	return err
 }
 
 func (m msiMethod) remove(ctx context.Context, msiexec string, codes []string) error {
-	for _, code := range codes {
+	for i, code := range codes {
 		if err := m.runInstaller(ctx, msiexec, "/x", code, "/qn", "/norestart", "REBOOT=ReallySuppress",
 			"UPGRADINGPRODUCTCODE="+code); err != nil {
+			if i == 0 {
+				err = notItsTurn(err)
+			}
 			return fmt.Errorf("remove the installed package: %w", err)
 		}
 	}

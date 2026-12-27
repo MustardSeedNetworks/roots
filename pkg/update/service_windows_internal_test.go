@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -84,7 +85,7 @@ func controllerFor(h *fakeHandle) *scmService {
 			h.was, h.startType = &was, mgr.StartDisabled
 			return true, nil
 		},
-		release: func(serviceHandle, time.Duration) error {
+		release: func(context.Context, serviceHandle, time.Duration) error {
 			if h.was != nil {
 				h.startType, h.was = *h.was, nil
 			}
@@ -111,6 +112,17 @@ func TestWindowsServiceStopsAndRestartsARunningService(t *testing.T) {
 	if h.starts != 1 || h.state != svc.Running {
 		t.Fatalf("after Start: starts %d, state %d", h.starts, h.state)
 	}
+}
+
+// The last stop waits for a restart that is planned for much later, and disables nothing.
+func TestWindowsServiceStopsForGood(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &fakeHandle{state: svc.Stopped, startType: mgr.StartAutomatic, ended: uint32(windows.ERROR_PROCESS_ABORTED), restarts: 5 * time.Minute}
+		began := time.Now()
+		if err := controllerFor(h).StopForGood(t.Context()); err != nil || time.Since(began) < h.restarts || h.was != nil {
+			t.Errorf("StopForGood = %v after %s, disabled: %v", err, time.Since(began), h.was != nil)
+		}
+	})
 }
 
 func TestWindowsServiceDown(t *testing.T) {

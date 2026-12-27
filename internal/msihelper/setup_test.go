@@ -23,7 +23,6 @@ import (
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/truststore"
-	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
 // fakeSystem is a [system] with what the package has put on it.
@@ -175,6 +174,13 @@ const answerEnv = "MSIHELPER_TEST_ANSWER"
 // TestMain is the product's program when a step starts it.
 func TestMain(m *testing.M) {
 	switch answer := os.Getenv(answerEnv); {
+	case answer == "" && len(os.Args) == 3 && os.Args[1] == "update":
+		// A scheduled task has started it.
+		if !strings.HasPrefix(os.Args[2], "--") {
+			if _, err := os.MkdirTemp(os.Args[2], "run"); err != nil {
+				panic(err)
+			}
+		}
 	case answer == "" || len(os.Args) < 2 || strings.HasPrefix(os.Args[1], "-test."):
 		os.Exit(m.Run())
 	case answer == "leaves a child":
@@ -486,9 +492,6 @@ func TestUntrustLooksItselfWhetherTheCertificateIsGone(t *testing.T) {
 }
 
 func TestWhatIsWrittenTwiceIsTheSame(t *testing.T) {
-	if exitUnfinished != update.ExitUnfinished || exitCannotTell != update.ExitCannotTell {
-		t.Error("the exit codes differ from the update package's")
-	}
 	if got, want := fingerprintOf([]byte("x")), httpserver.Fingerprint([]byte("x")); got != want {
 		t.Errorf("fingerprintOf = %s, want %s", got, want)
 	}
