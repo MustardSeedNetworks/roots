@@ -303,7 +303,7 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 		return
 	}
 	if needsRecord && f.down() {
-		if !perhaps || !strings.Contains(err.Error(), "cannot be told, so the service stays stopped") {
+		if !perhaps || !strings.Contains(err.Error(), "It cannot be told whether the data are complete") {
 			t.Errorf("the service stays down on data that are whole, or without a word: %v", err)
 		}
 		return
@@ -512,7 +512,7 @@ func TestTheWayOutOfDataOfTwoVersions(t *testing.T) {
 	folder := f.workFolder(t)
 	damage(t, filepath.Join(folder, "attempt.json"), "empty")
 	err := f.again(t)
-	if err == nil || !f.down() || !strings.Contains(err.Error(), filepath.Join(folder, "state")) {
+	if err == nil || !f.down() || !strings.Contains(err.Error(), `"state"`) || !strings.Contains(err.Error(), folder+"\n") {
 		t.Fatalf("Run = %v and down = %v, want the service down and the way out", err, f.down())
 	}
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
