@@ -436,20 +436,28 @@ that a restart removes. A later run with nothing to finish only reads and says n
   started again. Nothing is started once the program on the disk is another file than
   the one this run is made of: whoever holds the lock may be replacing just this
   package. A replacement between that comparison and the start is not noticed. Two
-  starts do not look at the lock: that of an update whose record is damaged as well,
-  which nothing could undo later either, and that after an undoing which could not
-  begin, if the lock was taken since the look. The status, the log and `<product>
-  update` say who holds the lock, and that a stopped service stays so until then
-  ([Status.Waiting]). No try is counted, also if the lock is taken between the look and
-  the updater's own command. The runs are quiet, and one line an hour names the process
-  that holds the lock. rpm waits for its lock itself once it was called, with the
-  service stopped. That can be long, for instance while `apt` waits for an answer. A
-  package command that fails counts as kept out by the lock whenever the lock is held
-  right after it. If something else was wrong, that shows at the first run after the
-  lock is free. An undoing or a rollback keeps another copy of the data each time it
-  loses that race, and after four times it is left to an administrator, as one that was
-  cut short four times is. A rollback that has not begun is refused while the lock is
-  held, with nothing changed.
+  starts do not look at the lock: that of an update whose record is damaged as well, which
+  nothing could undo later either, and that after an undoing which could not begin, if the
+  lock was taken since the look. The status, the log and `<product> update` say who holds
+  the lock, and that a stopped service stays so until then ([Status.Waiting]). A release
+  that somebody has installed since waits for the lock too: its own package may be half
+  installed. No try is counted, also if the lock is taken between the look and the
+  updater's own command.
+
+  The runs are quiet, and one line an hour names the process that holds the lock. rpm
+  waits for its lock itself once it was called, with the service stopped. That can be
+  long, for instance while `apt` waits for an answer. A package command that fails counts
+  as kept out by the lock whenever the lock is held right after it. If something else was
+  wrong, that shows at the first run after the lock is free. An undoing or a rollback
+  keeps another copy of the data each time it loses that race, and after four times it is
+  left to an administrator, as one that was cut short four times is. A rollback that has
+  not begun is refused while the lock is held, with nothing changed.
+- **What is saved while the updater waits can be replaced.** After a restart in the middle
+  of an update the service starts as always, before the updater has looked, and the data
+  can then belong to the release that is being put back. What is saved until the updater
+  goes on may end up only in the `replaced-data` folder, which the status names. A service
+  that waits for the updater at every boot would be worse. Not measured: a power cut at
+  exactly that point, and a restart in the middle of a rollback.
 - **A new update looks at that lock first.** It looks before the download and again right
   before it stops the service, and does not begin while the lock is held (outcome
   `packages_busy`). An automatic update comes again the next night. A request stays as it

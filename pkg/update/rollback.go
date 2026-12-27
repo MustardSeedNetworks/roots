@@ -243,18 +243,19 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 			return "", err
 		}
 	}
-	if u.revertCutShort() && u.installedSince(point, running) {
-		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
-	}
+	later := u.revertCutShort() && u.installedSince(point, running)
 	if busy := u.packagesHeld(ctx); busy != nil {
 		if !u.revertCutShort() {
 			return "", refusedError{why: busy.Error() + ". Nothing was changed. Try again when it is done", cause: busy}
 		}
 		live, untouched := u.liveState(), !u.replacedIn(dir) && !exists(filepath.Join(dir, forwardName))
 		return "", u.packagesWait(context.WithoutCancel(ctx), busy,
-			running == point.ReplacedBy && (untouched || live == liveNewer))
+			!later && running == point.ReplacedBy && (untouched || live == liveNewer), later)
 	}
 	sayWaiting(ctx, log, u.DataDir, "")
+	if later {
+		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
+	}
 	if exists(filepath.Join(dir, forwardName)) {
 		next, err := u.verifyKept(filepath.Join(dir, nextName), point.ReplacedBy)
 		if err != nil {
