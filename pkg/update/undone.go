@@ -65,10 +65,14 @@ type UndoneUpdate struct {
 	// that did not get done with its start: that waits for a newer release. It is
 	// also zero while Room says what the release waits for.
 	Until time.Time `json:"until,omitzero"`
-	// Room is how many bytes had to be free for the update, for [CauseNoRoom]. An
+	// Room is how many bytes had to be free for the update, for [CauseNoRoom] and
+	// [CauseNoDataRoom]. An
 	// automatic run tries the release again once there are, and more if the data has
 	// grown.
 	Room uint64 `json:"room,omitzero"`
+	// RoomPlace is the directory of the data if Room is for its disk, as [LoadUndoneUpdate]
+	// was given it.
+	RoomPlace string `json:"-"`
 }
 
 // Held reports whether automatic runs leave the release alone at now. Once they do
@@ -91,7 +95,9 @@ type undoneRecord struct {
 
 // waitsForRoom reports a hold that ends when there is room. An attempt that starts
 // after that is held for a time, like any other that is tried again.
-func (r undoneRecord) waitsForRoom() bool { return r.Cause == CauseNoRoom && r.Until.IsZero() }
+func (r undoneRecord) waitsForRoom() bool {
+	return (r.Cause == CauseNoRoom || r.Cause == CauseNoDataRoom) && r.Until.IsZero()
+}
 
 // seen is the record as it has to be kept once it was read at now.
 func (r undoneRecord) seen(now time.Time) undoneRecord {
@@ -123,7 +129,11 @@ func LoadUndoneUpdate(dataDir, running string) (undone UndoneUpdate, found bool,
 	if err != nil || !found || !Newer(record.Version, running) {
 		return UndoneUpdate{}, false, err
 	}
-	return record.shown(time.Now()), true, nil
+	undone = record.shown(time.Now())
+	if undone.Cause == CauseNoDataRoom {
+		undone.RoomPlace = dataDir
+	}
+	return undone, true, nil
 }
 
 // undone is the release whose update was undone, if there is one.

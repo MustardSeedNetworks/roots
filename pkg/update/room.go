@@ -39,6 +39,10 @@ const (
 	undoRoomName = "update-undo-room.json"
 	// noRoomName is written by a release that refused, and read by the updater.
 	noRoomName = "update-no-room.json"
+	// noDataRoomName is the same if the disk of the data is short. The updater of a release
+	// that knows only the other file would wait for room on the wrong disk and stop the
+	// service every night. It does not see this one, and takes the update for failed.
+	noDataRoomName = "update-no-data-room.json"
 	// roomAskedName is written by the first start of a release that asks.
 	roomAskedName = "update-room-asked.json"
 )
@@ -68,19 +72,25 @@ type noRoom struct {
 const maxNeed = 1 << 60
 
 // NoRoomError refuses an update that could not be undone. Need and Free are bytes
-// in Place, the updater's own directory.
+// in Place, the updater's own directory, or that of the data if it is on a disk of its
+// own that is short.
 type NoRoomError struct {
 	Place      string
 	Need, Free uint64
 
-	state uint64 // how large the data was, for an update that was undone
+	onData bool   // Place is the directory of the data
+	state  uint64 // how large the data was, for an update that was undone
 }
 
 func (e *NoRoomError) Error() string {
 	const megabyte = 1 << 20
 	need, free := (e.Need+megabyte-1)/megabyte, e.Free/megabyte
-	return fmt.Sprintf("%s has %d MB free and this needs %d MB there, for copies of the data to go back to: "+
-		"free at least %d MB more", e.Place, free, need, need-free)
+	what := "copies of the data to go back to"
+	if e.onData {
+		what = "what the new release makes of the data"
+	}
+	return fmt.Sprintf("%s has %d MB free and this needs %d MB there, for %s: "+
+		"free at least %d MB more", e.Place, free, need, what, max(need-min(need, free), 1))
 }
 
 // CheckUndoRoom refuses, with a [NoRoomError], a change of the data that could not
@@ -91,6 +101,9 @@ func (e *NoRoomError) Error() string {
 // A release may ask again with a better figure. One that goes by the refusal calls
 // [RefuseForRoom] and ends without having changed anything. An error of another kind
 // means that this cannot be told, and the change must not be made either.
+//
+// It also refuses if the disk of the data has no room for those bytes: the release would
+// fail with a full disk then, and count as one that does not work.
 //
 // Only the service may ask: the first to ask is taken for the first start.
 func (p Product) CheckUndoRoom(dataDir, running string, grows uint64) error {
@@ -120,16 +133,18 @@ func (p Product) CheckUndoRoom(dataDir, running string, grows uint64) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case free < need:
+	if free < need {
 		return &NoRoomError{Place: held.Place, Need: need, Free: free}
-	case notMarked != nil: // the data is on a disk of its own
-		if free, err = roomFor(slog.Default(), dataRoom, dataDir); err != nil {
-			return err
-		}
-		return &NoRoomError{Place: dataDir, Need: dataRoom, Free: min(free, dataRoom)}
 	}
-	return removeData(dataDir, noRoomName) // what an earlier start said
+	// On one disk that covers this. The data can be on another one.
+	need = grows + undoReserve
+	if free, err = roomFor(slog.Default(), need, dataDir); err != nil {
+		return err
+	}
+	if free < need || notMarked != nil {
+		return &NoRoomError{Place: dataDir, Need: need, Free: min(free, need-1), onData: true}
+	}
+	return errors.Join(removeData(dataDir, noRoomName), removeData(dataDir, noDataRoomName)) // what an earlier start said
 }
 
 // markAsked records this start as the one that asks for room, unless an earlier one of
@@ -173,15 +188,22 @@ func RefuseForRoom(dataDir, running string, refused *NoRoomError) error {
 	if found && asked.Start != thisStart {
 		return nil
 	}
-	said := noRoom{Version: running, Need: refused.Need}
-	if err = writeFile(dataDir, noRoomName, said); !diskFull(err) {
+	name, other, said := noRoomName, noDataRoomName, noRoom{Version: running, Need: refused.Need}
+	if refused.onData {
+		name, other = other, name
+	}
+	// First, so that a cut leaves no refusal instead of one about the wrong disk.
+	if err = removeData(dataDir, other); err != nil {
+		return err
+	}
+	if err = writeFile(dataDir, name, said); !diskFull(err) {
 		return err
 	}
 	// The updater held some for the records, and would let go of it next.
 	if err = removeData(dataDir, dataHeldName); err != nil {
 		return err
 	}
-	return writeFile(dataDir, noRoomName, said)
+	return writeFile(dataDir, name, said)
 }
 
 // offerUndoRoom leaves word for the release to, which is about to be started.
@@ -193,11 +215,18 @@ func (u *Updater) offerUndoRoom(work, to string, held uint64) error {
 	return writeFile(u.DataDir, undoRoomName, undoRoom{Version: to, Place: u.place, Copy: size, Held: held})
 }
 
-// refusal is what the release version said, if it refused.
-func (u *Updater) refusal(version string) (said noRoom, refused bool) {
-	found, err := readFile(u.DataDir, noRoomName, &said)
-	said.Need = min(said.Need, maxNeed)
-	return said, err == nil && found && said.Version == version
+// refusal is what the release version said, if it refused, and whether that is about the
+// disk of the data.
+func (u *Updater) refusal(version string) (said noRoom, onData, refused bool) {
+	for _, name := range []string{noRoomName, noDataRoomName} {
+		said = noRoom{}
+		found, err := readFile(u.DataDir, name, &said)
+		if err == nil && found && said.Version == version {
+			said.Need = min(said.Need, maxNeed)
+			return said, name == noDataRoomName, true
+		}
+	}
+	return noRoom{}, false, false
 }
 
 // roomCause is why the update to version is undone: cause, or that the release
@@ -205,13 +234,24 @@ func (u *Updater) refusal(version string) (said noRoom, refused bool) {
 // when nothing in work is there yet. Its copy of the data does not become free: it
 // goes live, and the data it replaces is kept.
 func (u *Updater) roomCause(work, version string, cause error) error {
-	said, refused := u.refusal(version)
+	said, onData, refused := u.refusal(version)
 	if !refused {
 		return cause
 	}
 	state, stateErr := stateSize(filepath.Join(work, stateName), nil)
+	if onData {
+		need := said.Need + dataRoom // held there since
+		free, err := u.free(u.DataDir, need)
+		if err = errors.Join(stateErr, err); err != nil {
+			return errors.Join(cause, err)
+		}
+		if exists(filepath.Join(u.DataDir, dataHeldName)) {
+			free += dataRoom
+		}
+		return &NoRoomError{Place: u.DataDir, Need: need, Free: min(free, need), state: state, onData: true}
+	}
 	used, usedErr := stateSize(work, nil)
-	free, freeErr := u.free(said.Need + state)
+	free, freeErr := u.free(u.place, said.Need+state)
 	if err := errors.Join(stateErr, usedErr, freeErr); err != nil {
 		return errors.Join(cause, err)
 	}
@@ -226,12 +266,12 @@ func (e *waitsForRoomError) Is(target error) bool { return target == ErrHeld }
 
 func (e *waitsForRoomError) Unwrap() error { return e.error }
 
-// free is the room at the updater's place, of which want is needed.
-func (u *Updater) free(want uint64) (uint64, error) {
+// free is the room at place, of which want is needed.
+func (u *Updater) free(place string, want uint64) (uint64, error) {
 	if u.freeSpace != nil {
-		return u.freeSpace(u.place)
+		return u.freeSpace(place)
 	}
-	return roomFor(u.log(), want, u.place)
+	return roomFor(u.log(), want, place)
 }
 
 // roomFor is what this process may still write at place. A figure below want can be out
@@ -266,19 +306,23 @@ func (u *Updater) checkUndoneRoom(version string) error {
 	if err != nil {
 		return err
 	}
-	const fixed = undoReserve + wayBackRoom
+	place, fixed := u.place, uint64(undoReserve+wayBackRoom)
+	onData := undone.Cause == CauseNoDataRoom
+	if onData {
+		place, fixed = u.DataDir, undoReserve+dataRoom
+	}
 	need := max(min(undone.Room, 2*maxNeed), fixed)
 	if undone.State > 0 && size > undone.State {
 		need = fixed + uint64(float64(need-fixed)*(float64(size)/float64(undone.State)))
 	}
-	free, err := u.free(need)
+	free, err := u.free(place, need)
 	if err != nil {
 		return err
 	}
 	if free < need {
 		// The release says how much it grows. If that is wrong, this is the way past it.
 		return fmt.Errorf("%w, or install the package by hand; then there is no automatic way back",
-			&NoRoomError{Place: u.place, Need: need, Free: free})
+			&NoRoomError{Place: place, Need: need, Free: free, onData: onData})
 	}
 	return nil
 }

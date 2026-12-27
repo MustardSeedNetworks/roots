@@ -9,6 +9,7 @@ const labels = {
     start_silent: 'stopped getting on',
     cut_short: 'cut off twice in a row',
     no_room: 'could not have been undone',
+    no_data_room: 'the disk of the data is short',
     failed: 'did not work',
   },
   waitsForNewer: 'waits for a newer release',
@@ -41,6 +42,7 @@ describe('UndoneUpdateNotice', () => {
     ['start_silent', labels.causes.start_silent],
     ['cut_short', labels.causes.cut_short],
     ['no_room', labels.causes.no_room],
+    ['no_data_room', labels.causes.no_data_room],
     ['failed', labels.causes.failed],
     ['a cause of a later release', labels.causes.failed],
     ['toString', labels.causes.failed],
@@ -68,12 +70,13 @@ describe('UndoneUpdateNotice', () => {
   });
 
   it.each([
-    ['no date', undefined, labels.waitsForRoom],
-    ['a date, after another try', until, labels.waitsUntil],
-  ])('says what a release without room waits for, with %s', (_, date, next) => {
+    ['no_room', 'no date', undefined, labels.waitsForRoom],
+    ['no_data_room', 'no date', undefined, labels.waitsForRoom],
+    ['no_room', 'a date, after another try', until, labels.waitsUntil],
+  ])('says what a release without room waits for: %s with %s', (cause, _, date, next) => {
     render(
       <UndoneUpdateNotice
-        undone={{ ...undone, cause: 'no_room', until: date }}
+        undone={{ ...undone, cause, until: date }}
         mode="automatic"
         labels={labels}
       />,

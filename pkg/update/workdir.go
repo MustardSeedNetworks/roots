@@ -61,7 +61,7 @@ func (u *Updater) checkRoom(copies, reserve uint64) error {
 		return err
 	}
 	need := copies*size + reserve
-	free, err := u.free(need)
+	free, err := u.free(u.place, need)
 	if err != nil {
 		return err
 	}

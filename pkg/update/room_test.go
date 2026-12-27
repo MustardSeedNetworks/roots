@@ -53,8 +53,8 @@ func TestAReleaseThatCouldNotBeUndoneWaitsForRoom(t *testing.T) {
 		t.Errorf("the updater asked %d times after a refusal, want no waiting", *asked)
 	}
 	shown := wantUndone(t, f, "0.28.0", "0.29.0")
-	if shown.Cause != update.CauseNoRoom || !shown.Until.IsZero() || shown.Room <= 2*tooMuch {
-		t.Fatalf("shown %+v, want the room it waits for and no date", shown)
+	if shown.Cause != update.CauseNoRoom || !shown.Until.IsZero() || shown.Room <= 2*tooMuch || shown.RoomPlace != "" {
+		t.Fatalf("shown %+v, want the room it waits for beside the data, and no date", shown)
 	}
 
 	update.SetFreeSpace(f.updater, shown.Room-1)
@@ -145,6 +145,22 @@ func TestAnotherFailureAfterThereWasRoom(t *testing.T) {
 	}
 	if shown := wantUndone(t, f, "0.28.0", "0.29.0"); shown.Cause != update.CauseFailed || shown.Until.IsZero() || shown.Room != 0 {
 		t.Errorf("shown %+v, want a failure that is held until a date", shown)
+	}
+}
+
+// The updater of an earlier release does not know every file a refusal can be in, and leaves
+// it. It says nothing about the next attempt.
+func TestARefusalThatWasLeftIsNotThisAttempts(t *testing.T) {
+	for _, name := range []string{"update-no-room.json", "update-no-data-room.json"} {
+		f := newFixture(t, "0.28.0", "v0.29.0")
+		writeFile(t, filepath.Join(f.dataDir, name), `{"version":"0.29.0","need":1048576}`)
+		f.healthy = func(version string) bool { return version != "0.29.0" }
+		if _, err := f.updater.Run(t.Context()); !errors.Is(err, update.ErrRolledBack) {
+			t.Fatalf("%s: Run = %v, want it undone", name, err)
+		}
+		if shown := wantUndone(t, f, "0.28.0", "0.29.0"); shown.Cause != update.CauseFailed || shown.Until.IsZero() {
+			t.Errorf("%s: shown %+v, want a failure that is held until a date", name, shown)
+		}
 	}
 }
 

@@ -57,6 +57,7 @@ const undone = {
     start_silent: 'Arrancó, pero no contestó.',
     cut_short: 'Se interrumpió.',
     no_room: 'No había sitio en el disco.',
+    no_data_room: 'No había sitio en el disco de los datos.',
     failed: LONG_TEXT,
   },
   waitsForNewer: 'Espera una versión más nueva.',
