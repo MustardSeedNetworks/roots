@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,10 +24,14 @@ type managed struct {
 	// held is one that a stop has disabled. release fails with notReleased.
 	held        bool
 	notReleased error
+	saying      func(string)
+	forGood     bool // the last stop was one that is not followed by a disabling
 	at          func()
 	// failing is called by a start that fails, if there is one.
 	failing func()
 }
+
+var _ holder = (*managed)(nil)
 
 func (m *managed) Stop(context.Context) error {
 	if m.at != nil {
@@ -48,16 +53,24 @@ func (m *managed) Start(context.Context) error {
 
 func (m *managed) heldOff() (bool, error) { return m.held, nil }
 
-func (m *managed) release() error {
+func (m *managed) release(context.Context) error {
 	if m.notReleased == nil {
 		m.held = false
 	}
 	return m.notReleased
 }
 
+func (m *managed) stopForGood(context.Context) error {
+	m.down, m.forGood = true, true
+	if m.saying != nil {
+		m.saying("Waiting up to 300 s")
+	}
+	return nil
+}
+
 func (*managed) tidy() error { return nil }
 
-func (*managed) say(func(string)) {}
+func (m *managed) say(say func(string)) { m.saying = say }
 
 func (m *managed) Down(context.Context) (bool, error) {
 	if m.disabled {
@@ -236,6 +249,25 @@ func TestTheUpdaterNotesThatItStopsTheService(t *testing.T) {
 		m.at = func() { noted = exists(u.stoppedNote()) }
 		if err := u.stop(t.Context()); err != nil || noted == down {
 			t.Errorf("stop = %v; down before: %v, noted: %v", err, down, noted)
+		}
+	}
+}
+
+// Only the last stop of a run may wait for as long as Windows can still start the service.
+func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		_, u, m := stoppable(t)
+		u.down, m.down = down, false
+		if err := SaveStatus(u.DataDir, Status{At: time.Now().UTC(), Outcome: OutcomeUnsettled, From: "1.2.0", To: "1.1.0"}); err != nil {
+			t.Fatal(err)
+		}
+		u.stopAgain(t.Context(), slog.New(slog.DiscardHandler))
+		if m.down != down || m.forGood != down {
+			t.Errorf("down before: %v; now: %v, for good: %v", down, m.down, m.forGood)
+		}
+		st, _, err := LoadStatus(u.DataDir)
+		if why, waits := st.Waiting(); err != nil || waits != down || down && !strings.HasSuffix(why, "Waiting up to 300 s") {
+			t.Errorf("down before: %v; the status says %q, %v", down, why, err)
 		}
 	}
 }

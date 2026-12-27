@@ -482,9 +482,10 @@ func (st Status) CutShort(now time.Time) bool {
 	return st.Outcome == OutcomeUnsettled && now.Sub(st.At) > settleGrace
 }
 
-// Waiting reports why an update or a rollback that was cut short is not finished yet although
-// it goes on by itself: another program is changing packages. The service may be down for as
-// long. That it was cut short is part of the text.
+// Waiting reports why an update or a rollback is not finished yet although it goes on by
+// itself. Another program is changing packages, which can keep the service down, and that the
+// update was cut short is part of the text. Or it is undone, and Windows may still start the
+// service, which was stopped before. Ask this before [Status.CutShort].
 func (st Status) Waiting() (why string, ok bool) {
 	return st.Error, st.Outcome == OutcomeUnsettled && st.Error != ""
 }

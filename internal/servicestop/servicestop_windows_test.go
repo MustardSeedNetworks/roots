@@ -5,6 +5,7 @@ package servicestop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -167,7 +168,7 @@ func TestForGood(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				err = stopper{service: s, started: func(process uint32) (time.Time, error) {
+				err = stopper{service: s, patience: timeout, say: func(string) {}, started: func(process uint32) (time.Time, error) {
 					if process == 1 {
 						return began.Add(-tc.age), nil
 					}
@@ -185,17 +186,49 @@ func TestForGood(t *testing.T) {
 	t.Run("fails at every restart", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			began, looked := time.Now(), uint32(0)
-			s := stopper{started: func(uint32) (time.Time, error) { return time.Now(), nil }, service: looking(func() svc.Status {
-				if looked++; looked%20 == 0 {
-					return svc.Status{State: svc.StartPending, ProcessId: looked}
-				}
-				return refusing
-			})}
-			if err := s.stop(t.Context(), timeout, delay); err != nil || time.Since(began) > timeout+time.Second {
+			var said []string
+			s := stopper{patience: timeout, say: func(line string) { said = append(said, line) },
+				started: func(uint32) (time.Time, error) { return time.Now(), nil }, service: looking(func() svc.Status {
+					if looked++; looked%20 == 0 {
+						return svc.Status{State: svc.StartPending, ProcessId: looked}
+					}
+					return refusing
+				})}
+			err := s.stop(t.Context(), timeout, delay)
+			if !errors.Is(err, errMayRestart) || time.Since(began) > timeout+time.Second {
 				t.Errorf("%v after %s", err, time.Since(began))
+			}
+			if len(said) != 1 || !strings.Contains(said[0], "Waiting up to 5 s") {
+				t.Errorf("said %q", said)
 			}
 		})
 	})
+}
+
+// The time that a stop may take says nothing about how long to wait for a restart.
+func TestForGoodWithin(t *testing.T) {
+	t.Parallel()
+	const delay, timeout = 5 * time.Minute, 30 * time.Second
+	for name, tc := range map[string]struct {
+		patience, took time.Duration
+		after          [][]svc.Status
+		want           error
+	}{
+		"the restart comes":     {time.Hour, delay, [][]svc.Status{append(slices.Repeat([]svc.Status{refusing}, 1000), running(2)), {running(2), stopped}}, nil},
+		"no restart comes":      {time.Hour, delay, [][]svc.Status{{refusing}}, nil},
+		"longer than is waited": {time.Minute, time.Minute, [][]svc.Status{{refusing}}, errMayRestart},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				s := &scripted{t: t, after: tc.after, delay: delay}
+				err := ForGoodWithin(t.Context(), s, timeout, tc.patience, func(string) {})
+				if took := time.Since(began); !errors.Is(err, tc.want) || took < tc.took || took > tc.took+2*time.Second {
+					t.Errorf("%v after %s, want %v after %s", err, took, tc.want, tc.took)
+				}
+			})
+		})
+	}
 }
 
 // A restart that comes soon is waited for. Before a later one the service is disabled.

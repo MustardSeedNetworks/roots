@@ -3,6 +3,7 @@
 package msihelper
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -48,8 +49,8 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 		t.Helper()
 		onHost(t, name, func(h windowsHost) error { _, err := servicestop.Disable(h.svc, installer); return err })
 	}
-	release := func(patience time.Duration) (err error) {
-		onHost(t, name, func(h windowsHost) error { err = servicestop.Release(h.svc, patience); return nil })
+	release := func(ctx context.Context, patience time.Duration) (err error) {
+		onHost(t, name, func(h windowsHost) error { err = servicestop.Release(ctx, h.svc, patience); return nil })
 		return err
 	}
 
@@ -69,21 +70,27 @@ func TestTheUpdaterLeavesAServiceToTheInstallerThatHasDisabledIt(t *testing.T) {
 
 	// What the updater has disabled is its own, whatever else is installed meanwhile.
 	disable(false)
-	if err := release(0); err != nil || isDisabled(t, name) {
+	if err := release(t.Context(), 0); err != nil || isDisabled(t, name) {
 		t.Errorf("the updater's own: %v, disabled %t", err, isDisabled(t, name))
 	}
 	// An installer takes it over.
 	disable(false)
 	disable(true)
-	if err := release(2 * time.Second); !errors.Is(err, servicestop.ErrInstallerRuns) || !isDisabled(t, name) {
+	if err := release(t.Context(), 2*time.Second); !errors.Is(err, servicestop.ErrInstallerRuns) || !isDisabled(t, name) {
 		t.Errorf("during the installer: %v, disabled %t", err, isDisabled(t, name))
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	began := time.Now()
+	if err := release(stopped, time.Minute); !errors.Is(err, servicestop.ErrInstallerRuns) || !errors.Is(err, context.Canceled) || time.Since(began) > 5*time.Second {
+		t.Errorf("cancelled: %v after %s", err, time.Since(began))
 	}
 	select {
 	case err := <-ended:
 		t.Fatalf("the installer had ended already, so this test shows nothing: %v", err)
 	default:
 	}
-	if err := release(time.Minute); err != nil {
+	if err := release(t.Context(), time.Minute); err != nil {
 		t.Errorf("with the patience for the installer to end: %v", err)
 	}
 	if err := <-ended; err != nil {
@@ -123,7 +130,7 @@ func TestLooksWhileTheServiceIsDisabledAndReleased(t *testing.T) {
 			if held, err := servicestop.Held(h.svc); held == nil || err != nil {
 				t.Errorf("disabled, and the record is %+v, %v", held, err)
 			}
-			if err := servicestop.Release(h.svc, 0); err != nil {
+			if err := servicestop.Release(t.Context(), h.svc, 0); err != nil {
 				return err
 			}
 		}
@@ -138,7 +145,7 @@ func TestLooksWhileTheServiceIsDisabledAndReleased(t *testing.T) {
 // A release that is cut off, or fails, after the start type is set still owes the delay.
 func TestAReleaseThatWasCutOffIsFinishedByTheNextRun(t *testing.T) {
 	name, _ := serviceTest(t, "runs", startAuto)
-	onHost(t, name, func(h windowsHost) error { return h.setDelayed(false) })
+	onHost(t, name, func(h windowsHost) error { return h.setStart(startAuto, false) })
 	if err := keptsettings.HoldOff(name, keptsettings.Start{Type: mgr.StartAutomatic, Delayed: true}); err != nil {
 		t.Fatal(err)
 	}

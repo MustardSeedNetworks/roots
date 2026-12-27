@@ -141,7 +141,7 @@ func (u *Updater) startUnrepaired(ctx context.Context, err error) error {
 }
 
 // sayWaiting puts why an unfinished update waits in the status, for whoever asks why the
-// service is down. It is the only text that the status of an unfinished one has, and is empty
+// service is down or the update takes so long. It is the only text that the status of an unfinished one has, and is empty
 // once a run goes on with it. The caller holds the updater's own lock: this writes the whole
 // status again.
 func sayWaiting(ctx context.Context, log *slog.Logger, dataDir, why string) {

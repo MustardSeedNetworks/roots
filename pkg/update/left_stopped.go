@@ -73,7 +73,7 @@ func (u *Updater) readStopNote() (note stoppedNote, err error) {
 // the next run. On data of two versions the run that settles those does it.
 func (u *Updater) forgetStop(ctx context.Context) {
 	if h, ok := u.Method.(holder); ok && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			u.log().ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 			return
 		}
@@ -224,8 +224,16 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
 	if !u.down {
 		return
 	}
-	if err := u.Method.Stop(ctx); err != nil {
-		log.WarnContext(ctx, "the service was stopped before, and could not be stopped again",
+	stop := u.Method.Stop
+	if h, ok := u.Method.(holder); ok {
+		h.say(func(line string) {
+			log.InfoContext(ctx, line, "event", "update.stop_waits")
+			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line)
+		})
+		stop = h.stopForGood
+	}
+	if err := stop(ctx); err != nil {
+		log.WarnContext(ctx, "the service was stopped before, and may not stay stopped now",
 			"event", "update.stop_failed", "error", err)
 		return
 	}
@@ -241,7 +249,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) {
 // versions it may not, and the next run that settles those starts it.
 func (u *Updater) loadAgain(ctx context.Context, log *slog.Logger) {
 	if h, ok := u.Method.(holder); ok && u.stopped && !u.mixed() {
-		if err := h.release(); err != nil {
+		if err := h.release(ctx); err != nil {
 			log.ErrorContext(ctx, "the service may still be disabled", "event", "update.release_failed", "error", err)
 		}
 	}

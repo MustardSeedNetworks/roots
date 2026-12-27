@@ -300,23 +300,11 @@ func (v value) text() string {
 	return windows.UTF16ToString(units)
 }
 
-func (h windowsHost) setDelayed(on bool) error {
-	var info windows.SERVICE_DELAYED_AUTO_START_INFO
-	if on {
-		info.IsDelayedAutoStartUp = 1
-	}
-	err := windows.ChangeServiceConfig2(h.svc.Handle, windows.SERVICE_CONFIG_DELAYED_AUTO_START_INFO, (*byte)(unsafe.Pointer(&info)))
-	if err != nil {
-		return fmt.Errorf("delayed start: %w", err)
-	}
-	return keptsettings.FlushService(h.name)
-}
-
-func (h windowsHost) setStart(s startType) error {
+func (h windowsHost) setStart(s startType, delayed bool) error {
 	if h.svc == nil {
 		return windows.ERROR_SERVICE_DOES_NOT_EXIST
 	}
-	return servicestop.SetStart(h.svc, uint32(s))
+	return servicestop.SetStart(h.svc, uint32(s), delayed)
 }
 
 // start returns when the service runs: one that Windows has started can still refuse.

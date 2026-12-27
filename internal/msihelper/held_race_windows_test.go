@@ -18,7 +18,7 @@ func TestAnInstallerSetsTheStartTypeWhileAnUpdaterDisables(t *testing.T) {
 	t.Cleanup(func() { _ = keptsettings.DropHeldOff(name) })
 	disabled := 0
 	for round := range 200 {
-		onHost(t, name, func(h windowsHost) error { return h.setStart(startAuto) })
+		onHost(t, name, func(h windowsHost) error { return h.setStart(startAuto, false) })
 		var both sync.WaitGroup
 		for _, do := range []func(h host) error{
 			func(h host) error {
@@ -27,7 +27,7 @@ func TestAnInstallerSetsTheStartTypeWhileAnUpdaterDisables(t *testing.T) {
 				if round%2 == 1 {
 					time.Sleep(time.Duration(round%40) * 500 * time.Microsecond)
 				}
-				return h.setStart(startAuto)
+				return h.setStart(startAuto, false)
 			},
 			func(h host) error { _, err := servicestop.Disable(h.(windowsHost).svc, false); return err },
 		} {

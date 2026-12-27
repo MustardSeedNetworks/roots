@@ -348,10 +348,11 @@ func (s *watchedService) Start(context.Context) error {
 	s.running, s.ranWithout = true, !exists(s.exe)
 	return nil
 }
-func (*watchedService) HeldOff() (bool, error) { return false, nil }
-func (*watchedService) Tidy() error            { return nil }
-func (*watchedService) Release() error         { return nil }
-func (*watchedService) Say(func(string))       {}
+func (*watchedService) HeldOff() (bool, error)                  { return false, nil }
+func (*watchedService) Tidy() error                             { return nil }
+func (*watchedService) Release(context.Context) error           { return nil }
+func (s *watchedService) StopForGood(ctx context.Context) error { return s.Stop(ctx) }
+func (*watchedService) Say(func(string))                        {}
 
 type anyPackage struct{ Fetcher }
 

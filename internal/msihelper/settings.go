@@ -22,6 +22,8 @@ const (
 	environment = "Environment"
 	// delayedStart makes an automatic service start some time after the computer.
 	delayedStart = "DelayedAutostart"
+	// recovery is what Windows does after a failure, such as to start the service again.
+	recovery = "FailureActions"
 )
 
 // value is one as the registry has it, with its kind and nothing expanded.
@@ -34,6 +36,8 @@ type value struct {
 type settings map[string]value
 
 func (s settings) equal(other settings) bool { return maps.EqualFunc(s, other, value.equal) }
+
+func (s settings) delayed() bool { return s[delayedStart].number() != 0 }
 
 func (v value) equal(other value) bool {
 	return v.Kind == other.Kind && bytes.Equal(v.Data, other.Data)
@@ -113,12 +117,11 @@ type host interface {
 	dropStopped() error
 	service() (*serviceState, error)
 	// apply makes the service's settings these and no others. A delayed start is only
-	// written down: Windows itself hears of it from setDelayed.
+	// written down: Windows itself hears of it from setStart.
 	apply(s settings) error
-	// setStart may lose the delayed start of a service that is not automatic.
-	setStart(s startType) error
-	// setDelayed is refused for a service that is not automatic.
-	setDelayed(on bool) error
+	// setStart keeps the delay of a service that is not automatic for when somebody makes
+	// it so again.
+	setStart(s startType, delayed bool) error
 	// start returns when the service runs.
 	start() error
 	// stop returns when the service has stopped, and ends one that does not. It may
@@ -193,6 +196,9 @@ func merge(n *notes, now serviceState) *notes {
 		// The service has what was noted, and what somebody changed since. Whether it
 		// runs says nothing yet, and an installer always makes it automatic.
 		kept.Settings = now.Settings
+		if _, set := now.Settings[recovery]; !set && !n.Running {
+			kept.Settings = withFrom(now.Settings, recovery, n.Settings) // see [write]
+		}
 		if now.Start != startAuto {
 			kept.Start = now.Start
 		}
@@ -205,20 +211,25 @@ func merge(n *notes, now serviceState) *notes {
 }
 
 // withEnvironmentOf is noted with the environment that somebody set since, if any.
-func withEnvironmentOf(noted, now settings) settings {
-	since, ok := now[environment]
+func withEnvironmentOf(noted, now settings) settings { return withFrom(noted, environment, now) }
+
+// withFrom is s with the setting name of from, if that has it.
+func withFrom(s settings, name string, from settings) settings {
+	set, ok := from[name]
 	if !ok {
-		return noted
+		return s
 	}
-	merged := maps.Clone(noted)
+	merged := maps.Clone(s)
 	if merged == nil {
 		merged = settings{}
 	}
-	merged[environment] = since
+	merged[name] = set
 	return merged
 }
 
-// write sets what was noted on the new service, before it starts.
+// write sets what was noted on the new service, before it starts. One that did not run
+// is stopped again by [settle], which sets its recovery: a restart that Windows has planned
+// after a failure cannot be taken back, and would start the service after the upgrade.
 func write(h host, out io.Writer) error {
 	n, now, err := read(h)
 	if err != nil || n == nil {
@@ -227,11 +238,16 @@ func write(h host, out io.Writer) error {
 	if now == nil {
 		return errors.New("there is no service to write the noted settings to")
 	}
-	if err = h.apply(n.Settings); err != nil {
+	first := n.Settings
+	if !n.Running {
+		first = maps.Clone(first)
+		delete(first, recovery)
+	}
+	if err = h.apply(first); err != nil {
 		return fmt.Errorf("write the noted settings to the service: %w", err)
 	}
 	// A try that was cut off can have settled it already, and it has to start again.
-	if err = startAs(h, startAuto, n.Settings); err != nil {
+	if err = h.setStart(startAuto, n.Settings.delayed()); err != nil {
 		return fmt.Errorf("let the service start: %w", err)
 	}
 	if err = setStage(h, *n, stageWritten); err != nil {
@@ -239,18 +255,6 @@ func write(h host, out io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(out, "The service has its settings again")
 	return nil
-}
-
-// startAs sets how the service starts, with the delay that s has. The delay of one
-// that is not automatic is kept for when somebody makes it so again.
-func startAs(h host, start startType, s settings) error {
-	if err := h.setStart(start); err != nil {
-		return err
-	}
-	if start == startAuto {
-		return h.setDelayed(s[delayedStart].number() != 0)
-	}
-	return h.apply(s)
 }
 
 // startAgain starts a service that ran before. Windows does that only for one whose files
@@ -288,8 +292,11 @@ func settle(h host, out io.Writer) error {
 			return fmt.Errorf("stop the service, which did not run before: %w", err)
 		}
 		_, _ = fmt.Fprintln(out, "The service is stopped, as before the upgrade")
+		if err = h.apply(n.Settings); err != nil {
+			return fmt.Errorf("set what Windows does after a failure of the service, as it was before: %w", err)
+		}
 	}
-	if err = startAs(h, n.Start, n.Settings); err != nil {
+	if err = h.setStart(n.Start, n.Settings.delayed()); err != nil {
 		return fmt.Errorf("set how the service starts, as it was before: %w", err)
 	}
 	return setStage(h, *n, stageSettled)
@@ -345,7 +352,7 @@ func putBack(h host, out io.Writer, resumed bool) error {
 	if n.Running {
 		first = startAuto // a disabled service cannot be started
 	}
-	if err = startAs(h, first, n.Settings); err != nil {
+	if err = h.setStart(first, n.Settings.delayed()); err != nil {
 		return leaveOff(h, errors.Join(err, stageErr))
 	}
 	_, _ = fmt.Fprintln(out, "The earlier version's service has its settings again")
@@ -371,7 +378,7 @@ func putBack(h host, out io.Writer, resumed bool) error {
 func startLikeBefore(h host, n notes) error {
 	startErr, typeErr := h.start(), error(nil)
 	if n.Start != startAuto {
-		typeErr = startAs(h, n.Start, n.Settings)
+		typeErr = h.setStart(n.Start, n.Settings.delayed())
 	}
 	if startErr != nil {
 		startErr = fmt.Errorf("the earlier version's service is installed with its settings, but it is not running. "+
@@ -388,7 +395,7 @@ func startLikeBefore(h host, n notes) error {
 // another data folder or address than the operator chose.
 func leaveOff(h host, why error) error {
 	why = fmt.Errorf("the earlier version is installed again, but the settings of its service could not be put back: %w", why)
-	if err := errors.Join(h.setStart(startDisabled), h.stop()); err != nil {
+	if err := errors.Join(h.setStart(startDisabled, false), h.stop()); err != nil {
 		return fmt.Errorf("%w. Stop the service and disable it, so that it does not run without them, "+
 			"and install the newer version again, which uses the noted settings. Doing that here failed: %w", why, err)
 	}

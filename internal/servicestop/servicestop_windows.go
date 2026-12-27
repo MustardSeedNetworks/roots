@@ -40,17 +40,31 @@ func Now(ctx context.Context, s Service, timeout time.Duration) error {
 	return stopper{service: s, started: processStart}.stop(ctx, timeout, 0)
 }
 
+// errMayRestart is a stopped service that Windows can still start again after a failure.
+var errMayRestart = errors.New("the service is stopped, and Windows may restart it after a failure")
+
 // ForGood is [Now], and waits until no restart is planned any more, which it stops as
 // well. It takes longer by the delay of the recovery if the service was started less than
 // that ago, or if its last end was a failure, however long ago: Windows does not say
 // when that was. A service that fails at every restart is stopped in between, so that is
 // no error when the time is up.
 func ForGood(ctx context.Context, s Service, timeout time.Duration) error {
+	err := ForGoodWithin(ctx, s, timeout, timeout, func(string) {})
+	if errors.Is(err, errMayRestart) {
+		return nil
+	}
+	return err
+}
+
+// ForGoodWithin is [ForGood] that waits up to patience for the planned restarts, and
+// up to timeout for each stop. It is an error when the time is up and another restart is
+// planned. A wait is told to say once.
+func ForGoodWithin(ctx context.Context, s Service, timeout, patience time.Duration, say func(string)) error {
 	delay, err := restartDelay(s)
 	if err != nil {
 		return err
 	}
-	return stopper{service: s, started: processStart}.stop(ctx, timeout, delay)
+	return stopper{service: s, started: processStart, patience: patience, say: say}.stop(ctx, timeout, delay)
 }
 
 // Upgrade is what [ForUpgrade] needs besides the service.
@@ -94,7 +108,10 @@ func restartDelay(s Service) (time.Duration, error) {
 type stopper struct {
 	service Service
 	started func(process uint32) (time.Time, error)
-	upgrade *Upgrade // nil waits for as long as it takes
+	upgrade *Upgrade // nil waits up to patience for a planned restart
+	// patience and say are for a stop without an upgrade.
+	patience time.Duration
+	say      func(string)
 }
 
 // stop returns nil when the service is stopped and delay is over since the last failure
@@ -105,13 +122,14 @@ type stopper struct {
 // come between two looks at the state. So the stop is sent again until Windows takes
 // it, and again to a new process.
 func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
-	deadline := time.Now().Add(timeout)
+	began := time.Now()
+	deadline := began.Add(timeout)
 	refused := errors.New("no stop sent")
 	var (
 		last    svc.Status
 		asked   svc.Status // the service as it was when it took the stop
 		planned time.Time  // until then a restart can come
-		waits   time.Time  // since when an upgrade waits for that
+		waits   time.Time  // since when this waits for that
 	)
 	for {
 		now, err := s.service.Query()
@@ -125,15 +143,24 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		overdue := time.Now().After(deadline)
 		if now.State == svc.Stopped {
 			left := time.Until(planned)
-			if left <= 0 || overdue && s.upgrade == nil {
+			if left <= 0 {
 				return nil
 			}
-			if s.upgrade != nil {
-				if waits.IsZero() {
-					waits = time.Now()
-					if left <= longestWait {
-						s.upgrade.Say(fmt.Sprintf("Windows may restart the service after a failure. Waiting up to %d s for that", seconds(left)))
-					}
+			first := waits.IsZero()
+			if first {
+				waits = time.Now()
+			}
+			if s.upgrade == nil {
+				if time.Since(began) > s.patience {
+					return fmt.Errorf("%w in up to %d s", errMayRestart, seconds(left))
+				}
+				if first {
+					s.say(waiting(left))
+				}
+				deadline = time.Now().Add(timeout) // for the stop after the next restart
+			} else {
+				if first && left <= longestWait {
+					s.upgrade.Say(waiting(left))
 				}
 				if overdue || planned.Sub(waits) > longestWait {
 					disabled, err := s.upgrade.Disable()
@@ -175,6 +202,10 @@ func (s stopper) stop(ctx context.Context, timeout, delay time.Duration) error {
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+func waiting(left time.Duration) string {
+	return fmt.Sprintf("Windows may restart the service after a failure. Waiting up to %d s for that", seconds(left))
 }
 
 func seconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
