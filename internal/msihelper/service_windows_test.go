@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -532,8 +533,10 @@ func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
 
 	stopping, upgraded, settled := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var done atomic.Bool
 	go func() {
 		settled <- settleLeft(name, func(h host) error {
+			defer done.Store(true)
 			return settle(slowlyStopped{h, stopping, upgraded}, t.Output())
 		})
 	}()
@@ -543,6 +546,9 @@ func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
 		t.Fatalf("the end of the cut one did not come to its stop: %v", err)
 	}
 	step(keep)
+	if !done.Load() {
+		t.Error("the installer did not wait")
+	}
 	step(write)
 	onHost(t, name, windowsHost.start)
 	close(upgraded)

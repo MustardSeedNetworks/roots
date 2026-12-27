@@ -38,7 +38,8 @@ func Upgrading(service string, patience time.Duration, do func() error) (ran boo
 // exclusive runs do while no other process is in it under that name.
 //
 // Anybody signed in can make a mutex of that name first. One that is not the
-// administrators' is not waited for, or it could stop every update.
+// administrators' is not waited for, or it could stop every update. Then a look
+// at [InstallerRuns] is all that keeps an updater away from an installer.
 func exclusive(name string, patience time.Duration, do func() error) (err error) {
 	runtime.LockOSThread() // which a mutex belongs to
 	defer runtime.UnlockOSThread()
