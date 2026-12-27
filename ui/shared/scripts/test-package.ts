@@ -128,6 +128,7 @@ try {
     'test/processGuard',
     'test/renderSettled',
     'test/renderWithToasts',
+    'test/storybookPage',
     'test/storybookRun',
     'test/storybookStall',
     'test/tooltipTestUtils',
