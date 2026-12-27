@@ -69,6 +69,19 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'it passed without the change' }
           if (-not (Select-String -Quiet 'Windows has started it again' red.log)) { throw 'it failed for another reason' }
           exit 0
+      - name: An installer does not wait
+        if: always()
+        run: |
+          git checkout -- internal
+          $file = 'internal\msihelper\service_windows.go'
+          $text = Get-Content -Raw $file
+          $line = 'ran, err := servicestop.Upgrading(service, stepPatience, step)'
+          if (-not $text.Contains($line)) { throw 'the line to take out is not there' }
+          Set-Content -NoNewline $file $text.Replace($line, 'ran, err := true, step()')
+          go test -v -timeout 5m -run TestAnInstallerWaitsForTheEndOfACutOne ./internal/msihelper 2>&1 | Tee-Object red2.log
+          if ($LASTEXITCODE -eq 0) { throw 'it passed without the change' }
+          if (-not (Select-String -Quiet "after the installer's start the service has" red2.log)) { throw 'it failed for another reason' }
+          exit 0
   lint:
     strategy:
       fail-fast: false
