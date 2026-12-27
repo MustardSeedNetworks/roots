@@ -27,8 +27,8 @@ var firstForm = map[string]struct {
 		`{"mode":"check","source":"https://mirror.example"}`,
 	},
 	RequestName: {
-		Request{Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: formTime, By: "admin", Version: "1.0.0"},
-		`{"action":"rollback","trigger":"request","requestedAt":"2026-12-26T01:02:03Z","by":"admin","version":"1.0.0"}`,
+		Request{Action: ActionRollback, Trigger: TriggerRequest, RequestedAt: formTime, AskedAt: formTime, By: "admin", Version: "1.0.0"},
+		`{"action":"rollback","trigger":"request","requestedAt":"2026-12-26T01:02:03Z","askedAt":"2026-12-26T01:02:03Z","by":"admin","version":"1.0.0"}`,
 	},
 	StatusName: {
 		Status{

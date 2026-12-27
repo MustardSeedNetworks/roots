@@ -91,8 +91,7 @@ func (u *Updater) mayBegin(ctx context.Context) error {
 }
 
 // installWaits is mayBegin for an install that was asked for. A waiting request is not taken
-// then. As nobody writes its file, it does not start the updater again before
-// [CLI.raiseWaiting] does.
+// then.
 func (u *Updater) installWaits(ctx context.Context) error {
 	req, found, err := PendingRequest(u.DataDir)
 	if u.request != nil {
@@ -104,33 +103,92 @@ func (u *Updater) installWaits(ctx context.Context) error {
 	return nil // whoever takes it says what is wrong with it
 }
 
-// waitAgain puts back the request that this run has taken, because the lock was free then
-// and is held now. A request that somebody made meanwhile stays.
-func (u *Updater) waitAgain(req Request, notBegun error) error {
-	if _, found, err := PendingRequest(u.DataDir); err != nil || found {
-		return errors.Join(notBegun, err)
+// takeRequest is [TakeRequest], but leaves a request to install where it is until
+// [Updater.dropAnswered]: an update that then has to wait for the package manager was not
+// begun. Nobody writes the file again for that, which would start the updater again at once.
+func (u *Updater) takeRequest(unfinished bool) (Request, bool, error) {
+	req, found, err := PendingRequest(u.DataDir)
+	if unfinished || err != nil || !found || req.Action != ActionInstall {
+		return TakeRequest(u.DataDir)
 	}
-	return errors.Join(notBegun, SaveRequest(u.DataDir, req))
+	u.answers = &req
+	return req, true, nil
+}
+
+// dropAnswered removes the request that this run answers. Another one that has replaced it
+// stays.
+func (u *Updater) dropAnswered() error {
+	if u.answers == nil {
+		return nil
+	}
+	err := dropRequest(u.DataDir, *u.answers)
+	if err == nil {
+		u.answers = nil
+	}
+	return err
 }
 
 // hasWaited is a request to install that has waited for the package manager and need not any
-// more. Without such a lock there is never one, so an uninstaller for macOS, which runs this
-// with the lock free, starts nothing.
+// more. It may have waited for a run too, for example of an update by hand, after which no
+// service raises it. Without a package lock there is never one, so an uninstaller for macOS,
+// which runs this with the lock free, starts nothing.
 func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 	st, found, err := LoadStatus(c.DataDir)
-	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
+	if err != nil || !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
 		return Request{}, false
 	}
 	req, found, err = PendingRequest(c.DataDir)
 	if err != nil || !found || req.Action != ActionInstall {
 		return Request{}, false
 	}
+	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
+		return Request{}, false
+	}
 	u, err := c.build(ctx, DefaultSource)
 	return req, err == nil && u.packageLocks != nil && u.packagesHeld(ctx) == nil
 }
 
-// raiseWaiting writes such a request again, which starts the updater as the request did. A
-// repeated run does not install it, as it uses no network.
+// packagesPatience is how long a request to install waits for the package manager. A data
+// directory can outlast its product, and a later installation must not carry out what
+// somebody asked for long ago.
+const packagesPatience = 24 * time.Hour
+
+// errPackagesTooLong is why such a request is dropped.
+var errPackagesTooLong = errors.New("the update was not installed, because other programs kept changing packages; ask again")
+
+// overdue is an administrator's request that has waited longer than that. An automatic one
+// may wait: whether it is still wanted is looked at when it is taken. A run may be answering
+// it right now.
+func (c CLI) overdue() (Request, bool) {
+	st, found, err := LoadStatus(c.DataDir)
+	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
+		return Request{}, false
+	}
+	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
+		return Request{}, false
+	}
+	req, found, err := PendingRequest(c.DataDir)
+	return req, err == nil && found && req.Action == ActionInstall && req.Trigger == TriggerRequest &&
+		time.Since(req.firstAsked()) >= packagesPatience
+}
+
+// dropOverdue drops such a request and records why.
+func (c CLI) dropOverdue(ctx context.Context) error {
+	req, over := c.overdue()
+	if !over {
+		return nil
+	}
+	if taken, err := takeSame(c.DataDir, req); !taken {
+		return err
+	}
+	c.Log.WarnContext(ctx, errPackagesTooLong.Error(), "event", "update.request_overdue", "asked", req.firstAsked())
+	return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", errPackagesTooLong))
+}
+
+// raiseWaiting writes a request that has waited again, which starts the updater as the
+// request did. A repeated run does not install it, as it uses no network. Only these runs
+// write it, minutes apart, so they do not come near the limit at which systemd stops
+// watching for requests.
 func (c CLI) raiseWaiting(ctx context.Context) error {
 	req, over := c.hasWaited(ctx)
 	if !over {
