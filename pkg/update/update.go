@@ -290,6 +290,11 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		base.WarnContext(ctx, "others cannot see that an update is running", "event", "update.running_unmarked", "error", err)
 	default:
 		defer ended()
+		if h, ok := u.Method.(holder); ok {
+			if tidyErr := h.tidy(); tidyErr != nil {
+				base.WarnContext(ctx, "an earlier disabling of the service is still on record", "event", "update.release_failed", "error", tidyErr)
+			}
+		}
 		if _, startErr := u.startLeftStopped(context.WithoutCancel(ctx)); startErr != nil {
 			base.WarnContext(ctx, "whether the updater had left the service stopped is not known",
 				"event", "update.left_stopped_unknown", "error", startErr)

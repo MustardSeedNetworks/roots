@@ -273,19 +273,22 @@ func cannotTell(service string, err error) error {
 
 // Note keeps data, the settings of service while its installer replaces it, and is
 // on the disk when it returns.
-func Note(service string, data []byte) error {
+func Note(service string, data []byte) error { return keep(notedKey, notedAccess, service, data) }
+
+// keep sets the value of service in one of the vendor's keys.
+func keep(in, access, service string, data []byte) error {
 	vendor, err := openVendorKey()
 	if err != nil {
 		return err
 	}
 	defer vendor.Close()
-	key, err := createKey(vendor, notedKey, notedAccess, 0)
+	key, err := createKey(vendor, in, access, 0)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
 	// One that was there already keeps the rights it has.
-	if err = setAccess(key, notedAccess); err != nil {
+	if err = setAccess(key, access); err != nil {
 		return err
 	}
 	if err = key.SetBinaryValue(service, data); err != nil {
@@ -308,8 +311,11 @@ func setAccess(key registry.Key, access string) error {
 }
 
 // Noted is what [Note] kept for service, or nil.
-func Noted(service string) ([]byte, error) {
-	key, err := openNoted(registry.QUERY_VALUE | windows.READ_CONTROL)
+func Noted(service string) ([]byte, error) { return kept(notedKey, service) }
+
+// kept is what [keep] set, or nil.
+func kept(in, service string) ([]byte, error) {
+	key, err := open(in, registry.QUERY_VALUE|windows.READ_CONTROL)
 	if key == 0 || err != nil {
 		return nil, err
 	}
@@ -336,7 +342,13 @@ func DropNoted(service string) error {
 }
 
 func dropNoted(service string, flushSettings func() error) error {
-	key, err := openNoted(registry.QUERY_VALUE | registry.SET_VALUE)
+	return drop(notedKey, service, flushSettings)
+}
+
+// drop removes what [keep] set, once flushSettings has the service's own settings on the
+// disk, and the key after the last one.
+func drop(in, service string, flushSettings func() error) error {
+	key, err := open(in, registry.QUERY_VALUE|registry.SET_VALUE)
 	if key == 0 || err != nil {
 		return err
 	}
@@ -355,11 +367,12 @@ func dropNoted(service string, flushSettings func() error) error {
 	if info, infoErr := key.Stat(); infoErr != nil || info.ValueCount > 0 {
 		return infoErr
 	}
-	return registry.DeleteKey(registry.LOCAL_MACHINE, vendorKey+`\`+notedKey)
+	return registry.DeleteKey(registry.LOCAL_MACHINE, vendorKey+`\`+in)
 }
 
-func openNoted(access uint32) (registry.Key, error) {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+notedKey, access|registry.WOW64_64KEY)
+// open is 0 for a key that is not there.
+func open(in string, access uint32) (registry.Key, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+in, access|registry.WOW64_64KEY)
 	if errors.Is(err, registry.ErrNotExist) {
 		return 0, nil
 	}

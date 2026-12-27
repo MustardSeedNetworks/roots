@@ -20,7 +20,10 @@ type managed struct {
 	plainInstall
 	down, disabled bool
 	starts         int
-	at             func()
+	// held is one that a stop has disabled. release fails with notReleased.
+	held        bool
+	notReleased error
+	at          func()
 	// failing is called by a start that fails, if there is one.
 	failing func()
 }
@@ -38,16 +41,29 @@ func (m *managed) Start(context.Context) error {
 		m.failing()
 		return errors.New("it does not start")
 	}
-	m.down = false
+	m.down, m.held = false, false
 	m.starts++
 	return nil
 }
+
+func (m *managed) heldOff() (bool, error) { return m.held, nil }
+
+func (m *managed) release() error {
+	if m.notReleased == nil {
+		m.held = false
+	}
+	return m.notReleased
+}
+
+func (*managed) tidy() error { return nil }
+
+func (*managed) say(func(string)) {}
 
 func (m *managed) Down(context.Context) (bool, error) {
 	if m.disabled {
 		return false, disabledError("widget", "enable it")
 	}
-	return m.down, nil
+	return m.down && !m.held, nil // one that is held should run
 }
 
 // An updater that was ended with the service stopped, and with no record of what it was
@@ -94,6 +110,42 @@ func TestARepeatedRunStartsTheServiceThatAnEndedUpdaterHadStopped(t *testing.T) 
 			}
 			if exists(u.stoppedNote()) {
 				t.Error("the note is still there")
+			}
+		})
+	}
+}
+
+// A stop can have disabled the service. Whatever takes the note away has to undo that:
+// nothing looks at the service again afterwards.
+func TestAServiceIsNotLeftDisabledWithoutANote(t *testing.T) {
+	for name, tt := range map[string]struct {
+		since  func(t *testing.T, c CLI, u *Updater, m *managed)
+		starts int
+		stays  bool // the note, and the disabling
+	}{
+		"nothing else happened": {since: func(*testing.T, CLI, *Updater, *managed) {}, starts: 1},
+		"used by hand since":    {since: func(t *testing.T, c CLI, _ *Updater, _ *managed) { useData(t, c) }},
+		"the note is damaged": {since: func(t *testing.T, _ CLI, u *Updater, _ *managed) {
+			if err := os.WriteFile(u.stoppedNote(), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"used by hand since, and it cannot be undone": {since: func(t *testing.T, c CLI, _ *Updater, m *managed) {
+			useData(t, c)
+			m.notReleased = errors.New("access denied")
+		}, stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, u, m := stoppable(t)
+			if err := u.stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			m.held = true
+			tt.since(t, c, u, m)
+			_, _ = u.startLeftStopped(t.Context())
+			if m.starts != tt.starts || m.held != tt.stays || exists(u.stoppedNote()) != tt.stays {
+				t.Errorf("%d starts, disabled: %v, note: %v; want %d, %v, %v",
+					m.starts, m.held, exists(u.stoppedNote()), tt.starts, tt.stays, tt.stays)
 			}
 		})
 	}

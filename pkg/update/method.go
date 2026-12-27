@@ -409,6 +409,11 @@ type serviceController interface {
 	Stop(ctx context.Context) error
 	Start(ctx context.Context) error
 	Down() (bool, error)
+	HeldOff() (bool, error)
+	Release() error
+	Tidy() error
+	// Say gives the service a place for a line about what its stop waits for.
+	Say(func(string))
 	// Environment is what the service had at the first Stop.
 	Environment() []string
 	// Resume says that an earlier process stopped the service, so there has to
@@ -472,6 +477,43 @@ func (m windowsMethod) Down(context.Context) (bool, error) {
 		return false, nil
 	}
 	return m.service.Down()
+}
+
+// holder is a [Method] whose Stop can disable the service, so that the service manager
+// does not start it during the update. Start undoes that.
+type holder interface {
+	heldOff() (bool, error)
+	release() error
+	// tidy forgets the disabling if somebody has set the start type since.
+	tidy() error
+	say(func(string))
+}
+
+func (m windowsMethod) heldOff() (bool, error) {
+	if m.service == nil {
+		return false, nil
+	}
+	return m.service.HeldOff()
+}
+
+func (m windowsMethod) release() error {
+	if m.service == nil {
+		return nil
+	}
+	return m.service.Release()
+}
+
+func (m windowsMethod) tidy() error {
+	if m.service == nil {
+		return nil
+	}
+	return m.service.Tidy()
+}
+
+func (m windowsMethod) say(say func(string)) {
+	if m.service != nil {
+		m.service.Say(say)
+	}
 }
 
 // serviceKeeper is a [Method] that puts back what a package drops from the

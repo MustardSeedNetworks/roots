@@ -373,6 +373,40 @@ that a restart removes. A later run with nothing to finish only reads and says n
   `systemctl mask`, `launchctl disable`, or the start type "disabled" on Windows. No
   run starts such a service. `systemctl disable` only says that it does not start with
   the host, and an updater does not go by it.
+- **A restart that Windows has planned.** Windows starts a failed service again after
+  the delay in its recovery actions, also when somebody has stopped it meanwhile. An
+  upgrade, by the updater or the installer, waits up to 15 seconds for that. For a later
+  one it disables the service. A restart that came counts as a new start, after which
+  another can be planned, so a delay of more than half the wait ends with a disabled
+  service too. Before that it writes the start type to
+  `HKLM\SOFTWARE\MustardSeedNetworks\ServiceHeldOff`, and on the disk. Starting the
+  service, undoing the upgrade or finishing it puts the start type back, and so does the
+  updater before it drops its own note that it had stopped the service. After a cut the
+  service stays off, and the product's `status` says that an upgrade has disabled it. If
+  the updater was cut off, its next run puts that right. If the installer was, the next
+  installer does, run by hand or by the updater for its next update: before that, the
+  service may lack its settings. The record counts only while the service is disabled.
+  Whoever only looks never drops it. Every run of the updater or the installer first
+  drops one whose service somebody has enabled since. If somebody enables the service
+  and disables it again before such a run, the record still counts. If somebody only
+  turns off the delay of a delayed start before such a run, it comes back, because an
+  enabling that was cut off looks the same. An upgrade from a release whose installer
+  has the earlier helper was read in the code and not tried. Not covered yet is a
+  service that did not run before the upgrade. The installer stops it again at the end,
+  and waits up to a minute for a planned restart. A later one starts it after the
+  upgrade, when nothing is being replaced any more.
+- **The updater and an installer at once.** Nothing keeps somebody from running the
+  package while the updater works; only their two calls of Windows Installer wait for
+  each other. Each changes the start type and its record under one lock, the mutex
+  `Global\MustardSeedNetworks-start-<service>`. One of that name that administrators did
+  not make is ignored, and the two are not kept apart then: that is accepted. The record
+  says whether an installer disabled the service, and the installer takes over what the
+  updater has disabled. The updater does not enable or start such a service while
+  Windows Installer is at work, whichever package that installs. It waits up to two
+  minutes for the end of that, and otherwise leaves its note for its next run. What it
+  has disabled itself it enables at any time, or an unrelated package could keep the
+  service down. Not covered yet is a service that the installer did not have to disable:
+  an updater run can stop or start it in the middle.
 
 - **Another program changes packages.** With dpkg or rpm locked, what was cut short
   cannot be finished. The run looks at the lock (`F_GETLK`) and never takes it: that
