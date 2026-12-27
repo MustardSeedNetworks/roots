@@ -56,12 +56,16 @@ func TestEveryTestStartsOnce(t *testing.T) {
 	}
 }
 
-// Runs a package of two tests. A file makes the first one fail, while the second goes on.
-func TestAPackageRunsInParts(t *testing.T) {
+// Runs two packages, one of them in parts. A file makes the first test of a package fail,
+// while everything else goes on.
+func TestOnePackageRunsInParts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	write(t, "go.mod", "module example.test/small\n\ngo 1.27\n")
-	write(t, "small.go", "package small\n")
-	write(t, "small_test.go", `package small
+	for _, name := range []string{"split", "whole"} {
+		if err := os.Mkdir(name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, name+"/x_test.go", "package "+name+`
 
 import ("os"; "testing"; "time")
 
@@ -74,25 +78,64 @@ func TestTwo(t *testing.T) {
 	if err := os.WriteFile("last", nil, 0o600); err != nil { t.Error(err) }
 }
 `)
-	if err := run(t.Context(), ".", 2, false); err != nil {
-		t.Fatal(err)
 	}
-	if _, err := os.Stat("last"); err != nil {
-		t.Errorf("the second part did not run: %v", err)
-	}
-	if err := os.Remove("last"); err != nil {
-		t.Fatal(err)
+	command := []string{"go", "test", "-count=1", "./..."}
+	ended := func() {
+		t.Helper()
+		for _, last := range []string{"split/last", "whole/last"} {
+			if err := os.Remove(last); err != nil {
+				t.Errorf("a test did not run to its end: %v", err)
+			}
+		}
 	}
 
-	write(t, "broken", "")
-	if err := run(t.Context(), ".", 2, false); err == nil || !strings.Contains(err.Error(), "part 1") || strings.Contains(err.Error(), "part 2") {
-		t.Errorf("with a first part that fails: %v", err)
+	if err := run(t.Context(), "./split", 2, command); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat("last"); err != nil {
-		t.Errorf("the second part did not run to its end: %v", err)
+	ended()
+
+	for broken, want := range map[string]string{"split": "part 1", "whole": "the other packages"} {
+		write(t, broken+"/broken", "")
+		err := run(t.Context(), "./split", 2, command)
+		if err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("with a failure in %s: %v, want only %q", broken, err, want)
+		}
+		ended()
+		if err = os.Remove(broken + "/broken"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := run(t.Context(), ".", 3, false); err == nil {
-		t.Error("three parts of two tests were run")
+}
+
+func TestWhatCannotBeSplitIsRefused(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write(t, "go.mod", "module example.test/small\n\ngo 1.27\n")
+	for _, name := range []string{"a", "b"} {
+		if err := os.Mkdir(name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, name+"/x_test.go", "package "+name+"\n\nimport \"testing\"\n\nfunc TestOne(*testing.T) {}\n")
+	}
+	for name, tc := range map[string]struct {
+		split   string
+		parts   int
+		command string
+	}{
+		"no command":                  {"./a", 1, ""},
+		"no package":                  {"./a", 1, "go test -race"},
+		"another command":             {"./a", 1, "go vet ./..."},
+		"no package to split":         {"", 1, "go test ./..."},
+		"two packages to split":       {"./...", 1, "go test ./..."},
+		"a package not in it":         {"./a", 1, "go test ./b"},
+		"more parts than tests":       {"./a", 2, "go test ./..."},
+		"a package that is not there": {"./c", 1, "go test ./..."},
+	} {
+		if err := run(t.Context(), tc.split, tc.parts, strings.Fields(tc.command)); err == nil {
+			t.Errorf("%s was run", name)
+		}
+	}
+	if err := run(t.Context(), "./a", 1, []string{"go", "test", "./..."}); err != nil {
+		t.Errorf("one part of one test: %v", err)
 	}
 }
 

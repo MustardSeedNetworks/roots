@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Command testparts runs one package's tests in several processes at a time. Most
-// tests of pkg/update cannot share a process with another one at the same moment.
+// Command testparts runs a go test command, and one package of it in several processes
+// at a time. Most tests of pkg/update cannot share a process with another one at the
+// same moment.
 //
-//	go run ./scripts/testparts -parts 3 [-race] ./pkg/update
+//	go run ./scripts/testparts -parts 3 -split ./pkg/update go test -race ./...
 //
-// The parts are dealt from the list of tests that the package gives itself.
+// The parts are dealt from the list of tests that the package gives itself. The command
+// stands there in full because ci-conformance reads which packages a job tests.
 package main
 
 import (
@@ -17,7 +19,6 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,17 +26,82 @@ import (
 
 func main() {
 	parts := flag.Int("parts", 0, "how many processes run at a time")
-	race := flag.Bool("race", false, "build with the race detector")
+	split := flag.String("split", "", "the package that runs in parts")
 	flag.Parse()
-	if err := run(context.Background(), flag.Arg(0), *parts, *race); err != nil {
+	if err := run(context.Background(), *split, *parts, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "testparts:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, pkg string, parts int, race bool) error {
-	raced := "-race=" + strconv.FormatBool(race)
-	list := exec.CommandContext(ctx, "go", "test", raced, "-list=.", pkg)
+// run runs command, with split in parts after the other packages, whether those passed or not.
+func run(ctx context.Context, split string, parts int, command []string) error {
+	flags, packages, err := testCommand(command)
+	if err != nil {
+		return err
+	}
+	whole, err := goList(ctx, packages)
+	if err != nil {
+		return err
+	}
+	alone, err := goList(ctx, []string{split})
+	if err != nil {
+		return err
+	}
+	if len(alone) != 1 || !slices.Contains(whole, alone[0]) {
+		return fmt.Errorf("%q is not one package of %v", split, packages)
+	}
+	others := slices.DeleteFunc(whole, func(name string) bool { return name == alone[0] })
+	return errors.Join(runWhole(ctx, flags, others), runInParts(ctx, flags, alone[0], parts))
+}
+
+// testCommand takes the command apart. Every flag has its value behind an equals sign.
+func testCommand(command []string) (flags, packages []string, err error) {
+	if len(command) < 3 || command[0] != "go" || command[1] != "test" {
+		return nil, nil, fmt.Errorf("%q is not a go test command with packages", strings.Join(command, " "))
+	}
+	for _, arg := range command[2:] {
+		if strings.HasPrefix(arg, "-") {
+			flags = append(flags, arg)
+		} else {
+			packages = append(packages, arg)
+		}
+	}
+	return flags, packages, nil
+}
+
+func goList(ctx context.Context, packages []string) ([]string, error) {
+	list := goCommand(ctx, slices.Concat([]string{"list"}, packages)...)
+	list.Stderr = os.Stderr
+	out, err := list.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list the packages of %v: %w", packages, err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
+func goTest(ctx context.Context, flags []string, args ...string) *exec.Cmd {
+	return goCommand(ctx, slices.Concat([]string{"test"}, flags, args)...)
+}
+
+func goCommand(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "go", args...)
+}
+
+func runWhole(ctx context.Context, flags, packages []string) error {
+	if len(packages) == 0 {
+		return nil
+	}
+	cmd := goTest(ctx, flags, packages...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("the other packages: %w", err)
+	}
+	return nil
+}
+
+func runInParts(ctx context.Context, flags []string, pkg string, parts int) error {
+	list := goTest(ctx, flags, "-list=.", pkg)
 	list.Stderr = os.Stderr
 	out, err := list.Output()
 	if err != nil {
@@ -61,7 +127,7 @@ func run(ctx context.Context, pkg string, parts int, race bool) error {
 				return
 			}
 			defer os.RemoveAll(temp)
-			cmd := exec.CommandContext(ctx, "go", "test", raced, "-v", "-timeout=20m", "-run="+only(part), pkg)
+			cmd := goTest(ctx, flags, "-v", "-timeout=20m", "-run="+only(part), pkg)
 			cmd.Env = append(os.Environ(), "TMPDIR="+temp, "TEMP="+temp, "TMP="+temp)
 			results[i].started, results[i].err = runPart(cmd, i+1)
 		})

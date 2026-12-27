@@ -346,11 +346,8 @@ jobs:
       # The external _test packages pull the darwin implementations into
       # linked test binaries, so this covers both. The tests are pure decoding,
       # so the runner needs no radio and no Location Services or Bluetooth grant.
-      - run: go list ./... | grep -v '/pkg/update$' | xargs go test -race
-        shell: bash
-      # Most of its tests cannot share a process, so more processes make it faster.
-      - if: ${{ !cancelled() }}
-        run: go run ./scripts/testparts -parts 3 -race ./pkg/update
+      # Most tests of pkg/update cannot share a process, so more processes make it faster.
+      - run: go run ./scripts/testparts -parts 3 -split ./pkg/update go test -race ./...
       # macos-latest is arm64; products importing roots still ship a
       # darwin/amd64 slice. Xcode carries both, so link that one too.
       - name: Link darwin/amd64
@@ -390,16 +387,12 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
-      - run: |
-          $packages = go list ./... | Where-Object { $_ -notlike '*/pkg/update' }
-          go test -race $packages
+      # Most tests of pkg/update cannot share a process, so more processes make it faster.
+      - run: go run ./scripts/testparts -parts 3 -split ./pkg/update go test -race ./...
         env:
           # pkg/truststore adds and removes throwaway certificates in this
           # runner's own root store, and checks that it is as it was.
           ROOTS_TEST_TRUST_STORE: '1'
-      # Most of its tests cannot share a process, so more processes make it faster.
-      - if: ${{ !cancelled() }}
-        run: go run ./scripts/testparts -parts 3 -race ./pkg/update
       # What Windows itself answers: the key that ends with a boot, and the clock of a lock file.
       - run: go test -v -run 'TestABootHasOneName|TestTheDataCountAsUsedByAnotherProcessRightAfterTheNote' ./pkg/update
 
