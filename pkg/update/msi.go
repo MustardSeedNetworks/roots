@@ -43,6 +43,11 @@ type installer interface {
 	// and its data: the scheduled tasks, firewallPart if there is a rule, and
 	// certificatePart if this computer trusts the certificate with that fingerprint.
 	Parts(name, certificate string) ([]string, error)
+	// Local reports whether a product and the program in it are installed on this
+	// computer, not only offered or on record.
+	Local(code string) (bool, error)
+	// Working reports whether Windows Installer is installing or undoing something.
+	Working() (bool, error)
 }
 
 // msiMethod updates an install the release's MSI owns with the new release's

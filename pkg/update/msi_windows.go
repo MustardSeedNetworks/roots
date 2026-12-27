@@ -66,6 +66,45 @@ func (msiPackage) Command() (string, error) {
 	return filepath.Join(system, "msiexec.exe"), nil
 }
 
+const (
+	// msiFeature is the feature of every product's package that holds its program.
+	msiFeature = "Main"
+	// INSTALLSTATE_LOCAL and INSTALLSTATE_DEFAULT.
+	msiStateLocal   = 3
+	msiStateDefault = 5
+)
+
+// Local asks for the state of the product and that of the feature with the program.
+func (msiPackage) Local(code string) (bool, error) {
+	codePtr, err := windows.UTF16PtrFromString(code)
+	if err != nil {
+		return false, err
+	}
+	featurePtr, err := windows.UTF16PtrFromString(msiFeature)
+	if err != nil {
+		return false, err
+	}
+	product, _, _ := msiProc("MsiQueryProductStateW").Call(uintptr(unsafe.Pointer(codePtr)))
+	feature, _, _ := msiProc("MsiQueryFeatureStateW").Call(uintptr(unsafe.Pointer(codePtr)), uintptr(unsafe.Pointer(featurePtr)))
+	return int32(product) == msiStateDefault && int32(feature) == msiStateLocal, nil
+}
+
+// Working looks for the mutex that Windows Installer has while it changes the computer.
+func (msiPackage) Working() (bool, error) {
+	name, err := windows.UTF16PtrFromString(`Global\_MSIExecute`)
+	if err != nil {
+		return false, err
+	}
+	mutex, err := windows.OpenMutex(windows.SYNCHRONIZE, false, name)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("ask whether Windows Installer is working: %w", err)
+	}
+	return true, windows.CloseHandle(mutex)
+}
+
 // Installed lists the product's packages.
 func (p msiPackage) Installed() ([]string, error) {
 	upgrade, err := windows.UTF16PtrFromString(p.upgradeCode)

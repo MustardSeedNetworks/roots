@@ -49,6 +49,8 @@ func (i entriesInstaller) Installed() ([]string, error) {
 	return slices.Sorted(maps.Keys(i.releases)), nil
 }
 func (entriesInstaller) FirewallRule() (bool, error) { return true, nil }
+func (entriesInstaller) Local(string) (bool, error)  { return true, nil }
+func (entriesInstaller) Working() (bool, error)      { return false, nil }
 func (i entriesInstaller) Parts(string, string) ([]string, error) {
 	return slices.Clone(i.outside), nil
 }

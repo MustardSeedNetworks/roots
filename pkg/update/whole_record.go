@@ -114,6 +114,29 @@ func (m darwinMethod) Whole(ctx context.Context, version string) error {
 	return nil
 }
 
+// Whole goes by the record of Windows Installer, which it writes at the end of a package. It
+// undoes one that was cut off, and there is no entry until then. The files are not compared:
+// it has no question for that which changes nothing.
+func (m msiMethod) Whole(_ context.Context, version string) error {
+	if working, err := m.installer.Working(); err != nil {
+		return err
+	} else if working {
+		return fmt.Errorf("%w: Windows Installer is working", errPackagesBusy)
+	}
+	code, others, err := m.otherEntries(version)
+	if err != nil {
+		return err
+	}
+	if len(others) > 0 {
+		return fmt.Errorf("%d other versions are on record beside %s", len(others), version)
+	}
+	local, err := m.installer.Local(code)
+	if err == nil && !local {
+		err = fmt.Errorf("%s is on record and not on this computer", version)
+	}
+	return err
+}
+
 // receipt is the receipt of the package that brought the program.
 func (m darwinMethod) receipt(ctx context.Context) (map[string]string, error) {
 	out, err := m.run(ctx, "pkgutil", "--file-info", m.exe)

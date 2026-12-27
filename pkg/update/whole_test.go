@@ -295,3 +295,57 @@ func TestARefusedPackageEndsWhatWasCutShort(t *testing.T) {
 		}
 	}
 }
+
+// The run that ends it without a package can be cut off as well, before the release has come
+// up or after its marks were written. The next one ends it then, and nothing is lost.
+func TestEndingItWithoutThePackageCanBeCutOff(t *testing.T) {
+	sameOnWindows(t)
+	for name, tc := range map[string]struct {
+		start func(*testing.T) *fixture
+		// begun is a file that is there once the first run has begun what the second ends.
+		begun, installed string
+	}{
+		"the update stays":       {beforeUpdate, ".widget-update-*/installing.json", "0.29.0"},
+		"the update is undone":   {failingUpdate, ".widget-update-*/reinstalled.json", "0.28.0"},
+		"the rollback is done":   {askedToRollBack, ".widget-rollback/previous-on.json", "0.28.0"},
+		"the rollback is undone": {failingRollback, ".widget-rollback/next-on.json", "0.29.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ended := func(t *testing.T) *fixture {
+				f := tc.start(t)
+				cutWhen(t, f, func() bool {
+					begun, _ := filepath.Glob(filepath.Join(filepath.Dir(f.dataDir), filepath.FromSlash(tc.begun)))
+					return len(begun) > 0
+				})
+				f.byHand(t, tc.installed)
+				f.healthy = func(string) bool { return update.CheckState(f.updater.Product, f.dataDir) == nil }
+				for _, path := range keptPackages(t, f) {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return f
+			}
+			whole := ended(t)
+			_, first := whole.updater.Run(t.Context())
+			want := whole.read(t, "widget.db")
+			cuts := eachCut(t, ended, func(t *testing.T, f *fixture) {
+				_, err := f.updater.Run(t.Context())
+				if f.unfinished() {
+					t.Errorf("it is still unfinished: %v", err)
+				}
+				if got := f.read(t, "widget.db"); got != want || f.method.record != "v"+tc.installed {
+					t.Errorf("widget.db = %q, want %q; %s is installed", got, want, f.method.record)
+				}
+				if last := f.method.calls[len(f.method.calls)-1]; last != "start" {
+					t.Errorf("the service is left down: %v", f.method.calls)
+				}
+			})
+			t.Logf("%d cuts; without one: %v", cuts, first)
+			if cuts < 2 {
+				t.Fatal("the test is not cutting where it thinks")
+			}
+		})
+	}
+}

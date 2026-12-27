@@ -627,11 +627,22 @@ handled and every mark is written as if the package had gone on, and the release
 come up. The outcome says that the installation was checked and not repaired, and why.
 It is asked again right before the place of the package step.
 
+The package can also be in order and the package manager refuse it, and the other one as
+well, before it changes anything. Then the same is asked. If the release that the package
+is for is there and whole, it runs on, and the outcome names the refusal. Otherwise the
+service would stay down with a complete release in place.
+
+Only some methods can tell this, or find the service's log, or know what else the system
+has on record. The updater asks the system's own method for all of that, also if a product
+has put one of its own around it (`CLI.Extend`). A test fails for a question that goes to
+the product's.
+
 | Installed as | Counts as whole | Differences that do not count |
 |---|---|---|
 | deb | `install ok installed` (or `hold`) and the version; `dpkg --verify` names nothing | configuration files; documents that were left out |
 | rpm | one entry, of the version; `rpm -V` names nothing | configuration files; the capabilities of the program (`P`), which the package's script sets; the mode (`M`) of `/var/lib/<unit>` and `/var/log/<unit>`, which systemd sets |
 | macOS | the receipt is of the version, and each file has its size and checksum | none |
+| Windows Installer | one entry, of the version, and its program is installed on this computer; nothing is being installed or undone | the files are not compared: no question for that leaves them unchanged |
 
 macOS writes the receipt after the package's script has ended, so an installation that
 was cut off has the old one or none. rpm has both releases on record until the new one's

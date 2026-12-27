@@ -4,9 +4,12 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -177,6 +180,48 @@ func TestMacIsWholeByItsReceipt(t *testing.T) {
 			err := darwinMethod{run: run, exe: "/usr/local/widget/widget", root: root}.Whole(t.Context(), "1.3.0")
 			if (err == nil) != tc.whole {
 				t.Errorf("Whole = %v, want whole %v", err, tc.whole)
+			}
+		})
+	}
+}
+
+// recordedInstaller is Windows Installer with a record that the test sets.
+type recordedInstaller struct {
+	fakeInstaller
+
+	releases             map[string]string
+	local, working       bool
+	stateErr, workingErr error
+}
+
+func (r recordedInstaller) Installed() ([]string, error) {
+	return slices.Sorted(maps.Keys(r.releases)), nil
+}
+func (r recordedInstaller) Property(code, _ string) (string, error) { return r.releases[code], nil }
+func (r recordedInstaller) Local(string) (bool, error)              { return r.local, r.stateErr }
+func (r recordedInstaller) Working() (bool, error)                  { return r.working, r.workingErr }
+
+func TestWindowsIsWholeByItsRecord(t *testing.T) {
+	only := map[string]string{"{1}": "1.3.0"}
+	broken := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		installer recordedInstaller
+		whole     bool
+		want      error
+	}{
+		"healthy":                    {recordedInstaller{releases: only, local: true}, true, nil},
+		"cut off, no entry":          {recordedInstaller{local: true}, false, errNotOnRecord},
+		"another release":            {recordedInstaller{releases: map[string]string{"{1}": "1.2.0"}, local: true}, false, errNotOnRecord},
+		"the release before as well": {recordedInstaller{releases: map[string]string{"{1}": "1.3.0", "{2}": "1.2.0"}, local: true}, false, nil},
+		"on record only":             {recordedInstaller{releases: only}, false, nil},
+		"no state":                   {recordedInstaller{releases: only, local: true, stateErr: broken}, false, broken},
+		"it is working":              {recordedInstaller{releases: only, local: true, working: true}, false, errPackagesBusy},
+		"nobody knows if it works":   {recordedInstaller{releases: only, local: true, workingErr: broken}, false, broken},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := msiMethod{installer: tc.installer}.Whole(t.Context(), "1.3.0")
+			if (err == nil) != tc.whole || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("Whole = %v, want whole %v and %v", err, tc.whole, tc.want)
 			}
 		})
 	}
