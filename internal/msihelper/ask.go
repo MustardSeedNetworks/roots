@@ -27,6 +27,7 @@ const (
 	exitUnfinished    = 3                        // update.ExitUnfinished
 	exitCannotTell    = 4                        // update.ExitCannotTell
 	certificateRecord = "trust/trusted-root.crt" // truststore.Record
+	updateRequest     = "update-request.json"    // update.RequestName
 	maxRecord         = 256 << 10
 )
 

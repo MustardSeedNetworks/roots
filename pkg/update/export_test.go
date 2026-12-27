@@ -52,8 +52,12 @@ func TakeRealRoom(t *testing.T) {
 // SetFault makes keeping a copy at a path fail where fault says so.
 func SetFault(u *Updater, fault func(path string) error) { u.fault = fault }
 
-// SetPackageLocks makes locks what the package manager of u locks.
+// SetPackageLocks makes locks what the package manager of u locks, or nil: it has no lock.
 func SetPackageLocks(u *Updater, locks func() []string) {
+	if locks == nil {
+		u.packageLocks = nil
+		return
+	}
 	u.packageLocks = func(context.Context) []string { return locks() }
 }
 
@@ -103,6 +107,14 @@ func (u *Updater) UpdateRunning() (bool, error) {
 		return false, err
 	}
 	return u.updateRunning()
+}
+
+// HoldRunning is an update by u that is under way until release is called.
+func HoldRunning(u *Updater) (release func(), err error) {
+	if err = u.findPlace(); err != nil {
+		return nil, err
+	}
+	return u.holdRunning()
 }
 
 // RunPrivileged is Run for a process that need not be root.

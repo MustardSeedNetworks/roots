@@ -30,6 +30,8 @@ var (
 	errPackagesBusy = errors.New("another program is changing packages")
 	// errPackagesWait is errPackagesBusy before this run has stopped or changed anything.
 	errPackagesWait = errors.New("an earlier update was cut short, and is finished once packages can be changed")
+	// errNotBegun is errPackagesBusy before a new update has stopped or changed anything.
+	errNotBegun = errors.New("the update was not begun, and nothing was changed")
 )
 
 // packageLocker is a [Method] whose package manager lets one program change packages at a
@@ -77,6 +79,139 @@ func (u *Updater) packagesHeld(ctx context.Context) error {
 		return fmt.Errorf("%w: %s holds %s", errPackagesBusy, holder, path)
 	}
 	return nil
+}
+
+// mayBegin is [errNotBegun] while another program changes packages. The update would stop
+// the service only to wait for that program or to fail.
+func (u *Updater) mayBegin(ctx context.Context) error {
+	if busy := u.packagesHeld(ctx); busy != nil {
+		return fmt.Errorf("%w: %w", errNotBegun, busy)
+	}
+	return nil
+}
+
+// installWaits is mayBegin for an install that was asked for. A waiting request is not taken
+// then.
+func (u *Updater) installWaits(ctx context.Context) error {
+	req, found, err := PendingRequest(u.DataDir)
+	if u.request != nil {
+		req, found, err = *u.request, true, nil
+	}
+	if err == nil && found && req.Action == ActionInstall {
+		return u.mayBegin(ctx)
+	}
+	return nil // whoever takes it says what is wrong with it
+}
+
+// takeRequest is [TakeRequest], but leaves a request to install where it is until
+// [Updater.dropAnswered]: an update that then has to wait for the package manager was not
+// begun. Nobody writes the file again for that, which would start the updater again at once.
+func (u *Updater) takeRequest(unfinished bool) (Request, bool, error) {
+	req, found, err := PendingRequest(u.DataDir)
+	if unfinished || err != nil || !found || req.Action != ActionInstall {
+		return TakeRequest(u.DataDir)
+	}
+	u.answers = &req
+	return req, true, nil
+}
+
+// dropAnswered removes the request that this run answers. Another one that has replaced it
+// stays. The end of the run does so once more, for a service that was just raising it.
+func (u *Updater) dropAnswered() error {
+	if u.answers == nil {
+		return nil
+	}
+	return dropRequest(u.DataDir, *u.answers)
+}
+
+// hasWaited is a request to install that has waited for the package manager and need not any
+// more. It may have waited for a run too, for example of an update by hand, after which no
+// service raises it. Without a package lock there is never one, so an uninstaller for macOS,
+// which runs this with the lock free, starts nothing.
+func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
+	st, found, err := LoadStatus(c.DataDir)
+	if err != nil || !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
+		return Request{}, false
+	}
+	req, found, err = PendingRequest(c.DataDir)
+	if err != nil || !found || req.Action != ActionInstall {
+		return Request{}, false
+	}
+	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
+		return Request{}, false
+	}
+	u, err := c.build(ctx, DefaultSource)
+	return req, err == nil && u.packageLocks != nil && u.packagesHeld(ctx) == nil
+}
+
+// packagesPatience is how long a request to install waits for the package manager. A data
+// directory can outlast its product, and a later installation must not carry out what
+// somebody asked for long ago.
+const packagesPatience = 24 * time.Hour
+
+// errPackagesTooLong is why such a request is dropped.
+var errPackagesTooLong = errors.New("the update was not installed, because other programs kept changing packages; ask again")
+
+// overdue is an administrator's request that has waited longer than that, or, for a scheduled
+// run, one from the future: the clock was set since. The other runs start with the computer,
+// whose clock can be wrong until it is set. An automatic request may wait: whether it is still
+// wanted is looked at when it is taken. Only a request that waited for packages last is meant:
+// one that waits for a run is the service's to raise.
+func (c CLI) overdue(scheduled bool) (Request, bool) {
+	st, found, err := LoadStatus(c.DataDir)
+	if err != nil || !found || st.Outcome != OutcomePackagesBusy {
+		return Request{}, false
+	}
+	req, found, err := PendingRequest(c.DataDir)
+	age := time.Since(req.firstAsked())
+	return req, err == nil && found && req.Action == ActionInstall && req.Trigger == TriggerRequest &&
+		(age >= packagesPatience || scheduled && age < -time.Minute)
+}
+
+// dropOverdue drops such a request and records why. An updater that is running answers it
+// itself.
+func (c CLI) dropOverdue(ctx context.Context, scheduled bool) error {
+	if _, over := c.overdue(scheduled); !over {
+		return nil
+	}
+	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return err
+	}
+	u.Log = c.Log
+	ended, err := u.holdRunning()
+	if errors.Is(err, ErrUpdateRunning) {
+		return nil
+	}
+	if err != nil {
+		// Like in [Updater.Run], that must not stop the rest of the run.
+		c.Log.WarnContext(ctx, "whether an update is running is not known, so a request that has waited too long stays",
+			"event", "update.running_unmarked", "error", err)
+		return nil
+	}
+	defer ended()
+	req, over := c.overdue(scheduled)
+	if !over {
+		return nil
+	}
+	if taken, err := takeSame(c.DataDir, req); !taken {
+		return err
+	}
+	c.Log.WarnContext(ctx, errPackagesTooLong.Error(), "event", "update.request_overdue", "asked", req.firstAsked())
+	return SaveStatus(c.DataDir, StatusFor(time.Now(), c.Running, "", errPackagesTooLong))
+}
+
+// raiseWaiting writes a request that has waited again, which starts the updater as the
+// request did. A repeated run does not install it, as it uses no network. Only these runs
+// write it, minutes apart, so they do not come near the limit at which systemd stops
+// watching for requests.
+func (c CLI) raiseWaiting(ctx context.Context) error {
+	req, over := c.hasWaited(ctx)
+	if !over {
+		return nil
+	}
+	_, _, err := raise(c.DataDir, req)
+	return err
 }
 
 // packagesWait ends a run that would finish what was cut short while busy holds the package

@@ -41,8 +41,10 @@ type Args struct {
 	Scheduled bool
 	// Settle finishes an update or a rollback that was cut off, and does
 	// nothing else: it installs no release that was not under way and never
-	// uses the network. It is for a trigger that runs after every boot and every few
-	// minutes from then on: with nothing to do it only reads, and says nothing.
+	// uses the network. A request that waited for the package manager it only
+	// writes again, which starts the updater for it. It is for a trigger that runs
+	// after every boot and every few minutes from then on: with nothing to do it
+	// only reads, and says nothing.
 	Settle bool
 	// Unfinished only asks: Run returns [ErrUnfinished] when an update or a
 	// rollback was cut off and has to be finished, or is running, nil when none
@@ -306,6 +308,9 @@ func (c CLI) scheduled(ctx context.Context) error {
 	if c.unfinished() || c.downWithoutRecord(ctx) {
 		return c.waited(ctx, c.settle(ctx))
 	}
+	if err := c.dropOverdue(ctx, true); err != nil {
+		return err
+	}
 	trigger, settings, dropped, err := Due(c.DataDir, c.SetupComplete)
 	if dropped {
 		c.Log.InfoContext(ctx, "an install request was dropped: updates are off, "+
@@ -358,6 +363,10 @@ func (c CLI) scheduled(ctx context.Context) error {
 			return c.keepAutomatic(err)
 		}
 		return nil
+	case errors.Is(err, errNotBegun):
+		c.Log.InfoContext(ctx, "no update was begun, because another program is changing packages",
+			"event", "update.skipped", "reason", "packages_busy", "detail", err)
+		return nil
 	case err != nil:
 		return err
 	}
@@ -391,6 +400,9 @@ func (c CLI) sayUnfinished() error {
 // log and in the status.
 func (c CLI) settleOnly(ctx context.Context) error {
 	if !c.unfinished() && !c.downWithoutRecord(ctx) {
+		if err := errors.Join(c.dropOverdue(ctx, false), c.raiseWaiting(ctx)); err != nil {
+			return err
+		}
 		if err := c.startLeftStopped(ctx); err != nil {
 			return err
 		}
@@ -638,6 +650,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	}
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
+	}
+	if errors.Is(err, errNotBegun) && req != nil {
+		return "", err // whoever ran the command reads it, and it is not tried again
 	}
 	if errors.Is(err, errPackagesBusy) && c.unfinished() {
 		return "", err // the status that it is not finished stays true, and says why

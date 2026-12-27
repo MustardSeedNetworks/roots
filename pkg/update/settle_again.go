@@ -94,6 +94,10 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 	if !u.unfinished() {
 		_ = os.Remove(filepath.Join(u.runningDir(), waitingName)) // somebody else has finished it
 	}
+	_, over := c.hasWaited(ctx)
+	if _, overdue := c.overdue(false); (over || overdue) && !u.unfinished() {
+		return false
+	}
 	s, first := u.loadSettling(boot)
 	// What another update could not finish does not make a service wait that was just stopped.
 	if note, noteErr := u.readStopNote(); noteErr == nil && !note.Began.Equal(s.Stop) {

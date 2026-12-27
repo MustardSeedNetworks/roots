@@ -233,6 +233,8 @@ type Request struct {
 	// may do when it is taken.
 	Trigger     Trigger   `json:"trigger"`
 	RequestedAt time.Time `json:"requestedAt"`
+	// AskedAt is when it was first asked for, once it was raised again since.
+	AskedAt time.Time `json:"askedAt,omitzero"`
 	// By is the account that asked, for the log.
 	By string `json:"by"`
 	// Version is the newer release a kept automatic install was waiting to
@@ -312,7 +314,7 @@ func readRequest(root *os.Root) (req Request, found bool, err error) {
 		return req, true, err
 	}
 	// One location, so two reads of the same file compare equal.
-	req.RequestedAt = req.RequestedAt.UTC()
+	req.RequestedAt, req.AskedAt = req.RequestedAt.UTC(), req.AskedAt.UTC()
 	return req, true, req.Validate()
 }
 
@@ -323,7 +325,7 @@ func dropRequest(dataDir string, answered Request) error {
 	return err
 }
 
-// takeSame removes the waiting request if it is still req.
+// takeSame removes the waiting request if it is still req, raised again or not.
 func takeSame(dataDir string, req Request) (taken bool, err error) {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
@@ -331,7 +333,7 @@ func takeSame(dataDir string, req Request) (taken bool, err error) {
 	}
 	defer root.Close()
 	current, found, err := readRequest(root)
-	if err != nil || !found || current != req {
+	if err != nil || !found || !current.same(req) {
 		return false, err
 	}
 	err = removeRequest(root)
@@ -340,7 +342,7 @@ func takeSame(dataDir string, req Request) (taken bool, err error) {
 
 // RaiseRequest is what a service calls when its last run has ended: it writes a
 // waiting install again, so the trigger that watches the file takes it now. Only
-// the time changes, since the rest decides what the request may do. raised is
+// the times change, since the rest decides what the request may do. raised is
 // false when none was waiting.
 //
 // A rollback is not raised. A run overtook it, so it is dropped, recorded as the
@@ -359,12 +361,33 @@ func RaiseRequest(dataDir, running string) (req Request, raised bool, err error)
 		return Request{}, false, errors.Join(err, dropRequest(dataDir, req),
 			SaveStatus(dataDir, StatusFor(time.Now(), running, "", err)))
 	}
-	raise := req
-	raise.RequestedAt = time.Now().UTC()
-	if now, still, err := PendingRequest(dataDir); err != nil || !still || now != req {
+	return raise(dataDir, req)
+}
+
+// raise writes the waiting request req again, unless another one has replaced it. The service
+// holds no lock of the updater's, so one that is answered between the look and the save comes
+// back. The next run then finds nothing newer, or tries that release once more.
+func raise(dataDir string, req Request) (Request, bool, error) {
+	if now, still, err := PendingRequest(dataDir); err != nil || !still || !now.same(req) {
 		return Request{}, false, err
 	}
-	return raise, true, SaveRequest(dataDir, raise)
+	req.AskedAt, req.RequestedAt = req.firstAsked(), time.Now().UTC()
+	return req, true, SaveRequest(dataDir, req)
+}
+
+// firstAsked is when somebody asked for it, however often it was raised since.
+func (r Request) firstAsked() time.Time {
+	if r.AskedAt.IsZero() {
+		return r.RequestedAt
+	}
+	return r.AskedAt
+}
+
+// same reports that both are one request: raising it changes only its times. The service can
+// do that at any moment, also while an updater is working on it.
+func (r Request) same(other Request) bool {
+	return r.Action == other.Action && r.Trigger == other.Trigger && r.By == other.By &&
+		r.Version == other.Version && r.firstAsked().Equal(other.firstAsked())
 }
 
 // rollbackExpired reports a rollback that was not taken when it was asked for, or
@@ -432,6 +455,10 @@ const (
 	// waiting to install. An automatic run with nothing to install during a run
 	// records OutcomeUpToDate or OutcomeHeld instead.
 	OutcomeRunActive Outcome = "run_active"
+	// OutcomePackagesBusy is an update that was not begun, because another program was
+	// changing packages. It is tried again by itself: one that was asked for soon after
+	// that program has ended, and an automatic one the next night.
+	OutcomePackagesBusy Outcome = "packages_busy"
 	// OutcomeReverted is a rollback an administrator asked for. A failed
 	// update that undid itself is OutcomeRolledBack.
 	OutcomeReverted Outcome = "reverted"
