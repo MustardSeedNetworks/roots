@@ -142,19 +142,25 @@ func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.in
 
 // Whole tells what the package manager has on record.
 func (m *fakeMethod) Whole(_ context.Context, version string) error {
-	installed, err := os.ReadFile(filepath.Join(m.dataDir, "installed"))
-	if m.record != "" {
-		installed = []byte(m.record)
-	}
+	installed, err := m.installed()
 	switch {
 	case err != nil:
 		return err
 	case m.halfInstalled:
 		return errors.New("it is half installed")
-	case string(installed) != "v"+version:
+	case installed != version:
 		return fmt.Errorf("%s is installed", installed)
 	}
 	return nil
+}
+
+// installed is the version that is on. The file with it goes with the data, and record does not.
+func (m *fakeMethod) installed() (string, error) {
+	if m.record != "" {
+		return strings.TrimPrefix(m.record, "v"), nil
+	}
+	installed, err := os.ReadFile(filepath.Join(m.dataDir, "installed"))
+	return strings.TrimPrefix(string(installed), "v"), err
 }
 
 func (m *fakeMethod) Stop(context.Context) error {
@@ -281,10 +287,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		HealthTimeout: time.Millisecond,
 		Log:           slog.New(slog.DiscardHandler),
 	}
-	update.SetInstalled(f.updater, func() (string, error) {
-		installed, err := os.ReadFile(filepath.Join(f.dataDir, "installed"))
-		return strings.TrimPrefix(string(installed), "v"), err
-	})
+	update.SetInstalled(f.updater, func() (string, error) { return f.method.installed() })
 	return f
 }
 
