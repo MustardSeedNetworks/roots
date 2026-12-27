@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.18.0...ui-shared-v0.18.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **ui-shared:** show the app menu with the pointer resting in the rail ([#997](https://github.com/MustardSeedNetworks/roots/issues/997)) ([c2fb3e2](https://github.com/MustardSeedNetworks/roots/commit/c2fb3e246a916bbae5ed0f08e520759508712895))
+
 ## [0.18.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.17.0...ui-shared-v0.18.0) (2026-12-27)
 
 
