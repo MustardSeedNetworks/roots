@@ -26,6 +26,9 @@ const (
 	// CauseInUse is one that changed no data, because another copy of the product was
 	// running, which somebody started by hand. It holds no release back.
 	CauseInUse Cause = "in_use"
+	// CausePackagesBusy is one that was not begun, and was given up after a day, because
+	// other programs kept changing packages.
+	CausePackagesBusy Cause = "packages_busy"
 	// CauseFailed is everything else.
 	CauseFailed Cause = "failed"
 )
@@ -33,7 +36,7 @@ const (
 // Causes are all of them, so that a product's test can hold what it documents and
 // shows against the list.
 func Causes() []Cause {
-	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseInUse, CauseFailed}
+	return []Cause{CauseStartLimit, CauseStartSilent, CauseCutShort, CauseNoRoom, CauseInUse, CausePackagesBusy, CauseFailed}
 }
 
 // UnmarshalText takes a cause that only another release knows for [CauseFailed].
@@ -81,6 +84,8 @@ func causeOf(err error) Cause {
 		return CauseStartSilent
 	case errors.Is(err, errEarlierUndone):
 		return CauseCutShort
+	case errors.Is(err, errPackagesTooLong):
+		return CausePackagesBusy
 	default:
 		return CauseFailed
 	}

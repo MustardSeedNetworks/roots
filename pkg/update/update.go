@@ -172,6 +172,8 @@ type Updater struct {
 	// file would start the service's trigger, a second updater racing this one
 	// for the run lock.
 	request *Request
+	// answers is the saved request that this run answers and has left where it is so far.
+	answers *Request
 	// verifyDir replaces the check of ServiceDirs, for tests.
 	verifyDir func(dir string) error
 	// oneByOne makes a restore move entries where it could swap directories,
@@ -273,6 +275,7 @@ func (u *Updater) Run(ctx context.Context) (string, error) {
 
 func (u *Updater) run(ctx context.Context) (string, error) {
 	base := u.log()
+	u.answers = nil
 	u.answered, u.settles, u.unkept, u.unmarked, u.served, u.open = false, false, false, false, false, false
 	u.began, u.holderUntil, u.stopNoted = time.Now(), time.Time{}, time.Time{}
 	if u.LockDir == "" {
@@ -303,6 +306,11 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		u.dropStalePoint(context.WithoutCancel(ctx), func() (*Updater, error) { return u, nil })
 	}
 	installed, err := u.answer(ctx, base)
+	// Also one that was ended from outside: its status says that it failed, and an update that
+	// then installed by itself would contradict that.
+	if !errors.Is(err, errNotBegun) {
+		err = errors.Join(err, u.dropAnswered())
+	}
 	if errors.Is(err, errPackagesBusy) && u.unfinished() {
 		sayWaiting(ctx, base, u.DataDir, err.Error())
 	}
@@ -391,9 +399,14 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		}
 	}
 	defer u.loadAgain(ctx, base)
-	// Under the run lock, the request is taken: this attempt answers it,
-	// whatever its outcome, and a request made during a run waited for it.
-	req, requested, err := TakeRequest(u.DataDir)
+	if !unfinished {
+		if err = u.installWaits(ctx); err != nil {
+			return "", err
+		}
+	}
+	// Under the run lock, the request is taken: this attempt answers it, whatever its
+	// outcome but [errNotBegun], and a request made during a run waited for it.
+	req, requested, err := u.takeRequest(unfinished)
 	if u.request != nil {
 		// This install answers whatever else was waiting too.
 		req, requested, err = *u.request, true, nil
@@ -441,6 +454,9 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	log := base.With("from", from, "to", to, "method", u.Method.Name())
 	log.InfoContext(ctx, "update started", "event", "update.started")
 
+	if err = u.mayBegin(ctx); err != nil {
+		return "", err
+	}
 	if err = u.checkUndoneRoom(to); err == nil {
 		err = u.checkRoom(updateCopies, undoReserve+wayBackRoom)
 	}
@@ -478,6 +494,14 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
 	}
 	u.step()
+	// The last look on purpose: after it the service is stopped, and then the package
+	// manager's own answer decides.
+	if err = u.mayBegin(ctx); err == nil {
+		err = u.dropAnswered()
+	}
+	if err != nil {
+		return "", errors.Join(err, removeDisposable(work, u.DataDirTrust))
+	}
 
 	// Past this point an interrupt must not kill a package manager halfway
 	// through: the update runs to success or rollback, bounded by the health
