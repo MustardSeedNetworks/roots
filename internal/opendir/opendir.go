@@ -26,7 +26,7 @@ func Clean(path string) (string, error) {
 	}
 	rest := filepath.ToSlash(path[len(filepath.VolumeName(path)):])
 	if slices.Contains(strings.Split(rest, "/"), "..") {
-		return "", fmt.Errorf("refusing %s: name the folder by a path without \"..\"", path)
+		return "", fmt.Errorf("refusing %s: write the folder's full path, without \"..\"", path)
 	}
 	return filepath.Clean(path), nil
 }

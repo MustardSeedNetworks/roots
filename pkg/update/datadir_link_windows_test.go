@@ -59,6 +59,20 @@ func makeLink(t *testing.T, link, folder string) {
 	command(t, "icacls", link, "/setowner", "*S-1-5-32-544", "/L")
 }
 
+// Windows leaves out a dot or a space at the end of a name in some calls and not in others.
+func TestALinksNameWithADotAtItsEndIsRefused(t *testing.T) {
+	link, _ := linkedFolder(t)
+	for _, path := range []string{link + ".", link + " "} {
+		if folder, err := update.RealDataDir(path); err == nil {
+			t.Errorf("RealDataDir(%q) = %s; want it refused", path, folder)
+		}
+		if root, err := update.OpenDataDir(path); err == nil {
+			t.Errorf("OpenDataDir follows %q", path)
+			_ = root.Close()
+		}
+	}
+}
+
 // The message about a refused link has the commands that make it an administrator's, and
 // they are all it takes: also straight below %ProgramData%, where everything new gets
 // rights for the account that made it.
