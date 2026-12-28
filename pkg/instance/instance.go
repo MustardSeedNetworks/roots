@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/MustardSeedNetworks/roots/internal/startsign"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
@@ -308,6 +309,7 @@ func (l *Lock) Publish(addr netip.AddrPort, certificate string) error {
 		return ErrReleased
 	}
 	l.endStarting()
+	startsign.Step("")
 	return l.write(Info{
 		PID: os.Getpid(), Port: int(addr.Port()), Address: addr.Addr().Unmap(), Certificate: certificate,
 	})
@@ -366,7 +368,26 @@ func (l *Lock) Advance() { l.advances.Add(1) }
 
 func (l *Lock) beat() error {
 	l.starting.Beat++
+	startsign.Step(l.starting.Step)
 	return l.write(Info{PID: os.Getpid(), Starting: l.starting})
+}
+
+// DataChanges says that the holder is about to change its data in a way that the release
+// before it may not be able to use, such as with the first step of a database's upgrade. A
+// holder calls it after it has copied the data and before it changes them, also for data
+// that it makes anew. From then on an installer that waits for the start of a Windows
+// service leaves this release in place, also if the start fails. If DataChanges fails, the
+// data must stay as they are. Everywhere else it does nothing.
+func (l *Lock) DataChanges() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.released {
+		return ErrReleased
+	}
+	if err := startsign.DataChanges(); err != nil {
+		return fmt.Errorf("record that the data in %s change: %w", l.dir, err)
+	}
+	return nil
 }
 
 func (l *Lock) endStarting() {

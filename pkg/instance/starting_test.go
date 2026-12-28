@@ -215,3 +215,20 @@ func TestAnEarlierReleaseReadsAStartingHolder(t *testing.T) {
 		}
 	}
 }
+
+func TestDataMayChangeOnlyUnderTheLock(t *testing.T) {
+	t.Parallel()
+	lock, err := instance.Acquire(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.DataChanges(); err != nil {
+		t.Errorf("outside a service: %v", err)
+	}
+	if err = lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.DataChanges(); !errors.Is(err, instance.ErrReleased) {
+		t.Errorf("after Release: %v, want %v", err, instance.ErrReleased)
+	}
+}

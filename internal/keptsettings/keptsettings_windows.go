@@ -36,6 +36,10 @@ const (
 	stoppedKey = "ServiceStopped"
 	// notedNowKey has a value for each service that [Note] noted since the computer started.
 	notedNowKey = "ServiceKeptNow"
+	// signKey has what each service says about its start, and changedKey a value for each
+	// that [MarkDataChanged] named.
+	signKey    = "ServiceStart"
+	changedKey = "ServiceDataChanged"
 	// volatile keys are gone when the computer starts again. x/sys has no name for it.
 	volatile = 1
 	// keyWrites are the rights that change a key, or who may.
@@ -393,9 +397,39 @@ func open(in string, access uint32) (registry.Key, error) {
 // because somebody wanted that. Windows only knows that it has not run yet.
 func LeaveStopped(service string) error { return untilRestart(stoppedKey, service) }
 
+// SaySign keeps what service says about its start, until the computer starts again.
+func SaySign(service string, sign []byte) error {
+	return setUntilRestart(signKey, func(key registry.Key) error { return key.SetBinaryValue(service, sign) })
+}
+
+// SaidSign is what [SaySign] kept for service, or nil.
+func SaidSign(service string) ([]byte, error) { return kept(signKey, service) }
+
+// DropSign removes what [SaySign] kept for service.
+func DropSign(service string) error { return dropUntilRestart(signKey, service) }
+
+// MarkDataChanged records that service is about to change its data in a way that the
+// release before it may not be able to use. The record is on the disk when it returns.
+func MarkDataChanged(service string) error { return keep(changedKey, keyAccess, service, []byte{1}) }
+
+// DataChanged is whether [MarkDataChanged] recorded service.
+func DataChanged(service string) (bool, error) {
+	mark, err := kept(changedKey, service)
+	return mark != nil, err
+}
+
+// DropDataChanged removes that record.
+func DropDataChanged(service string) error {
+	return drop(changedKey, service, func() error { return nil })
+}
+
 // untilRestart sets a value for service in one of the vendor's keys that go when the
 // computer starts again.
 func untilRestart(in, service string) error {
+	return setUntilRestart(in, func(key registry.Key) error { return key.SetDWordValue(service, 1) })
+}
+
+func setUntilRestart(in string, set func(registry.Key) error) error {
 	vendor, err := openVendorKey()
 	if err != nil {
 		return err
@@ -405,7 +439,7 @@ func untilRestart(in, service string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(key.SetDWordValue(service, 1), key.Close())
+	return errors.Join(set(key), key.Close())
 }
 
 // LeftStopped is whether [LeaveStopped] recorded service.
@@ -432,10 +466,13 @@ func sinceStart(in, service string) (bool, error) {
 	return err == nil, err
 }
 
-// DropStopped removes what [LeaveStopped] recorded. The key goes with the next
-// start of the computer.
-func DropStopped(service string) error {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+stoppedKey, registry.SET_VALUE|registry.WOW64_64KEY)
+// DropStopped removes what [LeaveStopped] recorded.
+func DropStopped(service string) error { return dropUntilRestart(stoppedKey, service) }
+
+// dropUntilRestart removes the value for service. The key goes with the next start of
+// the computer.
+func dropUntilRestart(in, service string) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, vendorKey+`\`+in, registry.SET_VALUE|registry.WOW64_64KEY)
 	if err == nil {
 		err = errors.Join(key.DeleteValue(service), key.Close())
 	}

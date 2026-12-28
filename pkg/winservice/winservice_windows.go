@@ -23,6 +23,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/servicestop"
+	"github.com/MustardSeedNetworks/roots/internal/startsign"
 	"github.com/MustardSeedNetworks/roots/internal/stopreason"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -199,8 +200,9 @@ func ownExitCode(st svc.Status) (code uint32, own bool) {
 	return 0, false
 }
 
-// Uninstall stops the service and removes its registration, its event log source
-// and the record of settings that an unfinished update keeps for it. Data the service wrote is left in place.
+// Uninstall stops the service and removes its registration, its event log source, what it
+// said about its start and the record of settings that an unfinished update keeps for it.
+// Data the service wrote is left in place.
 func (s Service) Uninstall() error {
 	err := s.withService(func(h *mgr.Service) error {
 		if err := servicestop.Now(context.Background(), h, StateTimeout); err != nil {
@@ -215,7 +217,8 @@ func (s Service) Uninstall() error {
 		}
 		_ = eventlog.Remove(s.Name)
 		// Without the lock for how it starts: nobody can disable a service that is removed.
-		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name))
+		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name),
+			keptsettings.DropDataChanged(s.Name), keptsettings.DropSign(s.Name))
 	})
 	if errors.Is(err, ErrNotInstalled) {
 		// An update that was cut off can have left the record alone. Callers take
@@ -278,6 +281,7 @@ func (s Service) Run(prepare func() (run func(context.Context) error, err error)
 	if !inService {
 		return ErrNotService
 	}
+	startsign.Begin(s.Name)
 	return svc.Run(s.Name, handler{
 		prepare: prepare, refused: s.reportRefusal, started: s.forgetStopReason, ended: s.keepEnd,
 		asked: s.forgetStopReason,

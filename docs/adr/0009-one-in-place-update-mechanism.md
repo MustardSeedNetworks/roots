@@ -824,6 +824,18 @@ is told the folders to check, and not which one of them holds the certificate. T
 knows the folders of a service without settings of its own: a certificate folder that the
 service's environment names is neither repaired nor checked.
 
+An installer that starts a service has to know whether it came up. It knows neither the data
+folder nor the port, so a Windows service says it in the registry: which process it is, the
+step it is at with a number that grows, and that it serves. `winservice.Run`, `instance.Lock`
+and `httpserver.Start` write that, so a product needs no code for it. Only administrators can
+write the values, and they are gone when the computer starts again. A service that cannot
+write them runs all the same and logs that once.
+
+One more value stays on the disk: that the data are about to change in a way that the release
+before may not be able to use. The product sets it with `instance.Lock.DataChanges`, after the
+copy and before the first change. If that fails, the data stay as they are. Putting the older
+release back is right only without that value.
+
 ## Consequences
 
 - Stem keeps its own copy until it adopts this package (msn-plans STM-24), and
