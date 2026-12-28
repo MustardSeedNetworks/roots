@@ -47,8 +47,8 @@ func TestOpen(t *testing.T) {
 func TestClean(t *testing.T) {
 	const refused = "refused"
 	paths := map[string]string{
-		"": "", ".": ".", "/": "/", "//": "/", "/a": "/a", "/a/": "/a", "/a//": "/a", "/a/.": "/a", "/a/./": "/a",
-		"./a": "a", "a/./b": "a/b", "/a/..b/c..": "/a/..b/c..",
+		"": "", ".": ".", "/": "/", "/a": "/a", "/a/": "/a", "/a//": "/a", "/a/.": "/a", "/a/./": "/a",
+		"./a": "a", "a/./b": "a/b", "a//b": "a/b", "/a/..b/c..": "/a/..b/c..",
 		"..": refused, "../a": refused, "/a/../b": refused, "/a/..": refused, "/a/../": refused,
 	}
 	if runtime.GOOS == "windows" {
