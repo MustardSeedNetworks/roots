@@ -28,6 +28,8 @@ const rollups = {
   unknown: 'Desconocido',
   idle: 'Sin datos',
 } satisfies Record<RollupState, string>;
+/** A name with nowhere to break the line, wider than the column at every size. */
+const UNBROKEN = 'conmutador'.repeat(12);
 const errorLabels = {
   hintLabel: 'Qué hacer',
   requestIdLabel: 'Solicitud',
@@ -190,6 +192,16 @@ export const scenes: Scenes = {
             { label: LONG, value: LONG_WORD },
           ]}
           actions={<Button size="sm">Ver</Button>}
+        />
+        <StatusRollup
+          state="ok"
+          stateLabels={rollups}
+          headline={UNBROKEN}
+          body={UNBROKEN}
+          figures={[
+            { label: 'Interfaz', value: 'enx00e04c680001' },
+            { label: 'Equipos', value: '1204' },
+          ]}
         />
       </Stack>
     ),

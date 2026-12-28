@@ -74,6 +74,23 @@ describe('long text', () => {
     expect(value.closest('dl')?.className).not.toContain('shrink-0');
   });
 
+  it('StatusRollup breaks a long name in its headline and body beside the figures', () => {
+    const states = { ok: 'o', warn: 'w', crit: 'c', unknown: 'u', idle: 'i' };
+    render(
+      <StatusRollup
+        state="ok"
+        stateLabels={states}
+        headline={HOST}
+        body={`${HOST}.`}
+        figures={[{ label: 'DNS', value: '1' }]}
+      />,
+    );
+    const headline = screen.getByRole('heading', { name: HOST });
+    expect(headline.className).toContain('break-words');
+    expect(headline.parentElement?.className).toContain('min-w-0');
+    expect(screen.getByText(`${HOST}.`).className).toContain('break-words');
+  });
+
   it('a dialog and a drawer show the whole title: it can name what is about to be deleted', () => {
     render(
       <ConfirmDialog
