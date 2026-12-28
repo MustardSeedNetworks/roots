@@ -4,12 +4,14 @@ package update
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // answering is a system's method that has some of the extras.
@@ -62,6 +64,36 @@ func TestTheSystemsMethodAnswersBehindAProducts(t *testing.T) {
 	}
 	if _, ok := run.systemMethod().(wholeTeller); !ok {
 		t.Error("nobody is asked whether the installation is whole")
+	}
+}
+
+// The packages' own methods name the locks. A request that waited is over only where one does.
+func TestARequestHasWaitedWhereTheMethodKnowsTheLocks(t *testing.T) {
+	ask := askInstaller
+	askInstaller = nil // Windows Installer names no lock, and is asked instead
+	t.Cleanup(func() { askInstaller = ask })
+	for name, tc := range map[string]struct {
+		method Method
+		over   bool
+	}{
+		"a method with locks":    {answering{locks: filepath.Join(t.TempDir(), "lock")}, true},
+		"a method without locks": {plainInstall{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			writeSettingsFile(t, dataDir, `{"mode":"check"}`)
+			c, _, _ := testCLI(t, dataDir)
+			c.updater = func(context.Context, string) (*Updater, error) {
+				return &Updater{Product: c.Product, Method: tc.method, DataDir: dataDir}, nil
+			}
+			req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "admin"}
+			if err := errors.Join(SaveRequest(dataDir, req), SaveStatus(dataDir, Status{At: time.Now().UTC(), Outcome: OutcomePackagesBusy})); err != nil {
+				t.Fatal(err)
+			}
+			if _, over := c.hasWaited(t.Context()); over != tc.over {
+				t.Errorf("over = %v, want %v", over, tc.over)
+			}
+		})
 	}
 }
 
