@@ -9,17 +9,18 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/startsign"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
 
 // HealthTimeout bounds how long the new version has to come up healthy.
-const HealthTimeout = 60 * time.Second
+const HealthTimeout = startsign.Silence
 
 // StartLimit bounds how long it may take when it says that it is still starting,
 // as with a long change to its database. A host that limits the update job itself
 // has to allow twice as long: the release an undone update goes back to is waited
 // for in the same way.
-const StartLimit = 30 * time.Minute
+const StartLimit = startsign.Limit
 
 var (
 	// errStartLimit is a release that was still starting at StartLimit.

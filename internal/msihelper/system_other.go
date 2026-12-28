@@ -20,6 +20,8 @@ func inSystem(name string) (string, error) { return `C:\Windows\System32\` + nam
 
 func systemOf(Product) system { return nil }
 
+func startNoteOf(string) (*startNote, error) { return nil, errNotWindows }
+
 func reportEvent(string, string) error { return errNotWindows }
 
 func withHost(string, func(host) error) error { return errNotWindows }

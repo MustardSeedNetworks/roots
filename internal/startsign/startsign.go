@@ -13,6 +13,14 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
+)
+
+const (
+	// Silence is how long a start may go without a sign, and Limit how long it may take
+	// with them.
+	Silence = 60 * time.Second
+	Limit   = 30 * time.Minute
 )
 
 // Sign is what a service says about its start.

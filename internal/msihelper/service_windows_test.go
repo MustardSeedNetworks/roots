@@ -37,6 +37,10 @@ func TestServiceHelper(t *testing.T) {
 		time.Sleep(time.Minute)
 		return
 	}
+	if how, ok := strings.CutPrefix(mode, "product:"); ok {
+		runProduct(t, how)
+		return
+	}
 	if err := svc.Run("", testService(mode)); err != nil {
 		t.Error(err)
 	}
@@ -442,7 +446,7 @@ func startsAgain(t *testing.T, name string, delay time.Duration) {
 	})
 }
 
-// The recovery of one that did not run is off until its end. If the computer stops before
+// The recovery is off until the end of an upgrade. If the computer stops before
 // that, the next installer puts it back, whether it succeeds or not.
 func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 	for title, finish := range map[string]func(t *testing.T, name string){
@@ -485,9 +489,7 @@ func TestAnUpgradeThatWasCutOffStillOwesTheRecovery(t *testing.T) {
 		},
 	} {
 		t.Run(title, func(t *testing.T) {
-			name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
-			onHost(t, name, windowsHost.stop)
-			before := stateOf(t, name)
+			name, before := serviceTest(t, "runs", startType(mgr.StartManual))
 			runStep(t, name, keep)
 			remove(t, name)
 			register(t, name, startAuto)
@@ -521,28 +523,27 @@ func restarted(t *testing.T, service string) {
 	}
 }
 
-// slowlyStopped is a service whose stop takes until the installer is done, if that goes on
+// slowlySet is a service whose settings take until the installer is done, if that goes on
 // meanwhile.
-type slowlyStopped struct {
+type slowlySet struct {
 	host
 
-	stopping chan<- struct{}
+	setting  chan<- struct{}
 	upgraded <-chan struct{}
 }
 
-func (h slowlyStopped) stop() error {
-	close(h.stopping)
+func (h slowlySet) apply(s settings) error {
+	close(h.setting)
 	select {
 	case <-h.upgraded:
 	case <-time.After(5 * time.Second):
 	}
-	return h.host.stop()
+	return h.host.apply(s)
 }
 
 // The installer has the same package again, for which it makes no new service.
 func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
 	name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
-	onHost(t, name, windowsHost.stop)
 	step := func(do func(host, io.Writer) error) {
 		t.Helper()
 		if err := onService(do)(Product{Service: name}, t.Output()); err != nil {
@@ -554,18 +555,18 @@ func TestAnInstallerWaitsForTheEndOfACutOne(t *testing.T) {
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started
 	restarted(t, name)
 
-	stopping, upgraded, settled := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	setting, upgraded, settled := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var done atomic.Bool
 	go func() {
 		settled <- settleLeft(name, func(h host) error {
 			defer done.Store(true)
-			return settle(slowlyStopped{h, stopping, upgraded}, t.Output())
+			return settle(slowlySet{h, setting, upgraded}, t.Output())
 		})
 	}()
 	select {
-	case <-stopping:
+	case <-setting:
 	case err := <-settled:
-		t.Fatalf("the end of the cut one did not come to its stop: %v", err)
+		t.Fatalf("the end of the cut one did not come to its settings: %v", err)
 	}
 	step(keep)
 	if !done.Load() {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/MustardSeedNetworks/roots/internal/startsign"
 )
 
 const startManual startType = 3
@@ -62,6 +64,12 @@ type computer struct {
 	same   bool
 	bare   bool // the older version ran without the operator's environment
 	failed []error
+	// started is the note about the start, changed that the service began to change its
+	// data. pid is of its process, and processes counts them.
+	started        *startNote
+	changed        bool
+	pid, processes int
+	told           []string
 }
 
 var errBroken = errors.New("broken")
@@ -133,6 +141,57 @@ func (c *computer) setStart(s startType, delayed bool) error {
 	return nil
 }
 
+func (c *computer) launch() error {
+	if c.svc.Start == startDisabled {
+		return errors.New("a disabled service cannot be started")
+	}
+	c.processes++
+	c.pid, c.neverRan = c.processes, false
+	c.changed = c.broke("changes the data") != nil
+	c.svc.Running = c.broke("start") == nil && c.broke("launch") == nil
+	return nil
+}
+
+func (c *computer) look() (seen, error) {
+	now := seen{Stopped: !c.svc.Running, Running: c.svc.Running, PID: c.pid, Created: 1}
+	now.Sign = startsign.Sign{PID: c.pid, Created: 1, Serves: true}
+	return now, nil
+}
+
+func (c *computer) command() (string, error) {
+	switch {
+	case c.svc == nil:
+		return "", nil
+	case c.older:
+		return "older", nil
+	}
+	return "newer", nil
+}
+
+func (c *computer) explain(why error) error { return why }
+
+func (c *computer) noteStart() error {
+	command, _ := c.command()
+	c.changed = false
+	return c.writeStartNote(startNote{Command: command})
+}
+
+func (c *computer) startNote() (*startNote, error) {
+	if c.started == nil {
+		return nil, nil
+	}
+	n := *c.started
+	return &n, nil
+}
+
+func (c *computer) writeStartNote(n startNote) error { c.started = &n; return nil }
+
+func (c *computer) dropStartNote() error { c.started, c.changed = nil, false; return nil }
+
+func (c *computer) dataChanged() (bool, error) { return c.changed, nil }
+
+func (c *computer) tell(text string) { c.told = append(c.told, text) }
+
 func (c *computer) start() error {
 	if c.svc.Start == startDisabled {
 		return errors.New("a disabled service cannot be started")
@@ -141,15 +200,14 @@ func (c *computer) start() error {
 		return err
 	}
 	c.svc.Running, c.neverRan = true, false
-	if c.broke("fails later") != nil && !c.older {
-		_, c.planned = c.svc.Settings[recovery]
-		c.svc.Running = false
-	}
 	c.bare = c.bare || c.older && len(c.svc.Settings[environment].Data) == 0
 	return nil
 }
 
 func (c *computer) stop() error {
+	if !c.svc.Running {
+		return nil
+	}
 	if slices.Contains(c.broken, "hangs") { // it is ended, and disabled for that
 		c.disable()
 	}
@@ -251,12 +309,19 @@ func (c *computer) upgrade(failAt string) (ok bool) {
 		}},
 		{"write", step(write), nothing},
 		{"start", func() error {
-			if c.same {
-				return nil
+			started, err := launch(c, io.Discard)
+			if err != nil || !started {
+				return err
 			}
-			return c.start()
-		}, c.stop},
-		{"start again", step(startAgain), nothing},
+			return follow(c, io.Discard, c.tell)
+		}, step(stopStarted)},
+		{"check", func() error {
+			if c.broke("fails later") != nil && c.started != nil {
+				_, c.planned = c.svc.Settings[recovery]
+				c.svc.Running = false
+			}
+			return stillServes(c, c.tell)
+		}, nothing},
 		{"settle", step(settle), nothing},
 		{"end", nothing, nothing},
 	}
@@ -446,7 +511,7 @@ func TestTheOperatorsSettingsAcrossUpgrades(t *testing.T) {
 			after: was(startManual, true)},
 		{row: "disabled for it, cut off, disabled before", before: was(startDisabled, true), tries: []try{{restarts: true, cutAt: "remove"}, good},
 			after: was(startDisabled, true)},
-		{row: "fails, and Windows starts it again", before: auto, tries: []try{fails}, after: auto},
+		{row: "fails after it served", before: auto, tries: []try{fails}, older: true, after: auto},
 		{row: "fails, and did not run", before: was(startAuto, false), tries: []try{fails}, after: was(startAuto, false)},
 		{row: "fails, and did not run, manual", before: was(startManual, false), tries: []try{fails}, after: was(startManual, false)},
 		{row: "fails, and did not run, cut off", before: was(startManual, false),

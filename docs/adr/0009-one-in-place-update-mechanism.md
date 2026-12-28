@@ -836,6 +836,21 @@ before may not be able to use. The product sets it with `instance.Lock.DataChang
 copy and before the first change. If that fails, the data stay as they are. Putting the older
 release back is right only without that value.
 
+The package does not let Windows Installer start the service. The helper does (`StartAndFollow`)
+and waits as the verb does: up to 60 seconds without a sign, and 30 minutes in all. A start
+that Windows makes after a failure is another process and no success. `CheckStarted` looks once
+more before the upgrade is final. If the service does not come up, the package undoes the
+upgrade, and `StopStarted` first stops the service, which Windows would do only for a start of
+its own. With the value above the new release stays instead: the reason goes to the event log,
+and `ReportStart` ends the installer with an error once nothing can be undone. A first install
+is always undone, since there is no older release to protect and its data stay. A service that
+was stopped or disabled is not started, so nobody has tried the new release then. For a run of
+the verb the package leaves these steps out: the verb starts the service and decides.
+
+If the computer stops during the wait, or somebody cancels, Windows undoes the upgrade whatever
+the service has done. The helper then says in the event log that the older release may not be
+able to use the data, and that running the new installer again repairs it.
+
 ## Consequences
 
 - Stem keeps its own copy until it adopts this package (msn-plans STM-24), and

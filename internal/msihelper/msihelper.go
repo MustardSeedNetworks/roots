@@ -105,7 +105,10 @@ var steps = map[string]step{
 
 	"KeepService":     onService(keep),
 	"WriteService":    onService(write),
-	"StartService":    onService(startAgain),
+	"StartAndFollow":  startAndFollow,
+	"StopStarted":     onService(stopStarted),
+	"CheckStarted":    checkStarted,
+	"ReportStart":     reportStart,
 	"SettleService":   onService(settle),
 	"UnwriteService":  onService(unwrite),
 	"UndoService":     onService(undo),

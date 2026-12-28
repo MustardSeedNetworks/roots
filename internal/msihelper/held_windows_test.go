@@ -19,7 +19,6 @@ import (
 // The run that a real installer turns away is not the only one after a start.
 func TestTheEndOfACutUpgradeWaitsForAnInstaller(t *testing.T) {
 	name, _ := serviceTest(t, "runs", startType(mgr.StartManual))
-	onHost(t, name, windowsHost.stop)
 	runStep(t, name, keep)
 	runStep(t, name, write)
 	onHost(t, name, windowsHost.start) // the computer stopped before settle, and has started

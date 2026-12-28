@@ -40,6 +40,8 @@ const (
 	// that [MarkDataChanged] named.
 	signKey    = "ServiceStart"
 	changedKey = "ServiceDataChanged"
+	// startKey has what [NoteStart] noted.
+	startKey = "ServiceStarted"
 	// volatile keys are gone when the computer starts again. x/sys has no name for it.
 	volatile = 1
 	// keyWrites are the rights that change a key, or who may.
@@ -411,6 +413,17 @@ func MarkDataChanged(service string) error { return keep(changedKey, keyAccess, 
 func DataChanged(service string) (bool, error) {
 	mark, err := kept(changedKey, service)
 	return mark != nil, err
+}
+
+// NoteStart keeps what an installer notes about the start of service. Every user can read it.
+func NoteStart(service string, note []byte) error { return keep(startKey, keyAccess, service, note) }
+
+// StartNote is what [NoteStart] kept for service, or nil.
+func StartNote(service string) ([]byte, error) { return kept(startKey, service) }
+
+// DropStartNote removes that note.
+func DropStartNote(service string) error {
+	return drop(startKey, service, func() error { return nil })
 }
 
 // DropDataChanged removes that record.

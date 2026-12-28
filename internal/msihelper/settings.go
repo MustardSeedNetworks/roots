@@ -124,6 +124,23 @@ type host interface {
 	setStart(s startType, delayed bool) error
 	// start returns when the service runs.
 	start() error
+	// launch only starts it.
+	launch() error
+	// look says how the service is and what it says about its start.
+	look() (seen, error)
+	// command is what the service runs, and empty if there is no service.
+	command() (string, error)
+	// explain adds to why what is known about a start that failed.
+	explain(why error) error
+	// noteStart notes that the installer starts the service, and forgets what the service
+	// said and recorded before.
+	noteStart() error
+	startNote() (*startNote, error)
+	writeStartNote(n startNote) error
+	dropStartNote() error
+	// dataChanged is whether the service has begun to change its data since noteStart, in a
+	// way that the older version may not be able to use.
+	dataChanged() (bool, error)
 	// stop returns when the service has stopped, and ends one that does not. It may
 	// leave that one disabled, so that Windows does not start it again.
 	stop() error
@@ -140,6 +157,10 @@ type host interface {
 
 // keep notes the older service's state and stops it, before anything is removed.
 func keep(h host, out io.Writer) error {
+	// One of an earlier installation would have this one's undoing stop the older service.
+	if err := h.dropStartNote(); err != nil {
+		return fmt.Errorf("forget the last start of the service: %w", err)
+	}
 	if err := h.tidyHeldOff(); err != nil {
 		return err
 	}
@@ -194,12 +215,12 @@ func merge(n *notes, now serviceState) *notes {
 	kept := *n
 	if n.Stage == stageWritten {
 		// The service has what was noted, and what somebody changed since. Whether it
-		// runs says nothing yet, and an installer always makes it automatic.
+		// runs says nothing yet, and one that ran before is automatic until [settle].
 		kept.Settings = now.Settings
-		if _, set := now.Settings[recovery]; !set && !n.Running {
+		if _, set := now.Settings[recovery]; !set && n.Running {
 			kept.Settings = withFrom(now.Settings, recovery, n.Settings) // see [write]
 		}
-		if now.Start != startAuto {
+		if now.Start != startAuto || !n.Running {
 			kept.Start = now.Start
 		}
 	} else {
@@ -227,9 +248,11 @@ func withFrom(s settings, name string, from settings) settings {
 	return merged
 }
 
-// write sets what was noted on the new service, before it starts. One that did not run
-// is stopped again by [settle], which sets its recovery: a restart that Windows has planned
-// after a failure cannot be taken back, and would start the service after the upgrade.
+// write sets what was noted on the new service, before it starts. One that did not run is
+// not started, and has all of it at once. For the other one [settle] sets the start type,
+// because a disabled service cannot be started, and the recovery: a restart that Windows
+// has planned after a failure cannot be taken back, and could come while the installation
+// is undone.
 func write(h host, out io.Writer) error {
 	n, now, err := read(h)
 	if err != nil || n == nil {
@@ -238,17 +261,16 @@ func write(h host, out io.Writer) error {
 	if now == nil {
 		return errors.New("there is no service to write the noted settings to")
 	}
-	first := n.Settings
-	if !n.Running {
-		first = maps.Clone(first)
+	first, start := n.Settings, n.Start
+	if n.Running {
+		first, start = maps.Clone(first), startAuto
 		delete(first, recovery)
 	}
 	if err = h.apply(first); err != nil {
 		return fmt.Errorf("write the noted settings to the service: %w", err)
 	}
-	// A try that was cut off can have settled it already, and it has to start again.
-	if err = h.setStart(startAuto, n.Settings.delayed()); err != nil {
-		return fmt.Errorf("let the service start: %w", err)
+	if err = h.setStart(start, n.Settings.delayed()); err != nil {
+		return fmt.Errorf("set how the service starts: %w", err)
 	}
 	if err = setStage(h, *n, stageWritten); err != nil {
 		return err
@@ -257,27 +279,9 @@ func write(h host, out io.Writer) error {
 	return nil
 }
 
-// startAgain starts a service that ran before. Windows does that only for one whose files
-// it installs, and [keep] has stopped it in any case: for the same package again, there
-// are none.
-func startAgain(h host, out io.Writer) error {
-	n, now, err := read(h)
-	if err != nil || n == nil || n.Stage != stageWritten || !n.Running {
-		return err
-	}
-	if now == nil {
-		return errors.New("there is no service")
-	}
-	if err = h.start(); err != nil {
-		return fmt.Errorf("start the service, which ran before: %w", err)
-	}
-	_, _ = fmt.Fprintln(out, "The service runs, as before")
-	return nil
-}
-
-// settle stops the service if it did not run, and makes it manual or disabled again
-// if it was, once the new version has proven itself: a disabled service cannot be
-// started.
+// settle sets on the new version's service, once it has proven itself, what [write] held
+// back. One that did not run has all of it. Windows only knows that it has not run yet, so
+// the next upgrade has to be told that somebody stopped it.
 func settle(h host, out io.Writer) error {
 	n, now, err := read(h)
 	if err != nil || n == nil || n.Stage != stageWritten {
@@ -286,18 +290,15 @@ func settle(h host, out io.Writer) error {
 	if now == nil {
 		return errors.New("there is no service")
 	}
-	if !n.Running {
-		// Before its start type, because one that has to be ended is disabled for that.
-		if err = h.stop(); err != nil {
-			return fmt.Errorf("stop the service, which did not run before: %w", err)
-		}
-		_, _ = fmt.Fprintln(out, "The service is stopped, as before the upgrade")
+	if n.Running {
 		if err = h.apply(n.Settings); err != nil {
 			return fmt.Errorf("set what Windows does after a failure of the service, as it was before: %w", err)
 		}
-	}
-	if err = h.setStart(n.Start, n.Settings.delayed()); err != nil {
-		return fmt.Errorf("set how the service starts, as it was before: %w", err)
+		if err = h.setStart(n.Start, n.Settings.delayed()); err != nil {
+			return fmt.Errorf("set how the service starts, as it was before: %w", err)
+		}
+	} else if err = h.leaveStopped(); err != nil {
+		return fmt.Errorf("note that the service was stopped, or the next upgrade starts it: %w", err)
 	}
 	_, _ = fmt.Fprintln(out, "The service starts as before the upgrade")
 	return setStage(h, *n, stageSettled)
@@ -415,12 +416,15 @@ func forget(h host, out io.Writer) error {
 		_, _ = fmt.Fprintln(out, "The noted settings stay for the next upgrade")
 		return nil
 	}
-	return errors.Join(h.dropStopped(), h.dropNotes())
+	if n.Running {
+		err = h.dropStopped()
+	}
+	return errors.Join(err, h.dropNotes())
 }
 
 // discard is for the removal of the product.
 func discard(h host, _ io.Writer) error {
-	return errors.Join(h.dropStopped(), h.dropHeldOff(), h.dropNotes())
+	return errors.Join(h.dropStopped(), h.dropHeldOff(), h.dropStartNote(), h.dropNotes())
 }
 
 func read(h host) (n *notes, now *serviceState, err error) {
