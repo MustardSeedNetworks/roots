@@ -12,6 +12,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/servicefiles"
 )
 
 // leftByHand writes a file as a program does that this administrator runs by hand.
@@ -83,7 +84,7 @@ func TestALinkIsRefused(t *testing.T) {
 	dir := serviceData(t)
 	link(t, trustedDir(t), filepath.Join(dir, "elsewhere"))
 	err := checkFolders(setup{data: dir, out: &strings.Builder{}})
-	if err == nil || !strings.Contains(err.Error(), "remove the link") {
+	if err == nil || !strings.Contains(err.Error(), servicefiles.LinkAdvice) {
 		t.Errorf("%v; want the link refused, with what to do about it", err)
 	}
 }
