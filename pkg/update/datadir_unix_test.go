@@ -49,6 +49,15 @@ func TestALinkedDataDirectoryIsRefused(t *testing.T) {
 			t.Errorf("%s followed a linked data directory", name)
 		}
 	}
+	for _, path := range spellings(t, link) {
+		if folder, err := update.RealDataDir(path); err == nil {
+			t.Errorf("RealDataDir(%s) = %s; want it refused", path, folder)
+		}
+		if root, err := update.OpenDataDir(path); err == nil {
+			t.Errorf("OpenDataDir followed %s", path)
+			_ = root.Close()
+		}
+	}
 	if _, pending, err := update.PendingRequest(real); err != nil || !pending {
 		t.Fatalf("the request behind the link: pending %v, %v; want it untouched", pending, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,8 +17,26 @@ var ErrNotDirectory = errors.New("it is a link or not a directory")
 
 var errReplaced = errors.New("it was replaced while it was opened")
 
-// Open opens the directory at path through the one it is in ([In]).
+// Clean is path without dots and without separators at its end, so that it ends in the
+// folder's name. It refuses a path with "..": the system goes up from where a link leads,
+// and [filepath.Clean] from where the link is.
+func Clean(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	rest := filepath.ToSlash(path[len(filepath.VolumeName(path)):])
+	if slices.Contains(strings.Split(rest, "/"), "..") {
+		return "", fmt.Errorf("refusing %s: name the folder by a path without \"..\"", path)
+	}
+	return filepath.Clean(path), nil
+}
+
+// Open opens the directory at path through the one it is in ([In]), after [Clean].
 func Open(path string) (*os.Root, error) {
+	path, err := Clean(path)
+	if err != nil {
+		return nil, err
+	}
 	above, separator := filepath.Dir(path), string(filepath.Separator)
 	// With a separator at the end, the system opens it only if it is a directory.
 	parent, err := os.OpenRoot(strings.TrimRight(above, separator) + separator)

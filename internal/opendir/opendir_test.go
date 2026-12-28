@@ -44,6 +44,33 @@ func TestOpen(t *testing.T) {
 	}
 }
 
+func TestClean(t *testing.T) {
+	const refused = "refused"
+	paths := map[string]string{
+		"": "", ".": ".", "/": "/", "//": "/", "/a": "/a", "/a/": "/a", "/a//": "/a", "/a/.": "/a", "/a/./": "/a",
+		"./a": "a", "a/./b": "a/b", "/a/..b/c..": "/a/..b/c..",
+		"..": refused, "../a": refused, "/a/../b": refused, "/a/..": refused, "/a/../": refused,
+	}
+	if runtime.GOOS == "windows" {
+		for path, want := range map[string]string{
+			`C:\`: `C:\`, `C:/`: `C:\`, `C:\a\`: `C:\a`, `C:/a/.`: `C:\a`, `C:\a\.\`: `C:\a`,
+			`\\server\share\`: `\\server\share\`, `\\server\share\a\`: `\\server\share\a`, `\\server\share\a/.`: `\\server\share\a`,
+			`C:\a\..\b`: refused, `C:..\a`: refused, `C:/a/../b`: refused, `\\server\share\..\a`: refused,
+		} {
+			paths[path] = want
+		}
+	}
+	for path, want := range paths {
+		got, err := Clean(path)
+		if err != nil {
+			got = refused
+		}
+		if got != filepath.FromSlash(want) {
+			t.Errorf("Clean(%q) = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
 func TestOpenAtTheTop(t *testing.T) {
 	top, below := string(filepath.Separator), "usr"
 	if runtime.GOOS == "windows" {
