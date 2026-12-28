@@ -104,7 +104,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 			return debMethod{systemd{run: run, unit: p.Name}}, nil
 		}
 		if _, err := run(ctx, "rpm", "-qf", exe); err == nil {
-			return rpmMethod{systemd{run: run, unit: p.Name}}, nil
+			return rpmMethod{systemd: systemd{run: run, unit: p.Name}, exe: exe}, nil
 		}
 		return nil, fmt.Errorf("%w: neither dpkg nor rpm owns %s", ErrUnsupportedInstall, exe)
 	case "darwin":
@@ -112,7 +112,7 @@ func Detect(ctx context.Context, run Runner, p Product, goos, exe, running strin
 			return nil, fmt.Errorf("%w: the macOS install runs %s, not %s", ErrUnsupportedInstall, p.DarwinBinary, exe)
 		}
 		return darwinMethod{
-			run: run, name: p.Name, target: "system/" + p.LaunchdLabel,
+			run: run, name: p.Name, exe: exe, target: "system/" + p.LaunchdLabel,
 			plist: daemonFile(p.LaunchdLabel), log: p.ServiceLog,
 		}, nil
 	case "windows":
@@ -244,7 +244,11 @@ func (m debMethod) Reapply(ctx context.Context, path string) error {
 	return m.Apply(ctx, path)
 }
 
-type rpmMethod struct{ systemd }
+type rpmMethod struct {
+	systemd
+
+	exe string // the installed program
+}
 
 func (rpmMethod) Name() string { return "rpm" }
 
@@ -285,9 +289,12 @@ func (m rpmMethod) Reapply(ctx context.Context, path string) error {
 type darwinMethod struct {
 	run    Runner
 	name   string
+	exe    string
 	target string
 	plist  string
 	log    string
+	// root is where the files of the package are, for tests.
+	root string
 }
 
 func (darwinMethod) Name() string { return "macos" }
@@ -563,6 +570,18 @@ func (m windowsMethod) ResumeService(environment []string) {
 // Restarts is zero: the Windows service manager keeps no restart counter, so a
 // crashing new version is caught by the health check instead.
 func (windowsMethod) Restarts(context.Context) (int, error) { return 0, nil }
+
+// systemMethod is who answers what only some methods can tell or do. A product's own Method
+// around the system's ([CLI.Extend]) has the steps of a Method and none of these, and the
+// lack of an answer looks like an answer: that no other program is installing, that there is
+// no log, that there is nothing to put back. All of them are about the program's package and
+// its service, never about what a product adds.
+func (u *Updater) systemMethod() Method {
+	if u.system != nil {
+		return u.system
+	}
+	return u.Method
+}
 
 // HasService reports whether method has an installed service that the update
 // restarts.

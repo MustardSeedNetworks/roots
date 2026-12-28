@@ -110,7 +110,7 @@ func forgetUndo(work string) error {
 // saveService keeps the stopped service's environment in dir until the attempt
 // has ended.
 func (u *Updater) saveService(dir string) error {
-	keeper, ok := u.Method.(serviceKeeper)
+	keeper, ok := u.systemMethod().(serviceKeeper)
 	if !ok {
 		return nil
 	}
@@ -136,7 +136,7 @@ func (u *Updater) saveService(dir string) error {
 // service, and what that run saved in dir. Nothing here stops the settling: a
 // service without its environment is better than one that stays down.
 func (u *Updater) resumeService(ctx context.Context, log *slog.Logger, dir string) {
-	keeper, ok := u.Method.(serviceKeeper)
+	keeper, ok := u.systemMethod().(serviceKeeper)
 	if !ok {
 		return
 	}
@@ -388,14 +388,17 @@ func (u *Updater) comesUp(ctx context.Context, log *slog.Logger, version string)
 func (u *Updater) reinstall(
 	ctx context.Context, work, version string, apply func(context.Context, string) error,
 ) error {
-	artifact, err := u.verifyKept(filepath.Join(work, version), version)
+	artifact, err := u.toPutOn(ctx, filepath.Join(work, version), version)
+	if errors.Is(err, errPackagesBusy) {
+		return u.packagesWait(ctx, err, true, false) // the caller has seen it run on these data
+	}
 	if err != nil {
 		return err
 	}
 	if err = u.stop(ctx); err != nil {
 		return fmt.Errorf("stop the service: %w", err)
 	}
-	if err = u.install(ctx, apply, artifact, version); err != nil {
+	if err = u.install(ctx, u.putOn(version, apply), artifact, version); err != nil {
 		// This program and this data belong together, so it runs on without the repair.
 		return u.startUnrepaired(ctx, fmt.Errorf("repair the installation of %s: %w", version, err))
 	}
@@ -420,7 +423,7 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	}
 	// Installing it dropped the service's environment, which only a start gives
 	// back. The service may well be up without it.
-	if keeper, ok := u.Method.(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
+	if keeper, ok := u.systemMethod().(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
 		if err := u.Method.Start(ctx); err != nil {
 			return fmt.Errorf("start the service: %w", err)
 		}
@@ -492,11 +495,15 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	case u.mixed():
 	case running == a.To && u.comesUp(ctx, log, a.To):
 		if err := u.reinstall(ctx, work, a.To, u.Method.Apply); err != nil {
-			return "", err
+			return "", u.notReinstalled(a, err, a.To, "")
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
-		where, moved := u.keepReplaced(ctx, log, work, a.To)
-		where += u.sinceServed(where)
+		same := older && u.replacedTheSame(work)
+		where, moved := "", true
+		if !same {
+			where, moved = u.keepReplaced(ctx, log, work, a.To)
+			where += u.sinceServed(where)
+		}
 		if !moved {
 			return "", errAsideFailed(a.To+" is installed", work)
 		}
@@ -506,16 +513,17 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		if err := u.installed(ctx, log, work, a); err != nil || !older {
 			return a.To, err
 		}
+		if same {
+			return "", &unfinishedError{from: a.From, to: a.To, running: running}
+		}
 		return "", olderDataError{to: a.To, from: a.From, where: where}
 	case running == a.From && (back || never || u.comesUp(ctx, log, a.From)):
 		// The service has been saving since: the state copy is the older one. If it
 		// is not up, its package goes on again, and that is all there is to try. So it is
 		// if the update had installed nothing, whether it comes up or not.
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
-			err = fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
-				"its data is left as it is, and the copy from before the update is in %s",
-				a.To, a.From, err, u.beforeIn(work))
-			if never {
+			err = u.notReinstalled(a, err, a.From, "; its data is left as it is, and the copy from before the update is in "+u.beforeIn(work))
+			if never && !errors.Is(err, errPackagesWait) {
 				err = u.cutOff(a.To, err)
 			}
 			return "", err
@@ -527,18 +535,34 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepBefore(ctx, log, work, a, a.To, exists(filepath.Join(work, restoredName)))
 		mayRun := u.stopAgain(ctx, log)
 		return "", errors.Join(mayRun,
-			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s", ErrRolledBack, a.To, a.From, where)),
+			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s%s", ErrRolledBack, a.To, a.From, where, u.checkedText(a.From))),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}
-	previous, err := u.verifyKept(filepath.Join(work, a.From), a.From)
+	previous, err := u.toPutOn(ctx, filepath.Join(work, a.From), a.From)
 	if err != nil {
-		return "", fmt.Errorf("the update to %s was cut short and cannot be undone: %w", a.To, err)
+		if missing, ok := errors.AsType[*noPackageError](err); ok {
+			return "", missing.cannotUndo(a.To, u.mixed())
+		}
+		return "", u.packagesWait(ctx, err, running == a.From, false)
 	}
 	cause := errUpdateCutShort
 	if u.neverOn(ctx, log, work, a) {
 		cause = &undoneError{error: errUpdateCutShort, cause: CauseCutShort}
 	}
 	return "", u.undoFailed(ctx, log, work, previous, a, cause, nil)
+}
+
+// notReinstalled is why the attempt a stays open although version, one of its releases, is installed.
+func (u *Updater) notReinstalled(a attempt, err error, version, data string) error {
+	missing, ok := errors.AsType[*noPackageError](err)
+	switch {
+	case ok:
+		return fmt.Errorf("the update to %s was cut short and cannot be finished: %w. %s", a.To, missing, missing.byHand(a.To))
+	case version == a.From && !errors.Is(err, errPackagesWait):
+		return fmt.Errorf("the update to %s was cut short, and %s does not come up: %w%s", a.To, version, err, data)
+	default:
+		return err
+	}
 }
 
 // neverOn reports that the update in work was cut off before the new release was on: the
@@ -563,7 +587,7 @@ func (u *Updater) installedVersion(ctx context.Context) (string, error) {
 	if u.askInstalled != nil {
 		return u.askInstalled()
 	}
-	if method, ok := u.Method.(interface{ program() string }); ok {
+	if method, ok := u.systemMethod().(interface{ program() string }); ok {
 		return reportedVersion(ctx, method.program())
 	}
 	exe, err := thisBinary()
@@ -607,6 +631,10 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
+	if restored && u.replacedTheSame(work) {
+		return superseded(&unfinishedError{from: a.From, to: a.To, running: running}, work,
+			u.unmarkLive(), u.endWork(ctx, log, work, running, true))
+	}
 	where, moved := u.keepBefore(ctx, log, work, a, running, restored)
 	return superseded(
 		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,

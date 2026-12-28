@@ -618,6 +618,72 @@ hand are in [update-recovery.md](../update-recovery.md).
 A host only recovers when the verb runs, so each product's trigger also fires
 once after a boot.
 
+**When the kept package cannot be used (2026-12-27).** It can be gone, or no longer
+verify. Then an update that was cut off could never be settled, and it blocked every
+later one. So the package manager is asked whether it had finished (`Whole`). If it says
+so, and the installed program answers with that version, there is nothing to repair.
+Only the package step is left out. The service is stopped and started, the data are
+handled and every mark is written as if the package had gone on, and the release has to
+come up. The outcome says that the installation was checked and not repaired, and why.
+It is asked again right before the place of the package step.
+
+The package can also be in order and the package manager refuse it, and the other one as
+well, before it changes anything. Then the same is asked. If the release that the package
+is for is there and whole, it runs on, and the outcome names the refusal. Otherwise the
+service would stay down with a complete release in place.
+
+Only some methods can tell this, or find the service's log, or know what else the system
+has on record. The updater asks the system's own method for all of that, also if a product
+has put one of its own around it (`CLI.Extend`). A test fails for a question that goes to
+the product's.
+
+| Installed as | Counts as whole | Differences that do not count |
+|---|---|---|
+| deb | `install ok installed` (or `hold`) and the version; `dpkg --verify` names nothing | configuration files; documents that were left out |
+| rpm | one entry, of the version; `rpm -V` names nothing | configuration files; the capabilities of the program (`P`), which the package's script sets; the mode (`M`) of `/var/lib/<unit>` and `/var/log/<unit>`, which systemd sets |
+| macOS | the receipt is of the version, and each file has its size and checksum | none |
+| Windows Installer | one entry, of the version, and its program is installed on this computer; nothing is being installed or undone | the files are not compared: no question for that leaves them unchanged |
+
+Windows Installer takes the old entry away at the start and writes the new one as its last
+step before it ends, when the files are there and the service has been started. Seen on
+Windows with the published packages of Seed and Trellis. Cut off before that there is no
+entry; cut off right after it, four times of four, the program and the service were whole,
+and five minutes later too. Its own marks of an installation under way (`InProgress`, the
+rollback scripts) were gone after the cut, or never there, so they are not asked. Nor are
+the product's tasks, the certificate's trust and the firewall rule (`Parts`): the package
+sets them before it writes the entry.
+
+A product's own method can put a second package on after the program's. If the step is left
+out, that part is still done (`OwnPart`), because the second package has its own file and
+its own record, and can be in order when the first is not. What it cannot bring along is
+named in the outcome. It never makes the program count as not whole, and a method around
+the system's without that part is named as well. So an undoing no longer fails either if
+only the second package does not go on after the program's: that is named instead.
+
+macOS writes the receipt after the package's script has ended, so an installation that
+was cut off has the old one or none. rpm has both releases on record until the new one's
+script and the removal of the old one are done. What it runs after that (`%posttrans`)
+leaves no trace. Seed and Trellis enable their units there, so a unit that is new in that
+release can stay off until the next update. The service itself is always started. A
+command that fails, was cut off or says something unknown never counts as whole, and
+while another program changes packages nothing is asked. A Windows installation from the
+`.zip` has no record, so there it stays open.
+
+An administrator can also install a release by hand while an update is open. If its undoing
+had put the data back and what it replaced was the same, file by file, the next run says
+that the update did not finish, which release runs, and that the update did not change the data.
+Both copies are read in full for that, which takes as long as making one of them. The
+status names the release that runs and no failure, and nothing is set aside. If the two
+differ, or cannot be compared, the replaced data are kept and named as before.
+
+If the installation is not whole, or the data are of two versions, the attempt stays open
+and the status says which release to install by hand. Nothing is downloaded: settling
+works without the network. Installing the release from before the update is enough,
+because its data copy is put back without its package then, and that copy stays until the
+release has come up on it. A new rollback asks for both packages before it changes
+anything. One that was cut off goes on with that of the release it goes to alone. If the
+other one is gone, it goes on, and says that the newer release cannot be put back.
+
 **The daemon never installs.** Every product's unit runs unprivileged
 (`NoNewPrivileges`, `ProtectSystem=strict`), so installing stays a privileged
 verb run by a root-owned timer, as in stem. The daemon does two unprivileged

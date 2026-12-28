@@ -68,7 +68,12 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, dir s
 		u.forget(ctx, undoneFile)
 		_, err = u.held()
 		u.asideUnusable(ctx, holdName, err)
-		err = u.moveToPoint(dir, point)
+		// A rollback asks for both packages before it touches anything.
+		if _, lost := u.verifyKept(filepath.Join(dir, a.To), a.To); lost != nil && u.notRepaired[a.To] != "" {
+			err = errors.New(u.notRepaired[a.To])
+		} else {
+			err = u.moveToPoint(dir, point)
+		}
 	}
 	u.tellUndone(ctx)
 	if err == nil {

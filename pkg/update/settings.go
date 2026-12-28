@@ -552,8 +552,12 @@ func (st Status) withLeftover(reason error) Status {
 	if st.Outcome == OutcomeUnsettled {
 		st.At, st.Outcome = time.Now().UTC(), OutcomeFailed
 	}
-	own = clip(own, max(0, maxStatusError-len(reason.Error())-1))
-	st.Error = strings.TrimSpace(own + "\n" + reason.Error())
+	why := reason.Error()
+	if strings.HasPrefix(own, errRecordLost.Error()) { // it says what to do, and why is only the cause
+		why = clip(why, max(0, maxStatusError-len(own)-1))
+	}
+	own = clip(own, max(0, maxStatusError-len(why)-1))
+	st.Error = strings.TrimSpace(own + "\n" + why)
 	return st
 }
 

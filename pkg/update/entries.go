@@ -99,7 +99,7 @@ type entryKeeper interface {
 // keepForRepair keeps the package of version, in dir, when what dir is for has ended
 // and Windows lists another release as well. Without it the entry only stays longer.
 func (u *Updater) keepForRepair(ctx context.Context, log *slog.Logger, dir, version string) {
-	method, ok := u.Method.(entryKeeper)
+	method, ok := u.systemMethod().(entryKeeper)
 	if !ok || !exists(dir) {
 		return
 	}
@@ -141,8 +141,8 @@ func (c CLI) oneEntry(ctx context.Context) {
 	if err != nil {
 		return // the run itself has said so
 	}
-	method, ok := u.Method.(msiMethod)
-	if zipped, isZip := u.Method.(windowsMethod); isZip {
+	method, ok := u.systemMethod().(msiMethod)
+	if zipped, isZip := u.systemMethod().(windowsMethod); isZip {
 		// A removal that was cut off may have left no release on record.
 		method, ok = u.unfinishedRemoval(zipped)
 	}

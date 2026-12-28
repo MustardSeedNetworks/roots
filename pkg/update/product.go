@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 )
@@ -90,13 +93,25 @@ func checkKept(names []string) error {
 		if !keptName.MatchString(name) {
 			return fmt.Errorf("update: %q cannot be kept on rollback: it is not a plain lowercase name", name)
 		}
-		switch name {
-		case RunLockName, instance.LockFileName, SettingsName, RequestName, StatusName, RollbackName,
-			UndoneName, UndoneLogName, MixedName, LiveName, unansweredName, undoingName, answeredName:
+		if name == RunLockName || name == instance.LockFileName || name == SettingsName || isOwnFile(name) {
 			return fmt.Errorf("update: %q cannot be kept on rollback: the update manages it", name)
 		}
 	}
 	return nil
+}
+
+// ownFiles are what the updater writes in the data directory itself, beside the settings.
+var ownFiles = []string{
+	RequestName, StatusName, RollbackName, UndoneName, UndoneLogName, MixedName, LiveName,
+	unansweredName, undoingName, answeredName, dataHeldName, undoRoomName, noRoomName, noDataRoomName,
+	roomAskedName,
+}
+
+// isOwnFile reports whether name is one of ownFiles, or one that could not be read and was
+// set aside.
+func isOwnFile(name string) bool {
+	name, _, _ = strings.Cut(name, fileformat.UnreadMark)
+	return slices.Contains(ownFiles, name)
 }
 
 // Policy is the product's release identity: every bundle must be signed by
