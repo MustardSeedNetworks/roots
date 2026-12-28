@@ -914,15 +914,15 @@ func TestInstalledEnvironmentThatCannotBeRead(t *testing.T) {
 func TestUninstallForgetsTheStartOfAServiceThatIsGone(t *testing.T) {
 	requireElevated(t)
 	s := Service{Name: fmt.Sprintf("RootsWinserviceGone%d", os.Getpid())}
-	if err := errors.Join(keptsettings.MarkDataChanged(s.Name), keptsettings.SaySign(s.Name, []byte("{}"))); err != nil {
+	if err := errors.Join(keptsettings.MarkDataChanged(s.Name, []byte("{}")), keptsettings.SaySign(s.Name, []byte("{}"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Uninstall(); !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("Uninstall() = %v, want %v", err, ErrNotInstalled)
 	}
-	changed, changedErr := keptsettings.DataChanged(s.Name)
+	mark, markErr := keptsettings.DataChanged(s.Name)
 	sign, signErr := keptsettings.SaidSign(s.Name)
-	if changed || sign != nil || changedErr != nil || signErr != nil {
-		t.Errorf("left behind: data changed %t (%v), sign %q (%v)", changed, changedErr, sign, signErr)
+	if mark != nil || sign != nil || markErr != nil || signErr != nil {
+		t.Errorf("left behind: data changed %q (%v), sign %q (%v)", mark, markErr, sign, signErr)
 	}
 }

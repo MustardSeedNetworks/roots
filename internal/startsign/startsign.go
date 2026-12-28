@@ -13,14 +13,20 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+// Process is one run of a service. Windows gives a number again once its process has
+// ended, and the time tells the two apart.
+type Process struct {
+	PID     int   `json:"pid"`
+	Created int64 `json:"created"`
+}
 
 // Sign is what a service says about its start.
 type Sign struct {
-	// PID and Created are of the process that says it. Windows gives a number again
-	// once its process has ended, and the time tells the two apart.
-	PID     int   `json:"pid"`
-	Created int64 `json:"created"`
+	Process // the one that says it
+
 	// Beat grows with each sign: two reads that differ show that the start gets on.
 	Beat int64 `json:"beat"`
 	// Step is what the service is doing, for people, or empty.
@@ -39,21 +45,37 @@ type service struct {
 	silent bool // a write has failed, which is logged once
 }
 
+const (
+	// Together much less than an installer waits for the next sign.
+	servesRetries = 5
+	servesPause   = time.Second
+)
+
 var current atomic.Pointer[service]
 
 // Step says that the service is at step, or gets on with it. After [Serves] it says
 // nothing more: the start is over.
 func Step(step string) {
 	if s := current.Load(); s != nil {
-		s.next(func(sign *Sign) { sign.Step = step })
+		_ = s.next(func(sign *Sign) { sign.Step = step })
 	}
 }
 
-// Serves says that the service answers, which ends its start.
+// Serves says that the service answers, which ends its start. An installer undoes an
+// upgrade without that word, so it is tried again beside the service's work.
 func Serves() {
-	if s := current.Load(); s != nil {
-		s.next(func(sign *Sign) { sign.Step, sign.Serves = "", true })
+	s := current.Load()
+	if s == nil || s.serves() == nil {
+		return
 	}
+	go func() {
+		for range servesRetries {
+			time.Sleep(servesPause)
+			if s.serves() == nil {
+				return
+			}
+		}
+	}()
 }
 
 // DataChanges records on the disk that the service is about to change its data in a way
@@ -66,19 +88,29 @@ func DataChanges() error {
 	return nil
 }
 
-// next never stops the service: one that cannot write still runs, and only the
-// installer goes without the sign.
-func (s *service) next(change func(*Sign)) {
+func (s *service) serves() error {
+	return s.next(func(sign *Sign) { sign.Step, sign.Serves = "", true })
+}
+
+// next says the changed sign, which counts only once it is written. An error never stops
+// the service: one that cannot write still runs, and only the installer goes without it.
+func (s *service) next(change func(*Sign)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sign.Serves {
-		return
+		return nil
 	}
-	change(&s.sign)
-	s.sign.Beat++
-	if err := s.say(s.sign); err != nil && !s.silent {
-		s.silent = true
-		slog.Warn("the service cannot say how its start goes: an installer that waits for it will take it for one that hangs",
-			"error", err)
+	sign := s.sign
+	change(&sign)
+	sign.Beat++
+	if err := s.say(sign); err != nil {
+		if !s.silent {
+			s.silent = true
+			slog.Warn("the service could not say how its start goes: "+
+				"without a word from it an installer that waits takes the upgrade back", "error", err)
+		}
+		return err
 	}
+	s.sign = sign
+	return nil
 }

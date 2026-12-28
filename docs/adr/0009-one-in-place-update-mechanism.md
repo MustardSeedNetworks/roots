@@ -828,11 +828,14 @@ An installer that starts a service has to know whether it came up. It knows neit
 folder nor the port, so a Windows service says it in the registry: which process it is, the
 step it is at with a number that grows, and that it serves. `winservice.Run`, `instance.Lock`
 and `httpserver.Start` write that, so a product needs no code for it. Only administrators can
-write the values, and they are gone when the computer starts again. A service that cannot
-write them runs all the same and logs that once.
+write the values, everyone can read them, and they are gone when the computer starts again. A
+service that cannot write them runs all the same and logs that once; that it serves, it tries
+to say a few times more. Writing takes the rights of LocalSystem, so `winservice` registers no
+service with another account.
 
-One more value stays on the disk: that the data are about to change in a way that the release
-before may not be able to use. The product sets it with `instance.Lock.DataChanges`, after the
+One more value stays on the disk: which process was about to change the data in a way that the
+release before may not be able to use, so that an installer counts only what came after its own
+start. The product sets it with `instance.Lock.DataChanges`, after the
 copy and before the first change. If that fails, the data stay as they are. Putting the older
 release back is right only without that value.
 
