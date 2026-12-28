@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,22 +149,23 @@ func TestNewDirectoryRejectsUnknownProduct(t *testing.T) {
 	}
 }
 
-func serveSiblings(t *testing.T, d *Directory, local net.Addr, method string) *httptest.ResponseRecorder {
+func serveSiblings(t *testing.T, d *Directory, local net.Addr, method string) (*httptest.ResponseRecorder, string) {
 	t.Helper()
+	var logs strings.Builder
 	req := httptest.NewRequestWithContext(t.Context(), method, SiblingsPath, nil)
 	if local != nil {
 		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
 	}
 	rec := httptest.NewRecorder()
-	d.Handler().ServeHTTP(rec, req)
-	return rec
+	d.Handler(slog.New(slog.NewTextHandler(&logs, nil))).ServeHTTP(rec, req)
+	return rec, logs.String()
 }
 
 func TestHandlerProbesTheRequestsAddress(t *testing.T) {
 	stub := &stubFinder{running: map[string]uint16{NIAC: 8447}}
 	d, _ := newTestDirectory(t, Stem, stub.find)
 
-	rec := serveSiblings(t, d, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8444}, http.MethodGet)
+	rec, _ := serveSiblings(t, d, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8444}, http.MethodGet)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -190,22 +193,25 @@ func TestHandlerEdges(t *testing.T) {
 	stub := &stubFinder{running: map[string]uint16{Seed: 8443}}
 	d, _ := newTestDirectory(t, Stem, stub.find)
 
-	if rec := serveSiblings(t, d, nil, http.MethodGet); rec.Code != http.StatusInternalServerError {
-		t.Errorf("no local address: status %d, want 500", rec.Code)
+	rec, logs := serveSiblings(t, d, nil, http.MethodGet)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(logs, "no local address") {
+		t.Errorf("no local address: status %d, log %q, want 500 and the cause", rec.Code, logs)
 	}
-	rec := serveSiblings(t, d, &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 8444}, http.MethodGet)
+	rec, _ = serveSiblings(t, d, &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 8444}, http.MethodGet)
 	if rec.Code != http.StatusOK || rec.Body.String() != "{\"siblings\":[]}\n" || stub.calls != 0 {
 		t.Errorf("zoned link-local: %d %q after %d probes, want an empty list and no probe", rec.Code, rec.Body.String(), stub.calls)
 	}
-	if rec := serveSiblings(t, d, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}, http.MethodPost); rec.Code != http.StatusMethodNotAllowed {
+	if rec, _ = serveSiblings(t, d, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}, http.MethodPost); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: status %d, want 405", rec.Code)
 	}
 
 	failing, _ := newTestDirectory(t, Stem, func(context.Context, Product, string) (Instance, error) {
-		return Instance{}, context.Canceled
+		return Instance{}, errors.New("no trust store")
 	})
-	if rec := serveSiblings(t, failing, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}, http.MethodGet); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("probe failure: status %d, want 503", rec.Code)
+	rec, logs = serveSiblings(t, failing, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}, http.MethodGet)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(logs, "no trust store") ||
+		strings.Contains(rec.Body.String(), "no trust store") {
+		t.Errorf("probe failure: status %d, body %q, log %q, want 503 and the cause in the log only", rec.Code, rec.Body, logs)
 	}
 }
 
