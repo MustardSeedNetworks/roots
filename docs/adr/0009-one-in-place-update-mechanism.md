@@ -647,6 +647,23 @@ attempt: the status then says that the update was rolled back because it was cut
 out, or going back would install the same release once more. If the count cannot be written, the
 request is removed before the service is stopped.
 
+**A request that was there before a boot (2026-12-28).** The computer can be switched off while
+the update is downloaded, before anything was counted. The request is written already, so nothing
+starts another run for it. The first `--settle` run after a boot notes an administrator's request
+to install in the updater's own directory (`asked-before.json`), and the next one, five minutes
+later, writes it again, or starts the task on Windows. The first does not do it itself: it can come
+before the network does, and an update that cannot reach its source is answered as failed. It is
+taken up once after each boot and is not counted as a try, so a download that never ends is not
+begun every five minutes. A request older than a day is left to the nightly run, and so is one
+from the future. Its age is looked at when it is raised, by each run anew, as the clock can be
+wrong until some time after the boot. The status stays what it was meanwhile, and the request
+waits, which is what the pages say. This holds on
+macOS too. An uninstaller there that runs `--settle` has to unload the job that watches the request
+first, as those of the products do; writing it then starts nothing.
+
+**The status and the answer name the release from before the attempt**, also when the run that
+finishes it is the new release already, or the older one that a rollback put back.
+
 **An automatic install that a run blocks waits as a request too**, so it does
 not wait a day for the timer. Its `trigger` is `automatic`, an administrator's
 is `request`. The kept one may do only what the scheduled run it stands in for

@@ -3,6 +3,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -373,7 +374,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 		}
 	}
 	c.Log.InfoContext(ctx, "update due", "event", "update.due", "trigger", string(trigger))
-	installed, err := c.install(ctx, settings.SourceSpec(), nil)
+	from, installed, err := c.install(ctx, settings.SourceSpec(), nil)
 	switch {
 	case errors.Is(err, ErrNotNewer):
 		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
@@ -403,7 +404,7 @@ func (c CLI) scheduled(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, ""))
+	_, err = fmt.Fprintln(c.Out, outcomeLine(from, installed, ""))
 	return err
 }
 
@@ -576,7 +577,7 @@ func (c CLI) settle(ctx context.Context) error {
 	if err := c.sayUnfinished(); err != nil {
 		return err
 	}
-	installed, err := c.install(ctx, DefaultSource, nil)
+	from, installed, err := c.install(ctx, DefaultSource, nil)
 	switch {
 	case errors.Is(err, ErrRunActive):
 		c.Log.InfoContext(ctx, "a run is active; the update that was cut short waits for it to end",
@@ -589,7 +590,7 @@ func (c CLI) settle(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, ""))
+	_, err = fmt.Fprintln(c.Out, outcomeLine(from, installed, ""))
 	return err
 }
 
@@ -645,7 +646,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 		}
 	}
 	req := Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: time.Now().UTC(), By: "cli"}
-	installed, err := c.install(ctx, source, &req)
+	from, installed, err := c.install(ctx, source, &req)
 	switch {
 	case errors.Is(err, ErrNotNewer):
 		return errors.Join(c.upToDate(err), c.reportDamaged(ctx))
@@ -659,7 +660,7 @@ func (c CLI) manual(ctx context.Context, args Args) error {
 	case err != nil:
 		return err
 	}
-	_, err = fmt.Fprintln(c.Out, outcomeLine(c.Running, installed, held))
+	_, err = fmt.Fprintln(c.Out, outcomeLine(from, installed, held))
 	return err
 }
 
@@ -675,26 +676,14 @@ type manualBlockedError struct{ message string }
 func (e manualBlockedError) Error() string { return e.message }
 func (manualBlockedError) Unwrap() error   { return ErrRunActive }
 
-// outcomeLine is the line an install prints. held is the release an earlier
-// rollback held back, which an administrator's install overrides.
-func outcomeLine(running, installed, held string) string {
-	switch {
-	case Newer(running, installed):
-		return fmt.Sprintf("Rolled back to %s.", installed)
-	case held != "" && held == installed:
-		return fmt.Sprintf("Updated to %s, overriding the rollback hold on it.", installed)
-	default:
-		return fmt.Sprintf("Updated to %s.", installed)
-	}
-}
-
 // install runs one verified in-place update from source, records its outcome
 // for the Settings notice, and logs it. req is an install asked for on this
-// command line; without one the updater answers the saved request.
-func (c CLI) install(ctx context.Context, source string, req *Request) (string, error) {
+// command line; without one the updater answers the saved request. from is the release that
+// ran before: a run that settles an update can be the new release already.
+func (c CLI) install(ctx context.Context, source string, req *Request) (from, installed string, err error) {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
-	installed, extensionErr, err := c.runUpdater(ctx, source, req)
+	from, installed, extensionErr, err := c.runUpdater(ctx, source, req)
 	if errors.Is(err, ErrRollbackRefused) {
 		c.Log.WarnContext(ctx, "a rollback was refused, and does not wait",
 			"event", "update.rollback_refused", "reason", err)
@@ -702,22 +691,22 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	if errors.Is(err, ErrUpdateRunning) {
 		last, _, loadErr := LoadStatus(c.DataDir)
 		if !errors.Is(err, ErrRollbackRefused) || loadErr != nil || last.Outcome == OutcomeUnsettled {
-			return "", err // the status is that update's to write
+			return from, "", err // the status is that update's to write
 		}
 	}
 	if errors.Is(err, ErrServiceStopped) && extensionErr == nil {
-		return "", err // nothing was tried
+		return from, "", err // nothing was tried
 	}
 	if extensionErr != nil {
 		c.Log.ErrorContext(ctx, "part of the update was not done", "event", "update.extension_failed", "error", extensionErr)
 	}
 	if errors.Is(err, errNotBegun) && req != nil {
-		return "", err // whoever ran the command reads it, and it is not tried again
+		return from, "", err // whoever ran the command reads it, and it is not tried again
 	}
 	if errors.Is(err, errPackagesBusy) && c.unfinished() {
-		return "", err // the status that it is not finished stays true, and says why
+		return from, "", err // the status that it is not finished stays true, and says why
 	}
-	status := StatusFor(time.Now(), c.Running, installed, err)
+	status := StatusFor(time.Now(), from, installed, err)
 	if extensionErr != nil {
 		status.Error = extensionErr.Error()
 		if err != nil {
@@ -734,7 +723,7 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	default:
 		c.Log.InfoContext(ctx, c.Product.Name+" updated", "event", "update.installed", "to", installed, "user", "cli")
 	}
-	return installed, err
+	return from, installed, err
 }
 
 // runUpdater runs the updater, which takes the request once it holds the run
@@ -742,11 +731,11 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 // causes at most one attempt. extensionErr is what [CLI.Extend] reported.
 func (c CLI) runUpdater(
 	ctx context.Context, source string, req *Request,
-) (installed string, extensionErr, err error) {
+) (from, installed string, extensionErr, err error) {
 	updater, err := c.build(ctx, source)
 	if err != nil {
 		_, _, takeErr := TakeRequest(c.DataDir)
-		return "", nil, errors.Join(err, takeErr)
+		return c.Running, "", nil, errors.Join(err, takeErr)
 	}
 	updater.request, updater.installing = req, c.installing
 	finish := func() error { return nil }
@@ -754,7 +743,7 @@ func (c CLI) runUpdater(
 		finish = c.Extend(ctx, updater)
 	}
 	installed, err = updater.Run(ctx)
-	return installed, errors.Join(finish(), updater.noWayBack), err
+	return cmp.Or(updater.from, c.Running), installed, errors.Join(finish(), updater.noWayBack), err
 }
 
 func (c CLI) build(ctx context.Context, source string) (*Updater, error) {

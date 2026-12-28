@@ -91,6 +91,13 @@ var firstForm = map[string]struct {
 		},
 		`{"request":{"action":"install","trigger":"request","requestedAt":"2026-12-26T01:02:03Z","askedAt":"2026-12-26T01:02:03Z","by":"admin","version":"1.1.0"},"tries":1}`,
 	},
+	askedBeforeName: {
+		askedBefore{
+			Boot: "b", Noted: formTime,
+			Request: Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: formTime, AskedAt: formTime, By: "admin", Version: "1.1.0"},
+		},
+		`{"boot":"b","request":{"action":"install","trigger":"request","requestedAt":"2026-12-26T01:02:03Z","askedAt":"2026-12-26T01:02:03Z","by":"admin","version":"1.1.0"},"noted":"2026-12-26T01:02:03Z"}`,
+	},
 	waitingName: {
 		waiting{Boot: "b", Since: formTime, Said: formTime},
 		`{"boot":"b","since":"2026-12-26T01:02:03Z","said":"2026-12-26T01:02:03Z"}`,

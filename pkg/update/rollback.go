@@ -234,6 +234,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	}
 	log = log.With("from", point.ReplacedBy, "to", point.Version, "method", u.Method.Name())
 	if u.revertCutShort() {
+		u.from = point.ReplacedBy
 		var asked askedMark
 		if err := readPrivate(dir, askedName, u.DataDirTrust, &asked); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			log.WarnContext(ctx, "whether the service was stopped before is not known", "event", "update.asked_unread", "error", err)

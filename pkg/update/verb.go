@@ -4,6 +4,7 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
@@ -117,4 +118,17 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 		}
 	}
 	return st
+}
+
+// outcomeLine is the line an install prints. held is the release an earlier
+// rollback held back, which an administrator's install overrides.
+func outcomeLine(running, installed, held string) string {
+	switch {
+	case Newer(running, installed):
+		return fmt.Sprintf("Rolled back to %s.", installed)
+	case held != "" && held == installed:
+		return fmt.Sprintf("Updated to %s, overriding the rollback hold on it.", installed)
+	default:
+		return fmt.Sprintf("Updated to %s.", installed)
+	}
 }

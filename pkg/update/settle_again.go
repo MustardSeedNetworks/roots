@@ -127,6 +127,12 @@ func (c CLI) nothingToSettle(ctx context.Context) bool {
 	if err = u.saveSettling(s); err != nil {
 		return c.unrecorded(ctx, err, inUse)
 	}
+	if first {
+		if err = u.noteAsked(boot); err != nil {
+			c.Log.WarnContext(ctx, "an update that was asked for before the computer started waits for the nightly run",
+				"event", "update.request_not_noted", "error", err)
+		}
+	}
 	return !toDo && !first
 }
 

@@ -152,10 +152,11 @@ func (u *Updater) keepRequest() error {
 }
 
 // hasWaited is a request to install that has waited for the package manager and need not any
-// more, or that a run had begun and was ended ([Updater.countTry]). It may have waited for a
-// run too, for example of an update by hand, after which no service raises it. On macOS, where
-// nothing says that packages change, there is never one, so its uninstaller, which runs this,
-// starts nothing.
+// more, or that a run had begun and was ended ([Updater.countTry]), or that was there when the
+// computer started ([Updater.askedBeforeBoot]). It may have waited for a run too, for example
+// of an update by hand, after which no service raises it. On macOS, where nothing says that
+// packages change, it is only the last one. The uninstaller there runs this too, but unloads
+// the job that watches the file first, so it starts nothing.
 func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 	req, found, err := PendingRequest(c.DataDir)
 	if err != nil || !found || req.Action != ActionInstall {
@@ -165,16 +166,25 @@ func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 	if err != nil {
 		return Request{}, false
 	}
-	if !found || st.Outcome != OutcomePackagesBusy && st.Outcome != OutcomeRunActive {
-		if u, lookErr := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); lookErr != nil || u.tries(req) == 0 {
-			return Request{}, false
+	own, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err != nil {
+		return Request{}, false
+	}
+	before := own.askedBeforeBoot(req)
+	if before {
+		if running, runErr := own.updateRunning(); runErr != nil || running {
+			return Request{}, false // it may be downloading for this very request
 		}
+	}
+	waited := found && (st.Outcome == OutcomePackagesBusy || st.Outcome == OutcomeRunActive)
+	if !before && !waited && own.tries(req) == 0 {
+		return Request{}, false
 	}
 	if active, lockErr := runLockHeld(c.DataDir); lockErr != nil || active {
 		return Request{}, false
 	}
 	u, err := c.build(ctx, DefaultSource)
-	return req, err == nil && (u.packageLocks != nil || askInstaller != nil) && u.packagesHeld(ctx) == nil
+	return req, err == nil && (before || u.packageLocks != nil || askInstaller != nil) && u.packagesHeld(ctx) == nil
 }
 
 // packagesPatience is how long a request to install waits for the package manager. A data
@@ -243,6 +253,13 @@ func (c CLI) raiseWaiting(ctx context.Context) error {
 	req, over := c.hasWaited(ctx)
 	if !over {
 		return nil
+	}
+	own, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if err == nil {
+		err = own.forgetAsked() // first: what cannot be removed would raise it again and again
+	}
+	if err != nil {
+		return err
 	}
 	_, raised, err := raise(c.DataDir, req)
 	if err != nil || !raised {

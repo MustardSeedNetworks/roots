@@ -180,6 +180,8 @@ type Updater struct {
 	down bool
 	// to is the release this run is about to install, or to settle an update to.
 	to string
+	// from is the release that ran before the update or the rollback that this run settles.
+	from string
 	// noWayBack is why the update that this run installed or finished cannot be taken
 	// back, or nil.
 	noWayBack error
@@ -245,7 +247,7 @@ func (u *Updater) log() *slog.Logger {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	u.to, u.noWayBack = "", nil
+	u.from, u.to, u.noWayBack = "", "", nil
 	installed, err := u.run(ctx)
 	if err != nil && u.to != "" {
 		err = &attemptError{error: err, to: u.to}
@@ -414,12 +416,12 @@ func (u *Updater) answer(ctx context.Context, base *slog.Logger) (string, error)
 	}
 	switch {
 	case updateCut:
-		u.to = cut.To
+		u.from, u.to = cut.From, cut.To
 		return u.resume(ctx, base, work, cut)
 	case u.stopped:
 		return u.revert(ctx, base, nil)
 	case keepCut:
-		u.to = on.To
+		u.from, u.to = on.From, on.To
 		return u.finishKeeping(ctx, base, keeping, on)
 	case requested && req.Action == ActionRollback:
 		got, revertErr := u.revert(ctx, base, &req)
