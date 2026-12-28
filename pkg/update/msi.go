@@ -310,10 +310,15 @@ type exitCoder interface {
 	ExitCode() int
 }
 
+// byUpdater tells the package that the updater runs it. The updater has checked the
+// service's folders before it stopped the service, so the package leaves its own check out.
+const byUpdater = "UPDATER=1"
+
 // runInstaller runs msiexec, waiting while another installation holds Windows
 // Installer. Success with a restart pending is success: everything is in
 // place, and only a file someone else had open waits for it.
 func (m msiMethod) runInstaller(ctx context.Context, msiexec string, args ...string) error {
+	args = append(args, byUpdater)
 	deadline := time.Now().Add(msiBusyTimeout)
 	for {
 		_, err := m.run(ctx, msiexec, args...)

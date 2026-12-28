@@ -16,7 +16,7 @@ import (
 
 var widget = Product{
 	Name: "The Widget", Version: "1.2.3-rc.1+4", Service: "msihelper-test", Program: "widget.exe",
-	Data:        "Widget",
+	Data: "Widget", ServiceDirs: []string{"data", "logs"}, BackupDir: "backups",
 	UpgradeCode: "5B0E7C1D-94F2-4A68-8D3B-C2E1A70F6B95",
 	UpdateTask:  "Widget Update", UpdateTaskArgs: "update --scheduled",
 	BootTask: "Widget Update after start", BootTaskArgs: "update --settle",
@@ -55,6 +55,9 @@ func TestDecode(t *testing.T) {
 		"a key":                changed(func(p *Product) { p.Service = `P\Parameters` }),
 		"a program elsewhere":  changed(func(p *Product) { p.Program = `C:\widget.exe` }),
 		"data elsewhere":       changed(func(p *Product) { p.Data = ".." }),
+		"a service elsewhere":  changed(func(p *Product) { p.ServiceDirs = []string{"data", `..\data`} }),
+		"an unnamed folder":    changed(func(p *Product) { p.ServiceDirs = []string{""} }),
+		"backups elsewhere":    changed(func(p *Product) { p.BackupDir = ".." }),
 		"no upgrade code":      changed(func(p *Product) { p.UpgradeCode = "" }),
 		"a code in braces":     changed(func(p *Product) { p.UpgradeCode = "{" + p.UpgradeCode + "}" }),
 		"a task's command":     changed(func(p *Product) { p.BootTaskArgs = "update & format" }),

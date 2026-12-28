@@ -809,6 +809,21 @@ An install from the zip (arm64, or by hand) takes every file the zip ships. It h
 no such record: there the program is missing only between two renames. A cut at that moment
 still leaves it missing, and installing the newest release by hand mends it.
 
+On Windows a service refuses to start on data that somebody else could have changed. The
+verb looks before it stops the service. So does the installer's helper, for an install by
+hand: it ends the install while the service still runs. An uninstall and the way back of a
+failed install never run that step. The helper first repairs what `setup reset` repairs,
+through the same function (`servicefiles.Layout.Restore`): the service's folders themselves,
+the backups, the certificate folder, the certificate and its key. It repairs nothing else,
+since a program without raised rights could have written any other file. A repair that fails
+ends the install too, and one that succeeded stays if the install ends for another reason.
+Then the helper only looks, as the verb does, so a refusal leaves everything else as it was.
+The verb passes `UPDATER=1` on every line of msiexec, and the package leaves the step out
+then: the verb has already looked, and the service is stopped. The verb repairs nothing: it
+is told the folders to check, and not which one of them holds the certificate. The helper
+knows the folders of a service without settings of its own: a certificate folder that the
+service's environment names is neither repaired nor checked.
+
 ## Consequences
 
 - Stem keeps its own copy until it adopts this package (msn-plans STM-24), and

@@ -37,6 +37,11 @@ type Product struct {
 	Program string `json:"program"`
 	// Data is the name of its folder in ProgramData.
 	Data string `json:"data"`
+	// ServiceDirs are the folders in Data that the service checks when it starts, none for
+	// Data itself. The first has the certificates, in its folder certs. BackupDir is the
+	// folder in it that commands write backups to, "" for the first one itself.
+	ServiceDirs []string `json:"serviceDirs"`
+	BackupDir   string   `json:"backupDir"`
 	// UpdateTask and BootTask are the scheduled tasks for its updates, "" for none.
 	UpdateTask     string `json:"updateTask"`
 	UpdateTaskArgs string `json:"updateTaskArgs"`
@@ -66,6 +71,12 @@ func Decode(encoded string) (Product, error) {
 	for _, t := range p.tasks() {
 		// Arguments may begin with dashes, which a name may not.
 		names["task"], names["arguments of "+t.name] = t.name, strings.TrimLeft(t.args, "-")
+	}
+	for i, dir := range p.ServiceDirs {
+		names[fmt.Sprintf("service folder %d", i+1)] = dir
+	}
+	if p.BackupDir != "" {
+		names["backup folder"] = p.BackupDir
 	}
 	for field, value := range names {
 		if !plainName.MatchString(value) {
@@ -102,7 +113,9 @@ var steps = map[string]step{
 	"ForgetService":   onService(forget),
 	"DiscardSettings": both(onService(discard), inSetup(dropRequest)),
 
-	"FindProgram": inSetup(find),
+	"FindProgram":  inSetup(find),
+	"CheckFolders": inSetup(checkFolders),
+
 	"CheckUpdate": inSetup(checkUpdate),
 	"ResumeTasks": inSetup(resumeTasks),
 	"SetTasks":    inSetup(setTasks),

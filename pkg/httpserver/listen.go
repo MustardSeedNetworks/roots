@@ -10,13 +10,15 @@ import (
 	"log/slog"
 	"path/filepath"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/servicefiles"
 )
 
 // DefaultCertFileName and DefaultKeyFileName are the names [Listen] uses
 // inside Config.CertDir when the operator configured no certificate.
 const (
-	DefaultCertFileName = "server.crt"
-	DefaultKeyFileName  = "server.key"
+	DefaultCertFileName = servicefiles.CertName
+	DefaultKeyFileName  = servicefiles.KeyName
 )
 
 // Config describes the one listener the products bind.

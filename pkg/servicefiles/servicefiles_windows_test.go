@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-package httpserver_test
+package servicefiles_test
 
 import (
 	"bytes"
 	"crypto/rand"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
+	"github.com/MustardSeedNetworks/roots/pkg/servicefiles"
 )
 
 // startedByHand is a service's data folder after a daemon that this administrator
@@ -54,21 +56,10 @@ func startedByHand(t *testing.T) (dir string, cert []byte) {
 	return dir, cert
 }
 
-// give replaces the access list of path.
-func give(t *testing.T, path, sddl string) {
-	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	acl, _, err := sd.DACL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
-		t.Fatal(err)
-	}
+// layout is that of a service that keeps its certificates in certs, in its data folder.
+func layout(certs string) servicefiles.Layout {
+	data := filepath.Dir(certs)
+	return servicefiles.Layout{Dirs: []string{data}, Backups: data, Certs: certs}
 }
 
 // guest is the Guest account every Windows has.
@@ -85,25 +76,25 @@ func guest(t *testing.T) string {
 	return machine.String() + "-501"
 }
 
-func TestRestoreCertAccess(t *testing.T) {
+func TestRestore(t *testing.T) {
 	for _, who := range []string{"this administrator", "another administrator"} {
 		t.Run(who, func(t *testing.T) {
 			dir, cert := startedByHand(t)
 			certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
 			if who == "another administrator" {
 				other := windowstest.AnotherAdministrator(t)
-				give(t, keyPath, "D:P(A;;FA;;;SY)(A;;RC;;;BA)(A;;FA;;;"+other+")")
-				give(t, certPath, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;"+other+")")
-				give(t, dir, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;"+other+")")
+				windowstest.Give(t, keyPath, "D:P(A;;FA;;;SY)(A;;RC;;;BA)(A;;FA;;;"+other+")")
+				windowstest.Give(t, certPath, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;"+other+")")
+				windowstest.Give(t, dir, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;"+other+")")
 				windowstest.DropBackupPrivileges(t)
 				if _, err := os.ReadFile(keyPath); err == nil {
 					t.Fatal("this administrator can read the key; the test shows nothing")
 				}
 			}
-			restored, err := httpserver.RestoreCertAccess(dir, securedir.Options{})
+			restored, err := layout(dir).Restore()
 			want := []string{"certs", `certs\server.crt`, `certs\server.key`}
 			if err != nil || !slices.Equal(restored, want) {
-				t.Fatalf("RestoreCertAccess = %v, %v; want %v", restored, err, want)
+				t.Fatalf("Restore = %v, %v; want %v", restored, err, want)
 			}
 			if err = securedir.Verify(filepath.Dir(dir), securedir.Options{}); err != nil {
 				t.Errorf("the service still refuses it: %v", err)
@@ -112,40 +103,71 @@ func TestRestoreCertAccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := grantedACEs(t, descriptor); !slices.Equal(got, []string{"S-1-5-18 0x1f01ff", "S-1-5-32-544 0x20000"}) {
+			if got := windowstest.GrantedACEs(t, descriptor); !slices.Equal(got, []string{"S-1-5-18 0x1f01ff", "S-1-5-32-544 0x20000"}) {
 				t.Errorf("the key grants %v; want SYSTEM alone to have it", got)
 			}
 			if after, readErr := os.ReadFile(certPath); readErr != nil || !bytes.Equal(after, cert) {
 				t.Errorf("the certificate changed (%v)", readErr)
 			}
 			windowstest.DropBackupPrivileges(t)
-			if restored, err = httpserver.RestoreCertAccess(dir, securedir.Options{}); err != nil || restored != nil {
-				t.Errorf("second RestoreCertAccess = %v, %v; want nothing to do", restored, err)
+			if restored, err = layout(dir).Restore(); err != nil || restored != nil {
+				t.Errorf("second Restore = %v, %v; want nothing to do", restored, err)
 			}
 		})
 	}
 }
 
 // Somebody who is no administrator could have made what is there up.
-func TestRestoreCertAccessRefusesAnybodyElse(t *testing.T) {
+func TestRestoreRefusesAnybodyElse(t *testing.T) {
 	dir, _ := startedByHand(t)
-	give(t, filepath.Join(dir, "server.crt"), "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;"+guest(t)+")")
-	restored, err := httpserver.RestoreCertAccess(dir, securedir.Options{})
+	windowstest.Give(t, filepath.Join(dir, "server.crt"), "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;"+guest(t)+")")
+	restored, err := layout(dir).Restore()
 	if !errors.Is(err, securedir.ErrUnsafeAccess) || !strings.Contains(err.Error(), "server.crt") {
-		t.Errorf("RestoreCertAccess: %v; want the certificate refused", err)
+		t.Errorf("Restore: %v; want the certificate refused", err)
 	}
 	if want := []string{"certs", `certs\server.key`}; !slices.Equal(restored, want) {
 		t.Errorf("restored %v; want %v", restored, want)
 	}
 }
 
-func TestRestoreCertAccessWithoutCertificates(t *testing.T) {
+func TestRestoreWithoutCertificates(t *testing.T) {
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(programData, "roots-absent-"+rand.Text(), "certs")
-	if restored, err := httpserver.RestoreCertAccess(dir, securedir.Options{}); err != nil || restored != nil {
-		t.Errorf("RestoreCertAccess = %v, %v; want nothing to do", restored, err)
+	if restored, err := layout(dir).Restore(); err != nil || restored != nil {
+		t.Errorf("Restore = %v, %v; want nothing to do", restored, err)
+	}
+}
+
+// The commands that make a link the administrators' own help where the whole folder is a
+// link. The service refuses one further down whoever owns it.
+func TestRestoreHasCommandsOnlyForALinkThatTheServiceFollows(t *testing.T) {
+	dir, _ := startedByHand(t)
+	link := filepath.Join(filepath.Dir(dir), "link")
+	for _, args := range [][]string{
+		{"cmd", "/c", "mklink", "/J", link, dir},
+		{"icacls", link, "/grant", "*" + guest(t) + ":F", "/L"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	for name, tc := range map[string]struct {
+		layout   servicefiles.Layout
+		commands bool
+	}{
+		"the service's folder": {servicefiles.Layout{Dirs: []string{link}, Backups: dir, Certs: dir}, true},
+		"the backups":          {servicefiles.Layout{Backups: link, Certs: dir}, false},
+		"the certificates":     {servicefiles.Layout{Backups: dir, Certs: link}, false},
+	} {
+		_, err := tc.layout.Restore()
+		if !errors.Is(err, securedir.ErrReparsePoint) || !strings.Contains(err.Error(), link) {
+			t.Errorf("%s: %v; want the link refused by name", name, err)
+		}
+		if got := strings.Contains(servicefiles.Advice(err), "icacls"); got != tc.commands {
+			t.Errorf("%s: the advice has commands: %v; want %v\n%s", name, got, tc.commands, servicefiles.Advice(err))
+		}
 	}
 }

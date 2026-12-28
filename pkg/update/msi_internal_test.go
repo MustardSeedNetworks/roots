@@ -61,6 +61,10 @@ func msiFixture(t *testing.T, pkg fakeInstaller, runs ...msiRun) (msiMethod, *[]
 	var calls []string
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+		// Each package has to know that the updater runs it, in a removal and on the way back too.
+		if !slices.Contains(args, "UPDATER=1") {
+			t.Errorf("%s %q does not say that the updater runs it", name, args)
+		}
 		if len(calls) > len(runs) {
 			t.Fatalf("unexpected run %v", calls)
 		}
@@ -111,7 +115,7 @@ func TestMSIApplyKeepsTheOperatorsChoices(t *testing.T) {
 		if err := m.Apply(t.Context(), fakeMSIPath); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
-		want := []string{"msiexec.exe /i " + fakeMSIPath + " /qn /norestart REBOOT=ReallySuppress " + tc.want + " TRUSTCERT=0 OPENSETUP=0"}
+		want := []string{"msiexec.exe /i " + fakeMSIPath + " /qn /norestart REBOOT=ReallySuppress " + tc.want + " TRUSTCERT=0 OPENSETUP=0 UPDATER=1"}
 		if !slices.Equal(*calls, want) {
 			t.Errorf("runs = %q, want %q", *calls, want)
 		}
@@ -129,7 +133,7 @@ func TestMSIReapplyRemovesTheInstalledPackageFirst(t *testing.T) {
 		t.Fatalf("Reapply: %v", err)
 	}
 	if len(*calls) != 2 ||
-		(*calls)[0] != "msiexec.exe /x "+fakeProductCode+" /qn /norestart REBOOT=ReallySuppress UPGRADINGPRODUCTCODE="+fakeProductCode ||
+		(*calls)[0] != "msiexec.exe /x "+fakeProductCode+" /qn /norestart REBOOT=ReallySuppress UPGRADINGPRODUCTCODE="+fakeProductCode+" UPDATER=1" ||
 		!strings.HasPrefix((*calls)[1], "msiexec.exe /i "+fakeMSIPath) {
 		t.Fatalf("runs = %q", *calls)
 	}
