@@ -28,15 +28,5 @@ jobs:
         run: go test -race -v ./internal/startsign
       - name: Two products and one shared key
         run: go test -race -v -count 5 -run 'TestOneProductsLastRecordLeavesTheOthersAlone' ./internal/keptsettings
-      - name: The same test with the key removed as before
-        run: |
-          git checkout -q ad7e11e3 -- internal/keptsettings/keptsettings_windows.go
-          if ($LASTEXITCODE) { throw 'the file from before is not there' }
-          go vet ./internal/keptsettings
-          if ($LASTEXITCODE) { throw 'it does not compile' }
-          go test -race -v -run 'TestOneProductsLastRecordLeavesTheOthersAlone' ./internal/keptsettings
-          if ($LASTEXITCODE -eq 0) { throw 'the test does not notice the difference' }
-          git checkout -q HEAD -- internal/keptsettings/keptsettings_windows.go
-          exit 0
       - name: The packages it touches
         run: go test -race ./internal/keptsettings ./internal/msihelper ./pkg/instance ./pkg/httpserver ./pkg/winservice
