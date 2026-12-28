@@ -39,6 +39,9 @@ func NextStart() { thisStart = rand.Text() }
 // DiskFull reports whether err is a disk without room.
 func DiskFull(err error) bool { return diskFull(err) }
 
+// SetLink makes u's data directory one that the link at path led to.
+func SetLink(u *Updater, path string) { u.link = path }
+
 // SetOneByOne makes u move entries where it could swap directories.
 func SetOneByOne(u *Updater) { u.oneByOne = true }
 
@@ -200,3 +203,6 @@ var TakeSame = takeSame
 
 // CheckNoLinks is what refuses a link where there is no Windows service.
 func CheckNoLinks(u *Updater) error { return u.checkNoLinks() }
+
+// SameData is sameData.
+func SameData(one, other string, stays []string) (bool, error) { return sameData(one, other, stays) }

@@ -39,7 +39,7 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 		if runtime.GOOS != "windows" {
 			return nil
 		}
-		if !HasService(u.Method) {
+		if !HasService(u.systemMethod()) {
 			return u.checkNoLinks()
 		}
 		verify = verifyServiceDir
@@ -49,7 +49,11 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 		dirs = []string{u.DataDir}
 	}
 	for _, dir := range dirs {
-		if err := servicefiles.CheckLive(ctx, verify, dir); err != nil {
+		dir, err := RealDataDir(dir)
+		if err == nil {
+			err = servicefiles.CheckLive(ctx, verify, dir)
+		}
+		if err != nil {
 			if !servicefiles.Refused(err) {
 				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
 			}

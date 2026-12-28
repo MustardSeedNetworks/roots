@@ -46,6 +46,9 @@ func inTime(ctx context.Context, ask func() error) error {
 // the service account can write does not count, or it could block a removal.
 func (c CLI) sayWhatIsUnfinished() error {
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
+	if errors.Is(err, errOtherFolder) {
+		return fmt.Errorf("%w: %w", ErrUnfinished, err)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCannotTell, err)
 	}

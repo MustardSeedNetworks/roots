@@ -5,6 +5,7 @@ package update
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/MustardSeedNetworks/roots/internal/rootstore"
+	"github.com/MustardSeedNetworks/roots/internal/servicestop"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -65,6 +67,32 @@ func (msiPackage) Command() (string, error) {
 	}
 	return filepath.Join(system, "msiexec.exe"), nil
 }
+
+const (
+	// msiFeature is the feature of every product's package that holds its program.
+	msiFeature = "Main"
+	// INSTALLSTATE_LOCAL and INSTALLSTATE_DEFAULT.
+	msiStateLocal   = 3
+	msiStateDefault = 5
+)
+
+// Local asks for the state of the product and that of the feature with the program.
+func (msiPackage) Local(code string) (bool, error) {
+	codePtr, err := windows.UTF16PtrFromString(code)
+	if err != nil {
+		return false, err
+	}
+	featurePtr, err := windows.UTF16PtrFromString(msiFeature)
+	if err != nil {
+		return false, err
+	}
+	product, _, _ := msiProc("MsiQueryProductStateW").Call(uintptr(unsafe.Pointer(codePtr)))
+	feature, _, _ := msiProc("MsiQueryFeatureStateW").Call(uintptr(unsafe.Pointer(codePtr)), uintptr(unsafe.Pointer(featurePtr)))
+	// An INSTALLSTATE has 32 bits, and what the rest of the register holds is undefined.
+	return product&math.MaxUint32 == msiStateDefault && feature&math.MaxUint32 == msiStateLocal, nil
+}
+
+func (msiPackage) Working() (bool, error) { return servicestop.InstallerRuns() }
 
 // Installed lists the product's packages.
 func (p msiPackage) Installed() ([]string, error) {

@@ -3,6 +3,8 @@
 package runas_test
 
 import (
+	"cmp"
+	"crypto/rand"
 	"errors"
 	"io/fs"
 	"os"
@@ -61,9 +63,18 @@ func TestReadFileOnWindows(t *testing.T) {
 	}
 }
 
-// Nothing behind a link is read, wherever the link is, and no pipe is waited for.
-func TestReadFileOnWindowsStaysOnThePath(t *testing.T) {
+// everybodysFolder is one where any user may exchange a link, whoever made it.
+func everybodysFolder(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	icacls(t, dir, "/grant", "*S-1-5-32-545:(OI)(CI)F")
+	return dir
+}
+
+// Nothing behind a link is read below a folder that others may change, and no pipe is
+// waited for.
+func TestReadFileOnWindowsStaysOnThePath(t *testing.T) {
+	dir := everybodysFolder(t)
 	put(t, filepath.Join(dir, "elsewhere", "sub", "settings.json"), "planted")
 	junction(t, filepath.Join(dir, "direct"), filepath.Join(dir, "elsewhere", "sub"))
 	junction(t, filepath.Join(dir, "above"), filepath.Join(dir, "elsewhere"))
@@ -82,7 +93,7 @@ func TestReadFileOnWindowsStaysOnThePath(t *testing.T) {
 }
 
 func TestReadFileOnWindowsRefusesASymbolicLink(t *testing.T) {
-	dir := t.TempDir()
+	dir := everybodysFolder(t)
 	link := filepath.Join(dir, "link.json")
 	if err := os.Symlink(put(t, filepath.Join(dir, "settings.json"), "planted"), link); err != nil {
 		if os.Getenv("CI") != "" {
@@ -92,5 +103,85 @@ func TestReadFileOnWindowsRefusesASymbolicLink(t *testing.T) {
 	}
 	if got, err := runas.ReadFile(link, limit); !errors.Is(err, runas.ErrNotServiceFile) || len(got) != 0 {
 		t.Errorf("read %q, %v; want ErrNotServiceFile", got, err)
+	}
+}
+
+// administratorsFolder is one as the installer makes it, which no user's folder is above.
+func administratorsFolder(t *testing.T) string {
+	t.Helper()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		if os.Getenv("CI") != "" {
+			t.Fatal("the runner is an administrator, but this process is not elevated")
+		}
+		t.Skip("needs an administrator to give files to another account")
+	}
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(programData, "runas-test-"+rand.Text())
+	if err = os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	icacls(t, dir, "/inheritance:r", "/grant", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F")
+	icacls(t, dir, "/setowner", "*S-1-5-32-544")
+	return dir
+}
+
+func icacls(t *testing.T, path string, args ...string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "icacls", append([]string{path}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("icacls %s %v: %v: %s", path, args, err, out)
+	}
+}
+
+func TestReadFileOnWindowsFollowsAnAdministratorsLink(t *testing.T) {
+	const administrators, users = "*S-1-5-32-544", "*S-1-5-32-545"
+	for name, tc := range map[string]struct {
+		link, file string // below the test's folder
+		target     string // moved if empty
+		owner      string
+		grant      string // what everybody may do with the link
+		want       bool
+	}{
+		"the folder is a link":               {link: "link", file: `link\settings.json`, owner: administrators, want: true},
+		"a link in the middle":               {link: "link", file: `link\sub\settings.json`, owner: administrators, want: true},
+		"a link of another account":          {link: "link", file: `link\settings.json`, owner: users},
+		"another account's, in the middle":   {link: "link", file: `link\sub\settings.json`, owner: users},
+		"a link that everybody may change":   {link: "link", file: `link\settings.json`, owner: administrators, grant: users + ":F"},
+		"in a folder that everybody changes": {link: `open\link`, file: `open\link\settings.json`, owner: administrators},
+		"to a folder that everybody changes": {link: "link", file: `link\settings.json`, target: `open\moved`, owner: administrators},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := administratorsFolder(t)
+			put(t, filepath.Join(dir, "moved", "settings.json"), "settings")
+			put(t, filepath.Join(dir, "moved", "sub", "settings.json"), "settings")
+			put(t, filepath.Join(dir, "open", "moved", "settings.json"), "settings")
+			icacls(t, filepath.Join(dir, "open"), "/grant", users+":F")
+			link := filepath.Join(dir, tc.link)
+			junction(t, link, filepath.Join(dir, cmp.Or(tc.target, "moved")))
+			icacls(t, link, "/setowner", tc.owner, "/L")
+			if tc.grant != "" {
+				icacls(t, link, "/grant", tc.grant, "/L")
+			}
+			got, err := runas.ReadFile(filepath.Join(dir, tc.file), limit)
+			if tc.want {
+				if err != nil || string(got) != "settings" {
+					t.Errorf("read %q, %v; want the file behind the link", got, err)
+				}
+				if _, err = runas.ReadFile(filepath.Join(link, "none"), limit); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a file that is not there: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, runas.ErrNotServiceFile) || len(got) != 0 {
+				t.Errorf("read %q, %v; want ErrNotServiceFile", got, err)
+			}
+		})
 	}
 }

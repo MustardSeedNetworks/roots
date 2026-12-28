@@ -89,7 +89,7 @@ func forgetProgram(exe string) error {
 
 // forgetProgram ends the method's record of the program, if it keeps one.
 func (u *Updater) forgetProgram() error {
-	if method, ok := u.Method.(interface{ ForgetProgram() error }); ok {
+	if method, ok := u.systemMethod().(interface{ ForgetProgram() error }); ok {
 		return method.ForgetProgram()
 	}
 	return nil

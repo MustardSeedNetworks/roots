@@ -146,6 +146,21 @@ func TestServiceAccountCannotRedirect(t *testing.T) {
 	}
 }
 
+// An account that cannot be looked up takes its directory's group, but not root's.
+func TestUnknownAccountDoesNotKeepRootsGroup(t *testing.T) {
+	base := install(t)
+	state := mkdir(t, filepath.Join(base, "state"), serviceUID, 0)
+	if got, ok := asRoot(t, state); ok || !strings.Contains(got, "does not know the group of user id 61001") {
+		t.Errorf("got %s, want a refusal", got)
+	}
+	if err := os.Chown(state, serviceUID, serviceGID); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := asRoot(t, state); !ok || !strings.Contains(got, fmt.Sprintf("gid=%[1]d egid=%[1]d", serviceGID)) {
+		t.Errorf("with a group of its own: %s", got)
+	}
+}
+
 func TestNoServiceAccountLeavesRoot(t *testing.T) {
 	base := install(t)
 	got, ok := asRoot(t, mkdir(t, filepath.Join(base, "data"), 0, 0), filepath.Join(base, "new"))

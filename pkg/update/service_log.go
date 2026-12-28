@@ -86,7 +86,7 @@ type (
 
 // markLog is the method's, for one that has it.
 func (u *Updater) markLog(ctx context.Context) func() readLog {
-	if method, ok := u.Method.(serviceLogger); ok {
+	if method, ok := u.systemMethod().(serviceLogger); ok {
 		return method.markLog(ctx)
 	}
 	return func() readLog { return nil }

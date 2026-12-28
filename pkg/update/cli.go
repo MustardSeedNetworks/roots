@@ -115,11 +115,14 @@ type CLI struct {
 	// that follows the binary's: it wraps the Verifier and Method of the
 	// Updater built for this run. What it returns is called when the run ends
 	// and reports what the addition could not do. That never fails the update;
-	// it is logged and saved as the outcome's detail.
+	// it is logged and saved as the outcome's detail. A Method that puts more on than the
+	// binary's package is an [OwnPart] as well.
 	Extend func(ctx context.Context, u *Updater) func() error
 
 	// installing is that an installer was at work when this run began.
 	installing bool
+	// link is [Updater.link].
+	link string
 	// privileged replaces [Privileged] in tests.
 	privileged func() bool
 	// startUpdater replaces [Starter.Start] in tests.
@@ -170,7 +173,22 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	if args.Unfinished {
 		return inTime(ctx, c.sayWhatIsUnfinished)
 	}
-	if err := c.ensureDataDir(); err != nil {
+	// Before anything is written to a folder that the unfinished update is not of.
+	if _, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust); errors.Is(err, errOtherFolder) {
+		return err
+	}
+	folder, err := RealDataDir(c.DataDir)
+	if err != nil {
+		return err
+	}
+	if c.LockDir == c.DataDir {
+		c.LockDir = folder
+	}
+	if folder != c.DataDir {
+		c.link = c.DataDir
+	}
+	c.DataDir = folder
+	if err = c.ensureDataDir(); err != nil {
 		return err
 	}
 	if aside {
@@ -734,10 +752,11 @@ func (c CLI) runUpdater(
 	updater.request, updater.installing = req, c.installing
 	finish := func() error { return nil }
 	if c.Extend != nil {
+		updater.system = updater.Method
 		finish = c.Extend(ctx, updater)
 	}
 	installed, err = updater.Run(ctx)
-	return installed, errors.Join(finish(), updater.noWayBack), err
+	return installed, errors.Join(finish(), updater.noWayBack, updater.notFollowed), err
 }
 
 func (c CLI) build(ctx context.Context, source string) (*Updater, error) {
@@ -774,17 +793,13 @@ func (c CLI) newUpdater(ctx context.Context, source string) (*Updater, error) {
 	if runtime.GOOS == "windows" && !HasService(method) {
 		health = binaryHealth(exe)
 	}
-	var locks func(context.Context) []string
-	if locker, ok := method.(packageLocker); ok {
-		locks = locker.packageLocks
-	}
 	return &Updater{
 		Product:      c.Product,
 		Verifier:     verifier,
 		Source:       src,
 		Method:       method,
-		packageLocks: locks,
 		DataDir:      c.DataDir,
+		link:         c.link,
 		DataDirTrust: c.DataDirTrust,
 		ServiceDirs:  c.ServiceDirs,
 		LockDir:      c.LockDir,

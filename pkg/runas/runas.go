@@ -47,6 +47,9 @@ var (
 // owner of what the path leads to: that account could put a link to anyone's
 // directory there. OwnerOf refuses dirs that lead to different accounts.
 //
+// An account the system does not know, such as a bare number in a container, gets
+// its directory's group, whatever group that is. OwnerOf refuses it if that is root's.
+//
 // The process also gets the account's groups and home directory, no TMPDIR, and
 // a umask that keeps others from writing. PATH stays the caller's.
 //
@@ -83,9 +86,11 @@ var ErrNotServiceFile = errors.New("runas: not a regular file of the service's o
 //
 // It never waits for a pipe and refuses all that is not a regular file, whoever
 // calls it. On Windows, where the fleet's services are LocalSystem ([OwnerOf]), it
-// also refuses a link anywhere in the path, whoever made it. That includes the ones
-// Windows has (C:\Users\All Users), a drive made with subst or mapped to a share,
-// and perhaps a volume that is mounted only on a folder. Owners are not checked there.
+// follows only the links that [securedir.Canonical] does: administrators or the
+// system control the link and every folder on the way to it. That is how an
+// administrator keeps the data on another disk. It refuses every other link, a drive
+// made with subst or mapped to a share, and perhaps a volume that is mounted only on
+// a folder. Where the path has no link, owners are not checked there.
 //
 // The content is whatever the owner of the file wrote. The caller checks it.
 func ReadFile(path string, limit int64) ([]byte, error) {
@@ -110,7 +115,7 @@ func ReadFile(path string, limit int64) ([]byte, error) {
 // ReadTail reads what the file at path has after its first from bytes, or the last
 // limit bytes of that, for a log. If the file is shorter than from it was started
 // anew, and all of it counts. end is how long the file is. What [ReadFile] says of
-// the path goes here too.
+// the path goes here too, also which links it follows on Windows.
 func ReadTail(path string, from, limit int64) (data []byte, end int64, err error) {
 	if from < 0 || limit < 0 {
 		return nil, 0, fmt.Errorf("runas: read %s: %d bytes after %d", path, limit, from)

@@ -50,7 +50,10 @@ type fakeFetcher struct{ refuse map[string]bool }
 
 func (f fakeFetcher) Verify(tag, dir, asset string) error {
 	got, err := os.ReadFile(filepath.Join(dir, asset))
-	if err != nil || f.refuse[tag] || string(got) != tag {
+	if err != nil {
+		return fmt.Errorf("%w: %w", release.ErrVerification, err)
+	}
+	if f.refuse[tag] || string(got) != tag {
 		return release.ErrVerification
 	}
 	return nil
@@ -88,6 +91,11 @@ type fakeMethod struct {
 	applyErr error
 	// halfInstalled is what a cut inside an install leaves on record.
 	halfInstalled bool
+	// refuses is why the package manager takes no package at all. It changes nothing.
+	refuses error
+	// record is the tag that the package manager has on record since somebody installed it by
+	// hand. Before, the data say it, and go with them when they are replaced.
+	record string
 }
 
 func (*fakeMethod) Name() string { return "fake" }
@@ -97,11 +105,18 @@ func (*fakeMethod) Asset(version, goarch string) (string, error) {
 }
 
 func (m *fakeMethod) install(verb, path string) error {
+	if m.refuses != nil {
+		m.calls = append(m.calls, "refuse")
+		return m.refuses
+	}
 	tag, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	m.calls = append(m.calls, verb+" "+string(tag))
+	if m.record != "" {
+		m.record = string(tag)
+	}
 	m.halfInstalled = false
 	root, err := os.OpenRoot(m.dataDir)
 	if err != nil {
@@ -125,6 +140,29 @@ func (m *fakeMethod) Apply(_ context.Context, path string) error {
 
 func (m *fakeMethod) Reapply(_ context.Context, path string) error { return m.install("reapply", path) }
 
+// Whole tells what the package manager has on record.
+func (m *fakeMethod) Whole(_ context.Context, version string) error {
+	installed, err := m.installed()
+	switch {
+	case err != nil:
+		return err
+	case m.halfInstalled:
+		return errors.New("it is half installed")
+	case installed != version:
+		return fmt.Errorf("%s is installed", installed)
+	}
+	return nil
+}
+
+// installed is the version that is on. The file with it goes with the data, and record does not.
+func (m *fakeMethod) installed() (string, error) {
+	if m.record != "" {
+		return strings.TrimPrefix(m.record, "v"), nil
+	}
+	installed, err := os.ReadFile(filepath.Join(m.dataDir, "installed"))
+	return strings.TrimPrefix(string(installed), "v"), err
+}
+
 func (m *fakeMethod) Stop(context.Context) error {
 	m.stops++
 	if m.stops == m.failStop {
@@ -136,6 +174,11 @@ func (m *fakeMethod) Stop(context.Context) error {
 
 func (m *fakeMethod) Start(context.Context) error {
 	m.calls = append(m.calls, "start")
+	if m.record != "" {
+		if err := os.WriteFile(filepath.Join(m.dataDir, "installed"), []byte(m.record), 0o600); err != nil {
+			return err
+		}
+	}
 	if m.onStart != nil {
 		m.onStart()
 	}
@@ -244,10 +287,7 @@ func newFixture(t *testing.T, running, latest string) *fixture {
 		HealthTimeout: time.Millisecond,
 		Log:           slog.New(slog.DiscardHandler),
 	}
-	update.SetInstalled(f.updater, func() (string, error) {
-		installed, err := os.ReadFile(filepath.Join(f.dataDir, "installed"))
-		return strings.TrimPrefix(string(installed), "v"), err
-	})
+	update.SetInstalled(f.updater, func() (string, error) { return f.method.installed() })
 	return f
 }
 

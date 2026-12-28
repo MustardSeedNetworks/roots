@@ -17,6 +17,16 @@ If the service refuses to start and says that an update was cut off while it was
 replacing the data, that is the same case. Run the command, then start the
 service.
 
+Don't move the data folder, put a link in its place, or change such a link until
+`<product> update --unfinished` says that nothing is left to finish. The command can't
+always notice such a change. Where it does, it changes nothing and says what to put
+back. Do that, then run the command again.
+
+Moving the data folder behind a link also ends the way back to the release before.
+The next update keeps a new one. Once `--unfinished` says that nothing is left, you
+can delete the folders named `.<product>-update-` and some letters beside the old
+place. Keep `.<product>-update-replaced-data`: it holds data that was replaced.
+
 ## If that command cannot run
 
 The new release's program may not run at all, and then it cannot settle
@@ -186,6 +196,20 @@ against real packages
 new release that has run and changed the data. `pkg/update/updatetest` runs the
 Windows removal and installation against each product's own MSI, without looking
 for the package or settling.
+
+## If the package the update kept is gone
+
+The command does not need it if the installed release is complete and runs. Otherwise the
+message says that the update cannot be settled, and which release to install. Install that
+one over the one you have, with its package from the product's releases page, and run the
+command again. Do not uninstall anything and do not touch the hidden directory: your data
+from before the update are in it, and the command puts them back if they are needed.
+
+On a Mac, install the later of the two releases. An older package can leave the newer app
+in place, and then the installation never counts as complete.
+
+On Fedora and RHEL, a timer or service that is new in the release can stay off if the
+installation was cut off at its very end. The next update turns it on.
 
 ## If that command runs and fails
 

@@ -18,6 +18,7 @@ import (
 
 const (
 	rootUID = 0
+	rootGID = 0
 	// othersWrite is write permission for the group and for everyone.
 	othersWrite = 0o022
 )
@@ -125,9 +126,13 @@ func (a account) of(dir string) (account, error) {
 // become gives up root. Groups, then group, then user: once the user changes,
 // the rest cannot. Go applies each to every thread of the process.
 func become(owner account) error {
-	home := ""
+	home, group := "", ""
 	if u, err := user.LookupId(strconv.Itoa(owner.UID)); err == nil {
-		home = u.HomeDir
+		home, group = u.HomeDir, u.Gid
+	}
+	if owner.GID == rootGID && group != strconv.Itoa(rootGID) {
+		return fmt.Errorf("runas: the system does not know the group of %s, and its directory has root's: "+
+			"give the directory the account's own group", owner)
 	}
 	// The account may have more groups than the system lets a process hold. It
 	// then keeps none, which is less than it is entitled to and never more.

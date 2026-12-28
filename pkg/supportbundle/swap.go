@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -405,7 +406,7 @@ type owner struct {
 func rootOwner(dir *os.Root) (owner, error) {
 	info, err := dir.Lstat(".")
 	if err != nil {
-		return owner{}, fmt.Errorf("supportbundle: inspect %s: %w", dir.Name(), err)
+		return owner{}, fmt.Errorf("supportbundle: inspect %s: %w", filepath.Clean(dir.Name()), err)
 	}
 	uid, gid, known := ownerOf(info)
 	return owner{uid: uid, gid: gid, known: known}, nil

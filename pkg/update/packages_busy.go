@@ -55,6 +55,17 @@ func (m rpmMethod) packageLocks(ctx context.Context) []string {
 	return []string{path}
 }
 
+// locksPackages is what names the locks, or nil: nothing says that packages change.
+func (u *Updater) locksPackages() func(ctx context.Context) []string {
+	if u.packageLocks != nil {
+		return u.packageLocks
+	}
+	if method, ok := u.systemMethod().(packageLocker); ok {
+		return method.packageLocks
+	}
+	return nil
+}
+
 // packagesHeld is [errPackagesBusy] with the program that holds a lock of the package
 // manager, or nil. It only looks: to take the lock, even for a moment, could make
 // somebody's installation fail. A lock that cannot be read counts as free. On Windows it is
@@ -66,13 +77,9 @@ func (u *Updater) packagesHeld(ctx context.Context) error {
 // packagesLocked is the part of packagesHeld that also holds after a package command of the
 // updater's own.
 func (u *Updater) packagesLocked(ctx context.Context) error {
-	locks := u.packageLocks
+	locks := u.locksPackages()
 	if locks == nil {
-		method, ok := u.Method.(packageLocker)
-		if !ok {
-			return nil
-		}
-		locks = method.packageLocks
+		return nil
 	}
 	for _, path := range locks(ctx) {
 		pid, held := lockHolder(path)
@@ -164,7 +171,7 @@ func (c CLI) hasWaited(ctx context.Context) (req Request, over bool) {
 		return Request{}, false
 	}
 	u, err := c.build(ctx, DefaultSource)
-	return req, err == nil && (u.packageLocks != nil || askInstaller != nil) && u.packagesHeld(ctx) == nil
+	return req, err == nil && (u.locksPackages() != nil || askInstaller != nil) && u.packagesHeld(ctx) == nil
 }
 
 // packagesPatience is how long a request to install waits for the package manager. A data

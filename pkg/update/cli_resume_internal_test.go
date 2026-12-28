@@ -58,7 +58,7 @@ func cutOff(t *testing.T, c *CLI, dataDir, running string, fail error) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"}); err != nil {
+	if err = errors.Join(u.markAttempt(work, attempt{From: "1.2.0", To: "1.3.0"}), markInstalling(work)); err != nil {
 		t.Fatal(err)
 	}
 	return work
@@ -471,7 +471,9 @@ func followsTheStatus(t *testing.T, c CLI, dataDir, folder string) {
 func TestCLIStatusWhileTheServiceStaysDown(t *testing.T) {
 	for _, damage := range []string{"", "missing"} {
 		t.Run(damage, func(t *testing.T) {
-			dataDir := filepath.Join(t.TempDir(), "data")
+			temp := t.TempDir()
+			// So long that not all of the text fits.
+			dataDir := filepath.Join(temp, strings.Repeat("n", max(1, 200-len(temp)-len("//data"))), "data")
 			writeSettingsFile(t, dataDir, `{"mode":"off"}`)
 			c, _, _ := testCLI(t, dataDir)
 			folder := cutOff(t, &c, dataDir, "1.3.0", nil)
@@ -491,12 +493,14 @@ func TestCLIStatusWhileTheServiceStaysDown(t *testing.T) {
 				u.Health = c.DaemonHealth
 				return u, buildErr
 			}
+			step := "then move the update's folder elsewhere, " + c.Product.runUpdate() + ", and start the service"
 			for range 2 {
 				if err = c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, errRecordLost) {
 					t.Errorf("Run = %v", err)
 				}
 				st, _, loadErr := LoadStatus(dataDir)
-				if loadErr != nil || !strings.Contains(st.Error, "then move "+folder+" elsewhere") || strings.Contains(st.Error, removeCommand(folder)) {
+				if loadErr != nil || !strings.Contains(st.Error, step) || !strings.Contains(st.Error, folder+"\nThe data folder: "+dataDir+"\n") ||
+					strings.Contains(st.Error, removeCommand(folder)) {
 					t.Errorf("status = %+v, %v; want the way out, and not to delete the folder", st, loadErr)
 				}
 			}

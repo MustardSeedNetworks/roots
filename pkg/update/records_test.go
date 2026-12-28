@@ -303,7 +303,7 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 		return
 	}
 	if needsRecord && f.down() {
-		if !perhaps || !strings.Contains(err.Error(), "cannot be told, so the service stays stopped") {
+		if !perhaps || !strings.Contains(err.Error(), "It cannot be told whether the data are complete") {
 			t.Errorf("the service stays down on data that are whole, or without a word: %v", err)
 		}
 		return
@@ -321,6 +321,66 @@ func (f *fixture) settlesWithout(t *testing.T, name, how, whole string) {
 		if !slices.Contains(left, what) {
 			t.Errorf("%s: %v; then %v", what, err, laterErr)
 		}
+	}
+}
+
+// Behind a link the folder is on record too. If that cannot be read, the data may be another
+// folder's, so the run touches nothing. The reason holds the line that repairs the file, and
+// with it the run goes on.
+func TestADamagedRecordBehindALink(t *testing.T) {
+	for course, begin := range courses {
+		t.Run(course, func(t *testing.T) {
+			t.Parallel()
+			for stop := 1; ; stop++ {
+				f := behind(begin(t))
+				if !f.cutAfter(t, stop) {
+					return
+				}
+				var where []string
+				for name := range f.records(t) {
+					if filepath.Base(name) == folderRecord {
+						where = append(where, name)
+					}
+				}
+				err := f.again(t)
+				whole, wrong := f.ended(t)
+				if len(wrong) > 0 {
+					t.Errorf("step %d, nothing damaged: %s, %q: %v", stop, whole, wrong, err)
+				}
+				for _, name := range where {
+					for _, how := range []string{"empty", "half", "zeros"} {
+						t.Run(fmt.Sprintf("%d, %s %s", stop, name, how), func(t *testing.T) {
+							f := behind(begin(t))
+							f.cutAfter(t, stop)
+							f.settlesOnceRepaired(t, f.records(t)[name], how, whole)
+						})
+					}
+				}
+			}
+		})
+	}
+}
+
+func (f *fixture) settlesOnceRepaired(t *testing.T, path, how, whole string) {
+	t.Helper()
+	damage(t, path, how)
+	before := len(f.method.calls)
+	err := f.again(t)
+	if err != nil && strings.Contains(err.Error(), path) {
+		if calls := f.method.calls[before:]; len(calls) > 0 {
+			t.Errorf("%v, and yet it did %v", err, calls)
+		}
+		if errors.Is(err, update.ErrRollbackRefused) { // it had not begun
+			whole = "0.29.0"
+		} else if !f.unfinished() {
+			t.Errorf("%v, and it does not count as unfinished", err)
+		}
+		_, line, _ := strings.Cut(err.Error(), "\n")
+		writeFile(t, path, line)
+		err = f.again(t)
+	}
+	if release, wrong := f.ended(t); release != whole || len(wrong) > 0 {
+		t.Errorf("%s is left and not %s, %q: %v", release, whole, wrong, err)
 	}
 }
 
@@ -452,7 +512,7 @@ func TestTheWayOutOfDataOfTwoVersions(t *testing.T) {
 	folder := f.workFolder(t)
 	damage(t, filepath.Join(folder, "attempt.json"), "empty")
 	err := f.again(t)
-	if err == nil || !f.down() || !strings.Contains(err.Error(), filepath.Join(folder, "state")) {
+	if err == nil || !f.down() || !strings.Contains(err.Error(), `"state"`) || !strings.Contains(err.Error(), folder+"\n") {
 		t.Fatalf("Run = %v and down = %v, want the service down and the way out", err, f.down())
 	}
 	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
@@ -495,10 +555,12 @@ func TestAReleaseIsNotStartedOnDataOfWhichNobodyKnows(t *testing.T) {
 
 func TestARefusedRollbackStartsNothingOnMixedData(t *testing.T) {
 	for name, refuse := range map[string]func(f *fixture){
-		"a package is gone": func(f *fixture) {
-			if err := os.RemoveAll(filepath.Join(rollbackDir(f), "previous")); err != nil {
+		"both packages are gone": func(f *fixture) {
+			dir := rollbackDir(f)
+			if err := errors.Join(os.RemoveAll(filepath.Join(dir, "previous")), os.RemoveAll(filepath.Join(dir, "next"))); err != nil {
 				t.Error(err)
 			}
+			f.updater.Method = struct{ update.Method }{f.method} // nobody can tell what is installed
 		},
 		"the service does not stop": func(f *fixture) { f.method.failStop = f.method.stops + 1 },
 	} {
