@@ -319,7 +319,8 @@ func (l *Lock) Publish(addr netip.AddrPort, certificate string) error {
 // printable characters. An update waits for a new release that is busy, such as
 // with its database, for as long as it gets on: with each step, and with
 // [Lock.Advance] during one. A holder calls it before each step that can take
-// long, and for nothing else.
+// long, and for nothing else. On Windows every user of the computer can read the
+// step of a service, so it must not have a path or a name in it.
 func (l *Lock) SetStarting(step string) error {
 	if strings.TrimSpace(step) == "" || step != (Starting{Step: step}).String() {
 		return fmt.Errorf("the step %q is empty, not printable or longer than %d characters", step, maxStep)

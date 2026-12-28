@@ -217,14 +217,14 @@ func (s Service) Uninstall() error {
 		}
 		_ = eventlog.Remove(s.Name)
 		// Without the lock for how it starts: nobody can disable a service that is removed.
-		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name),
-			keptsettings.DropDataChanged(s.Name), keptsettings.DropSign(s.Name))
+		return errors.Join(keptsettings.Drop(s.Name), keptsettings.DropHeldOff(s.Name), s.dropStart())
 	})
 	if errors.Is(err, ErrNotInstalled) {
-		// An update that was cut off can have left the record alone. Callers take
-		// ErrNotInstalled for done, so a record that stays is another error.
-		if dropErr := keptsettings.Drop(s.Name); dropErr != nil {
-			return fmt.Errorf("winservice: remove the record of an update of %s: %w", s.Name, dropErr)
+		// An update that was cut off, or a removal by other means, can have left the
+		// records alone. Callers take ErrNotInstalled for done, so one that stays is
+		// another error.
+		if dropErr := errors.Join(keptsettings.Drop(s.Name), s.dropStart()); dropErr != nil {
+			return fmt.Errorf("winservice: remove the records of %s: %w", s.Name, dropErr)
 		}
 	}
 	if err != nil {
@@ -234,6 +234,12 @@ func (s Service) Uninstall() error {
 	// is closed, withService's included. Until then a Status still finds it
 	// and an Install fails with ERROR_SERVICE_MARKED_FOR_DELETE.
 	return s.waitGone(StateTimeout)
+}
+
+// dropStart forgets what the service said about its start. A record of changed data that
+// stayed would count against the next installation.
+func (s Service) dropStart() error {
+	return errors.Join(keptsettings.DropDataChanged(s.Name), keptsettings.DropSign(s.Name))
 }
 
 func (s Service) waitGone(timeout time.Duration) error {
@@ -391,9 +397,6 @@ func (s Service) config(base mgr.Config) mgr.Config {
 	if s.StartType == StartManual {
 		cfg.StartType = mgr.StartManual
 		cfg.DelayedAutoStart = false
-	}
-	if s.Account != "" {
-		cfg.ServiceStartName = s.Account
 	}
 	return cfg
 }

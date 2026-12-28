@@ -90,8 +90,9 @@ type Recovery struct {
 	ResetPeriod time.Duration
 }
 
-// Service describes one Windows service. The zero value is not usable: Name
-// and InstallDir are required.
+// Service describes one Windows service, which runs as LocalSystem: another account
+// could not write what an installer reads about its start. The zero value is not usable:
+// Name and InstallDir are required.
 type Service struct {
 	// Name is the service's key in the SCM and its event log source.
 	Name        string
@@ -103,11 +104,8 @@ type Service struct {
 	// InstallDir is the absolute directory the binary must be inside, for
 	// example %ProgramFiles%\<product>.
 	InstallDir string
-	// Account is the account the service runs as, such as a virtual account
-	// `NT SERVICE\<Name>`. Empty means LocalSystem.
-	Account   string
-	StartType StartType
-	Recovery  Recovery
+	StartType  StartType
+	Recovery   Recovery
 	// Environment is the service's own environment, KEY=value entries the SCM
 	// adds to the process at start. It is stored under HKLM, which every
 	// local user can read, so it must hold no secrets.

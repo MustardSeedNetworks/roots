@@ -301,7 +301,7 @@ func keep(in, access, service string, data []byte) error {
 		return err
 	}
 	defer key.Close()
-	// One that was there already keeps the rights it has.
+	// Creating a key that is there leaves its rights alone, so each call sets them.
 	if err = setAccess(key, access); err != nil {
 		return err
 	}
@@ -363,7 +363,7 @@ func dropNoted(service string, flushSettings func() error) error {
 // disk. The key stays, also without a value: the products share it, and another one that
 // is about to write there would lose its record with the key.
 func drop(in, service string, flushSettings func() error) error {
-	key, err := open(in, registry.SET_VALUE)
+	key, err := open(in, registry.QUERY_VALUE|registry.SET_VALUE) // flushing asks for both
 	if key == 0 || err != nil {
 		return err
 	}
@@ -404,14 +404,16 @@ func SaidSign(service string) ([]byte, error) { return kept(signKey, service) }
 func DropSign(service string) error { return dropUntilRestart(signKey, service) }
 
 // MarkDataChanged records that service is about to change its data in a way that the
-// release before it may not be able to use. The record is on the disk when it returns.
-func MarkDataChanged(service string) error { return keep(changedKey, keyAccess, service, []byte{1}) }
-
-// DataChanged is whether [MarkDataChanged] recorded service.
-func DataChanged(service string) (bool, error) {
-	mark, err := kept(changedKey, service)
-	return mark != nil, err
+// release before it may not be able to use, and by whom. The record is on the disk when
+// it returns. It is there for an installer, but a service makes it at every start: after
+// one that no installer waited for, such as in an update from within the product, it stays
+// until the next installation clears it.
+func MarkDataChanged(service string, by []byte) error {
+	return keep(changedKey, keyAccess, service, by)
 }
+
+// DataChanged is what [MarkDataChanged] recorded for service, or nil.
+func DataChanged(service string) ([]byte, error) { return kept(changedKey, service) }
 
 // DropDataChanged removes that record.
 func DropDataChanged(service string) error {

@@ -254,12 +254,12 @@ func TestConfig(t *testing.T) {
 		ServiceStartName: `NT SERVICE\Example`,
 		DelayedAutoStart: true,
 	}
-	manual := Service{Name: "Example", StartType: StartManual, Account: `NT SERVICE\Example`}.config(current)
+	manual := Service{Name: "Example", StartType: StartManual}.config(current)
 	if manual.ServiceType != current.ServiceType || manual.ErrorControl != current.ErrorControl ||
 		!slices.Equal(manual.Dependencies, current.Dependencies) {
 		t.Errorf("config dropped settings it does not own: %+v", manual)
 	}
-	if manual.StartType != mgr.StartManual || manual.DelayedAutoStart || manual.ServiceStartName != `NT SERVICE\Example` {
+	if manual.StartType != mgr.StartManual || manual.DelayedAutoStart || manual.ServiceStartName != "LocalSystem" {
 		t.Errorf("manual config = %+v", manual)
 	}
 }
@@ -908,5 +908,21 @@ func TestInstalledEnvironmentThatCannotBeRead(t *testing.T) {
 	env, err := InstalledEnvironment(name)
 	if !errors.Is(err, registry.ErrUnexpectedType) || env != nil || !strings.Contains(err.Error(), `Services\`+name) {
 		t.Errorf("InstalledEnvironment() = %q, %v; want an error that names the key", env, err)
+	}
+}
+
+func TestUninstallForgetsTheStartOfAServiceThatIsGone(t *testing.T) {
+	requireElevated(t)
+	s := Service{Name: fmt.Sprintf("RootsWinserviceGone%d", os.Getpid())}
+	if err := errors.Join(keptsettings.MarkDataChanged(s.Name, []byte("{}")), keptsettings.SaySign(s.Name, []byte("{}"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Uninstall(); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("Uninstall() = %v, want %v", err, ErrNotInstalled)
+	}
+	mark, markErr := keptsettings.DataChanged(s.Name)
+	sign, signErr := keptsettings.SaidSign(s.Name)
+	if mark != nil || sign != nil || markErr != nil || signErr != nil {
+		t.Errorf("left behind: data changed %q (%v), sign %q (%v)", mark, markErr, sign, signErr)
 	}
 }

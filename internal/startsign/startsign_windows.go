@@ -15,22 +15,24 @@ import (
 // Begin makes this process the service by that name, and says that it is there.
 func Begin(name string) {
 	created, err := Created(windows.CurrentProcess())
+	own := Process{PID: os.Getpid(), Created: created}
+	write := func(what any, to func(string, []byte) error) error {
+		if err != nil {
+			return err // without the time nobody could tell whose it is
+		}
+		data, err := json.Marshal(what)
+		if err != nil {
+			return err
+		}
+		return to(name, data)
+	}
 	s := &service{
-		sign: Sign{PID: os.Getpid(), Created: created},
-		say: func(sign Sign) error {
-			if err != nil {
-				return err // without the time nobody could tell whose sign it is
-			}
-			data, err := json.Marshal(sign)
-			if err != nil {
-				return err
-			}
-			return keptsettings.SaySign(name, data)
-		},
-		mark: func() error { return keptsettings.MarkDataChanged(name) },
+		sign: Sign{Process: own},
+		say:  func(sign Sign) error { return write(sign, keptsettings.SaySign) },
+		mark: func() error { return write(own, keptsettings.MarkDataChanged) },
 	}
 	current.Store(s)
-	s.next(func(*Sign) {})
+	_ = s.next(func(*Sign) {})
 }
 
 // Created is when process was, in Windows' own units.
@@ -44,13 +46,23 @@ func Created(process windows.Handle) (int64, error) {
 
 // Read is what the service by that name said last, or the zero value.
 func Read(name string) (Sign, error) {
-	data, err := keptsettings.SaidSign(name)
+	return read[Sign](name, keptsettings.SaidSign)
+}
+
+// Changed is the process that recorded [DataChanges] for the service by that name, or
+// the zero value.
+func Changed(name string) (Process, error) {
+	return read[Process](name, keptsettings.DataChanged)
+}
+
+func read[T any](name string, from func(string) ([]byte, error)) (T, error) {
+	var said, none T
+	data, err := from(name)
 	if err != nil || data == nil {
-		return Sign{}, err
+		return none, err
 	}
-	var sign Sign
-	if err = json.Unmarshal(data, &sign); err != nil {
-		return Sign{}, fmt.Errorf("what service %s says about its start: %w", name, err)
+	if err = json.Unmarshal(data, &said); err != nil {
+		return none, fmt.Errorf("what service %s says about its start: %w", name, err)
 	}
-	return sign, nil
+	return said, nil
 }

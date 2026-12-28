@@ -16,7 +16,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc/mgr"
 
-	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
 	"github.com/MustardSeedNetworks/roots/internal/startsign"
 	"github.com/MustardSeedNetworks/roots/internal/windowstest"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
@@ -124,16 +123,18 @@ func TestAServiceSaysHowItsStartGoes(t *testing.T) {
 		t.Errorf("said %+v, and the service is process %d from %d", first, pid, created)
 	}
 	waitFor(t, s.Name, func(said startsign.Sign) bool { return said.Step == working && said.Beat > first.Beat })
-	mustChange(t, s.Name, false)
+	mustNotChange(t, s.Name)
 
 	goOn(t, dir, changeName)
-	waitForChange(t, s.Name)
+	if by := waitForChange(t, s.Name); by != first.Process {
+		t.Errorf("process %+v changed the data, want %+v", by, first.Process)
+	}
 	if said, err := startsign.Read(s.Name); err != nil || said.Serves {
 		t.Errorf("before it serves: %+v, %v", said, err)
 	}
 	goOn(t, dir, serveName)
 	last := waitFor(t, s.Name, func(said startsign.Sign) bool { return said.Serves })
-	if last.PID != first.PID || last.Created != first.Created || last.Step != "" {
+	if last.Process != first.Process || last.Step != "" {
 		t.Errorf("said %+v at the end, and %+v at first", last, first)
 	}
 	nobodyElseWrites(t, "ServiceStart", "ServiceDataChanged")
@@ -144,7 +145,7 @@ func TestAServiceSaysHowItsStartGoes(t *testing.T) {
 	if said, err := startsign.Read(s.Name); err != nil || said != (startsign.Sign{}) {
 		t.Errorf("after the removal: %+v, %v", said, err)
 	}
-	mustChange(t, s.Name, false)
+	mustNotChange(t, s.Name)
 }
 
 func testService(t *testing.T) (s winservice.Service, dir string) {
@@ -187,23 +188,23 @@ func waitFor(t *testing.T, name string, ok func(startsign.Sign) bool) startsign.
 	}
 }
 
-func waitForChange(t *testing.T, name string) {
+func waitForChange(t *testing.T, name string) startsign.Process {
 	t.Helper()
 	for deadline := time.Now().Add(patience); ; time.Sleep(50 * time.Millisecond) {
-		changed, err := keptsettings.DataChanged(name)
-		if changed {
-			return
+		by, err := startsign.Changed(name)
+		if by != (startsign.Process{}) {
+			return by
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after %s DataChanged = %t, %v", patience, changed, err)
+			t.Fatalf("after %s Changed = %+v, %v", patience, by, err)
 		}
 	}
 }
 
-func mustChange(t *testing.T, name string, want bool) {
+func mustNotChange(t *testing.T, name string) {
 	t.Helper()
-	if changed, err := keptsettings.DataChanged(name); err != nil || changed != want {
-		t.Errorf("DataChanged = %t, %v; want %t", changed, err, want)
+	if by, err := startsign.Changed(name); err != nil || by != (startsign.Process{}) {
+		t.Errorf("Changed = %+v, %v; want nothing", by, err)
 	}
 }
 
