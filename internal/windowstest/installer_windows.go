@@ -3,10 +3,13 @@
 package windowstest
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // slowPackage makes a package that installs nothing and takes 25 seconds for that.
@@ -36,9 +39,11 @@ $about.Persist()
 $db.Commit()
 `
 
-// SlowPackage is the path of a new [slowPackage].
+// SlowPackage is the path of a new [slowPackage]. Until the test ends, no other test gets
+// one: Windows runs one installation at a time, and each test wants it to be its own.
 func SlowPackage(t testing.TB) (file string) {
 	t.Helper()
+	holdInstaller(t)
 	file = filepath.Join(t.TempDir(), "slow.msi")
 	build := exec.CommandContext(t.Context(), "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", slowPackage)
 	build.Env = append(build.Environ(), "SLOW_MSI="+file)
@@ -59,4 +64,18 @@ func InstallSlowly(t testing.TB, file string) (ended <-chan error) {
 	go func() { done <- install.Wait() }()
 	time.Sleep(3 * time.Second)
 	return done
+}
+
+// holdInstaller waits for the tests in other processes too, which testparts runs beside this one.
+func holdInstaller(t testing.TB) {
+	t.Helper()
+	lock, err := os.OpenFile(filepath.Join(os.TempDir(), "roots-windowstest-installer.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() }) // which gives the lock back
+	err = windows.LockFileEx(windows.Handle(lock.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, new(windows.Overlapped))
+	if err != nil {
+		t.Fatalf("wait for the other tests that install a package: %v", err)
+	}
 }
