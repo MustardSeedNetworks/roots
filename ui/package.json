@@ -95,8 +95,8 @@
   "peerDependencies": {
     "@mustardseednetworks/ui-shared": ">=0.6.0",
     "lucide-react": "^1.91.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "peerDependenciesMeta": {
     "@mustardseednetworks/ui-shared": {
@@ -114,12 +114,12 @@
   },
   "devDependencies": {
     "@babel/parser": "7.29.21",
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@mustardseednetworks/ui-shared": "https://github.com/MustardSeedNetworks/roots/releases/download/ui-shared-v0.6.0/mustardseednetworks-ui-shared-0.6.0.tgz",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitest/coverage-v8": "5.1.2",
     "axe-core": "4.14.1",
@@ -127,7 +127,7 @@
     "lucide-react": "1.94.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }
