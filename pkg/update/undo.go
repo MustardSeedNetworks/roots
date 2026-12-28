@@ -132,17 +132,38 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to stri
 	return nil
 }
 
+// mostKeptBack is more than a file system keeps for itself. A full disk that counts more than
+// that as free lacks something else, such as a quota or places for files.
+const mostKeptBack = 256 << 20
+
+// fullError is a full disk, of which left bytes were still counted as free. The system keeps
+// them back, so they are no room for a later try either.
+type fullError struct {
+	error
+
+	left uint64
+}
+
+func (e *fullError) Unwrap() error { return e.error }
+
 // notKept is why the undoing that dir is for is put off: err kept the live data from being
-// copied. The room it names is enough for the next run.
+// copied. The room it names is enough for the next run. It is asked once for an error.
 func (u *Updater) notKept(dir string, err error) error {
 	err = fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
 	if !diskFull(err) {
 		return err
 	}
 	need, sizeErr := u.roomToUndo(dir)
-	free, freeErr := u.free(u.place, need)
+	free, freeErr := u.free(dir, need) // where the copy went
 	if sizeErr != nil || freeErr != nil {
 		return err
+	}
+	if full, ok := errors.AsType[*fullError](err); ok {
+		if full.left > mostKeptBack {
+			return fmt.Errorf("%w. The disk with %s says that it has room, and gives out none. "+
+				"Look for a quota, or for too many files. Then %s, or wait for the next run", err, u.place, u.Product.runUpdate())
+		}
+		free -= min(free, full.left)
 	}
 	if free >= need {
 		return fmt.Errorf("%w. %s has enough room by now, so %s, or wait for the next run", err, u.place, u.Product.runUpdate())

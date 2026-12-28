@@ -451,6 +451,10 @@ func (u *Updater) keepLive(current string) error {
 		return err
 	}
 	if err := CopyState(u.DataDir, partial, u.Product.KeepOnRollback...); err != nil {
+		// Before the copy goes: only now is all that is counted as free kept back.
+		if left, freeErr := u.free(filepath.Dir(current), 0); diskFull(err) && freeErr == nil {
+			err = &fullError{error: err, left: left}
+		}
 		return errors.Join(err, os.RemoveAll(partial))
 	}
 	u.step()

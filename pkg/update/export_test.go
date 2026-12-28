@@ -98,6 +98,14 @@ func SetFreeSpace(u *Updater, free uint64) {
 	u.freeSpace = func(string) (uint64, error) { return free, nil }
 }
 
+// CountTooMuch has u believe that hidden bytes more are free than the system says.
+func CountTooMuch(u *Updater, hidden uint64) {
+	u.freeSpace = func(place string) (uint64, error) {
+		free, err := freeSpace(place)
+		return free + hidden, err
+	}
+}
+
 // SetHolderWait bounds how long u waits for a process that has the data.
 func SetHolderWait(u *Updater, wait time.Duration) { u.holderWait = wait }
 

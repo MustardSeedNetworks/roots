@@ -80,7 +80,7 @@ func TestAFullDiskOfItsOwnDoesNotBarTheWayBack(t *testing.T) {
 		t.Skip("the updater's folder is beside the data, on the same volume")
 	}
 	update.TakeRealRoom(t)
-	disk := smallDisk(t)
+	disk := smallDisk(t, smallDiskMB)
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	if err := os.CopyFS(disk, os.DirFS(f.dataDir)); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestAFullDiskOfTheDataIsWaitedFor(t *testing.T) {
 		t.Skip("the updater's folder is beside the data, on the same volume")
 	}
 	update.TakeRealRoom(t)
-	disk := smallDisk(t)
+	disk := smallDisk(t, smallDiskMB)
 	f := newFixture(t, "0.28.0", "v0.29.0")
 	if err := os.CopyFS(disk, os.DirFS(f.dataDir)); err != nil {
 		t.Fatal(err)
@@ -329,72 +329,138 @@ func TestDamagedDataDoesNotGoBackWithoutACopy(t *testing.T) {
 	}
 }
 
-// A release serves, saves something and fills the disk. Its undoing waits for room, the
-// status says for how much, and no more than that has to be freed.
+// A release serves, saves something and fills the disk. Its undoing waits for room, says for
+// how much, and no more than that has to be freed. It says so again if the system turns out to
+// keep back more than it says.
 func TestTheRoomNamedOnAFullDiskIsEnough(t *testing.T) {
-	useSmallDisk(t)
-	f := marking(t)
-	const saved = "of the new release"
-	filler := filepath.Join(filepath.Dir(f.dataDir), "filler")
-	f.healthy = func(version string) bool {
-		if version == "0.29.0" {
-			writeFile(t, filepath.Join(f.dataDir, "widget.db"), saved)
-			if err := f.answer(); err != nil {
-				t.Error(err)
-			}
-			fill(t, filler)
-		}
-		return version != "0.29.0"
+	for name, hidden := range map[string]uint64{"all is counted": 0, "some is kept back": 30 << 20} {
+		t.Run(name, func(t *testing.T) { namedRoomIsEnough(t, hidden) })
 	}
-	f.noCopies() // one that shares its blocks would fit
-	_, err := f.updater.Run(t.Context())
-	f.assertWentBack(t, err, false)
-	f.updater.Running = "0.29.0"
-	f.healthy = func(version string) bool { return version != "0.29.0" }
+}
 
-	free := func(megabytes int64) {
-		info, statErr := os.Stat(filler)
-		if statErr != nil {
-			t.Fatal(statErr)
-		}
-		if err = errors.Join(os.Truncate(filler, info.Size()-megabytes<<20), update.WriteOutDeleted(filepath.Dir(filler))); err != nil {
-			t.Fatal(err)
-		}
-	}
+func namedRoomIsEnough(t *testing.T, hidden uint64) {
+	const saved = "of the new release"
+	f, free, err := servedOnAFullDisk(t, saved)
+	parent := filepath.Dir(f.dataDir)
 	// The release that stays on saves more than was reckoned with, so that is refused again.
 	const grown = 32
 	_, more := namedRoom(t, f, err)
-	free(more + grown)
+	free(more + 2*grown)
 	writeFile(t, filepath.Join(f.dataDir, "more"), strings.Repeat("x", grown<<20))
+	fill(t, filepath.Join(parent, "filler"))
+	if hidden > 0 {
+		update.CountTooMuch(f.updater, hidden)
+	}
 	_, err = f.updater.Run(t.Context())
 	f.assertWentBack(t, err, false)
 
 	had, more := namedRoom(t, f, err)
 	free(more)
 	update.SetFault(f.updater, nil)
-	if left, freeErr := update.FreeSpace(filepath.Dir(filler)); freeErr != nil || left>>20 > uint64(max(had+more+roundedUp, 0)) {
+	if hidden > 0 {
+		_, err = f.updater.Run(t.Context())
+		f.assertWentBack(t, err, false)
+		had, more = namedRoom(t, f, err)
+		free(more)
+	}
+	if left, freeErr := update.FreeSpace(parent); freeErr != nil || left>>20 > uint64(max(had+more+roundedUp, 0)) {
 		t.Errorf("%d bytes are free, %v: too many to prove that %d MB are enough", left, freeErr, had+more)
 	}
 	_, err = f.updater.Run(t.Context())
 	f.assertWentBack(t, err, true)
-	if !savedSomewhere(t, filepath.Dir(f.dataDir), saved) {
+	if !savedSomewhere(t, parent, saved) {
 		t.Error("what the release had saved is gone")
 	}
 }
 
-// namedRoom is what the status says about the room after a run that ended with reason.
+// No file system keeps that much for itself, so no figure would help.
+func TestAFullDiskThatSaysItHasRoom(t *testing.T) {
+	f, free, err := servedOnAFullDisk(t, "of the new release")
+	_, more := namedRoom(t, f, err)
+	free(more + 64)
+	writeFile(t, filepath.Join(f.dataDir, "more"), strings.Repeat("x", 32<<20))
+	fill(t, filepath.Join(filepath.Dir(f.dataDir), "filler"))
+	update.SetFault(f.updater, nil)
+	update.CountTooMuch(f.updater, 300<<20)
+	_, err = f.updater.Run(t.Context())
+	f.assertWentBack(t, err, false)
+	if said := err.Error(); !strings.Contains(said, "Look for a quota") || strings.Contains(said, "free at least") || strings.Contains(said, "enough room by now") {
+		t.Errorf("Run = %v, want no figure", err)
+	}
+	update.CountTooMuch(f.updater, 0)
+	free(64)
+	_, err = f.updater.Run(t.Context())
+	f.assertWentBack(t, err, true)
+}
+
+// servedOnAFullDisk is an update whose release served, saved something and filled the disk,
+// and err, for which it was not undone. free makes room.
+func servedOnAFullDisk(t *testing.T, saved string) (f *fixture, free func(megabytes int64), err error) {
+	t.Helper()
+	megabytes := smallDiskMB
+	if runtime.GOOS == "darwin" {
+		megabytes = 1500 // of a smaller disk APFS keeps back less than undoSlack
+	}
+	useDisk(t, megabytes)
+	f = marking(t)
+	parent := filepath.Dir(f.dataDir)
+	writeFile(t, filepath.Join(parent, "bulk"), strings.Repeat("x", (megabytes-smallDiskMB)<<20))
+	filler, pieces := filepath.Join(parent, "filler"), 0
+	f.healthy = func(version string) bool {
+		if version == "0.29.0" {
+			writeFile(t, filepath.Join(f.dataDir, "widget.db"), saved)
+			if answerErr := f.answer(); answerErr != nil {
+				t.Error(answerErr)
+			}
+			// A full APFS disk frees nothing if a file is shortened, so whole ones go later.
+			left, freeErr := update.FreeSpace(parent)
+			if freeErr != nil {
+				t.Error(freeErr)
+			}
+			for ; left > 8<<20; left -= 1 << 20 {
+				writeFile(t, filler+strconv.Itoa(pieces), strings.Repeat("x", 1<<20))
+				pieces++
+			}
+			fill(t, filler)
+		}
+		return version != "0.29.0"
+	}
+	f.noCopies() // one that shares its blocks would fit
+	_, err = f.updater.Run(t.Context())
+	f.assertWentBack(t, err, false)
+	f.updater.Running = "0.29.0"
+	f.healthy = func(version string) bool { return version != "0.29.0" }
+	return f, func(megabytes int64) {
+		t.Helper()
+		for ; megabytes > 0; megabytes-- {
+			pieces--
+			if removeErr := os.Remove(filler + strconv.Itoa(pieces)); removeErr != nil {
+				t.Fatal(removeErr)
+			}
+		}
+		if flushErr := update.WriteOutDeleted(parent); flushErr != nil {
+			t.Fatal(flushErr)
+		}
+	}, err
+}
+
+// namedRoom is what a run that ended with reason says about the room, also in the status.
+// The status needs the room that is held for it, which the one before has used up and a full
+// disk doesn't give again. On a full APFS disk of some size not even that room is enough.
 func namedRoom(t *testing.T, f *fixture, reason error) (had, more int64) {
 	t.Helper()
-	if err := update.SaveOutcome(f.dataDir, update.StatusFor(time.Now(), "0.28.0", "", reason)); err != nil {
-		t.Fatalf("the outcome cannot be recorded: %v", err)
+	st := update.StatusFor(time.Now(), "0.28.0", "", reason)
+	_, notHeld := os.Lstat(filepath.Join(f.dataDir, "update-held-room"))
+	err := update.SaveOutcome(f.dataDir, st)
+	if err == nil {
+		st, _, err = update.LoadStatus(f.dataDir)
 	}
-	st, _, err := update.LoadStatus(f.dataDir)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil && (runtime.GOOS != "darwin" && notHeld == nil || !update.DiskFull(err)) {
+		t.Fatalf("the outcome cannot be recorded: %v", err)
 	}
 	named := regexp.MustCompile(`has (\d+) MB free.*free at least (\d+) MB more`).FindStringSubmatch(st.Error)
 	if named == nil {
-		t.Fatalf("the status names no room: %q", st.Error)
+		t.Fatalf("no room is named: %q", st.Error)
 	}
 	return number(t, named[1]), number(t, named[2])
 }
@@ -523,8 +589,13 @@ func TestAnUpdateThatCannotHoldTheRoomEndsEarly(t *testing.T) {
 // useSmallDisk makes t.TempDir a folder on a small disk. Nothing may have called it before.
 func useSmallDisk(t *testing.T) {
 	t.Helper()
+	useDisk(t, smallDiskMB)
+}
+
+func useDisk(t *testing.T, megabytes int) {
+	t.Helper()
 	update.TakeRealRoom(t)
-	disk := smallDisk(t)
+	disk := smallDisk(t, megabytes)
 	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} { // the last two on Windows
 		t.Setenv(name, disk)
 	}

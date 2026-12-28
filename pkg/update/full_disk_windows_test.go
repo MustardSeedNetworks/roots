@@ -11,13 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
 // smallDisk attaches a virtual disk with an NTFS volume of its own, which only an
 // administrator can.
-func smallDisk(t *testing.T) string {
+func smallDisk(t *testing.T, megabytes int) string {
 	t.Helper()
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		if os.Getenv("CI") != "" {
@@ -45,7 +46,12 @@ func smallDisk(t *testing.T) string {
 		t.Helper()
 		script := filepath.Join(dir, "script.txt")
 		writeFile(t, script, strings.Join(lines, "\r\n"))
-		return try("diskpart", "/s", script)
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+			err := try("diskpart", "/s", script)
+			if err == nil || !strings.Contains(err.Error(), "error starting the disk management services") || time.Now().After(deadline) {
+				return err // such a script has done nothing yet
+			}
+		}
 	}
 	diskpart := func(lines ...string) {
 		t.Helper()
@@ -53,7 +59,7 @@ func smallDisk(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	diskpart(fmt.Sprintf(`create vdisk file="%s" maximum=%d type=expandable`, image, smallDiskMB))
+	diskpart(fmt.Sprintf(`create vdisk file="%s" maximum=%d type=expandable`, image, megabytes))
 	t.Cleanup(func() { diskpart(fmt.Sprintf(`select vdisk file="%s"`, image), "detach vdisk noerr") })
 	diskpart(fmt.Sprintf(`select vdisk file="%s"`, image), "attach vdisk",
 		"create partition primary", "format fs=ntfs quick")
