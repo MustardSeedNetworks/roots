@@ -28,6 +28,10 @@ jobs:
           New-Item -ItemType Directory D:\temp | Out-Null
           Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
           'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
+      - name: Test the service, from the shell that the usual run has
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: go test -count=1 -v ./pkg/winservice
       - name: Test as an administrator
         shell: bash
         run: |
@@ -35,5 +39,5 @@ jobs:
           as_root=()
           if [ "$RUNNER_OS" != Windows ]; then as_root=(sudo env "PATH=$PATH" "HOME=$HOME"); fi
           go test -count=1 ./internal/opendir ./pkg/securedir ./pkg/update -run 'Link|Junction|Clean|Open|TwoDots|DataDir'
-          "${as_root[@]}" go test -count=1 -v ./internal/opendir ./pkg/securedir ./pkg/update ./pkg/winservice \
-            -run 'Link|Junction|RepairAdvice|ServiceDir|TestServiceLifecycle|TestServiceHelper|Clean|Open|TwoDots|DataDir' | grep -vE '^=== '
+          "${as_root[@]}" go test -count=1 -v ./internal/opendir ./pkg/securedir ./pkg/update \
+            -run 'Link|Junction|RepairAdvice|ServiceDir|Clean|Open|TwoDots|DataDir' | grep -vE '^=== '
