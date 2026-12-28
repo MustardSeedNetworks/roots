@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -323,7 +324,7 @@ func trimTrailingBlank(lines []string) []string {
 // directory. Its fixed name is safe because only the lock holder writes.
 func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	root, err := os.OpenRoot(dir)
+	root, err := opendir.Folder(dir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}

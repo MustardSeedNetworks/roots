@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 const (
@@ -475,7 +476,7 @@ func writeFile(path string, data []byte, trust trustSet) error {
 var flushDir = unix.Fsync
 
 func createFile(path string, _ []string) (*os.File, error) {
-	dir, err := os.OpenRoot(filepath.Dir(path))
+	dir, err := opendir.Folder(filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("securedir: %w", err)
 	}

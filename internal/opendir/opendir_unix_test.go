@@ -33,6 +33,14 @@ func TestAPipeIsRefusedAtOnce(t *testing.T) {
 			})
 			return err
 		},
+		"for Folder": func(t *testing.T, base string) error {
+			pipe := filepath.Join(base, "data")
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Error(err)
+			}
+			_, err := Folder(pipe)
+			return err
+		},
 		"instead of the one above": func(t *testing.T, base string) error {
 			above := filepath.Join(base, "above")
 			if err := syscall.Mkfifo(above, 0o600); err != nil {

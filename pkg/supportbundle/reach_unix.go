@@ -22,10 +22,10 @@ const othersWrite = 0o022
 // write to: who that is cannot be told from the directory. A user's own process
 // does not, because the group of a user is often the user's alone.
 func checkReach(home *os.Root, dirs []*os.Root) error {
-	self := os.Geteuid()
+	place, self := filepath.Clean(home.Name()), os.Geteuid()
 	reach, err := pathowner.Walk(home.Name(), func(uid int) bool { return uid == 0 || uid == self })
 	if err != nil {
-		return fmt.Errorf("supportbundle: who can write to %s: %w", home.Name(), err)
+		return fmt.Errorf("supportbundle: who can write to %s: %w", place, err)
 	}
 	if by := reach.Owner; by != nil {
 		return checkBelong(dirs, by.UID)
@@ -35,11 +35,11 @@ func checkReach(home *os.Root, dirs []*os.Root) error {
 	}
 	info, err := home.Stat(".")
 	if err != nil {
-		return fmt.Errorf("supportbundle: inspect %s: %w", home.Name(), err)
+		return fmt.Errorf("supportbundle: inspect %s: %w", place, err)
 	}
 	shared := reach.Shared
 	if shared == "" && info.Mode().Perm()&othersWrite != 0 {
-		shared = home.Name() // sticky, which keeps nobody from adding a file
+		shared = place // sticky, which keeps nobody from adding a file
 	}
 	if shared != "" {
 		return fmt.Errorf("%w: %s is root's, and other accounts can write there", ErrUnsafeTarget, shared)

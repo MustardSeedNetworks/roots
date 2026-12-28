@@ -29,7 +29,7 @@ func removeOwn(dir string) error {
 	case reach.Owner == nil || reach.Rest == "":
 		return os.RemoveAll(dir)
 	}
-	parent, err := os.OpenRoot(filepath.Dir(reach.Entry))
+	parent, err := opendir.Folder(filepath.Dir(reach.Entry))
 	if err != nil {
 		return err
 	}

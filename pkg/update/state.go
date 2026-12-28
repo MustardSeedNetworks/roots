@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -48,7 +49,7 @@ func copyState(src, dst string, leaveOut []string, step func()) error {
 	if err = makeStateDir(srcRoot, dst, info.Mode().Perm()); err != nil {
 		return err
 	}
-	dstRoot, err := os.OpenRoot(dst)
+	dstRoot, err := opendir.Folder(dst)
 	if err != nil {
 		return err
 	}
@@ -115,12 +116,12 @@ func copyEntries(src, dst *os.Root, skip func(name string) bool, step func()) er
 // copyTree made of it with the same skip, and wants nothing else in got. It does not
 // compare where links lead, nor the rights of anything.
 func sameFiles(want, got string, skip func(name string) bool) error {
-	from, err := os.OpenRoot(want)
+	from, err := opendir.Folder(want)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
-	to, err := os.OpenRoot(got)
+	to, err := opendir.Folder(got)
 	if err != nil {
 		return err
 	}

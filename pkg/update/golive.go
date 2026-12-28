@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
@@ -260,7 +261,7 @@ func (u *Updater) stays(name string) bool {
 
 // copyTree copies the directory src to dst, which must not exist.
 func copyTree(src, dst string, skip func(name string) bool, step func()) error {
-	from, err := os.OpenRoot(src)
+	from, err := opendir.Folder(src)
 	if err != nil {
 		return err
 	}
@@ -276,7 +277,7 @@ func copyOpenedTree(from *os.Root, dst string, skip func(name string) bool, step
 	if err = makeStateDir(from, dst, info.Mode().Perm()); err != nil {
 		return err
 	}
-	to, err := os.OpenRoot(dst)
+	to, err := opendir.Folder(dst)
 	if err != nil {
 		return err
 	}
@@ -296,7 +297,7 @@ func (u *Updater) swapWhole(prepared string) error {
 		return err
 	}
 	defer live.Close()
-	ready, err := os.OpenRoot(prepared)
+	ready, err := opendir.Folder(prepared)
 	if err != nil {
 		return err
 	}
@@ -350,7 +351,7 @@ func (u *Updater) swapEntries(prepared, replaced string) error {
 		return err
 	}
 	defer live.Close()
-	ready, err := os.OpenRoot(prepared)
+	ready, err := opendir.Folder(prepared)
 	if err != nil {
 		return err
 	}

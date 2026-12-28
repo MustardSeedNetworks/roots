@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
 )
@@ -193,7 +194,7 @@ func acquire(dir string, patience time.Duration) (*Lock, error) {
 	}
 
 	path := filepath.Join(dir, LockFileName)
-	root, rootErr := os.OpenRoot(dir)
+	root, rootErr := opendir.Folder(dir)
 	if rootErr != nil {
 		return nil, fmt.Errorf("open data directory %s: %w", dir, rootErr)
 	}
@@ -411,7 +412,7 @@ func (l *Lock) Release() error {
 // and the operating system already knows the answer.
 func Probe(dir string) (Info, bool, error) {
 	path := filepath.Join(dir, LockFileName)
-	root, rootErr := os.OpenRoot(dir)
+	root, rootErr := opendir.Folder(dir)
 	if errors.Is(rootErr, os.ErrNotExist) {
 		return Info{}, false, nil
 	}

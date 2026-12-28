@@ -88,6 +88,40 @@ func TestOpenAtTheTop(t *testing.T) {
 	}
 }
 
+func TestFolder(t *testing.T) {
+	_, base := fixture(t)
+	if err := os.WriteFile(filepath.Join(base, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "file", "none"} {
+		if path != "" {
+			path = filepath.Join(base, path)
+		}
+		if root, err := Folder(path); err == nil {
+			t.Errorf("%q was opened: %v", path, root.Close())
+		}
+	}
+	opens := func(path string) {
+		root, err := Folder(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = errors.Join(root.WriteFile("seen", nil, 0o600), root.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Lstat(filepath.Join(base, "sibling", "seen")); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	opens(filepath.Join(base, "sibling"))
+	needsLinks(t)
+	if err := errors.Join(os.Remove(filepath.Join(base, "sibling", "seen")),
+		os.Symlink("sibling", filepath.Join(base, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	opens(filepath.Join(base, "link"))
+}
+
 func needsLinks(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {

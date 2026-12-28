@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -293,7 +294,7 @@ func newCertificate(ctx context.Context, w io.Writer, opts CAOptions, b backend,
 			return failure(opts, "recording the certificate to delete failed", err)
 		}
 	}
-	dir, err := os.OpenRoot(loc.Dir)
+	dir, err := opendir.Folder(loc.Dir)
 	if err == nil {
 		err = errors.Join(dir.Remove(filepath.Base(loc.CertPath)), dir.Close())
 	}

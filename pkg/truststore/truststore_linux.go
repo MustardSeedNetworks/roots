@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // pathExists reports whether a filesystem path exists. Used by
@@ -137,7 +139,7 @@ const anchorWriteMode os.FileMode = 0o600
 // [os.WriteFile] on a joined path, so it cannot resolve outside root even
 // via a symlink.
 func writeAnchorFile(root, name string, pem []byte) (string, error) {
-	r, err := os.OpenRoot(root)
+	r, err := opendir.Folder(root)
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", root, err)
 	}
@@ -198,7 +200,7 @@ func installToStore(ctx context.Context, store linuxStore, name string, cd certD
 // uninstallFromStore removes every anchor that is exactly cd's certificate: the
 // product's file, and a copy of the same bytes someone added by hand.
 func uninstallFromStore(ctx context.Context, store linuxStore, name string, cd certData) (Result, error) {
-	root, err := os.OpenRoot(store.AnchorDir)
+	root, err := opendir.Folder(store.AnchorDir)
 	if err != nil {
 		return Result{}, fmt.Errorf("open %s: %w", store.AnchorDir, err)
 	}
@@ -283,7 +285,7 @@ func trustedPlatform(_ context.Context, name, commonName string) (found []certDa
 // the product's never stops the product from being uninstalled. The product's own
 // is an error, since its certificate may still be trusted.
 func trustedInStore(store linuxStore, name, commonName string) (found []certData, skipped []string, err error) {
-	root, err := os.OpenRoot(store.AnchorDir)
+	root, err := opendir.Folder(store.AnchorDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", store.AnchorDir, err)
 	}
