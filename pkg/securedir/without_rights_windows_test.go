@@ -37,3 +37,14 @@ func TestAUserWithoutRightsHasTheirOwnDirectory(t *testing.T) {
 		}
 	})
 }
+
+// Commands look at the directories above the one they are given.
+func TestAUserWithoutRightsCanListWhatIsAboveTheirTempDir(t *testing.T) {
+	securedirtest.WithoutAdministratorsRights(t, func() string { return "" }, func(string) {
+		for dir := t.TempDir(); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			if _, err := os.ReadDir(dir); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
