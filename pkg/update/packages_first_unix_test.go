@@ -319,26 +319,6 @@ func TestARequestThatIsRaisedDuringItsUpdateIsAnswered(t *testing.T) {
 	}
 }
 
-// Cut off right after the undoing of a release that failed, the request must not install
-// that release again.
-func TestARequestIsTakenBeforeTheServiceIsStopped(t *testing.T) {
-	f, c := besidePackages(t, holdPackages(t))
-	askForInstall(t, f, update.TriggerRequest)
-	stopped := false
-	f.updater.Method = steppedMethod{f.method, func() {
-		if stopped || !slices.Contains(f.method.calls, "stop") {
-			return
-		}
-		stopped = true
-		if _, found, err := update.PendingRequest(f.dataDir); err != nil || found {
-			t.Errorf("the request still waits: %v, %v", found, err)
-		}
-	}}
-	if err := c.RunPrivileged(t.Context(), update.Args{Scheduled: true}); err != nil || !stopped {
-		t.Errorf("Run = %v; stopped: %v", err, stopped)
-	}
-}
-
 // A data directory can outlast its product, and a later installation must not carry out
 // what somebody asked for days ago.
 func TestARequestDoesNotWaitForPackagesForEver(t *testing.T) {

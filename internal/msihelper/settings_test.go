@@ -104,7 +104,7 @@ func (c *computer) service() (*serviceState, error) {
 		s.Start, s.Running = *c.held, true
 	}
 	if !s.Running && c.neverRan {
-		s.Running = shouldRun(true, true, false, c.leftStopped, neverStarted, s.Start)
+		s.Running = s.Start == startAuto && !c.leftStopped // as servicestop.OnPurpose tells it
 	}
 	return &s, nil
 }
@@ -507,32 +507,6 @@ func TestAFirstInstallHasNothingToKeep(t *testing.T) {
 		}
 		if ok && (!c.svc.Settings.equal(defaults) || !c.svc.Running) {
 			t.Errorf("%s: %+v", row, c.svc)
-		}
-	}
-}
-
-func TestShouldRun(t *testing.T) {
-	const crashed = 1067
-	for name, test := range map[string]struct {
-		readable, stopped, updating, left bool
-		exitCode                          uint32
-		start                             startType
-		want                              bool
-	}{
-		"runs":                              {true, false, false, false, 0, startAuto, true},
-		"stopped by somebody":               {true, true, false, false, 0, startAuto, false},
-		"stopped by the product's update":   {true, true, true, false, 0, startAuto, true},
-		"ended with an error":               {true, true, false, false, crashed, startAuto, true},
-		"waits for its delayed start":       {true, true, false, false, neverStarted, startAuto, true},
-		"stopped, by a failed upgrade too":  {true, true, false, true, neverStarted, startAuto, false},
-		"ended with an error since":         {true, true, false, true, crashed, startAuto, true},
-		"manual and never started":          {true, true, false, false, neverStarted, startManual, false},
-		"disabled and never started":        {true, true, false, false, neverStarted, startDisabled, false},
-		"the state cannot be read":          {false, false, false, false, 0, startManual, true},
-		"disabled, and ended with an error": {true, true, false, false, 1, startDisabled, true},
-	} {
-		if got := shouldRun(test.readable, test.stopped, test.updating, test.left, test.exitCode, test.start); got != test.want {
-			t.Errorf("%s: %t", name, got)
 		}
 	}
 }

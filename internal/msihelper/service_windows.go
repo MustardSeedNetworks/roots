@@ -183,12 +183,12 @@ func (h windowsHost) service() (*serviceState, error) {
 	}
 	status, statusErr := h.svc.Query()
 	updating, updatingErr := isUpdating(config.BinaryPathName)
-	leftStopped, err := keptsettings.LeftStopped(h.name)
+	onPurpose, err := servicestop.OnPurpose(h.name, status, uint32(state.Start))
 	if err != nil {
 		return nil, fmt.Errorf("read whether an upgrade left it stopped: %w", err)
 	}
-	state.Running = shouldRun(statusErr == nil && updatingErr == nil, status.State == svc.Stopped, updating || held != nil,
-		leftStopped, status.Win32ExitCode, state.Start)
+	// One whose state cannot be read, or that an upgrade has stopped, would run by now.
+	state.Running = statusErr != nil || updatingErr != nil || updating || held != nil || !onPurpose
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesKey+h.name, registry.QUERY_VALUE)
 	if err != nil {
 		return nil, err

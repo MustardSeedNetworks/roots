@@ -84,6 +84,13 @@ var firstForm = map[string]struct {
 		settling{Boot: "b", Tries: 1, Last: formTime, Stop: formTime},
 		`{"boot":"b","tries":1,"last":"2026-12-26T01:02:03Z","stop":"2026-12-26T01:02:03Z"}`,
 	},
+	triesName: {
+		requestTries{
+			Request: Request{Action: ActionInstall, Trigger: TriggerRequest, RequestedAt: formTime, AskedAt: formTime, By: "admin", Version: "1.1.0"},
+			Tries:   1,
+		},
+		`{"request":{"action":"install","trigger":"request","requestedAt":"2026-12-26T01:02:03Z","askedAt":"2026-12-26T01:02:03Z","by":"admin","version":"1.1.0"},"tries":1}`,
+	},
 	waitingName: {
 		waiting{Boot: "b", Since: formTime, Said: formTime},
 		`{"boot":"b","since":"2026-12-26T01:02:03Z","said":"2026-12-26T01:02:03Z"}`,
