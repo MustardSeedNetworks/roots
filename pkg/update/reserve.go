@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // heldName is a file in the update's folder that holds the room to make the old
@@ -79,7 +81,7 @@ func (u *Updater) roomToUndo(dir string) (uint64, error) {
 // reports how much it holds. A full disk is a [NoRoomError]. A file system
 // that promises no room is no reason against an update: nothing is held then.
 func (u *Updater) holdRoom(ctx context.Context, work string, size uint64) (uint64, error) {
-	root, err := os.OpenRoot(work)
+	root, err := opendir.Folder(work)
 	if err != nil {
 		return 0, err
 	}

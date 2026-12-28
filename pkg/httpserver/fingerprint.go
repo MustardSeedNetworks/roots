@@ -8,9 +8,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // errNoCertificateBlock is returned when PEM data holds no CERTIFICATE block.
@@ -70,7 +71,7 @@ func FingerprintPEM(pemData []byte) (string, error) {
 // FingerprintFile is [FingerprintPEM] for the file at path: the fingerprint a
 // listener built from that file reports.
 func FingerprintFile(path string) (string, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
+	root, err := opendir.Folder(filepath.Dir(path))
 	if err != nil {
 		return "", fmt.Errorf("read certificate: %w", err)
 	}

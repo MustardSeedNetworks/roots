@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -132,7 +133,7 @@ func createReadableDir(dir string) error {
 	if err := createReadableDir(parent); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(parent)
+	root, err := opendir.Folder(parent)
 	if err != nil {
 		return err
 	}

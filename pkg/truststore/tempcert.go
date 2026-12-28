@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 const tempCertName = "ca.crt"
@@ -23,7 +25,7 @@ func withTempCert(pem []byte, fn func(path string) error) error {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	root, err := os.OpenRoot(dir)
+	root, err := opendir.Folder(dir)
 	if err != nil {
 		return fmt.Errorf("open temporary directory: %w", err)
 	}

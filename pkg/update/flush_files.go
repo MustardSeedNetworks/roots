@@ -11,12 +11,13 @@ import (
 	"runtime"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // flushFiles writes out what is in dir, file by file, and on macOS the names too. A dir
 // that is not there has nothing to write out.
 func flushFiles(dir string) error {
-	root, err := os.OpenRoot(dir)
+	root, err := opendir.Folder(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

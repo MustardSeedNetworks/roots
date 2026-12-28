@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // Published returns what is written in the lock file in dir, whether or not a
@@ -16,7 +18,7 @@ import (
 // asked again and again while a holder starts, also one of a release whose [Acquire]
 // tries only once.
 func Published(dir string) (Info, error) {
-	root, err := os.OpenRoot(dir)
+	root, err := opendir.Folder(dir)
 	if err != nil {
 		return Info{}, fmt.Errorf("open data directory %s: %w", dir, err)
 	}

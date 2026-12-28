@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -235,7 +236,7 @@ var errUpdateCutShort = errors.New("it was cut short before the new release was 
 
 func syncDirs(paths ...string) error {
 	for _, path := range paths {
-		root, err := os.OpenRoot(path)
+		root, err := opendir.Folder(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

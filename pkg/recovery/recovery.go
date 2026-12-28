@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/setupcode"
@@ -220,7 +221,7 @@ func (m *Manager) removeTrigger() (bool, error) {
 // it back once its token was used. Windows cannot flush a directory; NTFS logs its
 // changes in order, and the token's file is flushed after this one.
 func (m *Manager) syncDir() error {
-	dir, err := os.OpenRoot(filepath.Dir(m.trigger))
+	dir, err := opendir.Folder(filepath.Dir(m.trigger))
 	if err != nil {
 		return fmt.Errorf("recovery: %w", err)
 	}

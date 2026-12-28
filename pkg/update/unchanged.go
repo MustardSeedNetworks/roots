@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // An undoing that was cut short, or whose package was refused, may have replaced data that
@@ -45,12 +47,12 @@ func (u *Updater) replacedTheSame(dir string) bool {
 // of what is in them. What the updater writes there itself does not count, nor what stays
 // when the data are replaced.
 func sameData(one, other string, stays []string) (bool, error) {
-	a, err := os.OpenRoot(one)
+	a, err := opendir.Folder(one)
 	if err != nil {
 		return false, err
 	}
 	defer a.Close()
-	b, err := os.OpenRoot(other)
+	b, err := opendir.Folder(other)
 	if err != nil {
 		return false, err
 	}

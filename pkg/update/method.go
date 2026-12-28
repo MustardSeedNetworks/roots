@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // The install table: how the running binary was installed decides how a
@@ -697,7 +698,7 @@ func extractSideFiles(archive, dir, binary string) error {
 		return err
 	}
 	defer zr.Close()
-	root, err := os.OpenRoot(dir)
+	root, err := opendir.Folder(dir)
 	if err != nil {
 		return err
 	}

@@ -57,10 +57,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/httpserver"
 )
 
@@ -135,7 +135,7 @@ func readCertFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read certificate: %w", err)
 	}
-	root, err := os.OpenRoot(filepath.Dir(resolved))
+	root, err := opendir.Folder(filepath.Dir(resolved))
 	if err != nil {
 		return nil, fmt.Errorf("read certificate: %w", err)
 	}

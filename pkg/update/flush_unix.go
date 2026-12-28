@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // syncDir makes the names in a directory durable.
@@ -34,7 +35,7 @@ func syncDir(root *os.Root, name string) error {
 // not undo the rename, so there is nothing to report.
 func syncParents(paths ...string) {
 	for _, path := range paths {
-		if parent, err := os.OpenRoot(filepath.Dir(path)); err == nil {
+		if parent, err := opendir.Folder(filepath.Dir(path)); err == nil {
 			_ = syncDir(parent, ".")
 			_ = parent.Close()
 		}

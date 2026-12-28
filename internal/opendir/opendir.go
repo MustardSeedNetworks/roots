@@ -17,6 +17,22 @@ var ErrNotDirectory = errors.New("it is a link or not a directory")
 
 var errReplaced = errors.New("it was replaced while it was opened")
 
+// Folder opens the directory at path as [os.OpenRoot] does, links included, but nothing
+// else that is there: with a separator at the end, the system looks whether it is a
+// directory before it opens it. TestAPipeIsRefusedAtOnce shows it if that changes. The Name
+// of the result can end in the separator. On Windows, a drive alone ("C:") means its top.
+func Folder(path string) (*os.Root, error) {
+	if path == "" {
+		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+	}
+	separator := string(filepath.Separator)
+	root, err := os.OpenRoot(strings.TrimRight(path, separator) + separator)
+	if err != nil {
+		return nil, notOpened(path, err)
+	}
+	return root, nil
+}
+
 // Clean is path without dots and without separators at its end, so that it ends in the
 // folder's name. It refuses a path with "..": the system goes up from where a link leads,
 // and [filepath.Clean] from where the link is.
@@ -37,11 +53,9 @@ func Open(path string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	above, separator := filepath.Dir(path), string(filepath.Separator)
-	// With a separator at the end, the system opens it only if it is a directory.
-	parent, err := os.OpenRoot(strings.TrimRight(above, separator) + separator)
+	parent, err := Folder(filepath.Dir(path))
 	if err != nil {
-		return nil, notOpened(above, err)
+		return nil, err
 	}
 	defer parent.Close()
 	return In(parent, filepath.Base(path))

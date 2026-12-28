@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -225,7 +226,7 @@ func (s *Replacement) Commit() error {
 	if len(s.items) == 0 {
 		return nil
 	}
-	home, err := os.OpenRoot(s.home)
+	home, err := opendir.Folder(s.home)
 	if err != nil {
 		return fmt.Errorf("supportbundle: %w", err)
 	}

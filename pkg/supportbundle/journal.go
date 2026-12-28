@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -99,7 +100,7 @@ func (c *commit) begin() error {
 	doc := record{Dirs: []string{"."}}
 	homeInfo, err := c.home.Stat(".")
 	if err != nil {
-		return fmt.Errorf("supportbundle: inspect %s: %w", c.home.Name(), err)
+		return fmt.Errorf("supportbundle: inspect %s: %w", filepath.Clean(c.home.Name()), err)
 	}
 	known := map[*os.Root]int{}
 	for _, it := range c.items {
@@ -500,7 +501,7 @@ func Recover(dir string) error {
 // finishEarlier is Recover, and returns errLeftover when copies of the earlier
 // restore's files remain, with their record.
 func finishEarlier(dir string) error {
-	home, err := os.OpenRoot(dir)
+	home, err := opendir.Folder(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -678,7 +679,7 @@ func openRecorded(where string) (*os.Root, error) {
 	if !filepath.IsAbs(where) {
 		return nil, fmt.Errorf("%w %q: it is not a full path", ErrUnsafeTarget, where)
 	}
-	dir, err := os.OpenRoot(where)
+	dir, err := opendir.Folder(where)
 	if err != nil {
 		return nil, err
 	}

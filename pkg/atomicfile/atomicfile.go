@@ -30,6 +30,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/internal/heldfile"
+	"github.com/MustardSeedNetworks/roots/internal/opendir"
 )
 
 // WriteFile replaces path with data, created with perm. A symlinked path is
@@ -41,7 +42,7 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
 	}
-	root, err := os.OpenRoot(filepath.Dir(target))
+	root, err := opendir.Folder(filepath.Dir(target))
 	if err != nil {
 		return fmt.Errorf("atomicfile: %w", err)
 	}
