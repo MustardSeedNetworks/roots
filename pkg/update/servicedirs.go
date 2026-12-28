@@ -58,13 +58,30 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 				return fmt.Errorf("the service's data directory could not be checked, so nothing was changed: %w", err)
 			}
 			err = fmt.Errorf("%w: %w", ErrServiceDir, err)
-			if advice := servicefiles.Advice(err); advice != "" {
-				err = fmt.Errorf("%w\n%s", err, advice)
-			}
-			return err
+			return addAdvice(err, servicefiles.Advice(err))
 		}
 	}
 	return nil
+}
+
+// addAdvice is err with what an administrator does about it in the lines below.
+func addAdvice(err error, advice string) error {
+	if advice == "" {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, advice)
+}
+
+// withAdvice is err, the refusal of the data directory, with its advice. The service
+// refuses every link inside of a directory it verifies, whoever can change it.
+func (c CLI) withAdvice(err error) error {
+	for _, dir := range c.ServiceDirs {
+		below, relErr := filepath.Rel(dir, c.DataDir)
+		if relErr == nil && below != "." && filepath.IsLocal(below) && errors.Is(err, securedir.ErrReparsePoint) {
+			return addAdvice(err, servicefiles.LinkAdvice)
+		}
+	}
+	return addAdvice(err, securedir.RepairAdvice(err))
 }
 
 // checkNoLinks refuses a link in the data directory, outside of what an update

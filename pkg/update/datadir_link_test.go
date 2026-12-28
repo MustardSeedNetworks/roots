@@ -39,14 +39,64 @@ func TestTheDataDirectoryBehindAnAdministratorsLink(t *testing.T) {
 	if got, readErr := os.ReadFile(filepath.Join(folder, "saved")); readErr != nil || string(got) != "through the link" {
 		t.Errorf("in the folder there is %q, %v", got, readErr)
 	}
-	if got, realErr := update.RealDataDir(link); realErr != nil || !sameFolder(t, got, folder) {
-		t.Errorf("RealDataDir = %q, %v; want %s", got, realErr, folder)
+	for _, name := range spellings(t, link) {
+		if got, realErr := update.RealDataDir(name); realErr != nil || !sameFolder(t, got, folder) {
+			t.Errorf("RealDataDir(%s) = %q, %v; want %s", name, got, realErr, folder)
+		}
+		opened, openErr := update.OpenDataDir(name)
+		if openErr != nil {
+			t.Errorf("OpenDataDir(%s) = %v", name, openErr)
+			continue
+		}
+		if _, statErr := opened.Stat("saved"); statErr != nil {
+			t.Errorf("OpenDataDir(%s): %v", name, statErr)
+		}
+		_ = opened.Close()
 	}
 	if err = os.RemoveAll(folder); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = update.OpenDataDir(link); err == nil || !strings.Contains(err.Error(), link) {
 		t.Errorf("a link that leads nowhere: %v; want it named", err)
+	}
+}
+
+// spellings is the ways to write link that all mean it.
+func spellings(t *testing.T, link string) []string {
+	t.Helper()
+	t.Chdir(filepath.Dir(link))
+	separator := string(filepath.Separator)
+	names := []string{link, "." + separator + filepath.Base(link)}
+	for _, end := range []string{"", ".", separator, "." + separator} {
+		names = append(names, link+separator+end)
+	}
+	if separator != "/" {
+		names = append(names, link+"/", link+"/.", filepath.ToSlash(link)+"/")
+		// Windows leaves out a dot or a space at the end of a name.
+		names = append(names, link+".", link+" ")
+	}
+	return names
+}
+
+// The system goes up from where the link leads, and every path that is joined to this
+// one goes up from the link.
+func TestADataDirectoryWithTwoDotsIsRefused(t *testing.T) {
+	base := t.TempDir()
+	for _, dir := range []string{"other", "data"} {
+		if err := os.Mkdir(filepath.Join(base, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(filepath.Join(base, "other"))
+	for _, path := range []string{base + "/other/../data", "../data", ".."} {
+		folder, realErr := update.RealDataDir(path)
+		root, err := update.OpenDataDir(path)
+		if err == nil {
+			_ = root.Close()
+		}
+		if realErr == nil || err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s: RealDataDir = %q, %v; OpenDataDir = %v; want both refused, with the path", path, folder, realErr, err)
+		}
 	}
 }
 
@@ -69,17 +119,19 @@ func TestNoOtherLinkThanAnAdministratorsLinkIsFollowed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			link, folder := linkedFolder(t)
 			spoil(t, link, folder)
-			root, err := update.OpenDataDir(link)
-			if err == nil {
-				_ = root.Close()
-				t.Fatal("it was followed")
-			}
-			t.Log(err)
-			if !strings.Contains(err.Error(), link) {
-				t.Errorf("OpenDataDir = %v; want %s named", err, link)
-			}
-			if _, err = update.RealDataDir(link); err == nil {
-				t.Error("RealDataDir follows it")
+			for _, path := range spellings(t, link) {
+				root, err := update.OpenDataDir(path)
+				if err == nil {
+					_ = root.Close()
+					t.Errorf("OpenDataDir follows %s", path)
+					continue
+				}
+				if !strings.Contains(err.Error(), filepath.Clean(path)) {
+					t.Errorf("OpenDataDir(%s) = %v; want the link named", path, err)
+				}
+				if _, err = update.RealDataDir(path); err == nil {
+					t.Errorf("RealDataDir follows %s", path)
+				}
 			}
 		})
 	}

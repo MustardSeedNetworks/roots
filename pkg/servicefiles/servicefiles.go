@@ -24,7 +24,8 @@ const (
 )
 
 // LinkAdvice follows the path of a link in a service's data.
-const LinkAdvice = "Put what the link leads to in its place, or remove the link, then try again."
+const LinkAdvice = "If you did not make the link, remove it. " +
+	"If you made it, put what it leads to in its place, or remove it, then try again."
 
 const (
 	liveTries = 5
@@ -65,7 +66,9 @@ func (l Layout) Restore() ([]string, error) {
 		refused = errors.Join(refused, err)
 	}
 	backups, err := securedir.Canonical(l.Backups, securedir.Options{})
-	if err == nil {
+	if err != nil {
+		err = withoutRepair(err)
+	} else {
 		var archives []string
 		archives, err = securedir.RestoreArchives(backups, securedir.Options{})
 		restored = append(restored, archives...)
@@ -92,7 +95,7 @@ func (l Layout) restoreCerts() ([]string, error) {
 		restored = append(restored, base)
 	}
 	if err != nil {
-		return restored, err
+		return restored, withoutRepair(err)
 	}
 	names, certErr := securedir.RestoreAccess(dir, []string{CertName}, securedir.Options{})
 	keyNames, keyErr := securedir.RestoreAccess(dir, []string{KeyName}, securedir.Options{ExcludeAdministrators: true})
@@ -100,6 +103,20 @@ func (l Layout) restoreCerts() ([]string, error) {
 		restored = append(restored, filepath.Join(base, name))
 	}
 	return restored, errors.Join(certErr, keyErr)
+}
+
+// linkInside is the refusal of a link to a folder that is in a service's own. The service
+// refuses it there whoever owns it, so [securedir.RepairAdvice] must have nothing for it.
+type linkInside struct{ refusal string }
+
+func (e *linkInside) Error() string { return e.refusal }
+func (e *linkInside) Unwrap() error { return securedir.ErrReparsePoint }
+
+func withoutRepair(err error) error {
+	if errors.Is(err, securedir.ErrReparsePoint) {
+		return &linkInside{err.Error()}
+	}
+	return err
 }
 
 // CheckLive is check for a folder that a service is using: a file that goes away during
@@ -126,8 +143,9 @@ func Refused(err error) bool {
 
 // Advice is what an administrator does about a refusal, and "" if there is nothing to say.
 func Advice(err error) string {
-	if errors.Is(err, securedir.ErrReparsePoint) {
-		return LinkAdvice
+	advice := securedir.RepairAdvice(err)
+	if advice == "" && errors.Is(err, securedir.ErrReparsePoint) {
+		advice = LinkAdvice
 	}
-	return securedir.RepairAdvice(err)
+	return advice
 }

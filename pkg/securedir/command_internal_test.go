@@ -4,7 +4,9 @@ package securedir
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -121,6 +123,33 @@ func TestRepairAdvice(t *testing.T) {
 	}
 	if got := RepairAdvice(fmt.Errorf("%w: %s", ErrReparsePoint, file)); got != "" {
 		t.Errorf("a link has the advice %q", got)
+	}
+}
+
+func TestRepairAdviceForALink(t *testing.T) {
+	t.Parallel()
+	const link = `C:\ProgramData\Widget (1)`
+	refused := fmt.Errorf("the data directory: %w", &linkError{link, ErrUnsafeAccess})
+	if !errors.Is(refused, ErrReparsePoint) || !errors.Is(refused, ErrUnsafeAccess) {
+		t.Errorf("%v is not the refusal of a link for who can change it", refused)
+	}
+	got := RepairAdvice(refused)
+	if !strings.Contains(got, "If you did not make the link "+link+", remove it") ||
+		!strings.Contains(got, "\n"+removeLinkCommand("'"+link+"'")+"\n") ||
+		!strings.Contains(got, "\n"+linkCommands("'"+link+"'")+"\n") {
+		t.Errorf("RepairAdvice = %q; want the commands for its maker", got)
+	}
+	if got = RepairAdvice(&linkError{`C:\ProgramData\Wid;get`, ErrUnsafeAccess}); got == "" || strings.Contains(got, "icacls") {
+		t.Errorf("RepairAdvice = %q; want words without a command", got)
+	}
+	page, err := os.ReadFile("../../docs/update-recovery.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{removeLinkCommand("'<link>'"), linkCommands("'<link>'")} {
+		if !strings.Contains(strings.ReplaceAll(string(page), "\r\n", "\n"), "\n"+want+"\n") {
+			t.Errorf("docs/update-recovery.md does not have the commands of the message:\n%s", want)
+		}
 	}
 }
 

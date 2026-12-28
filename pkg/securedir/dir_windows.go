@@ -350,7 +350,7 @@ func canonicalOnce(path string, trust trustSet) (resolved, link, rest string, er
 			linkErr := trust.checkObject(child.desc)
 			_ = windows.CloseHandle(handle)
 			if linkErr != nil {
-				return "", "", "", fmt.Errorf("%w: %s is a link that trusted principals do not exclusively control: %w", ErrReparsePoint, filepath.Join(walked, name), linkErr)
+				return "", "", "", &linkError{path: filepath.Join(walked, name), err: linkErr}
 			}
 			return "", filepath.Join(walked, name), filepath.Join(parts[i+1:]...), nil
 		case !child.isDir() && i < len(parts)-1:

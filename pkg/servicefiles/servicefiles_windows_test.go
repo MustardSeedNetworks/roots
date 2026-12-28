@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -137,5 +138,36 @@ func TestRestoreWithoutCertificates(t *testing.T) {
 	dir := filepath.Join(programData, "roots-absent-"+rand.Text(), "certs")
 	if restored, err := layout(dir).Restore(); err != nil || restored != nil {
 		t.Errorf("Restore = %v, %v; want nothing to do", restored, err)
+	}
+}
+
+// The commands that make a link the administrators' own help where the whole folder is a
+// link. The service refuses one further down whoever owns it.
+func TestRestoreHasCommandsOnlyForALinkThatTheServiceFollows(t *testing.T) {
+	dir, _ := startedByHand(t)
+	link := filepath.Join(filepath.Dir(dir), "link")
+	for _, args := range [][]string{
+		{"cmd", "/c", "mklink", "/J", link, dir},
+		{"icacls", link, "/grant", "*" + guest(t) + ":F", "/L"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	for name, tc := range map[string]struct {
+		layout   servicefiles.Layout
+		commands bool
+	}{
+		"the service's folder": {servicefiles.Layout{Dirs: []string{link}, Backups: dir, Certs: dir}, true},
+		"the backups":          {servicefiles.Layout{Backups: link, Certs: dir}, false},
+		"the certificates":     {servicefiles.Layout{Backups: dir, Certs: link}, false},
+	} {
+		_, err := tc.layout.Restore()
+		if !errors.Is(err, securedir.ErrReparsePoint) || !strings.Contains(err.Error(), link) {
+			t.Errorf("%s: %v; want the link refused by name", name, err)
+		}
+		if got := strings.Contains(servicefiles.Advice(err), "icacls"); got != tc.commands {
+			t.Errorf("%s: the advice has commands: %v; want %v\n%s", name, got, tc.commands, servicefiles.Advice(err))
+		}
 	}
 }

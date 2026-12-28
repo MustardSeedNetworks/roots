@@ -50,7 +50,7 @@ func (c CLI) sayWhatIsUnfinished() error {
 		return fmt.Errorf("%w: %w", ErrUnfinished, err)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCannotTell, err)
+		return c.withAdvice(fmt.Errorf("%w: %w", ErrCannotTell, err))
 	}
 	return u.whatIsUnfinished()
 }

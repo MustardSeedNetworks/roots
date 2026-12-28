@@ -179,7 +179,7 @@ func (c CLI) Run(ctx context.Context, args Args) error {
 	}
 	folder, err := RealDataDir(c.DataDir)
 	if err != nil {
-		return err
+		return c.withAdvice(err)
 	}
 	if c.LockDir == c.DataDir {
 		c.LockDir = folder
