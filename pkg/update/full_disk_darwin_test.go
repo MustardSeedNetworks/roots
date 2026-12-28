@@ -36,7 +36,7 @@ func smallDisk(t *testing.T) string {
 		}
 		return out
 	}
-	run("create", "-quiet", "-megabytes", strconv.Itoa(smallDiskMB), "-fs", "APFS", "-volname", "small", image)
+	run("create", "-megabytes", strconv.Itoa(smallDiskMB), "-fs", "APFS", "-volname", "small", image)
 	attached := strings.Fields(run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mounted, image))
 	if len(attached) == 0 || !strings.HasPrefix(attached[0], "/dev/disk") {
 		t.Fatalf("hdiutil attach names no device: %q", attached)

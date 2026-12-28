@@ -73,8 +73,20 @@ type entryError struct {
 func (e *entryError) Error() string { return e.path + ": " + e.err.Error() }
 func (e *entryError) Unwrap() error { return e.err }
 
-// RepairAdvice says what an administrator does about the file or directory that
-// [Verify] or [RestoreAccess] refused with err on Windows.
+// linkError is [Canonical]'s refusal of a link on Windows for who owns it or who can
+// change it.
+type linkError struct {
+	path string
+	err  error
+}
+
+func (e *linkError) Error() string {
+	return fmt.Sprintf("%v: %s is a link that trusted principals do not exclusively control: %v", ErrReparsePoint, e.path, e.err)
+}
+func (e *linkError) Unwrap() []error { return []error{ErrReparsePoint, e.err} }
+
+// RepairAdvice says what an administrator does about the file, directory or link
+// that [Verify], [RestoreAccess] or [Canonical] refused with err on Windows.
 //
 // It gives a command for something in the private directory when everybody else who
 // owns it or can change it is an administrator of this computer. In every other
@@ -82,9 +94,15 @@ func (e *entryError) Unwrap() error { return e.err }
 // for the private directory itself. A name with unusual characters gets words in
 // place of the command.
 //
-// It is empty for any other refusal, such as a link. Verify stops at the first
-// entry it refuses, so another can follow. An err that joins several refusals gets
-// a line for each. Asking who is an administrator can take a few seconds.
+// For a link that others than administrators own or can change it gives the commands
+// that make it the administrators' alone, for whoever made the link to run. They do not
+// help with a link inside a directory that is verified as a whole: Verify refuses every
+// link there.
+//
+// It is empty for any other refusal, such as a link inside the private directory.
+// Verify stops at the first entry it refuses, so another can follow. An err that joins
+// several refusals gets the advice for each. Asking who is an administrator can take a
+// few seconds.
 func RepairAdvice(err error) string {
 	var advice []string
 	for _, entry := range refusals(err) {
@@ -98,9 +116,15 @@ type joinedError interface {
 	Unwrap() []error
 }
 
-func refusals(err error) []*entryError {
+// refusal is an error that has advice.
+type refusal interface {
+	error
+	advice() string
+}
+
+func refusals(err error) []refusal {
 	if joined, ok := errors.AsType[joinedError](err); ok {
-		var all []*entryError
+		var all []refusal
 		for _, one := range joined.Unwrap() {
 			all = append(all, refusals(one)...)
 		}
@@ -108,8 +132,8 @@ func refusals(err error) []*entryError {
 			return all
 		}
 	}
-	if entry, ok := errors.AsType[*entryError](err); ok {
-		return []*entryError{entry}
+	if one, ok := errors.AsType[refusal](err); ok {
+		return []refusal{one}
 	}
 	return nil
 }
@@ -130,6 +154,37 @@ func (e *entryError) advice() string {
 			"In its Properties, under Security and Advanced, " + words + ", then try again."
 	}
 	return "To repair it, run this in PowerShell as administrator, then try again: " + command
+}
+
+func (e *linkError) advice() string {
+	if !plainPath(e.path) {
+		return "The name of the link " + printable(e.path) + " has unusual characters, so there are no commands to copy. " +
+			"Remove the link, put the folder itself in its place, then try again."
+	}
+	quoted := powershellQuote(e.path)
+	return "If you did not make the link " + e.path + ", remove it with this in PowerShell as administrator, " +
+		"and do not run the commands below it:\n" +
+		removeLinkCommand(quoted) + "\n" +
+		"If you made it, run this there instead:\n" +
+		linkCommands(quoted) + "\n" +
+		"The last line shows where the link leads now. If that is the folder you chose, try again. If it is not, remove the link."
+}
+
+// removeLinkCommand takes the link at the quoted path and nothing behind it.
+// Remove-Item -Recurse can empty the folder there, and cmd's rmdir would run what
+// follows an & in the path.
+func removeLinkCommand(quoted string) string { return "[IO.Directory]::Delete(" + quoted + ")" }
+
+// linkCommands leave the link at the quoted path to the Administrators group and the
+// system, which is enough for a service that runs as LocalSystem, as all of ours do.
+// Its entries are reset first: /grant:r leaves those of other accounts. The last one
+// shows where the link leads, once nobody else can turn it any more: until then another
+// account could have.
+func linkCommands(quoted string) string {
+	return "icacls " + quoted + " /setowner '*S-1-5-32-544' /L\n" +
+		"icacls " + quoted + " /reset /L\n" +
+		"icacls " + quoted + " /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /L\n" +
+		"(Get-Item -LiteralPath " + quoted + " -Force).Target"
 }
 
 // plainPath reports a Windows path that reads as what it is and means nothing

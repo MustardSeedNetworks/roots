@@ -27,7 +27,8 @@ var ErrLinkInData = errors.New("there is a link in the data directory, which an 
 	"so nothing was changed")
 
 // linkAdvice follows the path of a link.
-const linkAdvice = "Put what the link leads to in its place, or remove the link, then try again."
+const linkAdvice = "If you did not make the link, remove it. " +
+	"If you made it, put what it leads to in its place, or remove it, then try again."
 
 const (
 	serviceDirTries = 5
@@ -67,16 +68,33 @@ func (u *Updater) checkServiceDirs(ctx context.Context) error {
 			}
 			err = fmt.Errorf("%w: %w", ErrServiceDir, err)
 			advice := securedir.RepairAdvice(err)
-			if errors.Is(err, securedir.ErrReparsePoint) {
+			if advice == "" && errors.Is(err, securedir.ErrReparsePoint) {
 				advice = linkAdvice
 			}
-			if advice != "" {
-				err = fmt.Errorf("%w\n%s", err, advice)
-			}
-			return err
+			return addAdvice(err, advice)
 		}
 	}
 	return nil
+}
+
+// addAdvice is err with what an administrator does about it in the lines below.
+func addAdvice(err error, advice string) error {
+	if advice == "" {
+		return err
+	}
+	return fmt.Errorf("%w\n%s", err, advice)
+}
+
+// withAdvice is err, the refusal of the data directory, with its advice. The service
+// refuses every link inside of a directory it verifies, whoever can change it.
+func (c CLI) withAdvice(err error) error {
+	for _, dir := range c.ServiceDirs {
+		below, relErr := filepath.Rel(dir, c.DataDir)
+		if relErr == nil && below != "." && filepath.IsLocal(below) && errors.Is(err, securedir.ErrReparsePoint) {
+			return addAdvice(err, linkAdvice)
+		}
+	}
+	return addAdvice(err, securedir.RepairAdvice(err))
 }
 
 // checkNoLinks refuses a link in the data directory, outside of what an update

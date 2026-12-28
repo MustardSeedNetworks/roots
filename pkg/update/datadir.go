@@ -40,9 +40,15 @@ func OpenDataDir(dataDir string) (*os.Root, error) {
 //
 // Only a link of root's, or on Windows of the system's or an administrator's, is
 // followed, and only where nobody else can change the way there. Any other is
-// refused: whoever can change it could steer a privileged command. A path that is no
-// link, or cannot be looked at, is returned as it is.
+// refused: whoever can change it could steer a privileged command. For a link that is
+// refused on Windows, [securedir.RepairAdvice] has what its maker runs. A path that is
+// no link, or cannot be looked at, is returned without a separator at its end. One with
+// ".." is refused.
 func RealDataDir(dataDir string) (string, error) {
+	dataDir, err := opendir.Clean(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("the data directory: %w", err)
+	}
 	if info, _ := os.Lstat(dataDir); info == nil || info.IsDir() {
 		return dataDir, nil
 	}

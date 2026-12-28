@@ -27,6 +27,43 @@ The next update keeps a new one. Once `--unfinished` says that nothing is left, 
 can delete the folders named `.<product>-update-` and some letters beside the old
 place. Keep `.<product>-update-replaced-data`: it holds data that was replaced.
 
+## If the link to the data folder is refused
+
+A link in the place of the data folder is followed only when nobody but an
+administrator can change it. On Linux and macOS it has to be root's.
+
+If you did not make the link, remove it, and do not run the commands further below:
+somebody else chose where it leads. On Windows, this in PowerShell as administrator
+takes only the link. Don't use `Remove-Item -Recurse`: it can empty the folder behind
+it.
+
+```powershell
+[IO.Directory]::Delete('<link>')
+```
+
+On Windows a new link can belong to the account that made it, and it takes on the
+access of the folder it is in. If the link belongs to an account other than yours,
+remove it and make it again from the administrator's PowerShell, then run the commands.
+If you made it, run them right away, in PowerShell as administrator. The message has
+the path filled in:
+
+```powershell
+icacls '<link>' /setowner '*S-1-5-32-544' /L
+icacls '<link>' /reset /L
+icacls '<link>' /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /L
+(Get-Item -LiteralPath '<link>' -Force).Target
+```
+
+The link then belongs to the Administrators group, and only that group and the system
+can change it. The folder it leads to stays as it is.
+
+The last line shows where the link leads now. If that is not the folder you chose,
+remove the link: another account could have changed it before.
+
+Inside the folder that the service checks when it starts, no link is accepted, whoever
+made it, and the message has no commands. If you made it, put what it leads to in its
+place, or remove it.
+
 ## If that command cannot run
 
 The new release's program may not run at all, and then it cannot settle

@@ -119,7 +119,7 @@ func TestAFailedServiceDirCheckDownloadsNothing(t *testing.T) {
 		says    string
 	}{
 		"refused":   {err: securedir.ErrUntrustedOwner, refused: true},
-		"a link":    {err: securedir.ErrReparsePoint, refused: true, says: "or remove the link"},
+		"a link":    {err: securedir.ErrReparsePoint, refused: true, says: "If you did not make the link, remove it."},
 		"unchecked": {err: errors.New("the disk does not answer")},
 	} {
 		t.Run(name, func(t *testing.T) {
