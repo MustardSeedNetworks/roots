@@ -7,6 +7,7 @@ package supportbundle
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/MustardSeedNetworks/roots/internal/pathowner"
 )
@@ -54,7 +55,7 @@ func checkBelong(dirs []*os.Root, uid int) error {
 		}
 		if own.uid != uid {
 			return fmt.Errorf("%w %s: it belongs to uid %d, and the restore's record is in the hands of uid %d",
-				ErrUnsafeTarget, dir.Name(), own.uid, uid)
+				ErrUnsafeTarget, filepath.Clean(dir.Name()), own.uid, uid)
 		}
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -43,30 +44,68 @@ func TestOpen(t *testing.T) {
 	}
 }
 
-// Whoever can write the parent can put something else under the name once it has
-// been judged. A link that stays inside the parent is one an [os.Root] follows.
-func TestSwappedDirectoryIsRefused(t *testing.T) {
+func TestOpenAtTheTop(t *testing.T) {
+	top, below := string(filepath.Separator), "usr"
+	if runtime.GOOS == "windows" {
+		top, below = filepath.VolumeName(os.Getenv("SystemRoot"))+top, filepath.Base(os.Getenv("SystemRoot"))
+	}
+	if root, err := Open(top); err == nil {
+		t.Error("the top itself was opened", root.Close())
+	}
+	root, err := Open(filepath.Join(top, below))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = root.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func needsLinks(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("creating a link needs a privilege there")
 	}
-	for name, swap := range map[string]func(dir string) error{
-		"a link to a sibling": func(dir string) error { return os.Symlink("sibling", dir) },
-		"another directory":   func(dir string) error { return os.Mkdir(dir, 0o700) },
-	} {
+}
+
+// Whoever can write the parent can put something else under the name once it has
+// been judged. A link that stays inside the parent is one an [os.Root] follows.
+func TestSwappedDirectoryIsRefused(t *testing.T) {
+	cases := map[string]struct {
+		link bool
+		swap func(dir string) error
+		want error
+	}{
+		"a link to a sibling": {link: true, swap: func(dir string) error { return os.Symlink("sibling", dir) }, want: errReplaced},
+		"another directory":   {swap: func(dir string) error { return os.Mkdir(dir, 0o700) }, want: errReplaced},
+		"a file":              {swap: func(dir string) error { return os.WriteFile(dir, nil, 0o600) }},
+		"nothing":             {swap: func(string) error { return nil }, want: os.ErrNotExist},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			if tc.link {
+				needsLinks(t)
+			}
 			parent, base := fixture(t)
 			dir := filepath.Join(base, "dir")
 			root, err := in(parent, "dir", func() {
-				if err := errors.Join(os.Rename(dir, dir+".aside"), swap(dir)); err != nil {
+				if err := errors.Join(os.Rename(dir, dir+".aside"), tc.swap(dir)); err != nil {
 					t.Fatal(err)
 				}
 			})
-			if !errors.Is(err, errReplaced) || root != nil {
-				t.Errorf("got %v, %v; want errReplaced", root, err)
+			if err == nil || root != nil {
+				t.Fatalf("got %v, %v; want it refused", root, err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+			if !strings.Contains(err.Error(), dir) || strings.Contains(err.Error(), dir+"/.") {
+				t.Errorf("%q does not name %s as it is", err, dir)
 			}
 		})
 	}
 	t.Run("a link from the start", func(t *testing.T) {
+		needsLinks(t)
 		parent, base := fixture(t)
 		if err := os.Symlink("sibling", filepath.Join(base, "link")); err != nil {
 			t.Fatal(err)

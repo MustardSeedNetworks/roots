@@ -154,7 +154,7 @@ func (c *commit) begin() error {
 func recordDir(dir *os.Root, home fs.FileInfo) (string, error) {
 	info, err := dir.Stat(".")
 	if err != nil {
-		return "", fmt.Errorf("supportbundle: inspect %s: %w", dir.Name(), err)
+		return "", fmt.Errorf("supportbundle: inspect %s: %w", filepath.Clean(dir.Name()), err)
 	}
 	if os.SameFile(info, home) {
 		return ".", nil
@@ -164,7 +164,7 @@ func recordDir(dir *os.Root, home fs.FileInfo) (string, error) {
 		where, err = filepath.EvalSymlinks(where)
 	}
 	if err != nil {
-		return "", fmt.Errorf("supportbundle: resolve %s: %w", dir.Name(), err)
+		return "", fmt.Errorf("supportbundle: resolve %s: %w", filepath.Clean(dir.Name()), err)
 	}
 	return where, checkSame(dir, where)
 }
