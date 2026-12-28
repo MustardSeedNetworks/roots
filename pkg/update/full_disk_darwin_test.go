@@ -14,7 +14,7 @@ import (
 )
 
 // smallDisk mounts a file system of its own.
-func smallDisk(t *testing.T) string {
+func smallDisk(t *testing.T, megabytes int) string {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context()) // for the cleanup as well
 	image, mounted := filepath.Join(outsideTempDir(t), "small.dmg"), outsideTempDir(t)
@@ -36,7 +36,7 @@ func smallDisk(t *testing.T) string {
 		}
 		return out
 	}
-	run("create", "-megabytes", strconv.Itoa(smallDiskMB), "-fs", "APFS", "-volname", "small", image)
+	run("create", "-megabytes", strconv.Itoa(megabytes), "-fs", "APFS", "-volname", "small", image)
 	attached := strings.Fields(run("attach", "-nobrowse", "-owners", "on", "-mountpoint", mounted, image))
 	if len(attached) == 0 || !strings.HasPrefix(attached[0], "/dev/disk") {
 		t.Fatalf("hdiutil attach names no device: %q", attached)

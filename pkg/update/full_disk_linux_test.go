@@ -16,7 +16,7 @@ import (
 // SMALL_DISK=btrfs or btrfs-mixed it is that one, for the tests of the mark. The others
 // need ext4: copies share their blocks on btrfs, so the copy that they expect not to fit
 // does.
-func smallDisk(t *testing.T) string {
+func smallDisk(t *testing.T, megabytes int) string {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context()) // for the cleanup as well
 	if os.Geteuid() != 0 {
@@ -26,7 +26,7 @@ func smallDisk(t *testing.T) string {
 	if err := os.WriteFile(image, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	size, format := int64(smallDiskMB<<20), []string{"mkfs.ext4", "-q", image}
+	size, format := int64(megabytes)<<20, []string{"mkfs.ext4", "-q", image}
 	asked := os.Getenv("SMALL_DISK")
 	switch asked { // btrfs keeps more for itself
 	case "btrfs":
@@ -48,7 +48,7 @@ func smallDisk(t *testing.T) string {
 		t.Fatalf("no small disk here, and nothing else tests a full one: %v\n%s", err, out)
 	default:
 		t.Logf("no ext4 here, so a tmpfs: %v %s", err, out)
-		out, err = exec.CommandContext(ctx, "mount", "-t", "tmpfs", "-o", fmt.Sprintf("size=%dm,mode=700", smallDiskMB), "small", mounted).CombinedOutput()
+		out, err = exec.CommandContext(ctx, "mount", "-t", "tmpfs", "-o", fmt.Sprintf("size=%dm,mode=700", megabytes), "small", mounted).CombinedOutput()
 	}
 	if err != nil {
 		t.Fatalf("mount: %v\n%s", err, out)

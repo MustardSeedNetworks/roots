@@ -49,5 +49,7 @@ func freeSpace(place string) (uint64, error) {
 	if err := unix.Statfs(place, &fs); err != nil {
 		return 0, &os.PathError{Op: "statfs", Path: place, Err: err}
 	}
-	return fs.Bavail * uint64(max(fs.Bsize, 0)), nil
+	block := uint64(max(fs.Bsize, 0))
+	free := fs.Bavail * block
+	return free - min(free, keptBack(fs.Blocks*block)), nil
 }
