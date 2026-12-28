@@ -72,6 +72,8 @@ func spellings(t *testing.T, link string) []string {
 	}
 	if separator != "/" {
 		names = append(names, link+"/", link+"/.", filepath.ToSlash(link)+"/")
+		// Windows leaves out a dot or a space at the end of a name.
+		names = append(names, link+".", link+" ")
 	}
 	return names
 }
