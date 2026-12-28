@@ -349,7 +349,7 @@ func NotedAt(service string) string {
 	return fmt.Sprintf(`the value %q of HKLM\%s\%s`, service, vendorKey, notedKey)
 }
 
-// DropNoted removes what [Note] kept for service, and the key after the last one.
+// DropNoted removes what [Note] kept for service.
 // The notes are gone from the disk when it returns.
 func DropNoted(service string) error {
 	return dropNoted(service, func() error { return FlushService(service) })
@@ -360,9 +360,10 @@ func dropNoted(service string, flushSettings func() error) error {
 }
 
 // drop removes what [keep] set, once flushSettings has the service's own settings on the
-// disk, and the key after the last one.
+// disk. The key stays, also without a value: the products share it, and another one that
+// is about to write there would lose its record with the key.
 func drop(in, service string, flushSettings func() error) error {
-	key, err := open(in, registry.QUERY_VALUE|registry.SET_VALUE)
+	key, err := open(in, registry.SET_VALUE)
 	if key == 0 || err != nil {
 		return err
 	}
@@ -375,13 +376,7 @@ func drop(in, service string, flushSettings func() error) error {
 		return err
 	}
 	// Notes that came back after a power cut would undo what is changed from now on.
-	if err = flush(key); err != nil {
-		return err
-	}
-	if info, infoErr := key.Stat(); infoErr != nil || info.ValueCount > 0 {
-		return infoErr
-	}
-	return registry.DeleteKey(registry.LOCAL_MACHINE, vendorKey+`\`+in)
+	return flush(key)
 }
 
 // open is 0 for a key that is not there.

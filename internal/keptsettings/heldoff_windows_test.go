@@ -3,6 +3,7 @@
 package keptsettings_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -52,7 +53,42 @@ func TestHeldOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if there(held) {
-		t.Error("the key stayed after its last record")
+}
+
+// The products share the key, so the last record of one must not take the key from under
+// the first record of another.
+func TestOneProductsLastRecordLeavesTheOthersAlone(t *testing.T) {
+	ownVendorKey(t)
+	const mine, other = "mine", "other"
+	record := keptsettings.Start{Type: windows.SERVICE_DEMAND_START}
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			if err := errors.Join(keptsettings.HoldOff(other, record), keptsettings.DropHeldOff(other)); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	for i := range 300 {
+		if err := keptsettings.HoldOff(mine, record); err != nil {
+			t.Fatalf("try %d: HoldOff = %v", i, err)
+		}
+		if start, err := keptsettings.HeldOff(mine); err != nil || start == nil {
+			t.Fatalf("try %d: the record is gone: %+v, %v", i, start, err)
+		}
+		if err := keptsettings.DropHeldOff(mine); err != nil {
+			t.Fatalf("try %d: DropHeldOff = %v", i, err)
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
+		t.Errorf("the other product: %v", err)
 	}
 }

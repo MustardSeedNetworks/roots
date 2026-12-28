@@ -70,8 +70,20 @@ func ownVendorKey(t *testing.T) string {
 	}
 	path := fmt.Sprintf(`SOFTWARE\RootsKeptSettings%d-%s`, os.Getpid(), t.Name())
 	t.Cleanup(keptsettings.SetVendorKey(path))
-	t.Cleanup(func() { _ = registry.DeleteKey(registry.LOCAL_MACHINE, path) })
+	t.Cleanup(func() { removeKeys(path) })
 	return path
+}
+
+// removeKeys removes the key and those right below it.
+func removeKeys(path string) {
+	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.ENUMERATE_SUB_KEYS); err == nil {
+		names, _ := key.ReadSubKeyNames(-1)
+		_ = key.Close()
+		for _, name := range names {
+			_ = registry.DeleteKey(registry.LOCAL_MACHINE, path+`\`+name)
+		}
+	}
+	_ = registry.DeleteKey(registry.LOCAL_MACHINE, path)
 }
 
 func there(path string) bool {
@@ -290,7 +302,6 @@ func TestARecordWithoutItsFolder(t *testing.T) {
 }
 
 func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
-	// The key goes with its last value, and other packages' tests use the real one meanwhile.
 	noted := ownVendorKey(t) + `\ServiceKept`
 	const first, second = "first", "second"
 	// A key that is there already, and that everybody can read.
@@ -328,9 +339,6 @@ func TestOnlyAdministratorsReadTheNotedSettings(t *testing.T) {
 		if err := keptsettings.DropNoted(second); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if there(noted) {
-		t.Error("the key stayed without a value")
 	}
 }
 
