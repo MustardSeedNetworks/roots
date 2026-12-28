@@ -398,9 +398,6 @@ func (s Service) config(base mgr.Config) mgr.Config {
 		cfg.StartType = mgr.StartManual
 		cfg.DelayedAutoStart = false
 	}
-	if s.Account != "" {
-		cfg.ServiceStartName = s.Account
-	}
 	return cfg
 }
 

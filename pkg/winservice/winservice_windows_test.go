@@ -254,12 +254,12 @@ func TestConfig(t *testing.T) {
 		ServiceStartName: `NT SERVICE\Example`,
 		DelayedAutoStart: true,
 	}
-	manual := Service{Name: "Example", StartType: StartManual, Account: `NT SERVICE\Example`}.config(current)
+	manual := Service{Name: "Example", StartType: StartManual}.config(current)
 	if manual.ServiceType != current.ServiceType || manual.ErrorControl != current.ErrorControl ||
 		!slices.Equal(manual.Dependencies, current.Dependencies) {
 		t.Errorf("config dropped settings it does not own: %+v", manual)
 	}
-	if manual.StartType != mgr.StartManual || manual.DelayedAutoStart || manual.ServiceStartName != `NT SERVICE\Example` {
+	if manual.StartType != mgr.StartManual || manual.DelayedAutoStart || manual.ServiceStartName != "LocalSystem" {
 		t.Errorf("manual config = %+v", manual)
 	}
 }
