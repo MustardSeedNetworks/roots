@@ -113,6 +113,7 @@ func StatusFor(at time.Time, running, installed string, err error) Status {
 	}
 	if err != nil {
 		st.Error = err.Error()
+		st = st.withCodes(err)
 	}
 	if st.hasCause() {
 		st.Cause = causeOf(err)

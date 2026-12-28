@@ -121,7 +121,7 @@ func (m msiMethod) Whole(_ context.Context, version string) error {
 	if working, err := m.installer.Working(); err != nil {
 		return err
 	} else if working {
-		return fmt.Errorf("%w: Windows Installer is working", errPackagesBusy)
+		return says(fmt.Errorf("%w: Windows Installer is working", errPackagesBusy), textPackagesBusy, nil)
 	}
 	code, others, err := m.otherEntries(version)
 	if err != nil {

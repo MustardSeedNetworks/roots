@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
@@ -495,6 +496,11 @@ type Status struct {
 	// NextTry is set while an update that was cut off could not be finished several times.
 	// No run by itself tries before it, but for the nightly one.
 	NextTry time.Time `json:"nextTry,omitzero"`
+	// Texts are what Error says, by code ([TextCodes]), for a page in the reader's language.
+	Texts []apierr.Text `json:"texts,omitempty"`
+	// Detail is the part of Error that no code covers: what the system or another program
+	// said, in plain text. A page shows it as that, below its own sentences.
+	Detail string `json:"detail,omitempty"`
 }
 
 // hasCause reports an outcome that has a cause.
@@ -540,13 +546,17 @@ func (st Status) withLeftover(reason error) Status {
 	if reason == nil && strings.HasPrefix(own, errRecordLost.Error()) {
 		own, noted = "", true
 	}
+	texts, detail := textsWithout(st.Texts, textLeftover), st.Detail
+	if own == "" {
+		texts, detail = nil, ""
+	}
 	switch {
 	case reason == nil && !noted:
 		return st
 	case reason == nil && own == "" && st.Outcome == OutcomeFailed:
 		return Status{}
 	case reason == nil:
-		st.Error = own
+		st.Error, st.Texts, st.Detail = own, texts, detail
 		return st
 	}
 	if st.Outcome == OutcomeUnsettled {
@@ -558,6 +568,11 @@ func (st Status) withLeftover(reason error) Status {
 	}
 	own = clip(own, max(0, maxStatusError-len(why)-1))
 	st.Error = strings.TrimSpace(own + "\n" + why)
+	left, _ := textsFor(reason) // its cause is in the log
+	if len(left) == 0 || (own != "" && len(texts) == 0) {
+		texts, left, detail = nil, nil, "" // a part has no code, so the page shows the message with both
+	}
+	st.Texts, st.Detail = append(texts, left...), detail
 	return st
 }
 
@@ -583,7 +598,12 @@ func SaveStatus(dataDir string, st Status) error {
 		st.Cause = ""
 	}
 	st.Error = clip(st.Error, maxStatusError)
-	return writeFile(dataDir, StatusName, st)
+	st.Detail = clip(st.Detail, maxDetail)
+	data, err := encodeStatus(st)
+	if err != nil {
+		return err
+	}
+	return writeData(dataDir, StatusName, data)
 }
 
 // saveOutcome is SaveStatus at the end of a run. On a full disk it uses the room that is
@@ -630,6 +650,7 @@ func LoadStatus(dataDir string) (Status, bool, error) {
 	case st.Cause == "":
 		st.Cause = CauseFailed
 	}
+	st.Texts, st.Detail = readTexts(st.Texts), detailOf(st.Detail)
 	return st, true, nil
 }
 
@@ -683,12 +704,16 @@ func writeFile(dataDir, name string, v any) error {
 	if err != nil {
 		return err
 	}
+	return writeData(dataDir, name, append(data, '\n'))
+}
+
+func writeData(dataDir, name string, data []byte) error {
 	root, err := OpenDataDir(dataDir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return writeIn(root, name, append(data, '\n'), fileMode)
+	return writeIn(root, name, data, fileMode)
 }
 
 // writeIn is writeFile in the opened data directory. Root writes there into a directory

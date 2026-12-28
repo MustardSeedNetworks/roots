@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 	"github.com/MustardSeedNetworks/roots/pkg/servicefiles"
 	"github.com/MustardSeedNetworks/roots/pkg/supportbundle"
@@ -105,7 +106,8 @@ func (u *Updater) checkNoLinks() error {
 			}
 			return nil
 		case entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0: // a junction is irregular
-			return fmt.Errorf("%w: %s\n%s", ErrLinkInData, filepath.Join(u.DataDir, filepath.FromSlash(name)), servicefiles.LinkAdvice)
+			path := filepath.Join(u.DataDir, filepath.FromSlash(name))
+			return says(fmt.Errorf("%w: %s\n%s", ErrLinkInData, path, servicefiles.LinkAdvice), textLinkInData, apierr.Values{"path": path})
 		}
 		return nil
 	})

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/opendir"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -256,7 +257,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 		return "", u.packagesWait(context.WithoutCancel(ctx), busy,
 			!later && running == point.ReplacedBy && (untouched || live == liveNewer), later)
 	}
-	sayWaiting(ctx, log, u.DataDir, "")
+	sayWaiting(ctx, log, u.DataDir, nil)
 	if later {
 		return "", u.endUnderLater(context.WithoutCancel(ctx), log, point, running)
 	}
@@ -285,7 +286,7 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 			if err != nil {
 				return "", notRolledBackYet(point, err)
 			}
-			return "", u.goForward(context.WithoutCancel(ctx), log, point, next, errors.New(unusableText(point.Version, unusable)))
+			return "", u.goForward(context.WithoutCancel(ctx), log, point, next, notUsable(point.Version, unusable))
 		}
 	}
 	cut := u.revertCutShort()
@@ -305,7 +306,8 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 	if u.replacedIn(dir) && !u.mixed() {
 		if err = u.keepSince(dir); err != nil {
 			err = u.startUnreplaced(ctx, u.liveState(), err)
-			return "", fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir)
+			return "", says(says(fmt.Errorf("the rollback to %s is not finished: %w; the copies of the data are in %s", point.Version, err, dir),
+				textCutShort, nil), textDataKept, apierr.Values{"folder": dir})
 		}
 	}
 	err = u.restoreState(ctx, filepath.Join(dir, stateName), running, point.Version, liveOlder,
@@ -326,7 +328,8 @@ func (u *Updater) revert(ctx context.Context, log *slog.Logger, req *Request) (s
 // unfinishedRollback is a rollback, or the way back from one that failed, whose package could
 // not go on yet. The next run finishes it.
 func unfinishedRollback(point RollbackPoint, err error) error {
-	return fmt.Errorf("the rollback to %s is not finished, and the next run goes on with it: %w", point.Version, err)
+	return says(fmt.Errorf("the rollback to %s is not finished, and the next run goes on with it: %w", point.Version, err),
+		textTriedAgain, nil)
 }
 
 // installedSince reports that someone installed the running release after the
@@ -360,22 +363,24 @@ func (u *Updater) endUnderLater(ctx context.Context, log *slog.Logger, point Rol
 		return u.restoreState(ctx, state, point.Version, running, liveNewer, nil)
 	})
 	if err != nil {
-		return fmt.Errorf("the rollback to %s was cut short: %w; the copies of the data are in %s", point.Version, err, dir)
+		return says(says(fmt.Errorf("the rollback to %s was cut short: %w; the copies of the data are in %s", point.Version, err, dir),
+			textCutShort, nil), textDataKept, apierr.Values{"folder": dir})
 	}
 	u.forgetRollbackPoint(ctx)
 	u.step()
 	if !older {
 		// What it holds is live, or went on being used.
 		if err = os.RemoveAll(filepath.Join(dir, currentName)); err != nil {
-			return fmt.Errorf("the rollback to %s was cut short: %w", point.Version, err)
+			return says(fmt.Errorf("the rollback to %s was cut short: %w", point.Version, err), textCutShort, nil)
 		}
 	}
-	where, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy)
+	where, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy, false)
 	if !moved {
 		return errAsideFailed("the rollback to "+point.Version+" was cut short; "+running+" stays"+data, dir)
 	}
 	return superseded(
-		fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), dir,
+		where.says(newerInstalled(
+			fmt.Errorf("the rollback to %s was cut short; %w: %s%s%s", point.Version, ErrSuperseded, running, data, where), running)), dir,
 		u.dropPoint(ctx, log, dir, "", running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
@@ -523,12 +528,13 @@ func (u *Updater) goForward(
 	if err := os.RemoveAll(current); err != nil {
 		return errors.Join(cause, err)
 	}
-	where, moved := u.keepReplaced(ctx, log, dir, point.Version)
+	where, moved := u.keepReplaced(ctx, log, dir, point.Version, false)
 	mayRun := u.stopAgain(ctx, log)
 	if !moved {
 		return errors.Join(mayRun, errAsideFailed(fmt.Sprintf("%s failed and %s was restored", attempt, running), dir), cause)
 	}
-	return errors.Join(mayRun, fmt.Errorf("%s failed and %s %s%s%s: %w", attempt, running, u.backText(running), where, u.checkedText(running), cause),
+	return errors.Join(mayRun, u.saysChecked(running, where.says(
+		fmt.Errorf("%s failed and %s %s%s%s: %w", attempt, running, u.backText(running), where, u.checkedText(running), cause))),
 		u.dropPoint(ctx, log, dir, filepath.Join(dir, nextName), running, u.revertMarks()...), os.RemoveAll(dir), u.unmarkLive())
 }
 
@@ -559,7 +565,8 @@ func (u *Updater) prepareRevert(
 	// and only finishing it starts the service again.
 	if !u.revertCutShort() {
 		if err = u.checkPointFolder(); err != nil {
-			return "", "", refusedError{why: err.Error(), cause: ErrRollbackRefused}
+			// The cause is for the codes of the status only: it holds nothing that a caller asks for.
+			return "", "", refusedError{why: err.Error(), cause: err}
 		}
 		// The operator's update choice survives the rollback, so it must be one
 		// the restored release can read.
@@ -654,7 +661,10 @@ func (u *Updater) repairRevert(ctx context.Context, log *slog.Logger, point Roll
 			return "", unfinishedRollback(point, err)
 		}
 		if noNext != nil {
-			return "", unfinishedRollback(point, fmt.Errorf("%w; %s cannot be restored either, because %s", err, point.ReplacedBy, unusableText(point.ReplacedBy, noNext)))
+			gone := notUsable(point.ReplacedBy, noNext)
+			return "", unfinishedRollback(point, says(
+				fmt.Errorf("%w; %s cannot be restored either, because %w", err, point.ReplacedBy, gone),
+				textNotUndone, apierr.Values{"version": point.ReplacedBy}))
 		}
 		log.ErrorContext(ctx, "rollback failed; restoring", "event", "update.revert_failed", "error", err)
 		return "", u.goForward(ctx, log, point, next, err)
@@ -697,7 +707,7 @@ func (u *Updater) finishRevert(ctx context.Context, log *slog.Logger, point Roll
 	}
 	u.step()
 	// The point goes last: a later rollback would take a copy left here for its own.
-	if _, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy); !moved {
+	if _, moved := u.keepReplaced(ctx, log, dir, point.ReplacedBy, false); !moved {
 		return errAsideFailed("rolled back to "+point.Version, dir)
 	}
 	err = u.dropPoint(ctx, log, dir, filepath.Join(dir, previousName), point.Version,
@@ -768,14 +778,15 @@ func restoreFailure(log *slog.Logger, attempt, back string, err, restoreErr erro
 	if stateRestored {
 		log.ErrorContext(context.Background(), "restore failed after the state was restored",
 			"event", "update.rollback_failed", "error", restoreErr)
-		return fmt.Errorf("%s failed (%w), and %s was reinstalled on its restored state but could not be confirmed to run (%w)",
-			attempt, err, back, restoreErr)
+		return says(fmt.Errorf("%s failed (%w), and %s was reinstalled on its restored state but could not be confirmed to run (%w)",
+			attempt, err, back, restoreErr), textNotRunning, apierr.Values{"version": back})
 	}
 	log.ErrorContext(context.Background(), "restore failed",
 		"event", "update.rollback_failed", "error", restoreErr, "state_copy", state)
 	// What to do now comes first: the installer's output in err can be longer than a status.
-	return fmt.Errorf("%s failed and so did restoring %s (%w); the state copy is kept at %s; %s failed with: %w",
-		attempt, back, restoreErr, state, attempt, err)
+	return says(says(fmt.Errorf("%s failed and so did restoring %s (%w); the state copy is kept at %s; %s failed with: %w",
+		attempt, back, restoreErr, state, attempt, err),
+		textNotUndone, apierr.Values{"version": back}), textDataKept, apierr.Values{"folder": state})
 }
 
 // readPrivate decodes name in dir, strictly, once dir is shown to be

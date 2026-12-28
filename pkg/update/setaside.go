@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // Undoing an update puts older data in the place of what a release has been
@@ -136,12 +138,41 @@ func writtenAt(file string) time.Time {
 	return info.ModTime().UTC()
 }
 
+// keptCopy says in an outcome where data went that is not live any more.
+type keptCopy struct {
+	words  string // for the message, with a space in front
+	folder string
+	// served is a release that had begun to serve before its data were replaced.
+	served bool
+}
+
+func (k keptCopy) String() string {
+	if k.served {
+		return k.words + " (it had begun to serve: what was saved since the update began is in that copy, not in the data that is live now)"
+	}
+	return k.words
+}
+
+// says is outcome, whose message has k already, with the codes for k.
+func (k keptCopy) says(outcome error) error {
+	if k.folder == "" {
+		return outcome
+	}
+	outcome = says(outcome, textDataKept, apierr.Values{"folder": k.folder})
+	if k.served {
+		outcome = says(outcome, textSavedSince, nil)
+	}
+	return outcome
+}
+
 // keepReplaced sets aside what dir holds of replaced data before dir is removed.
 // where tells an administrator. If the data could not be moved it is still in dir,
-// which must then stay, and moved is false.
-func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, release string) (where string, moved bool) {
+// which must then stay, and moved is false. served says that release had begun to serve.
+func (u *Updater) keepReplaced(
+	ctx context.Context, log *slog.Logger, dir, release string, served bool,
+) (where keptCopy, moved bool) {
 	if !u.replacedIn(dir) {
-		return "", true
+		return keptCopy{}, true
 	}
 	about := aboutReplaced{At: writtenAt(filepath.Join(dir, stateName+begunSuffix)), Release: release}
 	at := about.At.Format(time.RFC3339)
@@ -152,12 +183,15 @@ func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, relea
 			"event", "update.set_aside_failed", "folder", dir, "error", err)
 		path = dir
 	case path == "":
-		return "", true
+		return keptCopy{}, true
 	default:
 		log.InfoContext(ctx, "the data that was replaced is kept",
 			"event", "update.replaced_data_kept", "folder", path, "release", release, "replaced_at", at)
 	}
-	return fmt.Sprintf(" (the data in use with %s installed, replaced at %s, is kept in %s)", release, at, path), err == nil
+	return keptCopy{
+		words:  fmt.Sprintf(" (the data in use with %s installed, replaced at %s, is kept in %s)", release, at, path),
+		folder: path, served: served,
+	}, err == nil
 }
 
 // keepBefore is keepReplaced for an update that is settled with the live data as they
@@ -166,11 +200,10 @@ func (u *Updater) keepReplaced(ctx context.Context, log *slog.Logger, dir, relea
 // live, which restored says, or if the new release cannot have run.
 func (u *Updater) keepBefore(
 	ctx context.Context, log *slog.Logger, work string, a attempt, release string, restored bool,
-) (where string, moved bool) {
+) (where keptCopy, moved bool) {
 	_, err := os.Lstat(filepath.Join(work, installingName))
 	if restored || errors.Is(err, fs.ErrNotExist) { // one that cannot be read is there
-		where, moved = u.keepReplaced(ctx, log, work, a.To)
-		return where + u.sinceServed(where), moved
+		return u.keepReplaced(ctx, log, work, a.To, u.served)
 	}
 	copies := copiesIn(work)
 	if exists(filepath.Join(work, stateName)) {
@@ -182,13 +215,17 @@ func (u *Updater) keepBefore(
 		log.ErrorContext(ctx, "the copy of the data from before the update could not be moved",
 			"event", "update.set_aside_failed", "folder", work, "error", err)
 	case path == "":
-		return "", true
+		return keptCopy{}, true
 	default:
 		log.InfoContext(ctx, "the live data stay as they are, and the copy from before the update is kept",
 			"event", "update.data_before_kept", "folder", path, "release", a.From)
 	}
-	return fmt.Sprintf(" (the data stay as they are, and %s may have changed them last; the copy from before the update is kept in %s)",
-		release, u.beforeIn(work)), err == nil
+	before := u.beforeIn(work)
+	return keptCopy{
+		words: fmt.Sprintf(" (the data stay as they are, and %s may have changed them last; the copy from before the update is kept in %s)",
+			release, before),
+		folder: before,
+	}, err == nil
 }
 
 func aboutBefore(work string, a attempt) aboutReplaced {
@@ -226,8 +263,9 @@ func (u *Updater) discard(dir string, moved bool) error {
 // errAsideFailed says that the copies of the replaced data in dir stay there, and
 // the undoing open, until a run can move them.
 func errAsideFailed(outcome, dir string) error {
-	return fmt.Errorf("%s, but the data that was replaced could not be moved and is still in %s; "+
-		"free some space or check that folder, and run the update again", outcome, dir)
+	return says(says(fmt.Errorf("%s, but the data that was replaced could not be moved and is still in %s; "+
+		"free some space or check that folder, and run the update again", outcome, dir),
+		textDataKept, apierr.Values{"folder": dir}), textRunUpdate, nil)
 }
 
 var errCutTooOften = errors.New("it was cut short")
@@ -247,7 +285,8 @@ func (u *Updater) keepSince(dir string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("%w %d times, and the data is not replaced again. %s holds a copy from each time, "+
+	return says(fmt.Errorf("%w %d times, and the data is not replaced again. %s holds a copy from each time, "+
 		"%s to %s: save what you need from them, remove one, which deletes that copy for good, and %s. "+
-		"The service stays stopped until then", errCutTooOften, maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate())
+		"The service stays stopped until then", errCutTooOften, maxSince+1, dir, since(0), since(maxSince-1), u.Product.runUpdate()),
+		textTooManyCopies, apierr.Values{"folder": dir, "copies": maxSince})
 }

@@ -223,6 +223,9 @@ func TestWindowsIsWholeByItsRecord(t *testing.T) {
 			if (err == nil) != tc.whole || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Errorf("Whole = %v, want whole %v and %v", err, tc.whole, tc.want)
 			}
+			if texts, _ := textsFor(err); (codesOf(texts) == textPackagesBusy) != errors.Is(tc.want, errPackagesBusy) {
+				t.Errorf("Whole = %v, with the codes %+v", err, texts)
+			}
 		})
 	}
 }

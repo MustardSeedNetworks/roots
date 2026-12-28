@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
+	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/redact"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
@@ -184,7 +186,7 @@ type Updater struct {
 	// back, or nil.
 	noWayBack error
 	// notRepaired is, by release, why its installation was only checked.
-	notRepaired map[string]string
+	notRepaired map[string]error
 	// notFollowed is what of a product's [OwnPart] does not belong to the release that is on.
 	notFollowed error
 	// answered records that a release answered in this run.
@@ -250,7 +252,7 @@ func (u *Updater) log() *slog.Logger {
 // even while a run holds the lock (stem's reflector holds it for its whole
 // life).
 func (u *Updater) Run(ctx context.Context) (string, error) {
-	u.to, u.noWayBack, u.notRepaired, u.notFollowed = "", nil, map[string]string{}, nil
+	u.to, u.noWayBack, u.notRepaired, u.notFollowed = "", nil, map[string]error{}, nil
 	installed, err := u.run(ctx)
 	if err != nil && u.to != "" {
 		err = &attemptError{error: err, to: u.to}
@@ -289,7 +291,7 @@ func (u *Updater) run(ctx context.Context) (string, error) {
 		err = errors.Join(err, u.dropAnswered())
 	}
 	if errors.Is(err, errPackagesBusy) && u.unfinished() {
-		sayWaiting(ctx, base, u.DataDir, err.Error())
+		sayWaiting(ctx, base, u.DataDir, err)
 	}
 	// Not deferred: an updater that crashes has not ended this.
 	if !u.stopNoted.IsZero() {
@@ -619,7 +621,7 @@ func (u *Updater) undoFailed(
 	failed := cause
 	notHeld := u.holdUndone(ctx, a.To, failed)
 	if undone, found := u.undone(); notItsFault(failed) && (!found || undone.Version != a.To) {
-		cause = fmt.Errorf("%w; the next update tries it again", cause)
+		cause = says(fmt.Errorf("%w; the next update tries it again", cause), textTriedAgain, nil)
 	}
 	cause = u.undoing(a.To, cause)
 	log.ErrorContext(ctx, "update failed; rolling back, which can take several minutes",
@@ -630,9 +632,10 @@ func (u *Updater) undoFailed(
 		case !restored:
 			return failure
 		case u.unkept || len(copiesIn(work)) == 0:
-			return fmt.Errorf("%w; no copy could be made of the data that was replaced", failure)
+			return says(fmt.Errorf("%w; no copy could be made of the data that was replaced", failure), textDataLost, nil)
 		default:
-			return fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work)
+			return says(fmt.Errorf("%w; the data that was replaced is kept in %s", failure, work),
+				textDataKept, apierr.Values{"folder": work})
 		}
 	}
 	if notHeld != nil { // the disk can have been full until now
@@ -646,9 +649,9 @@ func (u *Updater) undoFailed(
 	if err := u.flushInstalled(); err != nil {
 		return fmt.Errorf("%s was restored, but could not be written out: %w", a.From, err)
 	}
-	where, moved := u.keepReplaced(ctx, log, work, a.To)
-	where += u.sinceServed(where) + u.checkedText(a.From)
-	outcome := fmt.Errorf("%w: update to %s failed and %s %s%s: %w", ErrRolledBack, a.To, a.From, u.backText(a.From), where, cause)
+	where, moved := u.keepReplaced(ctx, log, work, a.To, u.served)
+	outcome := u.saysChecked(a.From, where.says(fmt.Errorf("%w: update to %s failed and %s %s%s%s: %w",
+		ErrRolledBack, a.To, a.From, u.backText(a.From), where, u.checkedText(a.From), cause)))
 	log.InfoContext(ctx, "rolled back", "event", "update.rolled_back",
 		"cause", causeOf(cause), "took", time.Since(began).Round(time.Second))
 	outcome = errors.Join(u.stopAgain(ctx, log), outcome, u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
@@ -698,7 +701,8 @@ func (u *Updater) notItsTurn(ctx context.Context, work string, busy error) error
 	}
 	u.step()
 	if err = errors.Join(err, u.abandon(ctx, work)); err != nil {
-		return fmt.Errorf("%w. The update is not tried again by itself, so ask for it again: %w", busy, err)
+		return says(fmt.Errorf("%w. The update is not tried again by itself, so ask for it again: %w", busy, err),
+			textNotTriedAgain, nil)
 	}
 	return notBegun
 }
@@ -709,7 +713,7 @@ func (u *Updater) abandon(ctx context.Context, work string) error {
 	unmarked := u.unmarkLive()
 	if err := u.startAgain(ctx); err != nil {
 		u.stampDisposable(ctx, work)
-		return errors.Join(fmt.Errorf("start the service: %w", err), unmarked)
+		return errors.Join(says(fmt.Errorf("start the service: %w", err), textNotStarted, nil), unmarked)
 	}
 	return errors.Join(unmarked, removeDisposable(work, u.DataDirTrust))
 }
@@ -731,7 +735,7 @@ func (u *Updater) fetch(ctx context.Context, work string, versions ...string) ([
 		}
 		path, err := u.Verifier.Fetch(ctx, u.Source, "v"+v, asset, dir)
 		if err != nil {
-			return nil, fmt.Errorf("verify %s: %w", asset, err)
+			return nil, notFetched(fmt.Errorf("verify %s: %w", asset, err))
 		}
 		paths = append(paths, path)
 	}
@@ -746,9 +750,26 @@ func (u *Updater) install(
 	artifact, version string,
 ) error {
 	if err := apply(ctx, artifact); err != nil {
-		return fmt.Errorf("install: %w", errors.Join(err, u.packagesLocked(ctx)))
+		err = fmt.Errorf("install: %w", errors.Join(err, u.packagesLocked(ctx)))
+		if errors.Is(err, errInstallerAtWork) {
+			return err // that says why, and nothing is wrong with the package
+		}
+		return says(err, textPackage, nil)
 	}
 	return u.startHealthy(ctx, version, time.Now().Add(StartLimit))
+}
+
+// notFetched is why a release could not be had. One that is not genuine says so itself, and
+// neither a run that was ended nor updates that were switched off have to do with the source.
+func notFetched(err error) error {
+	for _, other := range []error{
+		release.ErrVerification, context.Canceled, callout.ErrOff, callout.ErrSetupPending, callout.ErrUnknown,
+	} {
+		if errors.Is(err, other) {
+			return err
+		}
+	}
+	return says(err, textSource, nil)
 }
 
 // parseVersion reads MAJOR.MINOR.PATCH; release tags carry nothing else.
@@ -804,7 +825,7 @@ func (u *Updater) resolve(ctx context.Context) (target, error) {
 	}
 	latest, err := u.Source.Latest(ctx)
 	if err != nil {
-		return target{}, fmt.Errorf("find the latest release: %w", err)
+		return target{}, notFetched(fmt.Errorf("find the latest release: %w", err))
 	}
 	to := strings.TrimPrefix(latest, "v")
 	if toParts, valid := parseVersion(to); !valid || !isNewer(toParts, fromParts) {

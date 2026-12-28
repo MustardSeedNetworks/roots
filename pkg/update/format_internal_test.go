@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -92,10 +93,13 @@ var firstForm = map[string]struct {
 	"widget.exe.old.json": {programRecord{Version: "1.0.0", Firewall: true}, `{"version":"1.0.0","firewall":true}`},
 }
 
+// laterFields are the fields a later format added. A file that holds one has a number.
+var laterFields = map[string][]string{StatusName: {"Texts", "Detail"}}
+
 func TestTheFirstFormDoesNotChange(t *testing.T) {
 	for name, file := range firstForm {
 		t.Run(name, func(t *testing.T) {
-			wantEveryField(t, reflect.ValueOf(file.holds))
+			wantEveryField(t, reflect.ValueOf(file.holds), laterFields[name])
 			written, err := json.Marshal(file.holds)
 			if err != nil || string(written) != file.line {
 				t.Errorf("written as %s, %v\nwant       %s", written, err, file.line)
@@ -115,17 +119,17 @@ func TestTheFirstFormDoesNotChange(t *testing.T) {
 	}
 }
 
-// wantEveryField refuses a value with an empty field: a new one that is left out when empty
-// would go unnoticed.
-func wantEveryField(t *testing.T, v reflect.Value) {
+// wantEveryField refuses a value with an empty field other than a later one: a new one that
+// is left out when empty would go unnoticed.
+func wantEveryField(t *testing.T, v reflect.Value, later []string) {
 	t.Helper()
 	for i := range v.NumField() {
 		field, value := v.Type().Field(i), v.Field(i)
-		if value.IsZero() && field.Tag.Get("json") != "-" {
-			t.Errorf("%s has nothing in %s", v.Type(), field.Name)
+		if value.IsZero() != slices.Contains(later, field.Name) && field.Tag.Get("json") != "-" {
+			t.Errorf("%s has %v in %s", v.Type(), value, field.Name)
 		}
 		if field.Anonymous {
-			wantEveryField(t, value)
+			wantEveryField(t, value, later)
 		}
 	}
 }

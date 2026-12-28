@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // The install table: how the running binary was installed decides how a
@@ -89,7 +90,8 @@ var ErrServiceStopped = errors.New("the service is stopped or disabled, and only
 
 // disabledError is [ErrServiceDisabled] with the way to enable the service.
 func disabledError(service, enable string) error {
-	return fmt.Errorf("%w; enable %s with `%s`, and try again", ErrServiceDisabled, service, enable)
+	return says(fmt.Errorf("%w; enable %s with `%s`, and try again", ErrServiceDisabled, service, enable),
+		textDisabled, apierr.Values{"service": service, "enable": enable})
 }
 
 // Detect returns the install method that owns exe on goos. running is the release of

@@ -103,6 +103,9 @@ func TestAFullDiskIsTriedOnceForTheWayBack(t *testing.T) {
 		st.Error != noWayBack+errDiskFull.Error() {
 		t.Errorf("status = %+v (%v), want why there is no way back", st, err)
 	}
+	if len(st.Texts) != 1 || st.Texts[0].Code != "cannot_go_back" || st.Detail != errDiskFull.Error() {
+		t.Errorf("the codes are %+v and the detail %q", st.Texts, st.Detail)
+	}
 	if _, err = os.Lstat(folder); !errors.Is(err, os.ErrNotExist) || f.unfinished() {
 		t.Errorf("the folder is still there (%v), unfinished = %v", err, f.unfinished())
 	}

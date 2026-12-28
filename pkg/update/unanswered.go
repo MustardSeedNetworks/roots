@@ -17,6 +17,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
@@ -426,8 +427,8 @@ func (u *Updater) shutOut(ctx context.Context, last bool) error {
 			return u.checkNobodyHolds(ctx, time.Time{}, dataStays)
 		}
 		if err != nil {
-			return errors.Join(fmt.Errorf("the data is not replaced, because %s could still be started by hand: %w",
-				u.Product.Name, err), u.giveMarkBack())
+			return errors.Join(says(fmt.Errorf("the data is not replaced, because %s could still be started by hand: %w",
+				u.Product.Name, err), textNotReplaced, nil), u.giveMarkBack())
 		}
 		u.step()
 	}
@@ -451,8 +452,11 @@ func (u *Updater) takeData(ctx context.Context, work string) error {
 	if u.open {
 		u.open = false
 		if used, err := u.lastHeld(); err != nil || !used.Equal(u.openSince) {
-			return errors.Join(err, fmt.Errorf("the data is not replaced, because %s was started by hand while they were copied, "+
-				"and what it saved may be in no copy: %s, or wait for the next run", u.Product.Name, u.Product.runUpdate()))
+			return errors.Join(err, &sayingError{
+				error: fmt.Errorf("the data is not replaced, because %s was started by hand while they were copied, "+
+					"and what it saved may be in no copy: %s, or wait for the next run", u.Product.Name, u.Product.runUpdate()),
+				texts: []apierr.Text{textOf(textNotReplaced, nil), textOf(textRunUpdate, nil)},
+			})
 		}
 	}
 	if u.unkept && !u.markSays(undoingName, u.to) {
@@ -581,13 +585,4 @@ func (u *Updater) checkNobodyHolds(ctx context.Context, until time.Time, outcome
 		case <-time.After(healthPoll):
 		}
 	}
-}
-
-// sinceServed tells what became of what was saved since the update began, if a release had
-// begun to serve by then. kept is where a copy of the data is said to be, or nothing.
-func (u *Updater) sinceServed(kept string) string {
-	if !u.served || kept == "" {
-		return ""
-	}
-	return " (it had begun to serve: what was saved since the update began is in that copy, not in the data that is live now)"
 }

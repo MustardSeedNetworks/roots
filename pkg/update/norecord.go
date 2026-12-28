@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -130,7 +131,7 @@ func (u *Updater) startWithoutRecord(ctx context.Context, log *slog.Logger, fold
 		}
 		if !asked.Down {
 			if err := u.Method.Start(ctx); err != nil {
-				return fmt.Errorf("start the service, which a run that was cut off had stopped: %w", err)
+				return says(fmt.Errorf("start the service, which a run that was cut off had stopped: %w", err), textNotStarted, nil)
 			}
 		}
 		log.ErrorContext(ctx, "a run was cut off and its record is damaged, so it cannot be finished; "+
@@ -166,9 +167,11 @@ func (u *Updater) stayDown(ctx context.Context, log *slog.Logger, dir string) er
 		err = writeIn(data, undoingName, nil, unansweredMode)
 	}
 	err = errors.Join(err, atomicfile.WriteFile(filepath.Join(dir, staysDownName), []byte("{}\n"), 0o600))
+	folder := filepath.Join(dir, stateName)
 	// The steps come before the paths, which can be long, and the status keeps only the start.
-	return errors.Join(fmt.Errorf("%w. It cannot be told whether the data are complete and belong to %s, so the service stays stopped. "+
+	return errors.Join(says(fmt.Errorf("%w. It cannot be told whether the data are complete and belong to %s, so the service stays stopped. "+
 		"Put the data from before in place, or check the ones that are there; then move the update's folder elsewhere, %s, "+
 		"and start the service.\nThe update's folder, with the data from before in %q: %s\nThe data folder: %s",
-		errRecordLost, strings.TrimPrefix(u.Running, "v"), u.Product.runUpdate(), stateName, dir, u.DataDir), err)
+		errRecordLost, strings.TrimPrefix(u.Running, "v"), u.Product.runUpdate(), stateName, dir, u.DataDir),
+		textCheckData, apierr.Values{"data": u.DataDir, "folder": folder, "attempt": dir}), err)
 }

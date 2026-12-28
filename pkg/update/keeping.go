@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // keepingName is the record of an update that is on, until its way back is kept. It is
@@ -69,8 +71,8 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, dir s
 		_, err = u.held()
 		u.asideUnusable(ctx, holdName, err)
 		// A rollback asks for both packages before it touches anything.
-		if _, lost := u.verifyKept(filepath.Join(dir, a.To), a.To); lost != nil && u.notRepaired[a.To] != "" {
-			err = errors.New(u.notRepaired[a.To])
+		if _, lost := u.verifyKept(filepath.Join(dir, a.To), a.To); lost != nil && u.notRepaired[a.To] != nil {
+			err = u.notRepaired[a.To]
 		} else {
 			err = u.moveToPoint(dir, point)
 		}
@@ -89,7 +91,8 @@ func (u *Updater) keepRollbackPoint(ctx context.Context, log *slog.Logger, dir s
 		return
 	}
 	log.ErrorContext(ctx, "the rollback point was not kept", "event", "update.rollback_point_failed", "error", err)
-	u.noWayBack = fmt.Errorf("going back to %s is not possible: %w", a.From, err)
+	u.noWayBack = says(fmt.Errorf("going back to %s is not possible: %w", a.From, err),
+		textCannotGoBack, apierr.Values{"version": a.From})
 	u.forgetRollbackPoint(ctx)
 	for _, left := range []string{dir, kept} {
 		if exists(filepath.Join(left, keepingName)) {

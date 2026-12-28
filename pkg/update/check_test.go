@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -113,7 +114,7 @@ func TestCheckerReportsTheNewestRelease(t *testing.T) {
 			if got.NotesURL != "" {
 				t.Fatalf("NotesURL = %q for a mirror; want none", got.NotesURL)
 			}
-			if last, ok := c.Last(); !ok || last != got {
+			if last, ok := c.Last(); !ok || !reflect.DeepEqual(last, got) {
 				t.Fatalf("Last = %+v, %v; want the check's result", last, ok)
 			}
 		})
@@ -213,6 +214,53 @@ func TestCheckerForgetsWhenTurnedOff(t *testing.T) {
 	}
 	if _, ok := c.Last(); ok || rs.requests.Load() != before {
 		t.Fatal("a check after turning off still reported or requested")
+	}
+}
+
+// Neither a caller that goes nor a switch turned off in the middle is a failed look for a
+// release, so neither replaces the last result with one.
+func TestCheckThatIsEndedIsNotAFailedOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during func(cancel context.CancelFunc, dir string) error
+		limit  time.Duration
+		want   error
+		kept   bool
+		failed bool
+	}{
+		"the caller goes": {
+			func(cancel context.CancelFunc, _ string) error { cancel(); return nil },
+			time.Hour, context.Canceled, true, false,
+		},
+		"the source is too slow for the caller": {
+			func(context.CancelFunc, string) error { return context.DeadlineExceeded },
+			-1, context.DeadlineExceeded, true, true,
+		},
+		"updates are switched off": {
+			func(_ context.CancelFunc, dir string) error {
+				return update.SaveSettings(dir, update.Settings{Mode: update.ModeOff})
+			}, time.Hour, update.ErrCheckOff, false, false,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := newReleaseServer(t, "v0.29.0")
+			c, dir, _ := newChecker(t, rs, update.Settings{Mode: update.ModeCheck, Source: rs.URL}, claimed)
+			first, err := c.Check(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.limit)
+			defer cancel()
+			c.NewSource = func(string, string, *http.Client) (release.Source, error) {
+				return nil, errors.Join(errors.New("cut off"), tc.during(cancel, dir))
+			}
+			if _, err = c.Check(ctx); !errors.Is(err, tc.want) {
+				t.Errorf("Check = %v, want %v", err, tc.want)
+			}
+			last, ok := c.Last()
+			if ok != tc.kept || ok && !tc.failed && !reflect.DeepEqual(last, first) || tc.failed != (last.Error != "") {
+				t.Errorf("the last result = %+v, %v", last, ok)
+			}
+		})
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/opendir"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
 
@@ -127,7 +128,11 @@ func (u *Updater) leftover(ctx context.Context) error {
 		"event", "update.unfinished_unreadable", "folder", folder, "error", cause)
 	// The way out comes last, and is what must not be cut.
 	room := max(0, maxStatusError-len(leftoverNote)-1-len(rest))
-	return errors.New(leftoverNote + "\n" + clip(cause.Error(), room) + rest)
+	values := apierr.Values{}
+	if folder != "" {
+		values["folder"] = folder
+	}
+	return says(errors.New(leftoverNote+"\n"+clip(cause.Error(), room)+rest), textLeftover, values)
 }
 
 // errRunningNow is the answer while an update is under way, from its download

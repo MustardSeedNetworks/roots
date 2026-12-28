@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
 )
 
@@ -73,14 +74,14 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 			answer = asked
 		}
 		if _, _, refused := u.refusal(version); refused {
-			return fmt.Errorf("health check: %s does not change the data: %w", version, answer)
+			return notRunning(version, fmt.Errorf("health check: %s does not change the data: %w", version, answer))
 		}
 		starting, isStarting := errors.AsType[*StartingError](answer)
 		if isStarting && starting.Starting != last {
 			last = starting.Starting
 			deadline = time.Now().Add(timeout)
 			if now, countErr := u.Method.Restarts(ctx); countErr == nil && now != restarts {
-				return fmt.Errorf("health check: %s stopped while it was starting (%s)", version, last)
+				return notRunning(version, fmt.Errorf("health check: %s stopped while it was starting (%s)", version, last))
 			}
 		}
 		if isStarting {
@@ -88,17 +89,18 @@ func (u *Updater) waitHealthy(ctx context.Context, version string, restarts int,
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("health check: %w: %w", ctx.Err(), answer)
+			return notRunning(version, fmt.Errorf("health check: %w: %w", ctx.Err(), answer))
 		case <-time.After(min(healthPoll, time.Until(deadline), time.Until(limit))):
 		}
 		switch now := time.Now(); {
 		case !now.Before(limit):
-			return fmt.Errorf("health check of %s: %w: %w", version, errStartLimit, answer)
+			return says(fmt.Errorf("health check of %s: %w: %w", version, errStartLimit, answer),
+				textStartLimit, apierr.Values{"version": version, "minutes": int(StartLimit.Minutes())})
 		case !now.Before(deadline) && isStarting:
-			return fmt.Errorf("health check: %s could not be confirmed to run: %w for %s (%s): %w",
-				version, errStartSilent, timeout, last, answer)
+			return notRunning(version, fmt.Errorf("health check: %s could not be confirmed to run: %w for %s (%s): %w",
+				version, errStartSilent, timeout, last, answer))
 		case !now.Before(deadline):
-			return fmt.Errorf("health check: %s could not be confirmed to run within %s: %w", version, timeout, answer)
+			return notRunning(version, fmt.Errorf("health check: %s could not be confirmed to run within %s: %w", version, timeout, answer))
 		}
 	}
 }
@@ -123,7 +125,11 @@ func (u *Updater) startHealthy(ctx context.Context, version string, limit time.T
 		return fmt.Errorf("read the service restart count: %w", err)
 	}
 	if after != restarts {
-		return fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version)
+		return notRunning(version, fmt.Errorf("health check: the service restarted %d times after %s started", after-restarts, version))
 	}
 	return nil
+}
+
+func notRunning(version string, err error) error {
+	return says(err, textNotRunning, apierr.Values{"version": version})
 }

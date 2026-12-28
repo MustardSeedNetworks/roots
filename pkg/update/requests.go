@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/logsafe"
 )
 
@@ -199,16 +200,19 @@ func (r *Requests) Raise(ctx context.Context) {
 }
 
 func (r *Requests) recordFailure(ctx context.Context, cause error, withdrawn bool) {
-	reason := "The updater does not start."
+	reason, values := "The updater does not start.", apierr.Values{}
 	if down, ok := errors.AsType[*StarterError](cause); ok {
 		// The error itself can hold what the system printed, which is for the log.
 		reason = fmt.Sprintf("The updater does not start: %s is %s.", down.Name, down.State)
+		values["name"] = down.Name
 	}
+	texts := []apierr.Text{textOf(textUpdaterDown, values)}
 	if !withdrawn {
 		reason += " The request could not be withdrawn, so the updater's daily run may still take it."
+		texts = append(texts, textOf(textRequestKept, nil))
 	}
 	if err := SaveStatus(r.dataDir, Status{
-		At: time.Now().UTC(), Outcome: OutcomeFailed, From: r.running, Error: reason,
+		At: time.Now().UTC(), Outcome: OutcomeFailed, From: r.running, Error: reason, Texts: texts,
 	}); err != nil {
 		r.log.WarnContext(ctx, "save the failed update attempt", "event", "update.status_not_saved", "error", err)
 	}

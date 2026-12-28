@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -135,7 +136,7 @@ func (u *Updater) keepNewer(ctx context.Context, log *slog.Logger, work, to stri
 // notKept is why the undoing that dir is for is put off: err kept the live data from being
 // copied. The room it names is enough for the next run.
 func (u *Updater) notKept(dir string, err error) error {
-	err = fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err)
+	err = says(fmt.Errorf("the data is not replaced, because no copy of it could be made: %w", err), textNotReplaced, nil)
 	if !diskFull(err) {
 		return err
 	}
@@ -145,11 +146,13 @@ func (u *Updater) notKept(dir string, err error) error {
 		return err
 	}
 	if free >= need {
-		return fmt.Errorf("%w. %s has enough room by now, so %s, or wait for the next run", err, u.place, u.Product.runUpdate())
+		return says(fmt.Errorf("%w. %s has enough room by now, so %s, or wait for the next run", err, u.place, u.Product.runUpdate()),
+			textRunUpdate, nil)
 	}
 	// Only its words: why the attempt failed is something else.
 	room := &NoRoomError{Place: u.place, Need: need, Free: free}
-	return fmt.Errorf("%w. %s. The undoing waits for that room. Then %s, or wait for the next run", err, room.Error(), u.Product.runUpdate())
+	err = fmt.Errorf("%w. %s. The undoing waits for that room. Then %s, or wait for the next run", err, room.Error(), u.Product.runUpdate())
+	return &sayingError{error: err, texts: []apierr.Text{room.text(), textOf(textRunUpdate, nil)}}
 }
 
 func (u *Updater) goBackWithoutCopy(ctx context.Context, log *slog.Logger, why error) {

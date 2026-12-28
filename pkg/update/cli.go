@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -246,7 +247,9 @@ func (c CLI) saveBlocked() error {
 	}
 	st := StatusFor(time.Now(), c.Running, "", c.Blocked)
 	if _, note, noted := strings.Cut(last.Error, leftoverNote); noted {
-		st = st.withLeftover(errors.New(leftoverNote + note))
+		st = st.withLeftover(&sayingError{
+			error: errors.New(leftoverNote + note), texts: last.leftoverTexts(),
+		})
 	}
 	return SaveStatus(c.DataDir, st)
 }
@@ -542,10 +545,10 @@ func (c CLI) reportDamaged(ctx context.Context) error {
 		return errors.Join(reason, err)
 	}
 	st := last.withLeftover(reason)
-	if st == last {
+	if reflect.DeepEqual(st, last) {
 		return reason
 	}
-	if st == (Status{}) {
+	if reflect.DeepEqual(st, Status{}) {
 		return removeStatus(c.DataDir)
 	}
 	if !found {
@@ -720,10 +723,9 @@ func (c CLI) install(ctx context.Context, source string, req *Request) (string, 
 	}
 	status := StatusFor(time.Now(), c.Running, installed, err)
 	if extensionErr != nil {
-		status.Error = extensionErr.Error()
-		if err != nil {
-			status.Error = err.Error() + "\n" + extensionErr.Error()
-		}
+		all := errors.Join(err, extensionErr)
+		status.Error = all.Error()
+		status = status.withCodes(all)
 	}
 	if saveErr := saveOutcome(c.DataDir, c.noteLeftover(ctx, status)); saveErr != nil {
 		c.Log.WarnContext(ctx, "could not record the update outcome", "event", "update.status_failed", "error", saveErr)

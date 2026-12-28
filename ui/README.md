@@ -184,6 +184,24 @@ it never reaches a server log or a `Referer`. The setup page calls
 `takeSetupCode(window.location, window.history)` once on load: it returns the
 code and clears it from the address bar and history.
 
+## Why an update failed
+
+`@mustardseednetworks/auth-ui/update-reason` words the `texts` of a failed update or check
+(roots `update.Status` and `update.Availability`) in the page's language, English or Spanish.
+A test holds its sentences against `update.TextCodes()`.
+
+```ts
+const reason = updateReason(attempt, { name: 'Widget', command: 'widget' });
+```
+
+`reason.sentences` go below the product's own line about the outcome. `reason.detail` is what
+no sentence covers, such as the system's own message, as untranslated plain text: show it
+last, under `reason.detailLabel`. Without a reason, because the failure has no code or one of
+a later version, show `attempt.error`, which has everything.
+
+Paths, processes and the detail are for whoever may install updates. A server sends everybody
+else `Status.WithoutDetails()` and `Availability.WithoutDetails()`.
+
 ## Host readiness
 
 `@mustardseednetworks/auth-ui/readiness` mirrors roots `readiness.Report`: one

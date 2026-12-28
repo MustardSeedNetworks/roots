@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -676,7 +677,7 @@ func TestCLIBlocked(t *testing.T) {
 		if err := c.Run(t.Context(), Args{Scheduled: true}); !errors.Is(err, reason) {
 			t.Errorf("Run = %v, want the reason", err)
 		}
-		if st, _, err := LoadStatus(c.DataDir); err != nil || st != under {
+		if st, _, err := LoadStatus(c.DataDir); err != nil || !reflect.DeepEqual(st, under) {
 			t.Errorf("outcome = %+v, %v, want that of the update under way", st, err)
 		}
 	})

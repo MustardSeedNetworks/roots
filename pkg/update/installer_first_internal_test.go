@@ -56,6 +56,9 @@ func TestACutUpdateWaitsForAnInstaller(t *testing.T) {
 			if why, waits := st.Waiting(); err != nil || !waits || !strings.Contains(why, "Windows Installer is at work") || st.CutShort(time.Now()) {
 				t.Errorf("status %+v, %v; want the wait", st, err)
 			}
+			if got := codesOf(st.Texts); got != "cut_short packages_busy goes_on being_replaced" {
+				t.Errorf("the status says %q by code", got)
+			}
 			atWork = false
 			if err = c.Run(t.Context(), finish); err != nil || c.unfinished() {
 				t.Errorf("after the installer: Run = %v, still unfinished: %v", err, c.unfinished())

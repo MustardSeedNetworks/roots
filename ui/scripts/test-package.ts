@@ -80,6 +80,8 @@ try {
     ]),
     'dist/stepup.d.ts',
     'dist/stepup.js',
+    'dist/updateReason.d.ts',
+    'dist/updateReason.js',
     'dist/webauthn.d.ts',
     'dist/webauthn.js',
     'package.json',
@@ -131,6 +133,7 @@ import { createSession, type SessionOptions } from '@mustardseednetworks/auth-ui
 import { isStepUpRequired, type StepUpGrant } from '@mustardseednetworks/auth-ui/stepup';
 import { type WaitForRestartOptions, waitForRestart } from '@mustardseednetworks/auth-ui/restart';
 import { RestartProgress, type RestartProgressCopy } from '@mustardseednetworks/auth-ui/restart-progress';
+import { type UpdateFailure, updateReason } from '@mustardseednetworks/auth-ui/update-reason';
 import { createPasskeyCredential, getPasskeyCredential } from '@mustardseednetworks/auth-ui/webauthn';
 import { type SetupAdapter, SetupWizard } from '@mustardseednetworks/auth-ui/setup';
 import { type PasskeyRecoveryAdapter, PasskeyRecovery } from '@mustardseednetworks/auth-ui/recovery';
@@ -161,6 +164,8 @@ const refreshOptions: SessionRefreshOptions = { onSessionChanged: () => undefine
 if (typeof createSessionRefresh(refreshOptions) !== 'function') throw new Error('Invalid refresh export');
 const sessionOptions: SessionOptions = { readToken: () => Promise.resolve('t'), onSessionOver: () => undefined };
 if (typeof createSession(sessionOptions).send !== 'function') throw new Error('Invalid session export');
+const failure: UpdateFailure = { texts: [{ code: 'package' }], detail: 'x' };
+if (updateReason(failure, { name: 'W', command: 'w' })?.detail !== 'x') throw new Error('Invalid update-reason export');
 const waitOptions: Pick<WaitForRestartOptions, 'since'> = { since: 'x' };
 if (typeof waitForRestart !== 'function' || waitOptions.since !== 'x') throw new Error('Invalid restart export');
 const restartCopy: Pick<RestartProgressCopy, 'keepWaiting'> = { keepWaiting: 'k' };

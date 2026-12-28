@@ -107,6 +107,9 @@ func TestAProductsOwnPartIsDoneWhenThePackageIsLeftOut(t *testing.T) {
 			if !tc.open && (!strings.Contains(status.Error, tc.detail) || tc.silent != strings.Contains(status.Error, "nobody has looked") || status.Outcome != OutcomeInstalled) || strings.Contains(status.Error, behind.Error()) != (tc.detail == behind.Error()) {
 				t.Errorf("status %+v, want the detail %q", status, tc.detail)
 			}
+			if said := strings.Contains(codesOf(status.Texts), textPartUnchecked); !tc.open && said != tc.silent {
+				t.Errorf("status %+v, whose codes say that nobody has looked: %v", status, said)
+			}
 		})
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
 
@@ -249,6 +250,12 @@ func TestARepeatedRunWaitsForThePackageManager(t *testing.T) {
 				if why, says := st.Waiting(); tt.late == 0 && says && up() && update.CheckState(f.updater.Product, f.dataDir) == nil &&
 					!strings.Contains(why, "saved until then") {
 					t.Errorf("step %d: the service runs, and the status does not say where what is saved goes: %s", at, why)
+				}
+				if why, says := st.Waiting(); says {
+					apart := slices.ContainsFunc(st.Texts, func(text apierr.Text) bool { return text.Code == "saved_apart" })
+					if apart != strings.Contains(why, "saved until then") {
+						t.Errorf("step %d: the codes %+v do not say what the status does: %s", at, st.Texts, why)
+					}
 				}
 				hand := tt.hand && !up() && startByHand(t, f, c.Running)
 				if hand {

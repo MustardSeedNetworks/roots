@@ -351,12 +351,15 @@ func TestAnUndoingStopsForGoodWhatWasDown(t *testing.T) {
 		if why, waits := st.Waiting(); err != nil || waits != down || down && !strings.HasSuffix(why, "Waiting up to 300 s. To run the service, start it after that") {
 			t.Errorf("down before: %v; the status says %q, %v", down, why, err)
 		}
+		if got := codesOf(st.Texts); down && (got != "start_later" || !strings.HasSuffix(st.Detail, "Waiting up to 300 s")) {
+			t.Errorf("the status says %q by code, and %q", got, st.Detail)
+		}
 	}
 }
 
 // The wait for a restart is over when the run is, whatever came of it.
 func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
-	for _, planned := range []error{nil, errMayStart, errors.New("access denied")} {
+	for planned, code := range map[error]string{nil: "", errMayStart: "may_start ", errors.New("access denied"): "not_stopped "} {
 		c, _, m := stoppable(t)
 		m.down, m.planned, m.fail = true, planned, errors.New(strings.Repeat("the package is refused. ", 100))
 		build := c.updater
@@ -370,6 +373,9 @@ func TestTheStatusOfAnUndoingDoesNotStayOnTheWait(t *testing.T) {
 		if why, waits := st.Waiting(); !errors.Is(err, ErrRolledBack) || loadErr != nil || !m.forGood || waits || st.Outcome != OutcomeRolledBack ||
 			planned != nil && !strings.Contains(st.Error, planned.Error()) {
 			t.Errorf("Run = %v; stopped for good: %v; the status is %+v, %q, %v", err, m.forGood, st, why, loadErr)
+		}
+		if got := codesOf(st.Texts); !strings.HasPrefix(got, code+"package") {
+			t.Errorf("the status says %q by code, want %q first", got, code)
 		}
 	}
 }

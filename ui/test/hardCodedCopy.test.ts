@@ -104,7 +104,8 @@ describe('hard-coded copy', () => {
     const found = readdirSync(root, { recursive: true, encoding: 'utf8' })
       // Product test helpers, never shipped to a page.
       .filter((file) => /\.tsx?$/.test(file) && !/^(?:test|e2e)[\\/]/.test(file))
-      .filter((file) => file !== 'clientMessages.ts')
+      // Both languages side by side.
+      .filter((file) => !['clientMessages.ts', 'updateReason.ts'].includes(file))
       .flatMap((file) => hardCodedCopy(file, readFileSync(join(root, file), 'utf8')));
     expect(found).toEqual([]);
   });

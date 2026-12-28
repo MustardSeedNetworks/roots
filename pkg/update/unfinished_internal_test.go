@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 	"unicode/utf8"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // A package script reads the answer from the status alone, and 1 is any failure.
@@ -185,7 +188,10 @@ func TestLeftoverWithoutAnAttempt(t *testing.T) {
 }
 
 func TestStatusWithLeftover(t *testing.T) {
-	note := func(cause string) error { return errors.New(leftoverNote + "\n" + cause) }
+	note := func(cause string) error {
+		return says(errors.New(leftoverNote+"\n"+cause), textLeftover, nil)
+	}
+	left := []apierr.Text{{Code: textLeftover}}
 	at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
 	own := "could not see: " + ErrCannotTell.Error() + ": the disk is gone"
 	for name, tt := range map[string]struct {
@@ -203,7 +209,7 @@ func TestStatusWithLeftover(t *testing.T) {
 		},
 		"a new reason replaces the old one": {
 			Status{At: at, Outcome: OutcomeInstalled, Error: note("a").Error()}, note("b"),
-			Status{At: at, Outcome: OutcomeInstalled, Error: note("b").Error()},
+			Status{At: at, Outcome: OutcomeInstalled, Error: note("b").Error(), Texts: left},
 		},
 		"a failure that says nothing else goes": {
 			Status{At: at, Outcome: OutcomeFailed, Error: note("a").Error()}, nil, Status{},
@@ -217,7 +223,7 @@ func TestStatusWithLeftover(t *testing.T) {
 				"\n" + note(strings.Repeat("n", 500)).Error()},
 		},
 	} {
-		if got := tt.st.withLeftover(tt.reason); got != tt.want {
+		if got := tt.st.withLeftover(tt.reason); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tt.want)
 		}
 	}

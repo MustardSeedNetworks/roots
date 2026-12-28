@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestCLIScheduledWhileTheServiceIsStopped(t *testing.T) {
 			switch {
 			case asked && (status.Outcome != OutcomeInstalled || said != 0):
 				t.Errorf("status %+v, log %q; want an update", status, logged)
-			case !asked && (status != before || said != 1 || out.Len() != 0):
+			case !asked && (!reflect.DeepEqual(status, before) || said != 1 || out.Len() != 0):
 				t.Errorf("status %+v, output %q, log %q; want one line in the log only", status, out, logged)
 			case !asked && (strings.Contains(logged.String(), "level=WARN") || strings.Contains(logged.String(), "level=ERROR")):
 				t.Errorf("log %q", logged)

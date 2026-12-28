@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // Windows Installer has no lock that somebody else could look at, and only its own calls
@@ -67,7 +69,8 @@ func (c CLI) waitsForInstaller(ctx context.Context, args Args, aside bool, busy 
 	if !c.unfinished() && !c.downWithoutRecord(ctx) && !aside {
 		return args.Settle, nil
 	}
-	why := fmt.Errorf("%w: %w. If the service is stopped, it stays so until then. %s", errPackagesWait, busy, goesOnByItself)
+	why := says(says(fmt.Errorf("%w: %w. If the service is stopped, it stays so until then. %s", errPackagesWait, busy, goesOnByItself),
+		textGoesOn, apierr.Values{"minutes": int(settleEvery.Minutes())}), textBeingReplaced, nil)
 	u, err := lookAt(c.Product, c.DataDir, c.Running, c.DataDirTrust)
 	if err != nil {
 		return true, err
@@ -76,7 +79,7 @@ func (c CLI) waitsForInstaller(ctx context.Context, args Args, aside bool, busy 
 	switch {
 	case err == nil:
 		defer ended()
-		if sayWaiting(ctx, c.Log, c.DataDir, why.Error()) {
+		if sayWaiting(ctx, c.Log, c.DataDir, why) {
 			c.Log.WarnContext(ctx, "nothing was finished now; the next run tries again", "event", "update.packages_busy", "error", why)
 		}
 	case errors.Is(err, ErrUpdateRunning):

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/internal/keptsettings"
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 	"github.com/MustardSeedNetworks/roots/pkg/securedir"
 )
@@ -425,13 +426,19 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 	// back. The service may well be up without it.
 	if keeper, ok := u.systemMethod().(serviceKeeper); ok && len(keeper.ServiceEnvironment()) > 0 {
 		if err := u.Method.Start(ctx); err != nil {
-			return fmt.Errorf("start the service: %w", err)
+			return says(fmt.Errorf("start the service: %w", err), textNotStarted, nil)
 		}
 	}
 	if !u.comesUp(ctx, log, running) {
-		return fmt.Errorf("%s was installed since and does not come up; check its log, or install a release that does", running)
+		return says(fmt.Errorf("%s was installed since and does not come up; check its log, or install a release that does", running),
+			textNotRunning, apierr.Values{"version": running})
 	}
 	return u.flushInstalled()
+}
+
+// newerInstalled is outcome with its codes: it was cut short, and version stays.
+func newerInstalled(outcome error, version string) error {
+	return says(says(outcome, textCutShort, nil), textNewerInstalled, apierr.Values{"version": version})
 }
 
 // superseded is the outcome of an attempt that ended under a release installed since. If
@@ -439,8 +446,8 @@ func (u *Updater) keepLater(ctx context.Context, log *slog.Logger, running strin
 // as a success: the next run finds the attempt again.
 func superseded(outcome error, folder string, closing ...error) error {
 	if err := errors.Join(closing...); err != nil {
-		return fmt.Errorf("%s, but %s could not be cleared away (%w); remove that folder, or run the update again",
-			outcome.Error(), folder, err)
+		return says(fmt.Errorf("%s, but %s could not be cleared away (%w); remove that folder, or run the update again",
+			outcome.Error(), folder, err), textLeftover, apierr.Values{"folder": folder})
 	}
 	return outcome
 }
@@ -476,7 +483,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		// newer data. Somebody who installed it by hand has started it on them.
 		return "", u.packagesWait(ctx, busy, !later && running == a.From, later)
 	}
-	sayWaiting(ctx, log, u.DataDir, "")
+	sayWaiting(ctx, log, u.DataDir, nil)
 	// The update had installed nothing, so the copy in work is the older data and never goes
 	// back. If the program doesn't say its version, the package from before goes on again.
 	never := untouched(work)
@@ -499,10 +506,9 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		}
 		older := u.liveState() == liveOlder || exists(filepath.Join(work, restoredName))
 		same := older && u.replacedTheSame(work)
-		where, moved := "", true
+		where, moved := keptCopy{}, true
 		if !same {
-			where, moved = u.keepReplaced(ctx, log, work, a.To)
-			where += u.sinceServed(where)
+			where, moved = u.keepReplaced(ctx, log, work, a.To, u.served)
 		}
 		if !moved {
 			return "", errAsideFailed(a.To+" is installed", work)
@@ -522,7 +528,7 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		// is not up, its package goes on again, and that is all there is to try. So it is
 		// if the update had installed nothing, whether it comes up or not.
 		if err := u.reinstall(ctx, work, a.From, u.Method.Reapply); err != nil {
-			err = u.notReinstalled(a, err, a.From, "; its data is left as it is, and the copy from before the update is in "+u.beforeIn(work))
+			err = u.notReinstalled(a, err, a.From, u.beforeIn(work))
 			if never && !errors.Is(err, errPackagesWait) {
 				err = u.cutOff(a.To, err)
 			}
@@ -535,7 +541,9 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 		where, moved := u.keepBefore(ctx, log, work, a, a.To, exists(filepath.Join(work, restoredName)))
 		mayRun := u.stopAgain(ctx, log)
 		return "", errors.Join(mayRun,
-			u.cutOff(a.To, fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s%s", ErrRolledBack, a.To, a.From, where, u.checkedText(a.From))),
+			u.cutOff(a.To, u.saysChecked(a.From, where.says(says(
+				fmt.Errorf("%w: the update to %s was cut short, and %s is still running%s%s", ErrRolledBack, a.To, a.From, where, u.checkedText(a.From)),
+				textCutShort, nil)))),
 			u.unmarkLive(), u.endWork(ctx, log, work, a.From, moved))
 	}
 	previous, err := u.toPutOn(ctx, filepath.Join(work, a.From), a.From)
@@ -552,14 +560,17 @@ func (u *Updater) resume(ctx context.Context, log *slog.Logger, work string, a a
 	return "", u.undoFailed(ctx, log, work, previous, a, cause, nil)
 }
 
-// notReinstalled is why the attempt a stays open although version, one of its releases, is installed.
-func (u *Updater) notReinstalled(a attempt, err error, version, data string) error {
+// notReinstalled is why the attempt a stays open although version, one of its releases, is
+// installed. before is where the copy of the data from before the update is.
+func (u *Updater) notReinstalled(a attempt, err error, version, before string) error {
 	missing, ok := errors.AsType[*noPackageError](err)
 	switch {
 	case ok:
-		return fmt.Errorf("the update to %s was cut short and cannot be finished: %w. %s", a.To, missing, missing.byHand(a.To))
+		return missing.saysWayOut(fmt.Errorf("the update to %s was cut short and cannot be finished: %w. %s", a.To, missing, missing.byHand(a.To)), a.To)
 	case version == a.From && !errors.Is(err, errPackagesWait):
-		return fmt.Errorf("the update to %s was cut short, and %s does not come up: %w%s", a.To, version, err, data)
+		return says(says(fmt.Errorf("the update to %s was cut short, and %s does not come up: %w; "+
+			"its data is left as it is, and the copy from before the update is in %s", a.To, version, err, before),
+			textCutShort, nil), textDataKept, apierr.Values{"folder": before})
 	default:
 		return err
 	}
@@ -604,11 +615,12 @@ func (u *Updater) endUntouched(ctx context.Context, log *slog.Logger, work, runn
 		return err
 	}
 	if err := u.startAgain(ctx); err != nil {
-		return fmt.Errorf("the update to %s was cut short; start the service: %w", a.To, err)
+		return says(says(fmt.Errorf("the update to %s was cut short; start the service: %w", a.To, err), textCutShort, nil), textNotStarted, nil)
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
-	return superseded(fmt.Errorf("the update to %s was cut short before it began; %w: %s", a.To, ErrSuperseded, running),
+	return superseded(
+		newerInstalled(fmt.Errorf("the update to %s was cut short before it began; %w: %s", a.To, ErrSuperseded, running), running),
 		work, u.unmarkLive(), u.endWork(ctx, log, work, running, true))
 }
 
@@ -627,7 +639,9 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	if err := u.keepLater(ctx, log, running, func() error {
 		return u.restoreState(ctx, state, running, a.From, "", u.adapt(ctx, newer))
 	}); err != nil {
-		return fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, u.beforeIn(work))
+		before := u.beforeIn(work)
+		return says(says(fmt.Errorf("the update to %s was cut short: %w; the copy of the data from before it is in %s", a.To, err, before),
+			textCutShort, nil), textDataKept, apierr.Values{"folder": before})
 	}
 	u.forgetPassed(ctx, running)
 	u.tellUndone(ctx)
@@ -637,17 +651,20 @@ func (u *Updater) endAttempt(ctx context.Context, log *slog.Logger, work, runnin
 	}
 	where, moved := u.keepBefore(ctx, log, work, a, running, restored)
 	return superseded(
-		fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), work,
+		where.says(newerInstalled(fmt.Errorf("the update to %s was cut short; %w: %s%s", a.To, ErrSuperseded, running, where), running)), work,
 		u.unmarkLive(), u.endWork(ctx, log, work, running, moved))
 }
 
 // olderDataError is ErrSuperseded for the release of the attempt itself: undoing
 // was cut short once the data had gone back, and the release stays, because the
 // other way the data would be replaced once more.
-type olderDataError struct{ to, from, where string }
+type olderDataError struct {
+	to, from string
+	where    keptCopy
+}
 
 func (e olderDataError) Error() string {
-	where := e.where
+	where := e.where.String()
 	if where == "" {
 		where = " (no copy could be made of the data it was running on)"
 	}

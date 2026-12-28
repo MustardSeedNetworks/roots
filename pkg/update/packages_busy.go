@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // waitingName says in the updater's private directory since when the repeated runs wait for
@@ -86,12 +88,13 @@ func (u *Updater) packagesLocked(ctx context.Context) error {
 		if !held {
 			continue
 		}
-		holder := "a program that cannot be seen from here"
+		holder, values := "a program that cannot be seen from here", apierr.Values{"lock": path}
 		if pid > 0 {
 			name, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid)) // it may have ended
 			holder = strings.TrimSpace(fmt.Sprintf("process %d %s", pid, name))
+			values["process"], values["program"] = pid, strings.TrimSpace(string(name))
 		}
-		return fmt.Errorf("%w: %s holds %s", errPackagesBusy, holder, path)
+		return says(fmt.Errorf("%w: %s holds %s", errPackagesBusy, holder, path), textPackagesBusy, values)
 	}
 	return nil
 }
@@ -266,27 +269,40 @@ func (c CLI) raiseWaiting(ctx context.Context) error {
 // service runs otherwise, what it saves can be replaced when this goes on.
 func (u *Updater) packagesWait(ctx context.Context, busy error, own, later bool) error {
 	const stays = "If the service is stopped, it stays so until then, because "
-	stopped, startErr, kept := "", error(nil), ""
+	stopped, startErr, kept, replacing := "", error(nil), "", false
 	if !later && !u.mixed() {
 		kept = ". What is saved until then may end up only in " + u.replacedDir()
 	}
 	switch {
 	case u.down:
 	case errors.Is(busy, errInstallerAtWork):
-		stopped = stays + "that can be replacing the program. "
+		stopped, replacing = stays+"that can be replacing the program. ", true
 	case u.mixed() || u.liveUnread():
 		stopped = stays + "its data are not known to be of one release. "
 	case !own:
 		stopped = stays + "the installed release, " + strings.TrimPrefix(u.Running, "v") + ", is not known to work with its data. "
 	case u.programReplaced():
-		stopped = stays + programChanged + ". "
+		stopped, replacing = stays+programChanged+". ", true
 		u.sayReplaced(ctx)
 	default:
 		if startErr = u.Method.Start(ctx); startErr != nil {
 			stopped = "The service is down, because it could not be started. "
 		}
 	}
-	return errors.Join(fmt.Errorf("%w: %w. %s%s%s", errPackagesWait, busy, stopped, goesOnByItself, kept), startErr)
+	wait := says(fmt.Errorf("%w: %w. %s%s%s", errPackagesWait, busy, stopped, goesOnByItself, kept),
+		textGoesOn, apierr.Values{"minutes": int(settleEvery.Minutes())})
+	switch {
+	case startErr != nil:
+		startErr = says(fmt.Errorf("start the service: %w", startErr), textNotStarted, nil)
+	case replacing:
+		wait = says(wait, textBeingReplaced, nil)
+	case stopped != "":
+		wait = says(wait, textStaysStopped, nil)
+	}
+	if kept != "" {
+		wait = says(wait, textSavedApart, apierr.Values{"folder": u.replacedDir()})
+	}
+	return errors.Join(wait, startErr)
 }
 
 var goesOnByItself = fmt.Sprintf("It goes on by itself, within %d minutes of the other program's end", int(settleEvery.Minutes()))
@@ -325,10 +341,12 @@ func (u *Updater) sayReplaced(ctx context.Context) {
 func (u *Updater) startUnrepaired(ctx context.Context, err error) error {
 	if errors.Is(err, errPackagesBusy) && u.programReplaced() {
 		u.sayReplaced(ctx)
-		return errors.Join(err, errors.New("the service stays stopped until that program has ended, because "+programChanged))
+		return errors.Join(err, says(
+			errors.New("the service stays stopped until that program has ended, because "+programChanged), textBeingReplaced, nil))
 	}
 	if startErr := u.Method.Start(ctx); startErr != nil {
-		return errors.Join(err, fmt.Errorf("the service is down, because it could not be started: %w", startErr))
+		return errors.Join(err, says(
+			fmt.Errorf("the service is down, because it could not be started: %w", startErr), textNotStarted, nil))
 	}
 	return err
 }
@@ -337,12 +355,17 @@ func (u *Updater) startUnrepaired(ctx context.Context, err error) error {
 // service is down or the update takes so long. It is the only text that the status of an unfinished one has, and is empty
 // once a run goes on with it. The caller holds the updater's own lock: this writes the whole
 // status again. said is whether that is new.
-func sayWaiting(ctx context.Context, log *slog.Logger, dataDir, why string) (said bool) {
+func sayWaiting(ctx context.Context, log *slog.Logger, dataDir string, waits error) (said bool) {
+	why := ""
+	if waits != nil {
+		why = waits.Error()
+	}
 	st, found, err := LoadStatus(dataDir)
 	if err != nil || !found || st.Outcome != OutcomeUnsettled || st.Error == why {
 		return false
 	}
 	st.Error = why
+	st = st.withCodes(waits)
 	if err = SaveStatus(dataDir, st); err != nil {
 		log.WarnContext(ctx, "could not record why the update waits", "event", "update.status_failed", "error", err)
 	}

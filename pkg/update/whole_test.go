@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/update"
 )
@@ -127,6 +128,15 @@ func TestWhatWasCutShortEndsWithoutItsPackages(t *testing.T) {
 	}
 }
 
+// codes are what the status of an attempt that ended with err says to a page.
+func codes(err error) string {
+	var codes []string
+	for _, text := range update.StatusFor(time.Now(), "0.28.0", "", err).Texts {
+		codes = append(codes, text.Code)
+	}
+	return strings.Join(codes, " ")
+}
+
 // An installation that is not complete, or not known to be, ends nothing. The text says
 // what to install.
 func TestUnfinishedWithoutItsPackagesSaysTheWayOut(t *testing.T) {
@@ -159,6 +169,9 @@ func TestUnfinishedWithoutItsPackagesSaysTheWayOut(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), want) {
 						t.Errorf("Run = %v, want %q in it", err, want)
 					}
+				}
+				if got := codes(err); !strings.HasPrefix(got, "cut_short kept_gone not_whole install_by_hand") {
+					t.Errorf("Run = %v, with the codes %q", err, got)
 				}
 				if after := database(); after != before {
 					t.Errorf("widget.db = %s, was %s", after, before)
@@ -252,6 +265,27 @@ func TestAnOutcomeSaysOfTheRightReleaseThatItWasChecked(t *testing.T) {
 	}
 }
 
+// The release that a rollback goes back to can fail when the package to undo it is gone.
+func TestARollbackThatCanGoNowhereNamesBothReleases(t *testing.T) {
+	f := askedToRollBack(t)
+	cutWhen(t, f, func() bool {
+		raw, _ := os.ReadFile(filepath.Join(f.dataDir, update.LiveName))
+		return strings.Contains(string(raw), "older")
+	})
+	if err := os.RemoveAll(filepath.Join(rollbackDir(f), "next")); err != nil {
+		t.Fatal(err)
+	}
+	f.byHand(t, "0.28.0")
+	f.healthy = func(string) bool { return false }
+	_, err := f.updater.Run(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "0.29.0 cannot be restored either, because the kept package of 0.29.0 is gone") {
+		t.Errorf("Run = %v", err)
+	}
+	if got := codes(err); !strings.HasSuffix(got, "kept_gone not_undone tried_again") || !f.unfinished() {
+		t.Errorf("Run = %v, with the codes %q, unfinished %v", err, got, f.unfinished())
+	}
+}
+
 // A package that is there and does not verify is told apart: somebody may have changed it.
 func TestADamagedPackageIsNamedAsSuch(t *testing.T) {
 	f := failingUpdate(t)
@@ -265,6 +299,9 @@ func TestADamagedPackageIsNamedAsSuch(t *testing.T) {
 	_, err := f.updater.Run(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "the kept package of 0.28.0 is damaged or was changed") || f.unfinished() {
 		t.Fatalf("Run = %v, unfinished %v", err, f.unfinished())
+	}
+	if got := codes(err); !strings.HasSuffix(got, "kept_damaged not_repaired") {
+		t.Errorf("Run = %v, with the codes %q", err, got)
 	}
 }
 
@@ -284,6 +321,9 @@ func TestARefusedPackageLeavesTheReleaseRunning(t *testing.T) {
 			_, err := f.updater.Run(t.Context())
 			if !errors.Is(err, refused) || !strings.Contains(err.Error(), tc.runs+" is still running") {
 				t.Errorf("Run = %v", err)
+			}
+			if got := codes(err); !strings.HasSuffix(got, "kept_refused not_repaired") {
+				t.Errorf("Run = %v, with the codes %q", err, got)
 			}
 			if f.unfinished() {
 				t.Error("it is unfinished, and every later run stops the service again")

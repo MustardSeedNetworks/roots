@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
 )
 
@@ -82,15 +83,26 @@ type NoRoomError struct {
 	state  uint64 // how large the data was, for an update that was undone
 }
 
-func (e *NoRoomError) Error() string {
+// megabytes are what is needed, what is free, and what has to be freed at least.
+func (e *NoRoomError) megabytes() (need, free, more uint64) {
 	const megabyte = 1 << 20
-	need, free := (e.Need+megabyte-1)/megabyte, e.Free/megabyte
+	need, free = (e.Need+megabyte-1)/megabyte, e.Free/megabyte
+	return need, free, max(need-min(need, free), 1)
+}
+
+func (e *NoRoomError) text() apierr.Text {
+	need, free, more := e.megabytes()
+	return textOf(textNoRoom, apierr.Values{"place": e.Place, "need": need, "free": free, "more": more})
+}
+
+func (e *NoRoomError) Error() string {
+	need, free, more := e.megabytes()
 	what := "copies of the data to go back to"
 	if e.onData {
 		what = "what the new release makes of the data"
 	}
 	return fmt.Sprintf("%s has %d MB free and this needs %d MB there, for %s: "+
-		"free at least %d MB more", e.Place, free, need, what, max(need-min(need, free), 1))
+		"free at least %d MB more", e.Place, free, need, what, more)
 }
 
 // CheckUndoRoom refuses, with a [NoRoomError], a change of the data that could not

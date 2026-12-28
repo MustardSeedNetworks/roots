@@ -152,7 +152,8 @@ func (u *Updater) startLeftStopped(ctx context.Context) (bool, error) {
 	}
 	if err = u.startStopped(ctx); err != nil {
 		u.noteStopAgain(ctx, note.Began)
-		return false, fmt.Errorf("start the service, which an updater that was ended had stopped: %w", err)
+		return false, says(
+			fmt.Errorf("start the service, which an updater that was ended had stopped: %w", err), textNotStarted, nil)
 	}
 	u.log().WarnContext(ctx, errLeftStopped.Error(), "event", "update.left_stopped", "since", note.At)
 	u.forgetStop(ctx)
@@ -231,7 +232,7 @@ func (u *Updater) startNowOrLater(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
-	return u.startLater(fmt.Errorf("start the service: %w", err))
+	return u.startLater(says(fmt.Errorf("start the service: %w", err), textNotStarted, nil))
 }
 
 // startLater has the next run start the service, which err kept this one from, unless it
@@ -258,8 +259,8 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 	if h, ok := u.systemMethod().(holder); ok {
 		before := h.say(func(line string) {
 			log.InfoContext(ctx, line, "event", "update.stop_waits")
-			sayWaiting(ctx, log, u.DataDir, "The release from before is back, and the service stays stopped, as it was. "+line+
-				". To run the service, start it after that")
+			sayWaiting(ctx, log, u.DataDir, says(fmt.Errorf("the release from before is back, and the service stays stopped, as it was. %w"+
+				". To run the service, start it after that", errors.New(line)), textStartLater, nil))
 		})
 		defer func() { h.say(before) }()
 		stop = h.stopForGood
@@ -270,7 +271,7 @@ func (u *Updater) stopAgain(ctx context.Context, log *slog.Logger) error {
 		if errors.Is(err, errMayStart) {
 			return err
 		}
-		return fmt.Errorf("the service was stopped before, and could not be stopped again: %w", err)
+		return says(fmt.Errorf("the service was stopped before, and could not be stopped again: %w", err), textNotStopped, nil)
 	}
 	log.InfoContext(ctx, "the service was stopped before, and is stopped again", "event", "update.stopped_again")
 	return nil

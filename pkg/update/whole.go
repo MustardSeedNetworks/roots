@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 )
 
 // What was cut short is finished by putting the package of the release that stays on
@@ -28,16 +30,17 @@ type wholeTeller interface {
 // noPackageError is an unfinished update or rollback that needs the package of version,
 // which cannot be used, and why version does not count as installed completely.
 type noPackageError struct {
-	version, kept string
-	reason        error
+	version      string
+	kept, reason error
 	// untold is an installation whose completeness nobody can tell.
 	untold bool
 }
 
 func (e *noPackageError) Error() string {
-	return fmt.Sprintf("%s, and %s is not known to be installed completely: %v", e.kept, e.version, e.reason)
+	return fmt.Sprintf("%v, and %s is not known to be installed completely: %v", e.kept, e.version, e.reason)
 }
 
+// Unwrap gives only the reason on purpose: kept reaches the page through the texts.
 func (e *noPackageError) Unwrap() error { return e.reason }
 
 // errUntold is a kind of installation that has no record.
@@ -51,7 +54,7 @@ func (u *Updater) toPutOn(ctx context.Context, dir, version string) (string, err
 	if unusable == nil {
 		return artifact, nil
 	}
-	kept := unusableText(version, unusable)
+	kept := notUsable(version, unusable)
 	if err := u.whole(ctx, version); errors.Is(err, errPackagesBusy) {
 		return "", err
 	} else if err != nil {
@@ -63,14 +66,18 @@ func (u *Updater) toPutOn(ctx context.Context, dir, version string) (string, err
 	return alreadyOn, nil
 }
 
-// unusableText says why the kept package of version cannot be used. One that is there and
-// does not verify may have been tampered with.
-func unusableText(version string, err error) string {
+// notUsable is why the kept package of version cannot be used. One that is there and does
+// not verify may have been tampered with.
+func notUsable(version string, err error) error {
+	values := apierr.Values{"version": version}
 	if errors.Is(err, fs.ErrNotExist) {
-		return "the kept package of " + version + " is gone"
+		return says(errors.New("the kept package of "+version+" is gone"), textKeptGone, values)
 	}
-	return fmt.Sprintf("the kept package of %s is damaged or was changed (%v)", version, err)
+	return says(fmt.Errorf("the kept package of %s is damaged or was changed (%w)", version, onlyText(err)), textKeptDamaged, values)
 }
+
+// onlyText is err without what it is: its code would be about a package that an update puts on.
+func onlyText(err error) error { return errors.New(err.Error()) }
 
 // whole is nil if version is installed completely, by the record of the package manager
 // and by what the program says.
@@ -119,7 +126,8 @@ func (u *Updater) putOn(version string, apply func(context.Context, string) erro
 		if err := u.whole(ctx, version); err != nil {
 			return refused // which is why version is not there
 		}
-		u.notRepaired[version] = fmt.Sprintf("the package manager did not finish installing the kept package of %s (%v)", version, refused)
+		u.notRepaired[version] = says(fmt.Errorf("the package manager did not finish installing the kept package of %s (%w)", version, onlyText(refused)),
+			textKeptRefused, apierr.Values{"version": version})
 		u.log().WarnContext(ctx, "the kept package was not installed, and the installation is complete without it",
 			"event", "update.checked_not_repaired", "version", version, "error", refused)
 		u.doOwnPart(ctx, artifact, version)
@@ -149,7 +157,8 @@ func (u *Updater) doOwnPart(ctx context.Context, path, version string) {
 		return // there is nothing around it
 	}
 	if !ok {
-		u.notFollowed = fmt.Errorf("nobody has looked whether what else belongs to %s is installed", version)
+		u.notFollowed = says(fmt.Errorf("nobody has looked whether what else belongs to %s is installed", version),
+			textPartUnchecked, apierr.Values{"version": version})
 		return
 	}
 	u.notFollowed = own.WithoutPackage(ctx, path, version)
@@ -157,7 +166,7 @@ func (u *Updater) doOwnPart(ctx context.Context, path, version string) {
 
 // backText says what became of version, which an update or a rollback goes back to.
 func (u *Updater) backText(version string) string {
-	if u.notRepaired[version] == "" {
+	if u.notRepaired[version] == nil {
 		return "was restored"
 	}
 	return "is still running"
@@ -165,10 +174,19 @@ func (u *Updater) backText(version string) string {
 
 // checkedText is what an outcome adds if the installation of version was not repaired.
 func (u *Updater) checkedText(version string) string {
-	if u.notRepaired[version] == "" {
+	if u.notRepaired[version] == nil {
 		return ""
 	}
-	return " (its installation was checked and not repaired, because " + u.notRepaired[version] + ")"
+	return " (its installation was checked and not repaired, because " + u.notRepaired[version].Error() + ")"
+}
+
+// saysChecked is outcome, whose message has checkedText already, with the codes for it.
+func (u *Updater) saysChecked(version string, outcome error) error {
+	why := u.notRepaired[version]
+	if why == nil {
+		return outcome
+	}
+	return &sayingError{error: outcome, also: why, texts: []apierr.Text{textOf(textNotRepaired, apierr.Values{"version": version})}}
 }
 
 // byHand is the way out for an administrator: which release to install. to is the newer one
@@ -184,13 +202,24 @@ func (e *noPackageError) byHand(to string) string {
 	}
 }
 
+// saysWayOut is err, whose message has byHand already, with the code for it. The page says
+// both releases, and only the later one if e.version would not do.
+func (e *noPackageError) saysWayOut(err error, to string) error {
+	values := apierr.Values{"later": to}
+	if !e.untold {
+		values["version"] = e.version
+	}
+	return says(err, textInstallByHand, values)
+}
+
 // notRolledBackYet is why the rollback to point stays open: err, which toPutOn returned.
 func notRolledBackYet(point RollbackPoint, err error) error {
 	missing, ok := errors.AsType[*noPackageError](err)
 	if !ok {
 		return unfinishedRollback(point, err)
 	}
-	return fmt.Errorf("the rollback to %s was cut short and cannot be finished: %w. %s", point.Version, missing, missing.byHand(point.ReplacedBy))
+	return missing.saysWayOut(fmt.Errorf("the rollback to %s was cut short and cannot be finished: %w. %s",
+		point.Version, missing, missing.byHand(point.ReplacedBy)), point.ReplacedBy)
 }
 
 // cannotUndo is an update to to that needs the package of the release from before it.
@@ -205,5 +234,13 @@ func (e *noPackageError) cannotUndo(to string, mixed bool) error {
 	} else {
 		data += ", and what was saved since is no longer in use; it is kept if a copy could be made"
 	}
-	return fmt.Errorf("the update to %s was cut short and cannot be undone: %w. %s%s", to, e, e.byHand(to), data)
+	err := e.saysWayOut(fmt.Errorf("the update to %s was cut short and cannot be undone: %w. %s%s", to, e, e.byHand(to), data), to)
+	switch {
+	case e.untold:
+		return err
+	case mixed:
+		return says(err, textDataBack, nil)
+	default:
+		return says(err, textDataBackIf, apierr.Values{"version": e.version})
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MustardSeedNetworks/roots/pkg/apierr"
 	"github.com/MustardSeedNetworks/roots/pkg/callout"
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 )
@@ -38,6 +39,9 @@ type Availability struct {
 	NotesURL string `json:"notesUrl,omitempty"`
 	// Error is why the last check failed, when it did.
 	Error string `json:"error,omitempty"`
+	// Texts and Detail are Error by code, as in a [Status].
+	Texts  []apierr.Text `json:"texts,omitempty"`
+	Detail string        `json:"detail,omitempty"`
 }
 
 // Checker is the daemon's half: it looks up the newest release once setup is
@@ -92,10 +96,7 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 		return Availability{}, err
 	}
 	if err = c.gate.Open(); err != nil {
-		c.mu.Lock()
-		c.last, c.have = Availability{}, false
-		c.mu.Unlock()
-		return Availability{}, fmt.Errorf("%w: %w", ErrCheckOff, err)
+		return c.checkOff(err)
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -105,7 +106,15 @@ func (c *Checker) Check(ctx context.Context) (Availability, error) {
 	avail := Availability{CheckedAt: now().UTC(), Running: running}
 	latest, err := c.latest(ctx, settings.SourceSpec())
 	if err != nil {
+		if off := c.gate.Open(); off != nil { // since this check began
+			return c.checkOff(off)
+		}
+		// A caller that went away says nothing about the source. One whose time ran out does: it is too slow.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return Availability{}, fmt.Errorf("find the latest release: %w", context.Canceled)
+		}
 		avail.Error = err.Error()
+		avail.Texts, avail.Detail = textsFor(notFetched(fmt.Errorf("find the latest release: %w", err)))
 		c.log().WarnContext(ctx, "update check failed", "event", "update.check_failed", "error", err)
 	} else {
 		avail.Latest = strings.TrimPrefix(latest, "v")
@@ -132,6 +141,14 @@ func (c *Checker) latest(ctx context.Context, spec string) (string, error) {
 		return err
 	})
 	return latest, err
+}
+
+// checkOff forgets the last result, which a product that may not call out does not offer.
+func (c *Checker) checkOff(reason error) (Availability, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.last, c.have = Availability{}, false
+	return Availability{}, fmt.Errorf("%w: %w", ErrCheckOff, reason)
 }
 
 // Changelog returns the release notes of every release newer than the running
