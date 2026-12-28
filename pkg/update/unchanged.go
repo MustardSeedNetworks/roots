@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 )
 
 // An undoing that was cut short, or whose package was refused, may have replaced data that
@@ -55,7 +54,7 @@ func sameData(one, other string, stays []string) (bool, error) {
 		return false, err
 	}
 	defer b.Close()
-	skip := func(name string) bool { return isOwnFile(name) || slices.Contains(stays, name) }
+	skip := func(name string) bool { return isOwnFile(name) || named(stays, name) }
 	inA, err := entriesOf(a, skip)
 	if err != nil {
 		return false, err

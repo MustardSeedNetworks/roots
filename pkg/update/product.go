@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 	"github.com/MustardSeedNetworks/roots/pkg/instance"
@@ -47,7 +46,8 @@ type Product struct {
 	// list that must not go back in time. The copy taken before an update
 	// leaves them out, so no old version of them stays on disk. The release a
 	// rollback restores must cope with a newer version of them. One that is a link,
-	// such as to another disk, stays that link; nothing follows it.
+	// such as to another disk, stays that link; nothing follows it. A copy that
+	// [fileformat.SetAside] or [fileformat.KeepBeside] made of a named file stays as well.
 	KeepOnRollback []string
 	// ServiceLog is the file the service writes its log to on macOS, an absolute
 	// path, so that a failed update can say what the new release wrote last. Where
@@ -110,8 +110,12 @@ var ownFiles = []string{
 // isOwnFile reports whether name is one of ownFiles, or one that could not be read and was
 // set aside.
 func isOwnFile(name string) bool {
-	name, _, _ = strings.Cut(name, fileformat.UnreadMark)
-	return slices.Contains(ownFiles, name)
+	return named(ownFiles, name)
+}
+
+// named reports whether list names name, or the file that name was set aside from.
+func named(list []string, name string) bool {
+	return slices.Contains(list, fileformat.Original(name))
 }
 
 // Policy is the product's release identity: every bundle must be signed by

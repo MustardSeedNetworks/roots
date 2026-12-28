@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"slices"
 
 	"github.com/MustardSeedNetworks/roots/internal/flush"
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
@@ -55,7 +54,7 @@ func copyState(src, dst string, leaveOut []string, step func()) error {
 	defer dstRoot.Close()
 	return copyEntries(srcRoot, dstRoot, func(name string) bool {
 		return name == RunLockName || name == MixedName || name == LiveName || name == dataHeldName ||
-			isMark(name) || slices.Contains(leaveOut, name)
+			isMark(name) || named(leaveOut, name)
 	}, step)
 }
 

@@ -70,6 +70,7 @@ func keeping(t *testing.T) *fixture {
 	}
 	writeFile(t, filepath.Join(f.dataDir, "lists", "list.json"), "old")
 	writeFile(t, filepath.Join(f.dataDir, "auth", "account"), "old")
+	writeFile(t, filepath.Join(f.dataDir, asideBefore), "damaged before")
 	if _, err := f.updater.Run(t.Context()); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -84,10 +85,19 @@ func keeping(t *testing.T) *fixture {
 	return f
 }
 
+// Files that could not be read and were set aside: before the update, and by the newer release.
+const (
+	asideBefore = "notes.txt.unread-20261201T080000Z"
+	asideKept   = "notes.txt.unread-20261227T080000Z-2"
+	asideOwn    = update.SettingsName + ".unread-20261227T080000Z"
+	asideData   = "widget.db.unread-20261227T080000Z"
+)
+
 // newerState is what the newer release writes.
 func newerState() map[string]string {
 	return map[string]string{
 		"lists/list.json": "new", "notes.txt": "new", "auth/account": "new", "widget.db": "migrated", "added": "new",
+		asideKept: "damaged", asideOwn: "damaged", asideData: "damaged", "notes.txt.unread-mine": "not set aside",
 	}
 }
 
@@ -100,14 +110,17 @@ func (f *fixture) assertState(t *testing.T, old bool) {
 		want = map[string]string{"widget.db": "results", "auth/account": "old"}
 	}
 	want["lists/list.json"], want["notes.txt"] = "new", "new"
+	want[asideKept], want[asideOwn] = "damaged", "damaged" // like the file that each comes from
 	for name, body := range want {
 		if got := f.read(t, filepath.FromSlash(name)); got != body {
 			t.Errorf("%s = %q, want %q", name, got, body)
 		}
 	}
-	_, err := os.Lstat(filepath.Join(f.dataDir, "added"))
-	if gone := errors.Is(err, os.ErrNotExist); gone != old {
-		t.Errorf("the file added since the update: gone = %v, want %v", gone, old)
+	for _, name := range []string{"added", asideData, "notes.txt.unread-mine"} {
+		_, err := os.Lstat(filepath.Join(f.dataDir, name))
+		if gone := errors.Is(err, os.ErrNotExist); gone != old {
+			t.Errorf("%s, added since the update: gone = %v, want %v", name, gone, old)
+		}
 	}
 	if s, err := update.LoadSettings(f.dataDir); err != nil || s.Mode != update.ModeCheck {
 		t.Errorf("update choice = %+v, %v; want the current one", s, err)
@@ -131,7 +144,7 @@ func afterCut(f *fixture, before string) string {
 
 func TestRollbackKeepsWhatTheProductNames(t *testing.T) {
 	f := keeping(t)
-	for _, name := range []string{"lists", "notes.txt"} {
+	for _, name := range []string{"lists", "notes.txt", asideBefore} {
 		if _, err := os.Lstat(filepath.Join(rollbackDir(f), "state", name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the copy taken before the update holds %s: %v", name, err)
 		}
@@ -141,6 +154,12 @@ func TestRollbackKeepsWhatTheProductNames(t *testing.T) {
 		t.Fatalf("Run = %q, %v", got, err)
 	}
 	f.assertState(t, true)
+	if got := f.read(t, asideBefore); got != "damaged before" {
+		t.Errorf("%s = %q", asideBefore, got)
+	}
+	if got := f.keptData(asideData); got != "damaged" {
+		t.Errorf("%s in the data that was replaced = %q, want it kept there", asideData, got)
+	}
 }
 
 // A failed update is undone without putting the kept entries back either.

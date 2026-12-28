@@ -27,9 +27,7 @@ type migrating struct {
 
 func (m migrating) Start(ctx context.Context) error {
 	if afterCut(m.f, "0.28.0") == "0.29.0" {
-		for name, body := range map[string]string{
-			"lists/list.json": "new", "notes.txt": "new", "auth/account": "new", "widget.db": "migrated", "added": "new",
-		} {
+		for name, body := range newerState() {
 			path := filepath.Join(m.f.dataDir, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				m.t.Fatal(err)

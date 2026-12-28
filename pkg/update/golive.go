@@ -16,6 +16,7 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/internal/regularfile"
 	"github.com/MustardSeedNetworks/roots/pkg/atomicfile"
+	"github.com/MustardSeedNetworks/roots/pkg/fileformat"
 )
 
 // Putting a state copy back replaces the data directory of a service that the
@@ -102,7 +103,7 @@ func (u *Updater) mixedWithoutFolder() error {
 // lock, choice and status, the offer to roll back, which a rollback that was
 // cut short still needs, and the mark of a data directory it is replacing.
 func leftAlone(name string) bool {
-	switch name {
+	switch fileformat.Original(name) {
 	case RunLockName, SettingsName, StatusName, RollbackName, MixedName:
 		return true
 	}
@@ -255,7 +256,7 @@ func (u *Updater) unmarkLive() error {
 // stays reports whether an entry of the data directory is not a restore's to
 // replace.
 func (u *Updater) stays(name string) bool {
-	return leftAlone(name) || slices.Contains(u.Product.KeepOnRollback, name)
+	return leftAlone(name) || named(u.Product.KeepOnRollback, name)
 }
 
 // copyTree copies the directory src to dst, which must not exist.
