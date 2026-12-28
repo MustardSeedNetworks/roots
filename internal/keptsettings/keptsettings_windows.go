@@ -363,7 +363,7 @@ func dropNoted(service string, flushSettings func() error) error {
 // disk. The key stays, also without a value: the products share it, and another one that
 // is about to write there would lose its record with the key.
 func drop(in, service string, flushSettings func() error) error {
-	key, err := open(in, registry.SET_VALUE)
+	key, err := open(in, registry.QUERY_VALUE|registry.SET_VALUE) // flushing asks for both
 	if key == 0 || err != nil {
 		return err
 	}
