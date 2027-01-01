@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.84.0](https://github.com/MustardSeedNetworks/roots/compare/v0.83.0...v0.84.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **fleet:** a product passes its logger, siblings.Handler(logger).
+* **msihelper:** httpserver.RestoreCertAccess is gone. Give setupcode.CLI.Repairs the method servicefiles.Layout.Restore instead, which takes the backups too.
+* **nl80211:** `TriggerScan` returns the covered channels and an error. `ErrOtherScan` is a finished scan that another program chose. Seed ignores the channels and goes on to `ScanResults` with `ErrOtherScan` as it does without an error; failing on it would lose networks it shows today. Trellis does the same, and takes a place as silent only on the channels of a scan of its own.
+
+### Features
+
+* **iperf3:** one search for the iperf3 a product runs ([#994](https://github.com/MustardSeedNetworks/roots/issues/994)) ([8c68bf5](https://github.com/MustardSeedNetworks/roots/commit/8c68bf52306152890701d1d954c06c55d6b0c517))
+* **nl80211:** say which channels a scan covered ([#1025](https://github.com/MustardSeedNetworks/roots/issues/1025)) ([9c7cc40](https://github.com/MustardSeedNetworks/roots/commit/9c7cc40792c272d91fab675fc3df3d8b59940223))
+* **update:** look for other package programs before an update ([#1016](https://github.com/MustardSeedNetworks/roots/issues/1016)) ([8da7d97](https://github.com/MustardSeedNetworks/roots/commit/8da7d977b9032842ed25319af28c986e7311f041))
+* **update:** wait for room on the disk of the data too ([#1014](https://github.com/MustardSeedNetworks/roots/issues/1014)) ([152a200](https://github.com/MustardSeedNetworks/roots/commit/152a2004ad62cd1fc3a73bf96a4b2f3cb264aadd))
+
+
+### Bug Fixes
+
+* **atomicfile:** wait for a reader to finish on Windows ([#1006](https://github.com/MustardSeedNetworks/roots/issues/1006)) ([f23a7fc](https://github.com/MustardSeedNetworks/roots/commit/f23a7fc3ebd791a50868d12ee9916186e9ab63a3))
+* **corewlan:** say when macOS could not scan ([#1018](https://github.com/MustardSeedNetworks/roots/issues/1018)) ([84e2f72](https://github.com/MustardSeedNetworks/roots/commit/84e2f720da8382cad41427a2eb7a902a1826c136))
+* **credstore:** recover by itself once the disk can be read ([#1010](https://github.com/MustardSeedNetworks/roots/issues/1010)) ([bb16de7](https://github.com/MustardSeedNetworks/roots/commit/bb16de7660ae55704d03e1887d1a66cf5d9ebad6))
+* **fleet:** log why the other products could not be looked up ([#1048](https://github.com/MustardSeedNetworks/roots/issues/1048)) ([08f5d18](https://github.com/MustardSeedNetworks/roots/commit/08f5d18a75698c947a735ab603df0ee6d70fbc98))
+* **msihelper:** check the service's folders before stopping it ([#1031](https://github.com/MustardSeedNetworks/roots/issues/1031)) ([5dd83c2](https://github.com/MustardSeedNetworks/roots/commit/5dd83c208a38ade363f8ec12930936b3b633d4ee))
+* **msihelper:** let the next copy of a program start ([#1004](https://github.com/MustardSeedNetworks/roots/issues/1004)) ([50e5afb](https://github.com/MustardSeedNetworks/roots/commit/50e5afb2f69d002abbbc2677507efe2aa25e1f59))
+* **msihelper:** remove a waiting update request from the data folder on uninstall ([#1027](https://github.com/MustardSeedNetworks/roots/issues/1027)) ([601b59a](https://github.com/MustardSeedNetworks/roots/commit/601b59a03f7279608b6be68a4bc05372a6a1bae8))
+* **opendir:** open only a folder ([#1037](https://github.com/MustardSeedNetworks/roots/issues/1037)) ([a5acbb0](https://github.com/MustardSeedNetworks/roots/commit/a5acbb010d76b34b006db2daec0bece70d68c143))
+* **recovery:** use a recovery request once ([#1008](https://github.com/MustardSeedNetworks/roots/issues/1008)) ([597a822](https://github.com/MustardSeedNetworks/roots/commit/597a8224e9cc3010e953210c4aacafef058ba609))
+* **supportbundle:** tell a restored file from its original ([#998](https://github.com/MustardSeedNetworks/roots/issues/998)) ([c8098d7](https://github.com/MustardSeedNetworks/roots/commit/c8098d7ce3a7616417269c804cc8cd5be9eb2fd7))
+* **update:** accept a data folder behind an administrator's link ([#1035](https://github.com/MustardSeedNetworks/roots/issues/1035)) ([e1158f0](https://github.com/MustardSeedNetworks/roots/commit/e1158f0638a9867a46801f1e69c0546782be2a71))
+* **update:** accept a data folder's name with a slash at its end ([#1039](https://github.com/MustardSeedNetworks/roots/issues/1039)) ([73ea50d](https://github.com/MustardSeedNetworks/roots/commit/73ea50d72a230703fbaeebcd3f98fa33252316d6))
+* **update:** finish an interrupted update without its kept package ([#1029](https://github.com/MustardSeedNetworks/roots/issues/1029)) ([8165094](https://github.com/MustardSeedNetworks/roots/commit/8165094d59769961cd10da75276c5594dd2725bc))
+* **update:** install verified packages where rpm asks for a signature ([#1002](https://github.com/MustardSeedNetworks/roots/issues/1002)) ([d305729](https://github.com/MustardSeedNetworks/roots/commit/d3057299856291d2319f573effacdf1298a1fce6))
+* **update:** keep a request, and a stopped service, as they were ([#1042](https://github.com/MustardSeedNetworks/roots/issues/1042)) ([27d4bb8](https://github.com/MustardSeedNetworks/roots/commit/27d4bb8cba29b6cf6efc841659955cef562f8e56))
+* **update:** keep a stopped service stopped, and wait for other installers ([#1024](https://github.com/MustardSeedNetworks/roots/issues/1024)) ([c27c63d](https://github.com/MustardSeedNetworks/roots/commit/c27c63dac80074004c0762673b9271746fb89de9))
+* **update:** keep what was set aside of a kept file when an update is undone ([#1044](https://github.com/MustardSeedNetworks/roots/issues/1044)) ([aa307a5](https://github.com/MustardSeedNetworks/roots/commit/aa307a50ae38087eab91556d18105203b6d3c429))
+* **update:** let a later release wait for the package manager too ([#1023](https://github.com/MustardSeedNetworks/roots/issues/1023)) ([fa18f2e](https://github.com/MustardSeedNetworks/roots/commit/fa18f2e86387fb02e20c0778718cc3ea86921b2c))
+* **update:** name all the room that an undoing needs ([#1050](https://github.com/MustardSeedNetworks/roots/issues/1050)) ([232cc87](https://github.com/MustardSeedNetworks/roots/commit/232cc87e3f41bf9dc598f2fa58e0e3afbb8d3055))
+
+
+### Tests
+
+* **securedir:** give a test without rights a folder that it can reach ([#1041](https://github.com/MustardSeedNetworks/roots/issues/1041)) ([6f71ac3](https://github.com/MustardSeedNetworks/roots/commit/6f71ac35e7b6018f337234e57dd124911500711e))
+
+
+### Continuous Integration
+
+* cut updates off only for a change that can affect it ([#1012](https://github.com/MustardSeedNetworks/roots/issues/1012)) ([c48bacb](https://github.com/MustardSeedNetworks/roots/commit/c48bacb1e6f5034e465da1c3c2325c1851c11809))
+* run the tests of pkg/update in three processes ([#991](https://github.com/MustardSeedNetworks/roots/issues/991)) ([f9f112e](https://github.com/MustardSeedNetworks/roots/commit/f9f112e324e69ac6d884e338e12b242a34ae0312))
+
 ## [0.83.0](https://github.com/MustardSeedNetworks/roots/compare/v0.82.0...v0.83.0) (2026-12-27)
 
 

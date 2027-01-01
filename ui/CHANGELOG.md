@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.28.0...auth-ui-v0.28.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update frontend dependencies ([#1052](https://github.com/MustardSeedNetworks/roots/issues/1052)) ([44dd4ae](https://github.com/MustardSeedNetworks/roots/commit/44dd4aef232dd2f6671b00ff94aff4913550fbc6))
+
 ## [0.28.0](https://github.com/MustardSeedNetworks/roots/compare/auth-ui-v0.27.1...auth-ui-v0.28.0) (2026-12-27)
 
 

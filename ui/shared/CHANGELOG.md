@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.18.1...ui-shared-v0.19.0) (2027-01-01)
+
+
+### Features
+
+* **update:** wait for room on the disk of the data too ([#1014](https://github.com/MustardSeedNetworks/roots/issues/1014)) ([152a200](https://github.com/MustardSeedNetworks/roots/commit/152a2004ad62cd1fc3a73bf96a4b2f3cb264aadd))
+
+
+### Bug Fixes
+
+* **deps:** update frontend dependencies ([#1052](https://github.com/MustardSeedNetworks/roots/issues/1052)) ([44dd4ae](https://github.com/MustardSeedNetworks/roots/commit/44dd4aef232dd2f6671b00ff94aff4913550fbc6))
+
 ## [0.18.1](https://github.com/MustardSeedNetworks/roots/compare/ui-shared-v0.18.0...ui-shared-v0.18.1) (2026-12-27)
 
 
