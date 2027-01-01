@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/MustardSeedNetworks/roots/compare/topology-map-v0.3.1...topology-map-v0.3.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update frontend dependencies ([#1052](https://github.com/MustardSeedNetworks/roots/issues/1052)) ([44dd4ae](https://github.com/MustardSeedNetworks/roots/commit/44dd4aef232dd2f6671b00ff94aff4913550fbc6))
+
 ## [0.3.1](https://github.com/MustardSeedNetworks/roots/compare/topology-map-v0.3.0...topology-map-v0.3.1) (2026-12-21)
 
 
